@@ -1,0 +1,94 @@
+package cxcore
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub"
+)
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func getVersion(port int, secret string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/version", port), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+secret)
+	client := &http.Client{Timeout: 800 * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var out struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return "", err
+	}
+	return out.Version, nil
+}
+
+func waitVersion(t *testing.T, port int, secret string) string {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if v, err := getVersion(port, secret); err == nil && v != "" {
+			return v
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("controller on port %d did not become ready", port)
+	return ""
+}
+
+func TestCoreCanRestartInSameProcess(t *testing.T) {
+	home := t.TempDir()
+	config := filepath.Join(home, "runtime.yaml")
+	content := fmt.Sprintf("mixed-port: %d\nmode: rule\nlog-level: info\nrules:\n  - MATCH,DIRECT\n", freePort(t))
+	if err := os.WriteFile(config, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	constant.SetHomeDir(home)
+	constant.SetConfig(config)
+	RegisterRoutes()
+
+	for round := 1; round <= 2; round++ {
+		port := freePort(t)
+		secret := fmt.Sprintf("secret-%d", round)
+		raw, err := os.ReadFile(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hub.Parse(raw, hub.WithExternalController(fmt.Sprintf("127.0.0.1:%d", port)), hub.WithSecret(secret)); err != nil {
+			t.Fatalf("round %d: parse failed: %v", round, err)
+		}
+		if v := waitVersion(t, port, secret); v == "" {
+			t.Fatalf("round %d: empty version", round)
+		}
+		StopAll()
+		time.Sleep(250 * time.Millisecond)
+		if _, err := getVersion(port, secret); err == nil {
+			t.Fatalf("round %d: controller still reachable after StopAll", round)
+		}
+	}
+}

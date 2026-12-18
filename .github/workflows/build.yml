@@ -1,0 +1,265 @@
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: 3.35.7
+  GO_VERSION: 1.24.x
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(awk '/^version:/{print $2}' pubspec.yaml | cut -d+ -f1)"
+          fi
+          echo "value=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Build Mihomo core libraries (Android)
+        shell: bash
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "Using NDK: $NDK"
+          bash scripts/build_core.sh android "$NDK"
+      - name: Build APK
+        run: |
+          flutter pub get
+          flutter build apk --release --split-per-abi
+      - name: Stage artifacts
+        shell: bash
+        run: |
+          mkdir -p dist
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cp "build/app/outputs/flutter-apk/app-${abi}-release.apk" \
+               "dist/Clash-X-${APP_VERSION}-android-${abi}.apk"
+          done
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artifact-android
+          path: dist/*
+          overwrite: true
+
+  linux:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    env:
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - name: Build desktop app
+        run: |
+          flutter pub get
+          flutter build linux --release
+      - name: Build Mihomo core (Linux)
+        shell: bash
+        run: |
+          bash scripts/build_core.sh desktop linux amd64 build/linux/x64/release/bundle/clashx-core
+          chmod +x build/linux/x64/release/bundle/clashx-core
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          STAGE="dist/Clash-X-linux-amd64"
+          rm -rf "$STAGE"
+          cp -a build/linux/x64/release/bundle "$STAGE"
+          tar -C dist -czf "dist/Clash-X-${APP_VERSION}-linux-amd64.tar.gz" Clash-X-linux-amd64
+          rm -rf "$STAGE"
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artifact-linux
+          path: dist/*
+          overwrite: true
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    env:
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Build desktop app
+        run: |
+          flutter pub get
+          flutter build windows --release
+      - name: Build Mihomo core (Windows)
+        shell: bash
+        run: |
+          bash scripts/build_core.sh desktop windows amd64 build/windows/x64/runner/Release/clashx-core.exe
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = $env:APP_VERSION
+          $stage = "dist/Clash-X-windows-amd64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Recurse -Force "build/windows/x64/runner/Release/*" $stage
+          $zip = "dist/Clash-X-$version-windows-amd64.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip
+          Get-ChildItem dist | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artifact-windows
+          path: dist/*.zip
+          overwrite: true
+
+  macos:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: amd64
+            label: x64
+          - runner: macos-latest
+            arch: arm64
+            label: arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Build desktop app
+        run: |
+          flutter pub get
+          flutter build macos --release
+      - name: Bundle Mihomo core (macOS ${{ matrix.label }})
+        shell: bash
+        run: |
+          APP="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -1)"
+          echo "App bundle: $APP"
+          test -d "$APP"
+          bash scripts/build_core.sh desktop darwin ${{ matrix.arch }} "$APP/Contents/MacOS/clashx-core"
+          chmod +x "$APP/Contents/MacOS/clashx-core"
+          codesign --force --deep --sign - "$APP"
+          mkdir -p dist
+          ditto -c -k --keepParent "$APP" "dist/Clash-X-${APP_VERSION}-macos-${{ matrix.label }}.zip"
+          hdiutil create -volname "Clash-X" -srcfolder "$APP" -ov -format UDZO \
+            "dist/Clash-X-${APP_VERSION}-macos-${{ matrix.label }}.dmg"
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artifact-macos-${{ matrix.label }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
+          overwrite: true
+
+  web:
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Build web
+        run: |
+          flutter pub get
+          flutter build web --release
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          (cd build/web && zip -qr "../../dist/Clash-X-${APP_VERSION}-web.zip" .)
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artifact-web
+          path: dist/*.zip
+          overwrite: true
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, linux, windows, macos, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: artifact-*
+          merge-multiple: true
+      - name: Generate checksums
+        run: |
+          cd dist
+          for f in *; do
+            if [[ -f "$f" ]]; then sha256sum "$f" > "$f.sha256"; fi
+          done
+          ls -lh
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

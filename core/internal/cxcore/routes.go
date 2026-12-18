@@ -1,0 +1,145 @@
+package cxcore
+
+import (
+	"encoding/json"
+	"net"
+	"os"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/metacubex/chi"
+	"github.com/metacubex/chi/render"
+	"github.com/metacubex/http"
+	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/hub/route"
+	"github.com/metacubex/mihomo/log"
+)
+
+var (
+	registerOnce sync.Once
+	shutdownOnce sync.Once
+	shutdownCh   = make(chan struct{})
+)
+
+// RegisterRoutes adds Clash-X specific endpoints next to the standard Mihomo
+// controller routes. They inherit the controller secret authentication.
+func RegisterRoutes() {
+	registerOnce.Do(func() {
+		route.Register(func(r chi.Router) {
+			r.Get("/cx/info", handleInfo)
+			r.Post("/cx/shutdown", handleShutdown)
+			r.Get("/cx/exit-ip", handleExitIP)
+		})
+	})
+}
+
+// ShutdownChan is closed once the core has finished its graceful shutdown.
+func ShutdownChan() <-chan struct{} {
+	return shutdownCh
+}
+
+// Shutdown stops all listeners and closes ShutdownChan.
+func Shutdown() {
+	shutdownOnce.Do(func() {
+		StopAll()
+		close(shutdownCh)
+	})
+}
+
+type infoResponse struct {
+	App       string   `json:"app"`
+	Version   string   `json:"version"`
+	OS        string   `json:"os"`
+	Arch      string   `json:"arch"`
+	PID       int      `json:"pid"`
+	MixedPort int      `json:"mixedPort"`
+	Mode      string   `json:"mode"`
+	LANIPs    []string `json:"lanIps"`
+}
+
+func handleInfo(w http.ResponseWriter, r *http.Request) {
+	general := executor.GetGeneral()
+	mode := "rule"
+	if general != nil {
+		mode = general.Mode.String()
+	}
+	mixedPort := 0
+	if general != nil {
+		mixedPort = general.MixedPort
+	}
+	render.JSON(w, r, infoResponse{
+		App:       "clashx",
+		Version:   constant.Version,
+		OS:        runtime.GOOS,
+		Arch:      runtime.GOARCH,
+		PID:       os.Getpid(),
+		MixedPort: mixedPort,
+		Mode:      mode,
+		LANIPs:    lanIPv4Addrs(),
+	})
+}
+
+func lanIPv4Addrs() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return []string{}
+	}
+	var public []string
+	var private []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			ip4 := ip.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			if ip4.IsPrivate() {
+				private = append(private, ip4.String())
+			} else {
+				public = append(public, ip4.String())
+			}
+		}
+	}
+	out := append(private, public...)
+	if out == nil {
+		out = []string{}
+	}
+	return out
+}
+
+func handleShutdown(w http.ResponseWriter, r *http.Request) {
+	render.NoContent(w, r)
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		Shutdown()
+	}()
+}
+
+func writeJSONError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	render.Status(r, status)
+	render.JSON(w, r, render.M{"message": message})
+}
+
+func jsonBytes(v any) []byte {
+	data, err := json.Marshal(v)
+	if err != nil {
+		log.Warnln("[ClashX] marshal response failed: %v", err)
+		return []byte("{}")
+	}
+	return data
+}

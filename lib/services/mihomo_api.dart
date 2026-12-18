@@ -1,0 +1,247 @@
+import 'package:dio/dio.dart';
+
+import '../models/models.dart';
+
+class ApiException implements Exception {
+  ApiException(this.message, {this.statusCode});
+  final String message;
+  final int? statusCode;
+  @override
+  String toString() => message;
+}
+
+class MihomoApi {
+  MihomoApi({required String baseUrl, required this.secret})
+      : baseUrl = _normalizeBase(baseUrl) {
+    _dio = Dio(
+      BaseOptions(
+        baseUrl: this.baseUrl,
+        connectTimeout: const Duration(seconds: 4),
+        receiveTimeout: const Duration(seconds: 12),
+        sendTimeout: const Duration(seconds: 8),
+        headers: {
+          if (secret.isNotEmpty) 'Authorization': 'Bearer $secret',
+        },
+        validateStatus: (status) => status != null && status < 400,
+      ),
+    );
+  }
+
+  final String baseUrl;
+  final String secret;
+  late final Dio _dio;
+
+  static String _normalizeBase(String value) {
+    var url = value.trim();
+    while (url.endsWith('/')) {
+      url = url.substring(0, url.length - 1);
+    }
+    return url;
+  }
+
+  Uri wsUri(String path, [Map<String, String>? query]) {
+    final base = Uri.parse(baseUrl);
+    final basePath = base.path.replaceAll(RegExp(r'/+$'), '');
+    final params = <String, String>{
+      ...?query,
+      if (secret.isNotEmpty) 'token': secret,
+    };
+    return base.replace(
+      scheme: base.scheme == 'https' ? 'wss' : 'ws',
+      path: '$basePath$path',
+      queryParameters: params.isEmpty ? null : params,
+    );
+  }
+
+  Never _fail(Object error, String fallback) {
+    if (error is DioException) {
+      final data = error.response?.data;
+      var message = fallback;
+      if (data is Map) {
+        final raw = data['message'] ?? data['error'];
+        if (raw is String && raw.isNotEmpty) message = raw;
+      } else if (data is String && data.trim().isNotEmpty && data.length < 300) {
+        message = data.trim();
+      } else if (error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.receiveTimeout ||
+          error.type == DioExceptionType.sendTimeout) {
+        message = '请求超时';
+      } else if (error.type == DioExceptionType.connectionError) {
+        message = '无法连接到内核';
+      }
+      throw ApiException(message, statusCode: error.response?.statusCode);
+    }
+    throw ApiException(error.toString());
+  }
+
+  Future<String> getVersion() async {
+    try {
+      final res = await _dio.get('/version',
+          options: Options(receiveTimeout: const Duration(seconds: 3)));
+      final data = res.data;
+      if (data is Map) return data['version']?.toString() ?? '';
+      return '';
+    } catch (e) {
+      _fail(e, '无法获取内核版本');
+    }
+  }
+
+  Future<Map<String, dynamic>> getConfigs() async {
+    try {
+      final res = await _dio.get('/configs');
+      return Map<String, dynamic>.from(res.data as Map);
+    } catch (e) {
+      _fail(e, '获取内核配置失败');
+    }
+  }
+
+  Future<void> patchConfigs(Map<String, dynamic> patch) async {
+    try {
+      await _dio.patch('/configs', data: patch);
+    } catch (e) {
+      _fail(e, '更新内核设置失败');
+    }
+  }
+
+  Future<void> putConfigsPayload(String payload) async {
+    try {
+      await _dio.put(
+        '/configs',
+        queryParameters: {'force': 'true'},
+        data: {'payload': payload},
+        options: Options(receiveTimeout: const Duration(seconds: 20)),
+      );
+    } catch (e) {
+      _fail(e, '应用配置失败');
+    }
+  }
+
+  Future<Map<String, dynamic>> getProxies() async {
+    try {
+      final res = await _dio.get('/proxies');
+      final data = res.data;
+      if (data is Map && data['proxies'] is Map) {
+        return Map<String, dynamic>.from(data['proxies'] as Map);
+      }
+      return {};
+    } catch (e) {
+      _fail(e, '获取节点列表失败');
+    }
+  }
+
+  Future<void> selectProxy(String group, String name) async {
+    try {
+      await _dio.put(
+        '/proxies/${Uri.encodeComponent(group)}',
+        data: {'name': name},
+      );
+    } catch (e) {
+      _fail(e, '切换节点失败');
+    }
+  }
+
+  Future<int?> getDelay(
+    String proxyName, {
+    String url = 'https://www.gstatic.com/generate_204',
+    int timeout = 5000,
+  }) async {
+    try {
+      final res = await _dio.get(
+        '/proxies/${Uri.encodeComponent(proxyName)}/delay',
+        queryParameters: {
+          'url': url,
+          'timeout': '$timeout',
+          'expected': '204',
+        },
+        options: Options(
+          receiveTimeout: Duration(milliseconds: timeout + 1500),
+        ),
+      );
+      final data = res.data;
+      if (data is Map && data['delay'] is num) {
+        return (data['delay'] as num).toInt();
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>> getConnections() async {
+    try {
+      final res = await _dio.get('/connections');
+      if (res.data is Map) {
+        return Map<String, dynamic>.from(res.data as Map);
+      }
+      return {};
+    } catch (e) {
+      _fail(e, '获取连接失败');
+    }
+  }
+
+  Future<void> closeConnection(String id) async {
+    try {
+      await _dio.delete('/connections/${Uri.encodeComponent(id)}');
+    } catch (e) {
+      _fail(e, '断开连接失败');
+    }
+  }
+
+  Future<void> clearConnections() async {
+    try {
+      await _dio.delete('/connections');
+    } catch (e) {
+      _fail(e, '清空连接失败');
+    }
+  }
+
+  Future<Map<String, dynamic>?> getCxInfo() async {
+    try {
+      final res = await _dio.get('/cx/info',
+          options: Options(receiveTimeout: const Duration(seconds: 4)));
+      if (res.data is Map) {
+        return Map<String, dynamic>.from(res.data as Map);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<ExitIpInfo> checkExitIp() async {
+    try {
+      final res = await _dio.get(
+        '/cx/exit-ip',
+        options: Options(receiveTimeout: const Duration(seconds: 14)),
+      );
+      final data = res.data;
+      if (data is Map) {
+        return ExitIpInfo(
+          ip: data['ip']?.toString() ?? '未知',
+          region: data['region']?.toString() ?? '未知地区',
+          country: data['country']?.toString() ?? '',
+          countryCode: data['countryCode']?.toString() ?? '',
+          city: data['city']?.toString() ?? '',
+        );
+      }
+      throw ExitIpException('出口探测返回了无效数据');
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 404) {
+        throw ExitIpException('该后端不支持出口检测');
+      }
+      final data = e.response?.data;
+      if (data is Map && data['message'] is String) {
+        throw ExitIpException(data['message'] as String);
+      }
+      if (e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.connectionTimeout) {
+        throw ExitIpException('出口检测超时');
+      }
+      if (e.type == DioExceptionType.connectionError) {
+        throw ExitIpException('无法连接到内核');
+      }
+      throw ExitIpException('出口检测失败');
+    }
+  }
+}
