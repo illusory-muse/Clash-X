@@ -16,6 +16,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "web" {
+		os.Exit(runWeb(os.Args[2:]))
+	}
 	home := flag.String("home", "", "mihomo home directory")
 	configPath := flag.String("config", "", "runtime configuration file")
 	controller := flag.String("controller", "127.0.0.1:9090", "external controller listen address")

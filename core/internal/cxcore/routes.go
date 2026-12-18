@@ -81,6 +81,11 @@ func handleInfo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// LANIPs returns the machine's non-loopback IPv4 addresses (private first).
+func LANIPs() []string {
+	return lanIPv4Addrs()
+}
+
 func lanIPv4Addrs() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {

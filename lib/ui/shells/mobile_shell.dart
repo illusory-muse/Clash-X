@@ -205,22 +205,8 @@ class _MobileShellState extends State<MobileShell> {
       return Container(
         height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            title('配置'),
-            const Spacer(),
-            SoftIconButton(
-              icon: LucideIcons.plus,
-              size: 32,
-              iconSize: 16,
-              radius: 999,
-              bg: cx.accent,
-              fg: Colors.white,
-              tooltip: '添加订阅',
-              onTap: () => showAddProfileModal(context, c),
-            ),
-          ],
-        ),
+        alignment: Alignment.centerLeft,
+        child: title('配置'),
       );
     }
 

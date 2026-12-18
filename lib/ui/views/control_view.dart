@@ -57,11 +57,12 @@ class ControlView extends StatelessWidget {
             ),
           ),
         ),
-        Positioned(
-          right: 20,
-          bottom: 20,
-          child: _PowerFab(controller: c, size: 44),
-        ),
+        if (!c.isWeb)
+          Positioned(
+            right: 20,
+            bottom: 20,
+            child: _PowerFab(controller: c, size: 44),
+          ),
       ],
     );
   }

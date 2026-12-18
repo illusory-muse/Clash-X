@@ -1,6 +1,6 @@
 # Clash-X
 
-Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端，界面按 `clash_x_mihomo_ui.html` 的设计稿实现：Apple HIG 毛玻璃风格、亮/暗双主题、桌面（macOS / Windows / Linux）与 Android 各自的原生化布局，以及可直接在浏览器打开的 Web 控制台。
+Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端，界面按 `clash_x_mihomo_ui.html` 的设计稿实现：Apple HIG 毛玻璃风格、亮/暗双主题、桌面（macOS / Windows / Linux）与 Android 各自的原生化布局，以及由 `clashx-core web` 同源托管的 Web 控制台（启动即打印带密钥的登录链接，无需在界面里配置任何后端地址）。
 
 - 支持平台：**Android / Windows / Linux / macOS（Intel x86_64 + Apple Silicon arm64）/ Web**
 - 代理内核：直接引用 [`MetaCubeX/mihomo`](https://github.com/MetaCubeX/mihomo) `v1.19.35`（Go module），不是调用官方二进制
@@ -15,6 +15,10 @@ Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端�
 | ![连接](docs/screenshots/connections.jpg) | ![日志](docs/screenshots/logs.jpg) |
 | **添加订阅** | **命令面板** |
 | ![添加订阅](docs/screenshots/add-profile.jpg) | ![命令面板](docs/screenshots/command-palette.jpg) |
+| **Web 托管模式（无需配置后端）** | **未登录时的引导页** |
+| ![Web 托管模式](docs/screenshots/web-hosted.jpg) | ![登录引导](docs/screenshots/web-login-gate.jpg) |
+| **Android 布局** | **macOS 桌面布局** |
+| ![Android](docs/screenshots/mobile-home.jpg) | ![macOS](docs/screenshots/macos-desktop.jpg) |
 
 ## 功能
 
@@ -26,7 +30,7 @@ Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端�
 - **Android 专属**：`VpnService` 真实 VPN 接管、分应用代理（全部 / 白名单 / 黑名单）、应用列表读取
 - **桌面专属**：各系统独立窗口外观（macOS 红绿灯、Windows 11 标题按钮、Linux GNOME 圆形按钮）、系统代理设置（Windows 注册表 / macOS networksetup / Linux GNOME gsettings）、TUN 管理员提权
 - **命令面板**：`Ctrl+K` / `⌘K` 快速切换 TUN、系统代理、模式、主题、页面与配置编辑
-- **Web 控制台**：连接任意 Mihomo 外部控制器（`external-controller` + `secret`），支持多后端管理与切换
+- **Web 控制台（托管模式）**：`clashx-core web` 把内核、Flutter Web 界面和反向代理打包在同一个服务里；启动日志直接输出带密钥的登录链接，浏览器点开即可登录（HttpOnly Cookie），界面里**不需要填写后端地址或密钥**；所有 `/api/*` REST 与 WebSocket 请求都由服务端同源反向代理到内部 Mihomo 控制器
 
 ## 架构（给不懂 Go / Flutter 的你）
 
@@ -41,7 +45,8 @@ Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端�
 │ 引用 mihomo，启动内核与 API  │   │ 引用 mihomo，JNI 启动 TUN(fd) + protect │
 └─────────────────────────────┘   └────────────────────────────────────────┘
                 ▲
-                │ Web / 远程：直接连接 external-controller（HTTP + WS）
+                │ Web：浏览器 → clashx-core web（同源 /api 反向代理 + Cookie 鉴权）
+                │        └─ 内部 127.0.0.1:<随机端口> external-controller（随机密钥）
 ```
 
 - `lib/`：Flutter 界面和业务逻辑；所有平台共用一份代码。
@@ -59,7 +64,7 @@ Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端�
 | --- | --- | --- |
 | Linux / Windows / macOS | 随应用分发的 `clashx-core` 子进程 | Flutter 通过 `127.0.0.1:<随机端口>` + 随机密钥连接它 |
 | Android | 应用内 `libclashx_core.so` + `VpnService` | 点电源按钮申请 VPN 权限后启动 |
-| Web | 无内置内核 | 连接远程 `external-controller`；在顶部「后端」菜单里添加地址和密钥 |
+| Web | `clashx-core web` 同源托管 | 服务端启动内核并打印登录链接；浏览器只访问本服务，`/api/*` 由服务端反向代理，无需配置后端地址 |
 
 > 桌面端开启 **TUN** 时会重启内核并请求管理员权限（Windows UAC / macOS 管理员密码 / Linux pkexec）；取消授权会自动回退为普通模式（不启用 TUN），其余代理功能不受影响。
 
@@ -71,6 +76,7 @@ core/                    Go 内核封装（mihomo 依赖）
   cmd/clashx-core/       桌面端内核可执行文件
   cmd/clashx-mobile/     Android c-shared 库（JNI）
   internal/cxcore/       扩展 HTTP 接口、停止/重启
+  internal/webhost/      Web 托管：登录链接换 Cookie、/api 反向代理、静态资源
 lib/
   main.dart / app.dart   入口、主题、命令面板快捷键、窗口行为
   models/                数据模型
@@ -82,6 +88,7 @@ lib/
   ui/widgets/            通用组件、速度曲线、命令面板
 assets/fonts/            内置 Inter / JetBrains Mono 字体
 scripts/build_core.sh    编译内核脚本
+scripts/package_web.sh   打包 Web 托管服务端（clashx-core + web 静态资源 + start.sh）
 test/widget_test.dart    配置生成单元测试
 ```
 
@@ -108,27 +115,49 @@ cp core/bin/clashx-core build/linux/x64/release/bundle/clashx-core
 
 桌面版启动时会自动寻找内核：优先 `CLASHX_CORE_BIN` 环境变量，其次可执行文件同目录的 `clashx-core`，最后向上查找 `core/bin/clashx-core`（源码目录调试时可直接找到）。
 
-### Web 调试
+### Web 调试 / 部署
 
-Web 端不能自带内核，需要先启动一个 Mihomo 外部控制器（可以是另一台机器上的 Clash-X / Mihomo）：
+Web 端由 `clashx-core web` 同源托管，核心、静态资源和反向代理都在同一个进程里：
 
 ```bash
-# 在本机启动调试内核（示例：监听 0.0.0.0 仅用于局域网调试）
-./build/linux/x64/release/bundle/clashx-core \
-  --home /tmp/clashx-home --config /tmp/clashx-home/runtime.yaml \
-  --controller 0.0.0.0:19090 --secret testsecret
+# 1. 构建 Flutter Web 静态资源
+flutter build web --release
 
-# 启动 Flutter Web
-flutter run -d web-server --web-port 8080 --web-hostname 0.0.0.0
+# 2. 编译内核（含 web 子命令）
+./scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
+
+# 3. 启动 Web 服务（环境变量 CLASHX_SECRET 就是登录密钥）
+CLASHX_SECRET=mysecret ./core/bin/clashx-core web \
+  --listen 0.0.0.0:8080 --web-dir build/web
+# 或者直接用打包脚本生成可分发的压缩包
+./scripts/package_web.sh 1.0.0
 ```
 
-浏览器打开：
+启动后终端会打印类似内容：
 
-```
-http://127.0.0.1:8080/?backend=http%3A%2F%2F127.0.0.1%3A19090&secret=testsecret&name=我的后端
+```text
+ Clash-X Web 控制台已启动
+ 监听地址   : [::]:8080
+ 登录链接 (Login URL): http://192.168.3.12:8080/?token=mysecret
+ 本机链接   : http://127.0.0.1:8080/?token=mysecret
 ```
 
-也可以直接打开页面后在右上角「后端」菜单里添加 / 编辑控制器地址与密钥（顶层 `Secret`）。
+在浏览器打开 **登录链接**：服务端校验 `token` 后写入 `HttpOnly` 登录 Cookie 并 302 跳转到干净的 `/`。之后直接访问 `http://<主机>:8080/` 即可。未登录时页面只显示「需要登录」引导页，不提供任何后端配置入口。
+
+常用环境变量 / 参数：
+
+| 环境变量 | 命令行参数 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `CLASHX_SECRET` | — | 自动生成随机密钥 | 登录密钥，出现在登录链接的 `token` 中 |
+| `CLASHX_WEB_LISTEN` | `--listen` | `:8080` | Web 监听地址 |
+| `CLASHX_CONFIG` | `--config` | `<数据目录>/config.yaml` | Mihomo 配置文件；不存在时自动生成直连示例配置 |
+| `CLASHX_HOME` | `--home` | 系统配置目录下的 `ClashX` | 数据 / 缓存目录 |
+| `CLASHX_WEB_DIR` | `--web-dir` | 自动查找可执行文件旁的 `web/` | Flutter Web 构建产物目录 |
+| `CLASHX_PUBLIC_URL` | `--public-url` | 自动使用局域网 IP + 端口 | 反向代理 / 公网访问时用于拼接登录链接 |
+
+- `clashx-core web` 内部会把 Mihomo 外部控制器绑定在 `127.0.0.1:<随机端口>` + 随机内部密钥；对外暴露的 `/api/*` 会校验登录 Cookie / `Authorization: Bearer <CLASHX_SECRET>` / `?token=`，再注入内部密钥转发到控制器，并屏蔽 `/api/cx/shutdown`。
+- 界面预览：登录后的地址可加 `?shell=mobile` / `?shell=macos` / `?shell=windows` / `?shell=linux` 在浏览器里预览对应平台的布局（例如 `http://<主机>:8080/?shell=mobile`）。
+- 开发时如果只想改界面，也可以 `flutter run -d web-server`，但它没有 `/api` 反向代理，完整功能请用上面的 `clashx-core web`。Web 端页面内直接拉取第三方订阅链接仍会受浏览器 CORS 限制。
 
 ### 测试与静态检查
 
@@ -136,6 +165,32 @@ http://127.0.0.1:8080/?backend=http%3A%2F%2F127.0.0.1%3A19090&secret=testsecret&
 cd core && go test ./...          # 内核封装的单元测试（含同进程停止/重启）
 cd .. && flutter analyze && flutter test
 ```
+
+## Windows 本地构建 / 测试
+
+Windows 构建需要：
+
+1. Flutter SDK（3.35.7 或更新稳定版均可，已验证 Windows + Flutter 3.41.7）
+2. Go 1.24+（用于编译 `clashx-core.exe`）
+3. **Visual Studio 2022 生成工具**，安装「使用 C++ 的桌面开发」工作负载（包含 MSVC、Windows SDK、CMake、Ninja）
+4. 开启 Windows「开发者模式」（设置 → 系统 → 开发者选项），Flutter 插件需要创建符号链接
+
+```powershell
+# 在 PowerShell 中
+cd D:\Work\Clash-X-win
+flutter pub get
+flutter build windows --release
+# 编译 Windows 内核并放到 exe 同目录
+$env:CGO_ENABLED="0"; $env:GOOS="windows"; $env:GOARCH="amd64"
+cd core; go build -tags with_gvisor -trimpath `
+  -ldflags "-s -w -X github.com/metacubex/mihomo/constant.Version=v1.19.35" `
+  -o ..\build\windows\x64\runner\Release\clashx-core.exe ./cmd/clashx-core
+# 启动
+..\build\windows\x64\runner\Release\clashx.exe
+```
+
+- 如果默认的 `7890` 代理端口已被其它程序占用（例如同时装了 FlClash），Clash-X 启动时会自动改用随机空闲端口并提示，控制台里的系统代理地址和出口检测会同步使用新端口。
+- 退出窗口时会先关闭系统代理、通知内核 `/cx/shutdown`，再销毁窗口，不会残留 `clashx-core.exe`。
 
 ## Android 编译
 
@@ -166,13 +221,13 @@ flutter build apk --release --split-per-abi
 | Linux x64 | `Clash-X-<版本>-linux-amd64.tar.gz`（解压后运行 `clashx`） |
 | macOS Intel | `Clash-X-<版本>-macos-x64.zip` / `.dmg` |
 | macOS Apple Silicon | `Clash-X-<版本>-macos-arm64.zip` / `.dmg` |
-| Web | `Clash-X-<版本>-web.zip` |
+| Web | `Clash-X-<版本>-web-linux-amd64.tar.gz`（内含 Linux amd64 `clashx-core`、`web/` 静态资源、`start.sh`；解压后 `CLASHX_SECRET=密钥 ./start.sh`，按日志里的登录链接打开） |
 
-使用步骤（拿到 GitHub 小号后）：
+使用步骤：
 
 ```bash
-# 在 GitHub 新建空仓库后
-git remote add origin https://github.com/<你的账号>/<仓库名>.git
+# 当前仓库已经关联远端：
+#   git@github.com-myflv:myflv/Clash-X.git（SSH 别名指向 myflv 账号）
 git push -u origin main
 
 # 发版：打一个 v 开头的标签并推送，Actions 会自动构建并创建 Release
@@ -197,8 +252,9 @@ git push origin v1.0.0
 
 ## 已知限制
 
-- **Web**：由于浏览器 CORS 限制，在 Web 页面直接拉取第三方订阅链接可能失败（原生桌面 / Android 不受影响）；Web 下也不能设置本机系统代理与自动提权 TUN（TUN 开关会尝试调用远端内核的 `PATCH /configs`，权限不足时会提示失败）。
-- **Windows / macOS**：我在本机（Linux/WSL）完整跑通了 Linux 桌面版和 Web 版以及 Android 的交叉编译；Windows 和 macOS 的安装包由 GitHub Actions 构建，没有在本机实机点测。TUN 需要管理员权限，Windows 的 Wintun 驱动已内嵌在 sing-tun 依赖中无需额外安装。
+- **Web**：页面内直接按 URL 拉取第三方订阅仍受浏览器 CORS 限制（本地上传 YAML、切换节点、编辑配置、连接/日志等全部可用）；Web 端不能设置服务器本机系统代理，TUN 开关会调用服务端内核的 `PATCH /configs`，权限不足时会提示失败。暴露到公网时请在前面加 HTTPS 反向代理并设置 `CLASHX_PUBLIC_URL`。
+- **Windows**：已在 Windows 11 本机完成 Flutter 3.41.7 构建 + 原生 `clashx-core.exe` 启动验证（界面、出口 IP 检测、流量统计、端口冲突自动避让、窗口关闭清理）。TUN 需要管理员权限（UAC 提权）；Wintun 驱动已内嵌在 sing-tun 依赖中，无需额外安装。
+- **macOS**：安装包由 GitHub Actions 构建（ad-hoc 签名，首次打开需右键「打开」）；本机没有 macOS 环境做运行时测试。
 - **Linux 系统代理**：使用 GNOME `gsettings`，KDE 等桌面环境暂不自动配置。
 - **Linux 原生窗口在 WSLg 下**：需要软件渲染（`LIBGL_ALWAYS_SOFTWARE=1`）；真实桌面环境使用 GPU 渲染即可。
 - 暂未实现：开机自启、托盘菜单、规则集可视化编辑、订阅流量统计展示（标签页/流量统计字段后续可扩展）。
@@ -207,4 +263,5 @@ git push origin v1.0.0
 
 - 不是把 FlClash 源码改个名字：界面、状态管理、内核桥接、配置合并均独立实现。
 - 修改界面后请运行 `flutter analyze` 与 `flutter test`。
-- 修改 `core/` 后请运行 `go vet ./... && go test ./...`。
+- 修改 `core/` 后请运行 `go vet ./... && go test ./...`（包含 web 登录 / 反向代理测试）。
+- 发布 Web 包：`flutter build web --release && ./scripts/package_web.sh`。

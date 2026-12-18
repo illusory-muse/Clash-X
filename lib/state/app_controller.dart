@@ -33,6 +33,7 @@ class AppController extends ChangeNotifier {
   String activeProfileId = '';
 
   bool loaded = false;
+  String? previewShell;
   final bool isWeb = kIsWeb;
   bool get isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -57,7 +58,7 @@ class AppController extends ChangeNotifier {
   bool _elevated = false;
   String _dataDir = '';
   int _androidFd = 0;
-  bool _remoteMode = false;
+  bool webNeedsLogin = false;
 
   bool running = false;
   bool connecting = false;
@@ -169,14 +170,6 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  RemoteBackend? get activeBackend {
-    if (settings.backends.isEmpty) return null;
-    return settings.backends.firstWhere(
-      (b) => b.id == settings.activeBackendId,
-      orElse: () => settings.backends.first,
-    );
-  }
-
   void showToast(String message) {
     _toastSeq++;
     toastNotifier.value = ToastData(message, _toastSeq);
@@ -218,10 +211,10 @@ class AppController extends ChangeNotifier {
     await _persistSettings();
 
     if (isWeb) {
-      await _initWebBackends();
+      previewShell = _queryParam('shell');
       loaded = true;
       notifyListeners();
-      await connectActiveBackend();
+      await connectWeb();
       return;
     }
 
@@ -239,44 +232,6 @@ class AppController extends ChangeNotifier {
     loaded = true;
     notifyListeners();
     unawaited(startLocal());
-  }
-
-  Future<void> _initWebBackends() async {
-    final backendParam = _queryParam('backend');
-    if (backendParam != null && backendParam.trim().isNotEmpty) {
-      final normalized = RemoteBackend(id: '', name: '', url: backendParam).normalizedUrl;
-      final secret = _queryParam('secret') ?? '';
-      final name = _queryParam('name') ?? '远程后端';
-      RemoteBackend? found;
-      for (final b in settings.backends) {
-        if (b.normalizedUrl == normalized && b.secret == secret) {
-          found = b;
-          break;
-        }
-      }
-      if (found == null) {
-        found = RemoteBackend(
-          id: 'b_${DateTime.now().millisecondsSinceEpoch}',
-          name: name,
-          url: normalized,
-          secret: secret,
-        );
-        settings.backends.add(found);
-      }
-      settings.activeBackendId = found.id;
-      await _persistSettings();
-    }
-    if (settings.backends.isEmpty) {
-      settings.backends.add(
-        RemoteBackend(id: 'b_local', name: '本机内核', url: 'http://127.0.0.1:9090'),
-      );
-      settings.activeBackendId = 'b_local';
-      await _persistSettings();
-    }
-    if (!settings.backends.any((b) => b.id == settings.activeBackendId)) {
-      settings.activeBackendId = settings.backends.first.id;
-      await _persistSettings();
-    }
   }
 
   String? _queryParam(String key) {
@@ -340,6 +295,23 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<int> _ensureUsableMixedPort() async {
+    final preferred = settings.mixedPort;
+    if (await PlatformAdapter.isPortFree(preferred)) {
+      mixedPort = preferred;
+      return preferred;
+    }
+    final replacement = await PlatformAdapter.pickFreePort();
+    if (replacement > 0) {
+      settings.mixedPort = replacement;
+      mixedPort = replacement;
+      await _persistSettings();
+      showToast('本地端口 $preferred 已被占用，已自动改用 $replacement');
+      return replacement;
+    }
+    return preferred;
+  }
+
   String _errorText(Object e) {
     final text = e.toString();
     if (text.startsWith('Exception: ')) return text.substring(11);
@@ -366,6 +338,7 @@ class AppController extends ChangeNotifier {
 
     final port = await PlatformAdapter.pickFreePort();
     if (port <= 0) throw CoreException('无法分配本地控制端口');
+    await _ensureUsableMixedPort();
     final controller = '127.0.0.1:$port';
     final secret = _randomSecret();
     final baseUrl = 'http://$controller';
@@ -393,7 +366,6 @@ class AppController extends ChangeNotifier {
     _controllerAddr = controller;
     _elevated = elevated;
     _localMode = true;
-    _remoteMode = false;
     coreVersion = version;
     await _onConnected(isAndroidStart: false);
   }
@@ -474,6 +446,7 @@ class AppController extends ChangeNotifier {
       await PlatformAdapter.ensureDir(home);
       final port = await PlatformAdapter.pickFreePort();
       if (port <= 0) throw CoreException('无法分配本地控制端口');
+      await _ensureUsableMixedPort();
       final controller = '127.0.0.1:$port';
       final secret = _randomSecret();
       final baseUrl = 'http://$controller';
@@ -528,7 +501,6 @@ class AppController extends ChangeNotifier {
       _controllerAddr = controller;
       _elevated = false;
       _localMode = true;
-      _remoteMode = false;
       coreVersion = version;
       await _onConnected(isAndroidStart: true);
     } catch (e) {
@@ -649,32 +621,42 @@ class AppController extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------------------
-  // Remote backends (web)
+  // Hosted web mode: same-origin reverse proxy managed by `clashx-core web`
   // ---------------------------------------------------------------------------
 
-  Future<void> connectActiveBackend() async {
-    final backend = activeBackend;
-    if (backend == null) return;
-    await _connectRemote(backend);
-  }
-
-  Future<void> _connectRemote(RemoteBackend backend) async {
+  Future<void> connectWeb() async {
+    if (!isWeb) return;
     connecting = true;
     coreError = null;
+    webNeedsLogin = false;
     notifyListeners();
     _stopSession();
     _api = null;
     running = false;
-    final api = MihomoApi(baseUrl: backend.normalizedUrl, secret: backend.secret);
+    final origin = Uri.base.origin;
+    final api = MihomoApi(baseUrl: '$origin/api', secret: '');
     try {
       final version = await api.getVersion();
       _api = api;
-      _secret = backend.secret;
-      _controllerAddr = Uri.parse(backend.normalizedUrl).authority;
+      _secret = '';
+      _controllerAddr = Uri.base.authority;
       _localMode = false;
-      _remoteMode = true;
       coreVersion = version;
       await _onConnected(isAndroidStart: false);
+    } on ApiException catch (e) {
+      running = false;
+      connecting = false;
+      _api = null;
+      if (e.statusCode == 401) {
+        webNeedsLogin = true;
+        coreError = '需要登录：请打开启动日志中的登录链接';
+      } else if (e.statusCode == 404) {
+        coreError = '未找到 Clash-X Web 后端，请使用 clashx-core web 启动服务';
+      } else {
+        coreError = e.message;
+      }
+      _resetRuntimeState();
+      notifyListeners();
     } catch (e) {
       running = false;
       connecting = false;
@@ -685,46 +667,9 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> selectBackend(String id) async {
-    if (settings.activeBackendId == id) return;
-    settings.activeBackendId = id;
-    await _persistSettings();
-    notifyListeners();
-    await connectActiveBackend();
-  }
-
-  Future<void> saveBackend(RemoteBackend backend) async {
-    final idx = settings.backends.indexWhere((b) => b.id == backend.id);
-    if (idx >= 0) {
-      settings.backends[idx] = backend;
-    } else {
-      settings.backends.add(backend);
-    }
-    if (settings.activeBackendId.isEmpty) settings.activeBackendId = backend.id;
-    await _persistSettings();
-    notifyListeners();
-  }
-
-  Future<void> deleteBackend(String id) async {
-    if (settings.backends.length <= 1) {
-      showToast('至少保留一个后端');
-      return;
-    }
-    settings.backends.removeWhere((b) => b.id == id);
-    if (settings.activeBackendId == id) {
-      settings.activeBackendId = settings.backends.first.id;
-      await _persistSettings();
-      notifyListeners();
-      await connectActiveBackend();
-    } else {
-      await _persistSettings();
-      notifyListeners();
-    }
-  }
-
   Future<void> reconnect() async {
     if (isWeb) {
-      await connectActiveBackend();
+      await connectWeb();
     } else if (isAndroid) {
       if (!running && !connecting) await startAndroid();
     } else {
@@ -1066,7 +1011,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> setTun(bool value) async {
     if (isAndroid) return;
-    if (isWeb || _remoteMode) {
+    if (isWeb) {
       final prev = settings.tunEnabled;
       settings.tunEnabled = value;
       await _persistSettings();

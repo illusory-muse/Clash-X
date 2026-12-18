@@ -11,6 +11,8 @@ class PlatformAdapter {
 
   static Future<int> pickFreePort() async => 0;
 
+  static Future<bool> isPortFree(int port) async => true;
+
   static Future<String> appDataDir() async => '';
 
   static Future<void> ensureDir(String path) async {}

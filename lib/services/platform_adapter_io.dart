@@ -113,6 +113,17 @@ class PlatformAdapter {
     return out;
   }
 
+  static Future<bool> isPortFree(int port) async {
+    if (port <= 0 || port > 65535) return false;
+    try {
+      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
+      await socket.close();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<int> pickFreePort() async {
     for (var i = 0; i < 8; i++) {
       final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);

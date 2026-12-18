@@ -220,25 +220,28 @@ jobs:
       APP_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - name: Build web
+      - name: Build web assets
         run: |
           flutter pub get
           flutter build web --release
-      - name: Package
+      - name: Package hosted web server bundle
         shell: bash
         run: |
-          mkdir -p dist
-          (cd build/web && zip -qr "../../dist/Clash-X-${APP_VERSION}-web.zip" .)
+          bash scripts/package_web.sh "$APP_VERSION"
           ls -lh dist
       - uses: actions/upload-artifact@v4
         with:
           name: artifact-web
-          path: dist/*.zip
+          path: dist/Clash-X-*-web-linux-amd64.tar.gz
           overwrite: true
 
   release:

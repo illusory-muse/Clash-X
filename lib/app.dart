@@ -191,10 +191,21 @@ class _AdaptiveShellState extends State<_AdaptiveShell> {
     final c = AppScope.of(context);
     final Widget shell;
     if (kIsWeb) {
-      shell = WebShell(
-        controller: c,
-        onOpenCommandPalette: () => _openCommandPalette(context, c),
-      );
+      switch (c.previewShell) {
+        case 'mobile':
+          shell = MobileShell(controller: c);
+        case 'macos':
+          shell = DesktopShell(controller: c, style: DesktopStyle.macos);
+        case 'windows':
+          shell = DesktopShell(controller: c, style: DesktopStyle.windows);
+        case 'linux':
+          shell = DesktopShell(controller: c, style: DesktopStyle.linux);
+        default:
+          shell = WebShell(
+            controller: c,
+            onOpenCommandPalette: () => _openCommandPalette(context, c),
+          );
+      }
     } else if (defaultTargetPlatform == TargetPlatform.android) {
       shell = MobileShell(controller: c);
     } else {

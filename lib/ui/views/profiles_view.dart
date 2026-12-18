@@ -113,24 +113,35 @@ class ProfilesView extends StatelessWidget {
   }
 
   Widget _buildMobile(BuildContext context, AppController c) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < c.profiles.length; i++) ...[
-            if (i > 0) const SizedBox(height: 12),
-            _MobileProfileCard(
-              profile: c.profiles[i],
-              active: c.profiles[i].id == c.activeProfileId,
-              updating: c.updatingProfiles.contains(c.profiles[i].id),
-              nodes: _nodesFor(c.profiles[i], c, c.profiles[i].id == c.activeProfileId),
-              onSelect: () => c.selectProfile(c.profiles[i].id),
-              onMore: () => _showMobileSheet(context, c, c.profiles[i]),
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 124),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < c.profiles.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 12),
+                  _MobileProfileCard(
+                    profile: c.profiles[i],
+                    active: c.profiles[i].id == c.activeProfileId,
+                    updating: c.updatingProfiles.contains(c.profiles[i].id),
+                    nodes: _nodesFor(c.profiles[i], c, c.profiles[i].id == c.activeProfileId),
+                    onSelect: () => c.selectProfile(c.profiles[i].id),
+                    onMore: () => _showMobileSheet(context, c, c.profiles[i]),
+                  ),
+                ],
+              ],
             ),
-          ],
-        ],
-      ),
+          ),
+        ),
+        Positioned(
+          right: 16,
+          bottom: 92,
+          child: _AddProfileFab(onTap: () => showAddProfileModal(context, c)),
+        ),
+      ],
     );
   }
 
@@ -286,6 +297,60 @@ class _SheetButton extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AddProfileFab extends StatefulWidget {
+  const _AddProfileFab({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  State<_AddProfileFab> createState() => _AddProfileFabState();
+}
+
+class _AddProfileFabState extends State<_AddProfileFab> {
+  bool _hover = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    return Tooltip(
+      message: '添加配置',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTap: widget.onTap,
+          child: AnimatedScale(
+            scale: _pressed ? 0.95 : (_hover ? 1.05 : 1.0),
+            duration: const Duration(milliseconds: 150),
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: cx.accent,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: cx.accent.withValues(alpha: 0.36),
+                    blurRadius: 16,
+                    spreadRadius: -4,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: const Icon(LucideIcons.plus, size: 20, color: Colors.white),
+            ),
           ),
         ),
       ),

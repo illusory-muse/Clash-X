@@ -63,45 +63,6 @@ class Profile {
   }
 }
 
-class RemoteBackend {
-  RemoteBackend({
-    required this.id,
-    required this.name,
-    required this.url,
-    this.secret = '',
-  });
-
-  String id;
-  String name;
-  String url;
-  String secret;
-
-  String get normalizedUrl {
-    var u = url.trim();
-    while (u.endsWith('/')) {
-      u = u.substring(0, u.length - 1);
-    }
-    if (u.isNotEmpty && !u.startsWith('http://') && !u.startsWith('https://')) {
-      u = 'http://$u';
-    }
-    return u;
-  }
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'url': url,
-        'secret': secret,
-      };
-
-  static RemoteBackend fromJson(Map<String, dynamic> json) => RemoteBackend(
-        id: json['id'] as String? ?? 'b_${DateTime.now().millisecondsSinceEpoch}',
-        name: json['name'] as String? ?? '后端',
-        url: json['url'] as String? ?? '',
-        secret: json['secret'] as String? ?? '',
-      );
-}
-
 class AppSettings {
   AppSettings({
     this.darkMode = false,
@@ -112,10 +73,7 @@ class AppSettings {
     this.perAppProxy = false,
     this.perAppMode = 'whitelist',
     List<String>? perAppSelected,
-    this.activeBackendId = 'local',
-    List<RemoteBackend>? backends,
-  })  : perAppSelected = perAppSelected ?? [],
-        backends = backends ?? [];
+  }) : perAppSelected = perAppSelected ?? [];
 
   bool darkMode;
   String mode;
@@ -125,8 +83,6 @@ class AppSettings {
   bool perAppProxy;
   String perAppMode;
   List<String> perAppSelected;
-  String activeBackendId;
-  List<RemoteBackend> backends;
 
   String get effectivePerAppMode => perAppProxy ? perAppMode : 'all';
 
@@ -139,8 +95,6 @@ class AppSettings {
         'perAppProxy': perAppProxy,
         'perAppMode': perAppMode,
         'perAppSelected': perAppSelected,
-        'activeBackendId': activeBackendId,
-        'backends': backends.map((b) => b.toJson()).toList(),
       };
 
   static AppSettings fromJson(Map<String, dynamic> json) => AppSettings(
@@ -153,11 +107,6 @@ class AppSettings {
         perAppMode: json['perAppMode'] as String? ?? 'whitelist',
         perAppSelected: (json['perAppSelected'] as List<dynamic>? ?? [])
             .whereType<String>()
-            .toList(),
-        activeBackendId: json['activeBackendId'] as String? ?? 'local',
-        backends: (json['backends'] as List<dynamic>? ?? [])
-            .whereType<Map>()
-            .map((e) => RemoteBackend.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
       );
 }
