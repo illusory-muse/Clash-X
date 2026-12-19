@@ -1699,7 +1699,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> shutdown() async {
+  Future<void> shutdown({bool fast = false}) async {
     _shuttingDown = true;
     _supervisorTimer?.cancel();
     _supervisorTimer = null;
@@ -1708,14 +1708,17 @@ class AppController extends ChangeNotifier {
     _stopSession();
     final tasks = <Future<void>>[];
     if (isDesktopNative && settings.systemProxyEnabled) {
-      final restoreTimeout = defaultTargetPlatform == TargetPlatform.macOS
-          ? const Duration(seconds: 20)
-          : const Duration(seconds: 4);
+      final restoreTimeout = fast
+          ? const Duration(milliseconds: 900)
+          : (defaultTargetPlatform == TargetPlatform.macOS
+                ? const Duration(seconds: 20)
+                : const Duration(seconds: 4));
       tasks.add(
         PlatformAdapter.setSystemProxy(
           enable: false,
           host: '127.0.0.1',
           port: mixedPort,
+          fast: fast,
         ).timeout(restoreTimeout).catchError((_) {}),
       );
     }
@@ -1733,11 +1736,20 @@ class AppController extends ChangeNotifier {
           controller: _controllerAddr,
           secret: _secret,
           elevated: _elevated,
-        ).timeout(const Duration(seconds: 3)).catchError((_) {}),
+          fast: fast,
+        )
+            .timeout(
+              fast
+                  ? const Duration(milliseconds: 900)
+                  : const Duration(seconds: 3),
+            )
+            .catchError((_) {}),
       );
     }
     if (tasks.isNotEmpty) {
-      await Future.wait(tasks).timeout(const Duration(seconds: 24));
+      await Future.wait(tasks).timeout(
+        fast ? const Duration(milliseconds: 1100) : const Duration(seconds: 24),
+      );
     }
     PlatformAdapter.disposeAll();
   }

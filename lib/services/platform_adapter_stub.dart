@@ -34,6 +34,7 @@ class PlatformAdapter {
     required bool enable,
     required String host,
     required int port,
+    bool fast = false,
   }) async {
     throw Exception('当前平台不支持设置系统代理');
   }
@@ -53,6 +54,7 @@ class PlatformAdapter {
     required String controller,
     required String secret,
     required bool elevated,
+    bool fast = false,
   }) async {}
 
   static String? coreOutput(String controller) => null;

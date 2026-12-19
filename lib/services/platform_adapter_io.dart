@@ -357,22 +357,24 @@ class PlatformAdapter {
     throw Exception('当前平台不支持管理员模式启动内核');
   }
 
-  static Future<void> _requestShutdown(String controller, String secret) async {
+  static Future<void> _requestShutdown(
+    String controller,
+    String secret, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
     final base = controller.startsWith('http')
         ? controller
         : 'http://$controller';
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    final client = HttpClient()..connectionTimeout = timeout;
     try {
       final request = await client
           .postUrl(Uri.parse('$base/cx/shutdown'))
-          .timeout(const Duration(seconds: 2));
+          .timeout(timeout);
       if (secret.isNotEmpty) {
         request.headers.set('Authorization', 'Bearer $secret');
       }
-      final response = await request.close().timeout(
-        const Duration(seconds: 2),
-      );
-      await response.drain<void>().timeout(const Duration(seconds: 2));
+      final response = await request.close().timeout(timeout);
+      await response.drain<void>().timeout(timeout);
     } catch (_) {
       // The core may already be gone; fall back to the process handle below.
     } finally {
@@ -384,23 +386,34 @@ class PlatformAdapter {
     required String controller,
     required String secret,
     required bool elevated,
+    bool fast = false,
   }) async {
     _procs[controller]?.exiting = true;
-    await _requestShutdown(controller, secret);
+    await _requestShutdown(
+      controller,
+      secret,
+      timeout: fast
+          ? const Duration(milliseconds: 350)
+          : const Duration(seconds: 2),
+    );
     final entry = _procs.remove(controller);
     if (entry == null) return;
     final proc = entry.process;
     if (proc == null) {
-      await Future<void>.delayed(const Duration(milliseconds: 350));
+      await Future<void>.delayed(
+        Duration(milliseconds: fast ? 450 : 350),
+      );
       return;
     }
     try {
-      await proc.exitCode.timeout(const Duration(milliseconds: 1800));
+      await proc.exitCode.timeout(
+        Duration(milliseconds: fast ? 650 : 1800),
+      );
     } catch (_) {
       if (!entry.elevated) {
         proc.kill(ProcessSignal.sigterm);
         try {
-          await proc.exitCode.timeout(const Duration(milliseconds: 700));
+          await proc.exitCode.timeout(const Duration(milliseconds: 400));
         } catch (_) {
           proc.kill();
         }
@@ -480,8 +493,9 @@ class PlatformAdapter {
   static Future<void> _setWindowsProxy(
     bool enable,
     String host,
-    int port,
-  ) async {
+    int port, {
+    bool fast = false,
+  }) async {
     const key =
         r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
     await _mustRun('reg', [
@@ -514,10 +528,22 @@ Add-Type -Namespace ClashXWinInet -Name Native -MemberDefinition $sig
 [ClashXWinInet.Native]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null
 [ClashXWinInet.Native]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null
 ''';
+    final args = ['-NoProfile', '-NonInteractive', '-Command', refresh];
+    if (fast) {
+      // Registry restoration is already complete; let WinINet refresh finish
+      // without blocking application exit.
+      try {
+        final proc = await Process.start('powershell.exe', args);
+        unawaited(proc.stdout.drain<void>());
+        unawaited(proc.stderr.drain<void>());
+        unawaited(proc.exitCode);
+      } catch (_) {}
+      return;
+    }
     try {
       await _mustRun(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', refresh],
+        args,
         '刷新系统代理',
         timeout: const Duration(seconds: 3),
       );
@@ -589,9 +615,10 @@ Add-Type -Namespace ClashXWinInet -Name Native -MemberDefinition $sig
     required bool enable,
     required String host,
     required int port,
+    bool fast = false,
   }) async {
     if (Platform.isWindows) {
-      await _setWindowsProxy(enable, host, port);
+      await _setWindowsProxy(enable, host, port, fast: fast);
       return;
     }
     if (Platform.isMacOS) {

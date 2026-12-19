@@ -134,26 +134,29 @@ class _CxAppState extends State<CxApp> with WindowListener {
     _closing = true;
     _quitting = true;
     _windowSizeTimer?.cancel();
-    await _persistWindowSize();
+    unawaited(_persistWindowSize());
     try {
-      await _tray?.destroy();
+      await _tray?.destroy().timeout(const Duration(milliseconds: 250));
     } catch (_) {}
     final budget = defaultTargetPlatform == TargetPlatform.macOS
         ? const Duration(seconds: 25)
-        : const Duration(seconds: 10);
+        : const Duration(milliseconds: 1200);
     try {
-      await _controller.shutdown().timeout(budget);
+      await _controller.shutdown(fast: true).timeout(budget);
     } catch (_) {
       // Never block exiting on core/proxy cleanup.
     }
+    PlatformAdapter.disposeAll();
     try {
-      await windowManager.setPreventClose(false);
+      await windowManager.setPreventClose(false).timeout(
+        const Duration(milliseconds: 120),
+      );
     } catch (_) {}
+    unawaited(windowManager.destroy());
     try {
-      await windowManager.destroy().timeout(const Duration(seconds: 2));
-    } catch (_) {}
-    try {
-      await DesktopSingleInstance.dispose();
+      await DesktopSingleInstance.dispose().timeout(
+        const Duration(milliseconds: 250),
+      );
     } catch (_) {}
     PlatformAdapter.forceExit();
   }
