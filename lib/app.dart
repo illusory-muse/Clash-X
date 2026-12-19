@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'services/platform_adapter.dart';
 import 'state/app_controller.dart';
 import 'theme/cx_theme.dart';
 import 'ui/shells/desktop_shell.dart';
@@ -25,6 +26,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
   final AppController _controller = AppController();
   final ValueNotifier<bool> _dark = ValueNotifier<bool>(false);
   bool _windowHookInstalled = false;
+  bool _closing = false;
 
   bool get _isDesktopNative =>
       !kIsWeb &&
@@ -55,8 +57,17 @@ class _CxAppState extends State<CxApp> with WindowListener {
   }
 
   Future<void> _handleWindowClose() async {
-    await _controller.shutdown();
-    await windowManager.destroy();
+    if (_closing) return;
+    _closing = true;
+    try {
+      await _controller.shutdown().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Never block window closing on core/proxy cleanup.
+    }
+    try {
+      await windowManager.destroy().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    PlatformAdapter.forceExit();
   }
 
   @override

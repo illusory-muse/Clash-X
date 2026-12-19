@@ -405,10 +405,16 @@ class PlatformAdapter {
       entry.exiting = true;
       final proc = entry.process;
       if (proc != null && !entry.elevated) {
-        proc.kill();
+        try {
+          proc.kill();
+        } catch (_) {}
       }
     }
     _procs.clear();
+  }
+
+  static void forceExit() {
+    exit(0);
   }
 
   static Future<ProcessResult> _mustRun(
@@ -418,9 +424,14 @@ class PlatformAdapter {
   ) async {
     final ProcessResult result;
     try {
-      result = await Process.run(executable, args);
+      result = await Process.run(
+        executable,
+        args,
+      ).timeout(const Duration(seconds: 6));
     } on ProcessException catch (e) {
       throw Exception('$action 失败：${e.message}');
+    } on TimeoutException {
+      throw Exception('$action 超时');
     }
     if (result.exitCode != 0) {
       final msg = '${result.stderr}'.trim().isNotEmpty
@@ -475,7 +486,7 @@ Add-Type -Namespace ClashXWinInet -Name Native -MemberDefinition $sig
       await Process.run(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-Command', refresh],
-      );
+      ).timeout(const Duration(seconds: 3));
     } catch (_) {
       // The registry values are already written; refresh failure is non-fatal.
     }

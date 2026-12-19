@@ -60,4 +60,6 @@ class PlatformAdapter {
   static int? corePid(String controller) => null;
 
   static void disposeAll() {}
+
+  static void forceExit() {}
 }

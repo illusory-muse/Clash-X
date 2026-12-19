@@ -2385,7 +2385,7 @@ class AppController extends ChangeNotifier {
           enable: false,
           host: '127.0.0.1',
           port: mixedPort,
-        );
+        ).timeout(const Duration(seconds: 3));
       } catch (_) {}
     }
     if (isAndroid) {
@@ -2399,7 +2399,7 @@ class AppController extends ChangeNotifier {
           controller: _controllerAddr,
           secret: _secret,
           elevated: _elevated,
-        );
+        ).timeout(const Duration(seconds: 3));
       } catch (_) {}
     }
     PlatformAdapter.disposeAll();

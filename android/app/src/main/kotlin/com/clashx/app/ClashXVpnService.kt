@@ -100,11 +100,18 @@ class ClashXVpnService : VpnService() {
         synchronized(lock) {
             if (stopping) return START_NOT_STICKY
         }
-        startForeground(NOTIFICATION_ID, buildNotification("Clash-X 正在启动…", "正在准备 Mihomo 内核…"))
 
         when (action) {
             ACTION_START_CORE -> operations.execute { handleStartCore() }
-            ACTION_VPN_ON -> operations.execute { handleSwitchVpn(true) }
+            ACTION_VPN_ON -> {
+                // Foreground + persistent notification only while VPN is active.
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification("Clash-X 正在连接 VPN…", "正在启用 VPN 接管…"),
+                )
+                lastNotifyKey = ""
+                operations.execute { handleSwitchVpn(true) }
+            }
             ACTION_VPN_OFF -> operations.execute { handleSwitchVpn(false) }
         }
         return START_NOT_STICKY
@@ -343,18 +350,24 @@ class ClashXVpnService : VpnService() {
 
     private fun updateNotification(statusText: String? = null) {
         if (stopping) return
-        val vpnOn = CoreRuntime.vpnActive && CoreRuntime.running
-        val coreOn = CoreRuntime.running
-        val title = when {
-            vpnOn -> "Clash-X 已连接"
-            coreOn -> "Clash-X 内核运行中"
-            else -> "Clash-X 正在启动…"
+        val vpnOn = CoreRuntime.vpnActive && CoreRuntime.running && CoreRuntime.startResult
+        if (!vpnOn) {
+            // No persistent notification when VPN is off (local-only core).
+            if (lastNotifyKey != "hidden") {
+                lastNotifyKey = "hidden"
+                try {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } catch (_: Throwable) {
+                }
+                try {
+                    getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+                } catch (_: Throwable) {
+                }
+            }
+            return
         }
-        val text = statusText ?: when {
-            vpnOn -> "正在获取网速…"
-            coreOn -> "代理已关闭 · 节点可正常查看"
-            else -> "正在准备 Mihomo 内核…"
-        }
+        val title = "Clash-X 已连接"
+        val text = statusText ?: "正在获取网速…"
         val key = "$title|$text"
         if (key == lastNotifyKey) return
         lastNotifyKey = key

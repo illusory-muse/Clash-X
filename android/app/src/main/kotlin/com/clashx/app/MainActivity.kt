@@ -99,9 +99,10 @@ class MainActivity : FlutterActivity() {
             result.error("bad_args", "缺少启动参数", null)
             return
         }
-        requestNotificationPermissionIfNeeded()
         try {
-            dispatchForegroundService(serviceIntent(ClashXVpnService.ACTION_START_CORE, args))
+            // Local-only core daemon: ordinary background service, no
+            // foreground notification. Notification is only shown for VPN.
+            startService(serviceIntent(ClashXVpnService.ACTION_START_CORE, args))
             result.success(true)
         } catch (e: Exception) {
             result.error("core_start_failed", e.message ?: "无法启动内核服务", null)
@@ -111,7 +112,7 @@ class MainActivity : FlutterActivity() {
     private fun setVpnEnabled(args: Any?, result: MethodChannel.Result) {
         val map = args as? Map<*, *>
         val enabled = map?.get("enabled") as? Boolean ?: false
-        requestNotificationPermissionIfNeeded()
+        if (enabled) requestNotificationPermissionIfNeeded()
         try {
             val action = if (enabled) ClashXVpnService.ACTION_VPN_ON else ClashXVpnService.ACTION_VPN_OFF
             val intent = Intent(this, ClashXVpnService::class.java).apply {
@@ -126,7 +127,13 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
-            dispatchForegroundService(intent)
+            if (enabled) {
+                dispatchForegroundService(intent)
+            } else {
+                // VPN-off keeps the service alive as a normal background service
+                // and removes its notification.
+                startService(intent)
+            }
             result.success(true)
         } catch (e: Exception) {
             result.error("vpn_toggle_failed", e.message ?: "无法切换 VPN 状态", null)
