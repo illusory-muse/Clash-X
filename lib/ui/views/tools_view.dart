@@ -184,7 +184,7 @@ class _ToolTileState extends State<_ToolTile> {
         duration: const Duration(milliseconds: 150),
         color: _pressed
             ? cx.accent.withValues(alpha: 0.05)
-            : Colors.transparent,
+            : cx.accent.withValues(alpha: 0),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
           children: [
@@ -507,7 +507,7 @@ class _AppRow extends StatelessWidget {
               width: 20,
               height: 20,
               decoration: BoxDecoration(
-                color: selected ? cx.accent : Colors.transparent,
+                color: selected ? cx.accent : cx.accent.withValues(alpha: 0),
                 shape: BoxShape.circle,
                 border: selected
                     ? null

@@ -11,7 +11,6 @@ import '../../widgets/common.dart';
 import '../control_view.dart' show AppScope;
 
 import 'profile_cards.dart';
-import 'profile_editor_view.dart';
 import 'add_profile_modal.dart';
 export 'add_profile_modal.dart' show showAddProfileModal;
 
@@ -23,20 +22,6 @@ class ProfilesView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
-    final editingId = c.editingProfileId;
-    if (editingId != null && c.profiles.isNotEmpty) {
-      final profile = c.profiles.firstWhere(
-        (p) => p.id == editingId,
-        orElse: () => c.profiles.first,
-      );
-      return ProfileEditorView(
-        key: ValueKey('${profile.id}_${c.editingOverride}'),
-        controller: c,
-        profile: profile,
-        isOverride: c.editingOverride,
-        isMobile: isMobile,
-      );
-    }
     return isMobile ? _buildMobile(context, c) : _buildDesktop(context, c);
   }
 

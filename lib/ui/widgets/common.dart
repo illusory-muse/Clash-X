@@ -534,7 +534,9 @@ class _PillButtonState<T> extends State<_PillButton<T>> {
           decoration: BoxDecoration(
             color: widget.selected
                 ? cx.glassCardHover
-                : (_hover ? cx.glassSubtle : Colors.transparent),
+                : (_hover
+                    ? cx.glassSubtle
+                    : cx.glassCardHover.withValues(alpha: 0)),
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
@@ -589,20 +591,25 @@ class _CxChipState extends State<CxChip> {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final selected = widget.selected;
+    final selectedBg =
+        widget.selectedColor ??
+        (widget.accentStyle ? cx.accent : cx.glassCardHover);
+    final selectedBorder = widget.selectedColor ?? cx.accent;
     final bg = selected
-        ? (widget.selectedColor ??
-              (widget.accentStyle ? cx.accent : cx.glassCardHover))
+        ? selectedBg
         : (widget.unselectedColor ??
               (widget.accentStyle
                   ? (_hover ? cx.glassCardHover : cx.glassCard)
-                  : Colors.transparent));
+                  : selectedBg.withValues(alpha: 0)));
     final fg = selected
         ? (widget.selectedTextColor ??
               (widget.accentStyle ? Colors.white : cx.text1))
         : cx.text2;
     final borderColor = selected
-        ? (widget.selectedColor ?? (widget.accentStyle ? cx.accent : cx.accent))
-        : (widget.accentStyle ? cx.borderSoft : Colors.transparent);
+        ? selectedBorder
+        : (widget.accentStyle
+              ? cx.borderSoft
+              : selectedBorder.withValues(alpha: 0));
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -1048,19 +1055,27 @@ Future<T?> showGlassDialog<T>({
     barrierColor: Colors.transparent,
     transitionDuration: const Duration(milliseconds: 200),
     pageBuilder: (dialogContext, animation, secondaryAnimation) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
       return Stack(
         children: [
           Positioned.fill(
-            child: GestureDetector(
-              onTap: dismissible
-                  ? () => Navigator.of(dialogContext).pop()
-                  : null,
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                child: Container(
-                  color: cx.isDark
-                      ? const Color.fromRGBO(0, 0, 0, 0.52)
-                      : const Color.fromRGBO(15, 23, 42, 0.40),
+            child: FadeTransition(
+              opacity: curved,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: dismissible
+                    ? () => Navigator.of(dialogContext).pop()
+                    : null,
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                  child: Container(
+                    color: cx.isDark
+                        ? const Color.fromRGBO(0, 0, 0, 0.52)
+                        : const Color.fromRGBO(15, 23, 42, 0.40),
+                  ),
                 ),
               ),
             ),
@@ -1070,44 +1085,39 @@ Future<T?> showGlassDialog<T>({
               padding: const EdgeInsets.all(16),
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: maxWidth),
-                child: Material(
-                  color: Colors.transparent,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: cx.isDark ? const Color(0xFF1D212B) : Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: cx.borderSoft),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: cx.isDark ? 0.6 : 0.24,
-                          ),
-                          blurRadius: 44,
-                          spreadRadius: -8,
-                          offset: const Offset(0, 18),
+                child: FadeTransition(
+                  opacity: curved,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.96, end: 1).animate(curved),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: cx.isDark
+                              ? const Color(0xFF1D212B)
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: cx.borderSoft),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: cx.isDark ? 0.6 : 0.24,
+                              ),
+                              blurRadius: 44,
+                              spreadRadius: -8,
+                              offset: const Offset(0, 18),
+                            ),
+                          ],
                         ),
-                      ],
+                        child: builder(dialogContext),
+                      ),
                     ),
-                    child: builder(dialogContext),
                   ),
                 ),
               ),
             ),
           ),
         ],
-      );
-    },
-    transitionBuilder: (context, animation, secondaryAnimation, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      );
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.96, end: 1).animate(curved),
-          child: child,
-        ),
       );
     },
   );

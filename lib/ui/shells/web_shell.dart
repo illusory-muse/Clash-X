@@ -6,6 +6,7 @@ import '../../theme/cx_theme.dart';
 import '../views/connections_view.dart';
 import '../views/control_view.dart';
 import '../views/logs_view.dart';
+import '../views/profiles/profile_editor_view.dart';
 import '../views/profiles_view.dart';
 import '../views/proxies_view.dart';
 import '../widgets/common.dart';
@@ -154,7 +155,7 @@ class WebShell extends StatelessWidget {
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1120),
-                    child: SizedBox.expand(child: _view(c)),
+                    child: SizedBox.expand(child: _animatedView(c)),
                   ),
                 ),
         ),
@@ -162,7 +163,45 @@ class WebShell extends StatelessWidget {
     );
   }
 
+  Widget _animatedView(AppController c) {
+    final editingId = c.editingProfileId;
+    final editing =
+        c.activeTab == 'profiles' &&
+        editingId != null &&
+        c.profiles.isNotEmpty;
+    const order = {
+      'control': 0,
+      'proxies': 1,
+      'profiles': 2,
+      'connections': 3,
+      'logs': 4,
+    };
+    return CxPageSwitcher(
+      pageKey: editing
+          ? 'editor:$editingId:${c.editingOverride}'
+          : c.activeTab,
+      order: editing ? 100 : (order[c.activeTab] ?? 0),
+      child: _view(c),
+    );
+  }
+
   Widget _view(AppController c) {
+    final editingId = c.editingProfileId;
+    if (c.activeTab == 'profiles' &&
+        editingId != null &&
+        c.profiles.isNotEmpty) {
+      final profile = c.profiles.firstWhere(
+        (p) => p.id == editingId,
+        orElse: () => c.profiles.first,
+      );
+      return ProfileEditorView(
+        key: ValueKey('${profile.id}_${c.editingOverride}'),
+        controller: c,
+        profile: profile,
+        isOverride: c.editingOverride,
+        isMobile: false,
+      );
+    }
     switch (c.activeTab) {
       case 'proxies':
         return const ProxiesView(isMobile: false);
@@ -217,7 +256,9 @@ class _WebNavItemState extends State<_WebNavItem> {
           decoration: BoxDecoration(
             color: active
                 ? cx.accentSoft
-                : (_hover ? cx.glassSubtle : Colors.transparent),
+                : (_hover
+                    ? cx.glassSubtle
+                    : cx.accentSoft.withValues(alpha: 0)),
             borderRadius: BorderRadius.circular(10),
           ),
           child: Row(

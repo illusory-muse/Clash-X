@@ -10,6 +10,7 @@ import '../../theme/cx_theme.dart';
 import '../views/connections_view.dart';
 import '../views/control_view.dart';
 import '../views/logs_view.dart';
+import '../views/profiles/profile_editor_view.dart';
 import '../views/profiles_view.dart';
 import '../views/proxies_view.dart';
 import '../widgets/common.dart';
@@ -355,12 +356,16 @@ class _RailItemState extends State<_RailItem> {
     final Color bg;
     final Color fg;
     if (windows) {
-      bg = active || _hover ? cx.glassSubtle : Colors.transparent;
+      bg = active || _hover
+          ? cx.glassSubtle
+          : cx.glassSubtle.withValues(alpha: 0);
       fg = active ? cx.text1 : (_hover ? cx.text1 : cx.text2);
     } else {
       bg = active
           ? cx.accentSoft
-          : (_hover ? cx.glassSubtle : Colors.transparent);
+          : (_hover
+              ? cx.glassSubtle
+              : cx.accentSoft.withValues(alpha: 0));
       fg = active ? cx.accent : (_hover ? cx.text1 : cx.text2);
     }
     return MouseRegion(
@@ -427,11 +432,25 @@ class _ContentArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
-    final view = _viewFor(c);
+    final view = _view(c);
+    final editingId = c.editingProfileId;
+    final editing =
+        c.activeTab == 'profiles' &&
+        editingId != null &&
+        c.profiles.isNotEmpty;
+    final pageKey = editing
+        ? 'editor:$editingId:${c.editingOverride}'
+        : c.activeTab;
+    final order = editing ? 100 : (_tabOrder[c.activeTab] ?? 0);
+    final animatedView = CxPageSwitcher(
+      pageKey: pageKey,
+      order: order,
+      child: view,
+    );
     if (style == DesktopStyle.macos) {
       return Stack(
         children: [
-          Positioned.fill(child: view),
+          Positioned.fill(child: animatedView),
           Positioned(
             left: 0,
             right: 0,
@@ -477,7 +496,7 @@ class _ContentArea extends StatelessWidget {
               ],
             ),
           ),
-          Expanded(child: view),
+          Expanded(child: animatedView),
         ],
       );
     }
@@ -521,26 +540,45 @@ class _ContentArea extends StatelessWidget {
             ],
           ),
         ),
-        Expanded(child: view),
+        Expanded(child: animatedView),
       ],
     );
   }
 
-  Widget _viewFor(AppController c) {
-    switch (c.activeTab) {
-      case 'proxies':
-        return ProxiesView(isMobile: false);
-      case 'profiles':
-        return ProfilesView(isMobile: false);
-      case 'connections':
-        return ConnectionsView(isMobile: false);
-      case 'logs':
-        return LogsView(isMobile: false);
-      case 'control':
-      default:
-        return ControlView(controller: c, isMobile: false);
+  static const _tabOrder = {
+    'control': 0,
+    'proxies': 1,
+    'profiles': 2,
+    'connections': 3,
+    'logs': 4,
+  };
+
+  Widget _view(AppController c) {
+    final editingId = c.editingProfileId;
+    if (c.activeTab == 'profiles' &&
+        editingId != null &&
+        c.profiles.isNotEmpty) {
+      final profile = c.profiles.firstWhere(
+        (p) => p.id == editingId,
+        orElse: () => c.profiles.first,
+      );
+      return ProfileEditorView(
+        key: ValueKey('${profile.id}_${c.editingOverride}'),
+        controller: c,
+        profile: profile,
+        isOverride: c.editingOverride,
+        isMobile: false,
+      );
     }
+    return switch (c.activeTab) {
+      'proxies' => ProxiesView(isMobile: false),
+      'profiles' => ProfilesView(isMobile: false),
+      'connections' => ConnectionsView(isMobile: false),
+      'logs' => LogsView(isMobile: false),
+      _ => ControlView(controller: c, isMobile: false),
+    };
   }
+
 }
 
 class _WinCaptionButton extends StatefulWidget {
@@ -586,7 +624,7 @@ class _WinCaptionButtonState extends State<_WinCaptionButton> {
           width: 46,
           height: 32,
           decoration: BoxDecoration(
-            color: _hover ? hoverBg : Colors.transparent,
+            color: _hover ? hoverBg : hoverBg.withValues(alpha: 0),
             borderRadius: BorderRadius.circular(4),
           ),
           child: Center(

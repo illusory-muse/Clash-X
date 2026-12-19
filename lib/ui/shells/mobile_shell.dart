@@ -6,6 +6,7 @@ import '../../theme/cx_theme.dart';
 import '../views/connections_view.dart';
 import '../views/control_view.dart';
 import '../views/logs_view.dart';
+import '../views/profiles/profile_editor_view.dart';
 import '../views/profiles_view.dart';
 import '../views/proxies_view.dart';
 import '../views/tools_view.dart';
@@ -37,10 +38,7 @@ class _MobileShellState extends State<MobileShell> {
     final cx = context.cx;
     final c = AppScope.of(context);
     final editing = c.activeTab == 'profiles' && c.editingProfileId != null;
-    final body = _buildBody(context, c);
-    final header = editing ? null : _buildHeader(context, c);
     final currentTab = _currentMobileTab(c);
-    final showNav = !editing;
     final toolSubpage =
         c.activeTab == 'connections' ||
         c.activeTab == 'logs' ||
@@ -73,44 +71,58 @@ class _MobileShellState extends State<MobileShell> {
         resizeToAvoidBottomInset: true,
         body: SafeArea(
           bottom: false,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    bottom: showNav
-                        ? 84 + MediaQuery.paddingOf(context).bottom
-                        : 0,
-                  ),
-                  child: Column(
-                    children: [
-                      if (header != null) header,
-                      Expanded(
-                        child: CxPageSwitcher(
-                          pageKey:
-                              '${c.activeTab}|${c.editingProfileId ?? ''}|${c.editingOverride}',
-                          order: _mobilePageOrder(c),
-                          child: body,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (showNav)
-                Positioned(
-                  left: 14,
-                  right: 14,
-                  bottom: 12 + MediaQuery.paddingOf(context).bottom,
-                  child: _MobileBottomNav(
-                    currentTab: currentTab,
-                    onSelect: (tab) => _switchTab(c, tab),
-                  ),
-                ),
-            ],
+          child: CxPageSwitcher(
+            pageKey: editing
+                ? 'editor:${c.editingProfileId}|${c.editingOverride}'
+                : 'shell',
+            order: editing ? 100 : 0,
+            child: editing
+                ? _buildBody(context, c)
+                : _buildShellContent(context, c, currentTab),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildShellContent(
+    BuildContext context,
+    AppController c,
+    String currentTab,
+  ) {
+    final header = _buildHeader(context, c);
+    final body = _buildBody(context, c);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: 84 + MediaQuery.paddingOf(context).bottom,
+            ),
+            child: Column(
+              children: [
+                header,
+                Expanded(
+                  child: CxPageSwitcher(
+                    pageKey: c.activeTab,
+                    order: _mobilePageOrder(c),
+                    child: body,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          left: 14,
+          right: 14,
+          bottom: 12 + MediaQuery.paddingOf(context).bottom,
+          child: _MobileBottomNav(
+            currentTab: currentTab,
+            onSelect: (tab) => _switchTab(c, tab),
+          ),
+        ),
+      ],
     );
   }
 
@@ -308,6 +320,20 @@ class _MobileShellState extends State<MobileShell> {
           }),
         );
       case 'profiles':
+        final editingId = c.editingProfileId;
+        if (editingId != null && c.profiles.isNotEmpty) {
+          final profile = c.profiles.firstWhere(
+            (p) => p.id == editingId,
+            orElse: () => c.profiles.first,
+          );
+          return ProfileEditorView(
+            key: ValueKey('${profile.id}_${c.editingOverride}'),
+            controller: c,
+            profile: profile,
+            isOverride: c.editingOverride,
+            isMobile: true,
+          );
+        }
         return const ProfilesView(isMobile: true);
       case 'connections':
         return ConnectionsView(
@@ -411,7 +437,7 @@ class _NavItem extends StatelessWidget {
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(vertical: 7),
         decoration: BoxDecoration(
-          color: active ? cx.accentSoft : Colors.transparent,
+          color: active ? cx.accentSoft : cx.accentSoft.withValues(alpha: 0),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(

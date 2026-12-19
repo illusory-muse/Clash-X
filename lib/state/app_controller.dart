@@ -167,7 +167,9 @@ class AppController extends ChangeNotifier {
   Timer? _healthTimer;
   Timer? _perAppApplyTimer;
   Timer? _supervisorTimer;
+  Timer? _logNotifyTimer;
   bool _shuttingDown = false;
+  bool _disposed = false;
   bool _masterSwitching = false;
   int _healthFails = 0;
 
@@ -1120,11 +1122,19 @@ class AppController extends ChangeNotifier {
 
   void _addLog(LogEntry entry) {
     _logStore.add(entry);
-    notifyListeners();
+    _scheduleLogNotify();
   }
 
   void _addSystemLog(String message) {
     _logStore.addSystem(message);
+  }
+
+  void _scheduleLogNotify() {
+    if (activeTab != 'logs' || _logNotifyTimer != null) return;
+    _logNotifyTimer = Timer(const Duration(milliseconds: 80), () {
+      _logNotifyTimer = null;
+      if (!_disposed) notifyListeners();
+    });
   }
 
   void _startTimers() {
@@ -1464,6 +1474,8 @@ class AppController extends ChangeNotifier {
   }
 
   void clearLogs() {
+    _logNotifyTimer?.cancel();
+    _logNotifyTimer = null;
     _logStore.clear();
     notifyListeners();
   }
@@ -1731,6 +1743,9 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _logNotifyTimer?.cancel();
+    _logNotifyTimer = null;
     _stopSession();
     _exitMonitor.dispose();
     toastNotifier.dispose();

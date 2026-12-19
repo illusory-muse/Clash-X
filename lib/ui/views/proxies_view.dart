@@ -556,7 +556,9 @@ class _MobileNodeRowState extends State<_MobileNodeRow> {
         decoration: BoxDecoration(
           color: selected
               ? cx.accentSoft
-              : (_pressed ? cx.glassSubtle : Colors.transparent),
+              : (_pressed
+                    ? cx.glassSubtle
+                    : cx.accentSoft.withValues(alpha: 0)),
           border: widget.first
               ? null
               : Border(top: BorderSide(color: cx.borderSoft, width: 1)),
@@ -599,14 +601,6 @@ class _MobileNodeRowState extends State<_MobileNodeRow> {
                           ),
                         ),
                       ),
-                      if (selected) ...[
-                        const SizedBox(width: 6),
-                        Icon(
-                          LucideIcons.circleCheck,
-                          size: 13,
-                          color: cx.accent,
-                        ),
-                      ],
                     ],
                   ),
                   const SizedBox(height: 2),

@@ -684,7 +684,7 @@ class _ModeRowState extends State<_ModeRow> {
                       ? (cx.isDark
                             ? Colors.white.withValues(alpha: 0.05)
                             : const Color(0x0D007AFF))
-                      : Colors.transparent),
+                      : cx.accentSoft.withValues(alpha: 0)),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(

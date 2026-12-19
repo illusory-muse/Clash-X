@@ -18,9 +18,6 @@ class LogsView extends StatefulWidget {
 
 class _LogsViewState extends State<LogsView> {
   final ScrollController _scroll = ScrollController();
-  int _lastCount = -1;
-  String _lastFilter = '';
-  String _lastTail = '';
 
   List<LogEntry> _filtered(List<LogEntry> logs, String filter) {
     if (filter == 'all') return List<LogEntry>.from(logs);
@@ -28,20 +25,6 @@ class _LogsViewState extends State<LogsView> {
       return logs.where((l) => l.level == 'WARN' || l.level == 'ERROR').toList();
     }
     return logs.where((l) => l.level == filter).toList();
-  }
-
-  void _scrollToBottomIfNeeded(AppController c, List<LogEntry> filtered) {
-    final tail = filtered.isEmpty ? '' : '${filtered.length}:${filtered.last.time}:${filtered.last.message.hashCode}';
-    if (_lastCount == c.logs.length && _lastFilter == c.logFilter && _lastTail == tail) {
-      return;
-    }
-    _lastCount = c.logs.length;
-    _lastFilter = c.logFilter;
-    _lastTail = tail;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      _scroll.jumpTo(_scroll.position.maxScrollExtent);
-    });
   }
 
   @override
@@ -54,7 +37,6 @@ class _LogsViewState extends State<LogsView> {
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     final filtered = _filtered(c.logs, c.logFilter);
-    _scrollToBottomIfNeeded(c, filtered);
     return widget.isMobile ? _buildMobile(context, c, filtered) : _buildDesktop(context, c, filtered);
   }
 
@@ -114,11 +96,12 @@ class _LogsViewState extends State<LogsView> {
                   : Scrollbar(
                       controller: _scroll,
                       thumbVisibility: true,
-                      child: ListView.builder(
+                      child: _LogList(
+                        key: ValueKey('desktop-logs-${c.logFilter}'),
                         controller: _scroll,
+                        filtered: filtered,
+                        builder: (entry, index) => _DesktopLogRow(entry: entry),
                         padding: const EdgeInsets.all(16),
-                        itemCount: filtered.length,
-                        itemBuilder: (context, index) => _DesktopLogRow(entry: filtered[index]),
                       ),
                     ),
             ),
@@ -174,22 +157,71 @@ class _LogsViewState extends State<LogsView> {
                           ),
                         ),
                       )
-                    : ListView.separated(
+                    : _LogList(
+                        key: ValueKey('mobile-logs-${c.logFilter}'),
                         controller: _scroll,
+                        filtered: filtered,
                         padding: EdgeInsets.zero,
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, __) => Divider(
-                          height: 1,
-                          thickness: 1,
-                          color: cx.borderSoft,
+                        rowBuilder: (entry, index, isTop) => DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: isTop
+                                ? null
+                                : Border(
+                                    top: BorderSide(
+                                      color: cx.borderSoft,
+                                      width: 1,
+                                    ),
+                                  ),
+                          ),
+                          child: _MobileLogRow(entry: entry),
                         ),
-                        itemBuilder: (context, index) => _MobileLogRow(entry: filtered[index]),
                       ),
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _LogList extends StatelessWidget {
+  const _LogList({
+    super.key,
+    required this.controller,
+    required this.filtered,
+    this.padding = EdgeInsets.zero,
+    this.builder,
+    this.rowBuilder,
+  });
+
+  final ScrollController controller;
+  final List<LogEntry> filtered;
+  final EdgeInsetsGeometry padding;
+  final Widget Function(LogEntry entry, int index)? builder;
+  final Widget Function(LogEntry entry, int index, bool isTop)? rowBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    final keyToBuilderIndex = <ObjectKey, int>{};
+    for (var i = 0; i < filtered.length; i++) {
+      keyToBuilderIndex[ObjectKey(filtered[i])] = filtered.length - 1 - i;
+    }
+    return ListView.builder(
+      controller: controller,
+      reverse: true,
+      cacheExtent: 700,
+      padding: padding,
+      itemCount: filtered.length,
+      findChildIndexCallback: (key) => keyToBuilderIndex[key],
+      itemBuilder: (context, index) {
+        final entry = filtered[filtered.length - 1 - index];
+        final isTop = index == filtered.length - 1;
+        final row = rowBuilder != null
+            ? rowBuilder!(entry, index, isTop)
+            : builder!(entry, index);
+        return KeyedSubtree(key: ObjectKey(entry), child: row);
+      },
     );
   }
 }
