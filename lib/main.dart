@@ -28,7 +28,13 @@ Future<void> main() async {
       skipTaskbar: false,
     );
     await windowManager.waitUntilReadyToShow(options, () async {
-      await windowManager.setAsFrameless();
+      // On Windows, TitleBarStyle.hidden keeps the native 8px resize border;
+      // calling setAsFrameless() would remove WM_NCCALCSIZE's border adjustment
+      // and make edge-dragging resize stop working.
+      if (defaultTargetPlatform != TargetPlatform.windows) {
+        await windowManager.setAsFrameless();
+      }
+      await windowManager.setResizable(true);
       await windowManager.setTitle('Clash-X');
       await windowManager.show();
       await windowManager.focus();

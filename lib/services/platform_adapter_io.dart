@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -26,8 +27,13 @@ class _CoreProc {
 class PlatformAdapter {
   static final Map<String, _CoreProc> _procs = {};
 
+  @visibleForTesting
+  static String? dataDirOverride;
+
   static bool get supportsLocalCore =>
       Platform.isLinux || Platform.isMacOS || Platform.isWindows;
+
+  static bool get elevatedUsesSameHome => Platform.isWindows;
 
   static Future<String?> findCoreBinary() async {
     final exeName = Platform.isWindows ? 'clashx-core.exe' : 'clashx-core';
@@ -48,7 +54,12 @@ class PlatformAdapter {
       candidates.add(p.join(exeDir.path, '..', 'share', 'clashx', exeName));
     }
 
-    Directory? cursor = Directory.current;
+    Directory? cursor;
+    try {
+      cursor = Directory.current;
+    } catch (_) {
+      cursor = null;
+    }
     for (var i = 0; i < 7 && cursor != null; i++) {
       candidates.add(p.join(cursor.path, 'core', 'bin', exeName));
       final parent = cursor.parent.path;
@@ -135,6 +146,7 @@ class PlatformAdapter {
   }
 
   static Future<String> appDataDir() async {
+    if (dataDirOverride != null) return dataDirOverride!;
     final dir = await getApplicationSupportDirectory();
     return p.join(dir.path, 'ClashX');
   }
@@ -175,6 +187,7 @@ class PlatformAdapter {
     required String controller,
     required String secret,
     required bool elevated,
+    String seedHome = '',
   }) async {
     final binary = await findCoreBinary();
     if (binary == null) {
@@ -192,8 +205,18 @@ class PlatformAdapter {
       secret,
       '--parent-pid',
       '$pid',
+      '--log-file',
+      p.join(homeDir, 'core.log'),
+      if (seedHome.isNotEmpty) ...['--seed-home', seedHome],
     ];
     final workDir = File(binary).parent.path;
+    // Process.start / Process.run need a valid current directory. If the app
+    // was launched from a folder that has since been replaced or removed (or
+    // an Explorer launch left an unusable cwd), getcwd() fails and starting
+    // the core would throw PathNotFoundException. Anchor to the binary folder.
+    try {
+      Directory.current = workDir;
+    } catch (_) {}
 
     if (!elevated) {
       final Process proc;

@@ -3,7 +3,11 @@ import 'dart:typed_data';
 import 'platform_types.dart';
 
 class PlatformAdapter {
+  static String? dataDirOverride;
+
   static bool get supportsLocalCore => false;
+
+  static bool get elevatedUsesSameHome => false;
 
   static Future<String?> findCoreBinary() async => null;
 
@@ -37,6 +41,7 @@ class PlatformAdapter {
     required String controller,
     required String secret,
     required bool elevated,
+    String seedHome = '',
   }) async {
     throw Exception('当前平台不支持内置内核');
   }

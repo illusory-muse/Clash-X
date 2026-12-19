@@ -1,0 +1,69 @@
+@Timeout(Duration(minutes: 2))
+library;
+
+import 'dart:io';
+
+import 'package:clashx/services/platform_adapter.dart';
+import 'package:clashx/state/app_controller.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Future<void> waitFor(
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 20),
+  String reason = 'condition',
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (DateTime.now().isBefore(deadline)) {
+    if (condition()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+  }
+  fail('Timed out waiting for $reason');
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('local core can start, stop and start again', () async {
+    final bin = Platform.environment['CLASHX_CORE_BIN'] ??
+        '${Directory.current.path}/core/bin/clashx-core';
+    if (!File(bin).existsSync()) {
+      markTestSkipped('core binary not built at $bin');
+      return;
+    }
+    HttpOverrides.global = null;
+    final tempDir = Directory.systemTemp.createTempSync('clashx-restart-test-');
+    PlatformAdapter.dataDirOverride = tempDir.path;
+    SharedPreferences.setMockInitialValues({});
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+
+    final controller = AppController();
+    addTearDown(() async {
+      await controller.shutdown();
+      controller.dispose();
+      PlatformAdapter.disposeAll();
+      PlatformAdapter.dataDirOverride = null;
+      debugDefaultTargetPlatformOverride = null;
+      try {
+        tempDir.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    await controller.initialize();
+    await waitFor(() => controller.running, reason: 'initial core start');
+    expect(controller.coreVersion, isNotEmpty);
+    expect(controller.mixedPort, greaterThan(0));
+
+    for (var round = 1; round <= 2; round++) {
+      await controller.stopLocal();
+      expect(controller.running, isFalse, reason: 'stopped in round $round');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      await controller.startLocal();
+      await waitFor(() => controller.running, reason: 'restart in round $round');
+      expect(controller.coreError, isNull, reason: 'no error in round $round');
+      expect(controller.coreVersion, contains('v1.19'));
+    }
+  });
+}

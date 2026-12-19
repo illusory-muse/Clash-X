@@ -159,6 +159,8 @@ ThemeData buildCxTheme({required bool dark}) {
     scaffoldBackgroundColor: Colors.transparent,
     canvasColor: Colors.transparent,
     splashFactory: NoSplash.splashFactory,
+    splashColor: Colors.transparent,
+    focusColor: Colors.transparent,
     highlightColor: Colors.transparent,
     hoverColor: Colors.transparent,
     fontFamily: 'Inter',

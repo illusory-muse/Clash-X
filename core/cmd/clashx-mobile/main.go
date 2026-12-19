@@ -20,6 +20,7 @@ import (
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub"
+	"github.com/sirupsen/logrus"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -189,6 +190,9 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 		return fail(err)
 	}
 
+	if err := cxcore.EnsureGeodata(homeDir); err != nil {
+		logrus.Warnf("[ClashX] seed geodata failed: %v", err)
+	}
 	constant.SetHomeDir(homeDir)
 	constant.SetConfig(configPath)
 	cxcore.RegisterRoutes()

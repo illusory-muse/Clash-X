@@ -120,6 +120,7 @@ class ProxyEntry {
     this.delay,
     this.alive = true,
     this.history = const [],
+    this.providerName = '',
   });
 
   final String name;
@@ -129,6 +130,9 @@ class ProxyEntry {
   final int? delay;
   final bool alive;
   final List<int> history;
+  final String providerName;
+
+  bool get hasProvider => providerName.isNotEmpty;
 
   bool get isGroup => groupTypes.contains(type);
 

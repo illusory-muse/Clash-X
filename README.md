@@ -250,10 +250,21 @@ git push origin v1.0.0
 - 保存原始配置 / 追加配置时会先做 YAML 校验，再通过 `PUT /configs?force=true` 热重载；内核解析失败会回滚并提示具体错误。
 - 编辑订阅的原始配置不会自动覆盖「追加配置」，更新订阅时追加配置始终保留。
 
+## 稳定性细节（已修复的常见问题）
+
+- **核心启动慢 / 首次启动卡在 Geo 规则**：`GeoSite.dat` 与 `geoip.metadb` 已直接内嵌进内核二进制（`core/internal/cxcore/geodata/`），首次启动会释放到内核目录，不再联网下载 Geo 数据。冷启动通常几百毫秒完成。
+- **TUN 提权后缺少缓存**：Linux / macOS 提权内核使用独立的 `core-elevated` 目录，启动时通过 `--seed-home` 从普通内核目录复制已有缓存与 Geo 文件；Windows 提权沿用同一用户目录。每次启动的核心日志写入 `core/core.log`（`--log-file`），排查问题先看它。
+- **订阅节点数量不对 / 分组测速超时**：Mihomo 1.19 的 `/proxies` 不包含 proxy-provider 动态节点，界面现在同时读取 `/providers/proxies` 并合并节点；节点卡片记录所属 provider，测速改走 `/providers/proxies/{provider}/{proxy}/healthcheck`。首页节点数按全部叶子节点去重统计。
+- **停止内核后无法再启动**：启动内核前显式切到有效工作目录，并处理原工作目录被删除/失效（`PathNotFoundException`）的情况。
+- **本地端口被占用**：启动前检测 `mixed-port`，被占用时自动挑选空闲端口、持久化设置并弹出提示。
+- **Windows 窗口不能拖动调整大小**：Windows 保留系统边框与标题栏行为（仅自绘标题按钮），窗口可自由缩放；Linux / macOS 仍为无边框自绘。
+- **Tab 点击出现黑色阴影**：统一去掉 Material 默认的 splash / focus / hover 高亮，选中与悬停阴影对齐 HTML 设计稿的浅色轻阴影。
+- **Android 配置页添加按钮**：按新版设计稿移到右下角蓝色 `+` 悬浮按钮（FAB），标题栏不再放添加按钮。
+
 ## 已知限制
 
 - **Web**：页面内直接按 URL 拉取第三方订阅仍受浏览器 CORS 限制（本地上传 YAML、切换节点、编辑配置、连接/日志等全部可用）；Web 端不能设置服务器本机系统代理，TUN 开关会调用服务端内核的 `PATCH /configs`，权限不足时会提示失败。暴露到公网时请在前面加 HTTPS 反向代理并设置 `CLASHX_PUBLIC_URL`。
-- **Windows**：已在 Windows 11 本机完成 Flutter 3.41.7 构建 + 原生 `clashx-core.exe` 启动验证（界面、出口 IP 检测、流量统计、端口冲突自动避让、窗口关闭清理）。TUN 需要管理员权限（UAC 提权）；Wintun 驱动已内嵌在 sing-tun 依赖中，无需额外安装。
+- **Windows**：已在 Windows 11 本机完成 Flutter 3.41.7 构建 + 原生 `clashx-core.exe` 启动验证（界面、出口 IP 检测、provider 节点合并与测速、停止后重新启动、端口冲突自动避让、窗口缩放边框）。TUN 需要管理员权限（UAC 提权）；启动时会弹出系统 UAC 确认框，请点「是」；自动化测试环境无法点击安全桌面，因此提权 TUN 请在真实桌面手动确认一次。
 - **macOS**：安装包由 GitHub Actions 构建（ad-hoc 签名，首次打开需右键「打开」）；本机没有 macOS 环境做运行时测试。
 - **Linux 系统代理**：使用 GNOME `gsettings`，KDE 等桌面环境暂不自动配置。
 - **Linux 原生窗口在 WSLg 下**：需要软件渲染（`LIBGL_ALWAYS_SOFTWARE=1`）；真实桌面环境使用 GPU 渲染即可。

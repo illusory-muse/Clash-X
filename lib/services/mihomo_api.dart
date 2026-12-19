@@ -129,6 +129,47 @@ class MihomoApi {
     }
   }
 
+  Future<Map<String, dynamic>> getProviderProxies() async {
+    try {
+      final res = await _dio.get('/providers/proxies');
+      final data = res.data;
+      if (data is Map && data['providers'] is Map) {
+        return Map<String, dynamic>.from(data['providers'] as Map);
+      }
+      return {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<int?> getProviderDelay(
+    String providerName,
+    String proxyName, {
+    String url = 'https://www.gstatic.com/generate_204',
+    int timeout = 6000,
+  }) async {
+    try {
+      final res = await _dio.get(
+        '/providers/proxies/${Uri.encodeComponent(providerName)}/${Uri.encodeComponent(proxyName)}/healthcheck',
+        queryParameters: {
+          'url': url,
+          'timeout': '$timeout',
+          'expected': '204',
+        },
+        options: Options(
+          receiveTimeout: Duration(milliseconds: timeout + 2000),
+        ),
+      );
+      final data = res.data;
+      if (data is Map && data['delay'] is num) {
+        return (data['delay'] as num).toInt();
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> selectProxy(String group, String name) async {
     try {
       await _dio.put(
@@ -143,7 +184,7 @@ class MihomoApi {
   Future<int?> getDelay(
     String proxyName, {
     String url = 'https://www.gstatic.com/generate_204',
-    int timeout = 5000,
+    int timeout = 6000,
   }) async {
     try {
       final res = await _dio.get(

@@ -199,6 +199,9 @@ func runWeb(args []string) int {
 	coreAddr := fmt.Sprintf("127.0.0.1:%d", corePort)
 	coreSecret := randomToken(24)
 
+	if err := cxcore.EnsureGeodata(absHome); err != nil {
+		fmt.Fprintf(os.Stderr, "WARN: seed geodata failed: %v\n", err)
+	}
 	constant.SetHomeDir(absHome)
 	constant.SetConfig(configPath)
 	cxcore.RegisterRoutes()

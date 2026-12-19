@@ -66,9 +66,7 @@ class _GlassCardState extends State<GlassCard> {
         : hovered
             ? [
                 BoxShadow(
-                  color: cx.isDark
-                      ? const Color(0x85000000)
-                      : const Color(0x1A0F172A),
+                  color: const Color(0x1A0F172A),
                   blurRadius: 26,
                   spreadRadius: -6,
                   offset: const Offset(0, 10),
@@ -438,9 +436,7 @@ class _SegButtonState<T> extends State<_SegButton<T>> {
             boxShadow: selected
                 ? [
                     BoxShadow(
-                      color: cx.isDark
-                          ? const Color(0x66000000)
-                          : const Color(0x140F172A),
+                      color: const Color(0x140F172A),
                       blurRadius: 6,
                       offset: const Offset(0, 2),
                     ),
@@ -564,9 +560,7 @@ class _PillButtonState<T> extends State<_PillButton<T>> {
             boxShadow: widget.selected
                 ? [
                     BoxShadow(
-                      color: cx.isDark
-                          ? const Color(0x66000000)
-                          : const Color(0x140F172A),
+                      color: const Color(0x140F172A),
                       blurRadius: 6,
                       offset: const Offset(0, 2),
                     ),

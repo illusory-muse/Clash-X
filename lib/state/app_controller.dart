@@ -12,6 +12,7 @@ import '../models/models.dart';
 import '../services/android_vpn.dart';
 import '../services/mihomo_api.dart';
 import '../services/platform_adapter.dart';
+import '../services/proxy_parser.dart';
 import '../services/runtime_config.dart';
 import '../services/subscription.dart';
 import '../utils/format.dart';
@@ -143,24 +144,7 @@ class AppController extends ChangeNotifier {
   bool get supportsSystemProxy => isDesktopNative;
   bool get supportsProfiles => true;
 
-  int get leafNodeCount {
-    const builtIns = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE', 'GLOBAL'};
-    const builtInTypes = {
-      'Direct',
-      'Reject',
-      'RejectDrop',
-      'Pass',
-      'PassRule',
-      'Compatible',
-      'Dummy',
-    };
-    return _proxiesRaw.values
-        .where((e) =>
-            !e.isGroup &&
-            !builtIns.contains(e.name.toUpperCase()) &&
-            !builtInTypes.contains(e.type))
-        .length;
-  }
+  int get leafNodeCount => countLeafNodes(_proxiesRaw);
 
   ProxyGroup? get currentGroup {
     if (proxyGroups.isEmpty) return null;
@@ -333,7 +317,13 @@ class AppController extends ChangeNotifier {
       throw CoreException('找不到内核程序 clashx-core，请先构建内核或重新安装 Clash-X');
     }
     _dataDir = await PlatformAdapter.appDataDir();
-    final home = p.join(_dataDir, elevated ? 'core-elevated' : 'core');
+    final regularHome = p.join(_dataDir, 'core');
+    final separateElevated = elevated && !PlatformAdapter.elevatedUsesSameHome;
+    final home = separateElevated ? p.join(_dataDir, 'core-elevated') : regularHome;
+    final seedHome = separateElevated ? regularHome : '';
+    final runtimePath = separateElevated
+        ? p.join(_dataDir, 'runtime-elevated.yaml')
+        : p.join(home, 'runtime.yaml');
     await PlatformAdapter.ensureDir(home);
 
     final port = await PlatformAdapter.pickFreePort();
@@ -342,7 +332,6 @@ class AppController extends ChangeNotifier {
     final controller = '127.0.0.1:$port';
     final secret = _randomSecret();
     final baseUrl = 'http://$controller';
-    final runtimePath = p.join(home, 'runtime.yaml');
 
     final yaml = buildRuntimeConfig(
       profile: activeProfile,
@@ -357,6 +346,7 @@ class AppController extends ChangeNotifier {
       controller: controller,
       secret: secret,
       elevated: elevated,
+      seedHome: seedHome,
     );
 
     final api = MihomoApi(baseUrl: baseUrl, secret: secret);
@@ -378,7 +368,7 @@ class AppController extends ChangeNotifier {
     Duration? timeout,
   }) async {
     final limit = timeout ??
-        Duration(seconds: elevated ? 35 : 15);
+        Duration(seconds: elevated ? 55 : 25);
     final deadline = DateTime.now().add(limit);
     Object? lastError;
     while (DateTime.now().isBefore(deadline)) {
@@ -1130,11 +1120,17 @@ class AppController extends ChangeNotifier {
     if (api == null || _fetchingProxies) return;
     _fetchingProxies = true;
     try {
-      final raw = await api.getProxies();
-      _applyProxies(raw);
+      final results = await Future.wait([
+        api.getProxies(),
+        api.getProviderProxies(),
+      ]);
+      _applyProxies(
+        Map<String, dynamic>.from(results[0]),
+        Map<String, dynamic>.from(results[1]),
+      );
       final signature = proxyGroups
           .map((g) =>
-              '${g.name}:${g.type}:${g.now}:${g.nodes.map((n) => '${n.name}/${n.type}/${n.delay}/${n.alive}').join(',')}')
+              '${g.name}:${g.type}:${g.now}:${g.nodes.map((n) => '${n.name}/${n.type}/${n.providerName}/${n.delay}/${n.alive}').join(',')}')
           .join('|');
       if (signature != _proxiesSignature) {
         _proxiesSignature = signature;
@@ -1147,68 +1143,14 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  List<int> _parseHistory(dynamic history) {
-    if (history is! List) return const [];
-    final out = <int>[];
-    for (final item in history) {
-      if (item is Map && item['delay'] is num) {
-        out.add((item['delay'] as num).toInt());
-      }
-    }
-    return out;
-  }
-
-  void _applyProxies(Map<String, dynamic> raw) {
-    final entries = <String, ProxyEntry>{};
-    raw.forEach((name, value) {
-      if (value is! Map) return;
-      final m = Map<String, dynamic>.from(value);
-      final history = _parseHistory(m['history']);
-      entries[name] = ProxyEntry(
-        name: name,
-        type: m['type']?.toString() ?? '',
-        now: m['now']?.toString() ?? '',
-        all: (m['all'] as List?)?.map((e) => e.toString()).toList() ?? const [],
-        delay: history.isEmpty ? null : history.last,
-        alive: m['alive'] != false,
-        history: history,
-      );
-    });
-    _proxiesRaw = entries;
-
-    final groupNames = entries.values.where((e) => e.isGroup).map((e) => e.name).toList();
-    final preferred = _profileGroupOrder();
-    final ordered = <String>[];
-    for (final name in preferred) {
-      if (groupNames.contains(name) && !ordered.contains(name)) ordered.add(name);
-    }
-    for (final name in groupNames) {
-      if (name != 'GLOBAL' && !ordered.contains(name)) ordered.add(name);
-    }
-    if (groupNames.contains('GLOBAL')) ordered.add('GLOBAL');
-
-    final groups = <ProxyGroup>[];
-    for (final groupName in ordered) {
-      final g = entries[groupName]!;
-      final nodes = g.all.map((name) {
-        final e = entries[name];
-        if (e != null) return e;
-        final guessed = name == 'DIRECT' ? 'Direct' : name == 'REJECT' ? 'Reject' : 'Unknown';
-        return ProxyEntry(name: name, type: guessed);
-      }).toList();
-      groups.add(ProxyGroup(
-        name: g.name,
-        type: g.type,
-        now: g.now,
-        all: g.all,
-        nodes: nodes,
-      ));
-    }
-    proxyGroups = groups;
-    if (groups.isEmpty) {
+  void _applyProxies(Map<String, dynamic> raw, [Map<String, dynamic> providers = const {}]) {
+    final parsed = parseProxies(raw, providers, _profileGroupOrder());
+    _proxiesRaw = parsed.entries;
+    proxyGroups = parsed.groups;
+    if (proxyGroups.isEmpty) {
       activeGroup = '';
-    } else if (!groups.any((g) => g.name == activeGroup)) {
-      activeGroup = groups.first.name;
+    } else if (!proxyGroups.any((g) => g.name == activeGroup)) {
+      activeGroup = proxyGroups.first.name;
     }
   }
 
@@ -1290,9 +1232,22 @@ class AppController extends ChangeNotifier {
       showToast('当前没有可测试的分组');
       return;
     }
+    const builtInTypes = {
+      'Direct',
+      'Reject',
+      'RejectDrop',
+      'Pass',
+      'PassRule',
+      'Compatible',
+      'Dummy',
+      'Unknown',
+    };
     final targets = group.nodes
-        .where((n) => !n.isGroup && n.name.toUpperCase() != 'DIRECT' && n.name.toUpperCase() != 'REJECT')
-        .map((n) => n.name)
+        .where((n) =>
+            !n.isGroup &&
+            !builtInTypes.contains(n.type) &&
+            n.name.toUpperCase() != 'DIRECT' &&
+            n.name.toUpperCase() != 'REJECT')
         .toList();
     if (targets.isEmpty) {
       showToast('当前分组没有可测速的节点');
@@ -1306,9 +1261,11 @@ class AppController extends ChangeNotifier {
       while (true) {
         final idx = cursor++;
         if (idx >= targets.length) break;
-        final name = targets[idx];
-        final delay = await api.getDelay(name);
-        results[name] = delay ?? 0;
+        final node = targets[idx];
+        final delay = node.hasProvider
+            ? await api.getProviderDelay(node.providerName, node.name)
+            : await api.getDelay(node.name);
+        results[node.name] = delay ?? 0;
       }
     }
 
@@ -1331,6 +1288,7 @@ class AppController extends ChangeNotifier {
           delay: d,
           alive: d > 0,
           history: hist,
+          providerName: n.providerName,
         );
       }).toList();
       return ProxyGroup(name: g.name, type: g.type, now: g.now, all: g.all, nodes: nodes);
