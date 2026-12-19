@@ -39,6 +39,49 @@ dns:
     expect(yaml, contains('MATCH,Proxy'));
   });
 
+  test('android local-only runtime still prepares DNS for later VPN mode', () {
+    final yaml = buildRuntimeConfig(
+      profile: null,
+      settings: AppSettings(),
+      isAndroid: true,
+      androidFd: 0,
+    );
+    final map = tryParseYamlMap(yaml)!;
+    final tun = map['tun'] as Map;
+    expect(tun['enable'], isFalse);
+    expect(tun.containsKey('file-descriptor'), isFalse);
+    final dns = map['dns'] as Map;
+    expect(dns['enable'], isTrue);
+    expect(dns['nameserver'], isNotEmpty);
+    expect(dns['enhanced-mode'], 'fake-ip');
+  });
+
+  test('android runtime forces DNS on even if the profile disabled it', () {
+    final profile = Profile(
+      id: 'p_dns',
+      name: 'NoDns',
+      rawYaml: """
+mode: rule
+dns:
+  enable: false
+  nameserver: [223.5.5.5]
+rules:
+  - MATCH,DIRECT
+""",
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    final yaml = buildRuntimeConfig(
+      profile: profile,
+      settings: AppSettings(),
+      isAndroid: true,
+      androidFd: 0,
+    );
+    final dns = (tryParseYamlMap(yaml)!['dns'] as Map);
+    expect(dns['enable'], isTrue);
+    expect(dns['nameserver'], ['223.5.5.5']);
+    expect(dns['default-nameserver'], isNotEmpty);
+  });
+
   test('override entries come first and win over original duplicates', () {
     final profile = Profile(
       id: 'p_order',

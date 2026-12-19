@@ -192,6 +192,17 @@ String buildRuntimeConfig({
   merged.putIfAbsent('unified-delay', () => true);
 
   if (isAndroid) {
+    // VPN mode is started later by the Android service patching the same
+    // runtime.yaml (enable=true + file-descriptor). DNS must already be
+    // enabled here even in local-only mode, otherwise TUN's dns-hijack sends
+    // every lookup into a disabled DNS module and the phone loses internet.
+    final dns = _defaultTunDns();
+    final existingDns = merged['dns'];
+    if (existingDns is Map) {
+      dns.addAll(_deepCopyMap(existingDns));
+    }
+    dns['enable'] = true;
+    merged['dns'] = dns;
     final vpnOn = androidFd > 0;
     if (vpnOn) {
       merged['tun'] = {
@@ -202,7 +213,6 @@ String buildRuntimeConfig({
         'dns-hijack': ['any:53'],
         'file-descriptor': androidFd,
       };
-      merged.putIfAbsent('dns', _defaultTunDns);
     } else {
       merged['tun'] = {'enable': false};
     }
