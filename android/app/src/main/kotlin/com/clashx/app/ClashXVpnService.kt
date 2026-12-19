@@ -1,9 +1,5 @@
 package com.clashx.app
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -20,7 +16,6 @@ import java.io.FileInputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URL
-import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -44,9 +39,7 @@ class ClashXVpnService : VpnService() {
     @Volatile
     private var statsExecutor: ScheduledExecutorService? = null
 
-    @Volatile
-    private var notificationShown = false
-    private var lastNotifyText = ""
+    private lateinit var notifications: VpnNotificationController
 
     private var lastDownTotal = 0L
     private var lastUpTotal = 0L
@@ -64,7 +57,8 @@ class ClashXVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         ensureStdioOpen()
-        createChannel()
+        notifications = VpnNotificationController(this)
+        notifications.createChannel()
     }
 
     /**
@@ -124,12 +118,7 @@ class ClashXVpnService : VpnService() {
             ACTION_START_CORE -> operations.execute { handleStartCore() }
             ACTION_VPN_ON -> {
                 // Foreground + persistent notification only while VPN is active.
-                startForeground(
-                    NOTIFICATION_ID,
-                    buildNotification("Clash-X 正在连接 VPN…", "正在启用 VPN 接管…"),
-                )
-                notificationShown = true
-                lastNotifyText = ""
+                notifications.startConnecting()
                 operations.execute { handleSwitchVpn(true) }
             }
             ACTION_VPN_OFF -> operations.execute { handleSwitchVpn(false) }
@@ -158,7 +147,6 @@ class ClashXVpnService : VpnService() {
             stopSelf()
             return
         }
-        lastNotifyText = ""
         updateNotification()
     }
 
@@ -177,7 +165,6 @@ class ClashXVpnService : VpnService() {
         }
         if (failure == null) {
             CoreRuntime.lastError = null
-            lastNotifyText = ""
             updateNotification()
             return
         }
@@ -190,7 +177,6 @@ class ClashXVpnService : VpnService() {
                     startNativeLocked(useVpn = false)
                 }
                 CoreRuntime.lastError = message
-                lastNotifyText = ""
                 updateNotification()
             } catch (t2: Throwable) {
                 CoreRuntime.lastError = message
@@ -404,7 +390,7 @@ class ClashXVpnService : VpnService() {
             lastDownTotal = downTotal
             lastUpTotal = upTotal
             lastStatsAt = now
-            val text = "↓ ${formatSpeed(downSpeed)}  ↑ ${formatSpeed(upSpeed)} · $active 个连接"
+            val text = "↓ ${VpnNotificationController.formatSpeed(downSpeed)}  ↑ ${VpnNotificationController.formatSpeed(upSpeed)} · $active 个连接"
             updateNotification(text)
         } catch (_: Throwable) {
             // The core API may still be warming up; the next tick retries.
@@ -413,48 +399,14 @@ class ClashXVpnService : VpnService() {
         }
     }
 
-    private fun formatSpeed(bytesPerSecond: Long): String {
-        val value = bytesPerSecond.coerceAtLeast(0L).toDouble()
-        return when {
-            value >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB/s", value / (1024 * 1024))
-            value >= 1024 -> String.format(Locale.US, "%.1f KB/s", value / 1024)
-            else -> "${value.toLong()} B/s"
-        }
-    }
-
     private fun hideNotification() {
-        lastNotifyText = ""
-        if (!notificationShown) return
-        notificationShown = false
-        try {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } catch (_: Throwable) {
-        }
-        try {
-            getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-        } catch (_: Throwable) {
-        }
+        notifications.hide()
     }
 
     private fun updateNotification(statusText: String? = null) {
         if (stopping) return
         val vpnOn = CoreRuntime.vpnActive && CoreRuntime.running && CoreRuntime.startResult
-        if (!vpnOn) {
-            // No persistent notification when VPN is off (local-only core).
-            hideNotification()
-            return
-        }
-        val text = statusText ?: "正在获取网速…"
-        if (notificationShown && text == lastNotifyText) return
-        notificationShown = true
-        lastNotifyText = text
-        try {
-            getSystemService(NotificationManager::class.java).notify(
-                NOTIFICATION_ID,
-                buildNotification("Clash-X 已连接", text),
-            )
-        } catch (_: Throwable) {
-        }
+        notifications.update(vpnOn, statusText)
     }
 
     private fun stopStatsUpdates() {
@@ -487,50 +439,6 @@ class ClashXVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Clash-X VPN",
-                NotificationManager.IMPORTANCE_LOW,
-            )
-            channel.description = "保持 Clash-X 内核运行，显示 VPN 状态与实时网速"
-            channel.setShowBadge(false)
-            manager.createNotificationChannel(channel)
-        }
-    }
-
-    private fun buildNotification(title: String, statusText: String): Notification {
-        val launch = Intent(this, MainActivity::class.java)
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
-        }
-        val pending = PendingIntent.getActivity(this, 0, launch, flags)
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        builder
-            .setContentTitle(title)
-            .setContentText(statusText)
-            .setSmallIcon(R.drawable.ic_stat_clashx)
-            .setContentIntent(pending)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        }
-        return builder.build()
-    }
-
     companion object {
         const val ACTION_START = "com.clashx.app.action.START_CORE"
         const val ACTION_START_CORE = "com.clashx.app.action.START_CORE"
@@ -543,7 +451,5 @@ class ClashXVpnService : VpnService() {
         const val EXTRA_SECRET = "secret"
         const val EXTRA_PER_APP_MODE = "perAppMode"
         const val EXTRA_PACKAGES = "packages"
-        private const val CHANNEL_ID = "clashx_vpn"
-        private const val NOTIFICATION_ID = 1001
     }
 }

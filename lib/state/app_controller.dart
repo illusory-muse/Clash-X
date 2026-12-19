@@ -5,17 +5,21 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
-import 'package:yaml/yaml.dart';
 
 import '../models/models.dart';
 import '../services/android_vpn.dart';
 import '../services/mihomo_api.dart';
+import '../services/mihomo_stream_client.dart';
+import '../services/restart_backoff.dart';
 import '../services/platform_adapter.dart';
-import '../services/proxy_parser.dart';
 import '../services/runtime_config.dart';
-import '../services/subscription.dart';
 import '../utils/format.dart';
+import 'features/android_core_session.dart';
+import 'features/connection_feed.dart';
+import 'features/exit_ip_monitor.dart';
+import 'features/log_store.dart';
+import 'features/profile_library.dart';
+import 'features/proxy_store.dart';
 
 class ToastData {
   ToastData(this.message, this.id);
@@ -24,14 +28,57 @@ class ToastData {
 }
 
 class AppController extends ChangeNotifier {
-  static const _profilesKey = 'cx_profiles_v1';
-  static const _activeProfileKey = 'cx_active_profile_v1';
+  AppController() {
+    _exitMonitor = ExitIpMonitor(
+      apiProvider: () => _api,
+      canProbe: () => running && !_shuttingDown,
+      probeDirect: () => _exitProbeDirect,
+      onChanged: notifyListeners,
+      onToast: showToast,
+      describeError: _errorText,
+    );
+    _proxyStore = ProxyStore(
+      apiProvider: () => _api,
+      runningProvider: () => running,
+      modeProvider: () => settings.mode,
+      activeRawYamlProvider: () => activeProfileOrNull?.rawYaml,
+      onChanged: notifyListeners,
+      onToast: showToast,
+      describeError: _errorText,
+    );
+    _connectionFeed = ConnectionFeed(
+      apiProvider: () => _api,
+      onChanged: notifyListeners,
+      onToast: showToast,
+      describeError: _errorText,
+    );
+    _streams = MihomoStreamClient();
+    _profiles = ProfileLibrary(
+      prefsProvider: () => _prefs,
+      settingsProvider: () => settings,
+      runningProvider: () => running,
+      isAndroidProvider: () => isAndroid,
+      androidFdProvider: () => _androidFd,
+      applyActiveProfile: applyActiveProfile,
+      onChanged: notifyListeners,
+      onToast: showToast,
+      describeError: _errorText,
+      onRefreshProxies: () => unawaited(fetchProxies(silent: true)),
+    );
+  }
+
   static const _settingsKey = 'cx_settings_v1';
 
   SharedPreferences? _prefs;
   late AppSettings settings;
-  List<Profile> profiles = [];
-  String activeProfileId = '';
+  late final ProfileLibrary _profiles;
+
+  List<Profile> get profiles => _profiles.profiles;
+  set profiles(List<Profile> value) => _profiles.profiles = value;
+  String get activeProfileId => _profiles.activeProfileId;
+  set activeProfileId(String value) => _profiles.activeProfileId = value;
+  Set<String> get updatingProfiles => _profiles.updatingProfiles;
+  Profile? get activeProfileOrNull => _profiles.activeProfileOrNull;
 
   bool loaded = false;
   String? previewShell;
@@ -69,9 +116,9 @@ class AppController extends ChangeNotifier {
   DateTime? startedAt;
   int mixedPort = 7890;
   String lanIp = '—';
-  ExitIpInfo? exitIpInfo;
-  bool checkingExitIp = false;
-  String? exitIpError;
+  ExitIpInfo? get exitIpInfo => _exitMonitor.info;
+  bool get checkingExitIp => _exitMonitor.checking;
+  String? get exitIpError => _exitMonitor.error;
 
   // Traffic
   int upSpeed = 0;
@@ -81,63 +128,45 @@ class AppController extends ChangeNotifier {
   List<int> downHistory = List<int>.filled(20, 0);
   List<int> upHistory = List<int>.filled(20, 0);
 
-  // Proxies
-  Map<String, ProxyEntry> _proxiesRaw = {};
-  List<ProxyGroup> proxyGroups = [];
-  String activeGroup = '';
-  String proxySearch = '';
-  bool proxySortLatency = false;
-  bool testingLatency = false;
+  // Feature state
+  late final ExitIpMonitor _exitMonitor;
+  late final ProxyStore _proxyStore;
+  late final ConnectionFeed _connectionFeed;
+  final LogStore _logStore = LogStore();
+  late final MihomoStreamClient _streams;
+  final RestartBackoff _restartBackoff = RestartBackoff();
+  AndroidCoreSession? _androidSession;
 
-  // Connections
-  List<ConnectionItem> connections = [];
-  String connFilter = 'all';
-  String connSearch = '';
-  bool _fetchingConnections = false;
-  String _connectionsSignature = '';
-  String _proxiesSignature = '';
+  List<ProxyGroup> get proxyGroups => _proxyStore.groups;
+  set proxyGroups(List<ProxyGroup> value) => _proxyStore.groups = value;
+  String get activeGroup => _proxyStore.activeGroup;
+  set activeGroup(String value) => _proxyStore.activeGroup = value;
+  String get proxySearch => _proxyStore.search;
+  bool get proxySortLatency => _proxyStore.sortLatency;
+  bool get testingLatency => _proxyStore.testingLatency;
 
-  // Logs
-  List<LogEntry> logs = [];
-  String logFilter = 'all';
-  bool logPaused = false;
+  List<ConnectionItem> get connections => _connectionFeed.items;
+  String get connFilter => _connectionFeed.filter;
+  String get connSearch => _connectionFeed.search;
+
+  List<LogEntry> get logs => _logStore.entries;
+  String get logFilter => _logStore.filter;
+  bool get logPaused => _logStore.paused;
 
   // Per-app proxy
   List<InstalledApp> installedApps = [];
   bool appsLoading = false;
   bool appsLoaded = false;
 
-  // Subscription updates
-  final Set<String> updatingProfiles = {};
-
   // Internal plumbing
-  int _sessionId = 0;
-  WebSocketChannel? _trafficChannel;
-  WebSocketChannel? _logsChannel;
-  StreamSubscription? _trafficSub;
-  StreamSubscription? _logsSub;
-  Timer? _trafficReconnect;
-  Timer? _logsReconnect;
   Timer? _connTimer;
   Timer? _proxyTimer;
   Timer? _healthTimer;
   Timer? _perAppApplyTimer;
   Timer? _supervisorTimer;
-  Timer? _exitCheckTimer;
-  bool _exitCheckPending = false;
-  int _restartAttempt = 0;
   bool _shuttingDown = false;
   bool _masterSwitching = false;
   int _healthFails = 0;
-  bool _fetchingProxies = false;
-
-  Profile? get activeProfileOrNull {
-    if (profiles.isEmpty) return null;
-    return profiles.firstWhere(
-      (e) => e.id == activeProfileId,
-      orElse: () => profiles.first,
-    );
-  }
 
   Profile get activeProfile => activeProfileOrNull!;
 
@@ -159,31 +188,15 @@ class AppController extends ChangeNotifier {
   /// so exit detection should bypass the core's mixed proxy port.
   bool get _exitProbeDirect => !isWeb && !proxyMasterOn;
 
-  int get leafNodeCount => countLeafNodes(_proxiesRaw);
+  int get leafNodeCount => _proxyStore.leafNodeCount;
 
   int? get coreProcessPid => PlatformAdapter.corePid(_controllerAddr);
 
   /// The built-in GLOBAL group is only meaningful in global mode; there it
   /// leads the list so it is the default/first tab.
-  List<ProxyGroup> get visibleProxyGroups {
-    final showGlobal = settings.mode == 'global';
-    return [
-      if (showGlobal)
-        for (final g in proxyGroups)
-          if (g.name == 'GLOBAL') g,
-      for (final g in proxyGroups)
-        if (g.name != 'GLOBAL') g,
-    ];
-  }
+  List<ProxyGroup> get visibleProxyGroups => _proxyStore.visibleGroups;
 
-  ProxyGroup? get currentGroup {
-    final groups = visibleProxyGroups;
-    if (groups.isEmpty) return null;
-    return groups.firstWhere(
-      (g) => g.name == activeGroup,
-      orElse: () => groups.first,
-    );
-  }
+  ProxyGroup? get currentGroup => _proxyStore.currentGroup;
 
   void showToast(String message) {
     _toastSeq++;
@@ -206,15 +219,9 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       settings = AppSettings();
     }
-    profiles = Profile.decodeList(_prefs!.getString(_profilesKey) ?? '');
-    activeProfileId = _prefs!.getString(_activeProfileKey) ?? '';
-    if (profiles.isEmpty) {
-      activeProfileId = '';
-    } else if (!profiles.any((e) => e.id == activeProfileId)) {
-      activeProfileId = profiles.first.id;
-    }
+    _profiles.load();
     mixedPort = settings.mixedPort;
-    await _persistProfiles();
+    await _profiles.persist();
     await _persistSettings();
 
     if (isWeb) {
@@ -261,13 +268,6 @@ class AppController extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _persistProfiles() async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    await prefs.setString(_profilesKey, Profile.encodeList(profiles));
-    await prefs.setString(_activeProfileKey, activeProfileId);
-  }
-
   Future<void> _persistSettings() async {
     final prefs = _prefs;
     if (prefs == null) return;
@@ -293,7 +293,7 @@ class AppController extends ChangeNotifier {
     final wantTun = settings.proxyEnabled && settings.tunEnabled;
     try {
       await _launchLocal(elevated: wantTun);
-      _restartAttempt = 0;
+      _restartBackoff.reset();
       _supervisorTimer?.cancel();
       _supervisorTimer = null;
     } catch (e) {
@@ -304,7 +304,7 @@ class AppController extends ChangeNotifier {
         await _persistSettings();
         try {
           await _launchLocal(elevated: false);
-          _restartAttempt = 0;
+          _restartBackoff.reset();
           if (!silent) {
             showToast('$firstError，已以普通模式启动（未启用 TUN）');
           }
@@ -322,10 +322,7 @@ class AppController extends ChangeNotifier {
   void _scheduleSupervisorRestart() {
     if (_shuttingDown || isWeb || isAndroid) return;
     _supervisorTimer?.cancel();
-    final shift = _restartAttempt > 4 ? 4 : _restartAttempt;
-    final delayMs = 800 * (1 << shift);
-    _restartAttempt++;
-    _supervisorTimer = Timer(Duration(milliseconds: delayMs), () {
+    _supervisorTimer = Timer(_restartBackoff.nextDelay(), () {
       if (_shuttingDown || running || connecting) return;
       unawaited(startLocal(silent: true));
     });
@@ -548,23 +545,24 @@ class AppController extends ChangeNotifier {
       );
       await PlatformAdapter.writeText(runtimePath, yaml);
       final beforeStart = await AndroidVpnBridge.getState();
-
-      await AndroidVpnBridge.startCore(
+      final api = MihomoApi(baseUrl: baseUrl, secret: secret);
+      final session = AndroidCoreSession(
         homeDir: home,
-        configPath: runtimePath,
+        runtimePath: runtimePath,
         controller: controller,
         secret: secret,
+        api: api,
+      );
+      _androidSession = session;
+      await session.startLocal(
         perAppMode: settings.effectivePerAppMode,
         packages: settings.perAppSelected,
       );
-
-      final api = MihomoApi(baseUrl: baseUrl, secret: secret);
-      final version = await _waitAndroidCore(
-        api,
+      final version = await session.waitReady(
         expectVpn: false,
         afterGeneration: beforeStart.generation,
       );
-      final state = await AndroidVpnBridge.getState();
+      final state = await session.getState();
       _androidFd = state.vpnActive ? state.fd : 0;
       _api = api;
       _secret = secret;
@@ -585,41 +583,6 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       showToast(message);
     }
-  }
-
-  Future<String> _waitAndroidCore(
-    MihomoApi api, {
-    required bool expectVpn,
-    int? afterGeneration,
-    Duration timeout = const Duration(seconds: 25),
-  }) async {
-    final deadline = DateTime.now().add(timeout);
-    String? lastError;
-    while (DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      final state = await AndroidVpnBridge.getState();
-      if (state.error != null && state.error!.isNotEmpty) {
-        lastError = state.error;
-        break;
-      }
-      if (!state.running && !state.started) {
-        lastError = '内核服务已停止';
-        break;
-      }
-      if (!state.started) continue;
-      if (afterGeneration != null && state.generation <= afterGeneration) {
-        continue;
-      }
-      try {
-        final version = await api.getVersion().timeout(
-          const Duration(seconds: 2),
-        );
-        if (state.vpnActive == expectVpn) return version;
-      } catch (e) {
-        lastError = _errorText(e);
-      }
-    }
-    throw CoreException(lastError ?? '内核启动超时');
   }
 
   Future<void> _switchAndroidVpn(bool enable) async {
@@ -645,20 +608,27 @@ class AppController extends ChangeNotifier {
       connecting = true;
       coreError = null;
       notifyListeners();
-      await AndroidVpnBridge.setVpnEnabled(
+      final api =
+          _api ??
+          MihomoApi(baseUrl: 'http://$_controllerAddr', secret: _secret);
+      final session = _androidSession ?? AndroidCoreSession(
+        homeDir: p.join(_dataDir, 'core'),
+        runtimePath: _androidRuntimePath(),
+        controller: _controllerAddr,
+        secret: _secret,
+        api: api,
+      );
+      _androidSession = session;
+      await session.setVpnEnabled(
         enable,
         perAppMode: settings.effectivePerAppMode,
         packages: settings.perAppSelected,
       );
-      final api =
-          _api ??
-          MihomoApi(baseUrl: 'http://$_controllerAddr', secret: _secret);
-      final version = await _waitAndroidCore(
-        api,
+      final version = await session.waitReady(
         expectVpn: enable,
         afterGeneration: initialState.generation,
       );
-      final state = await AndroidVpnBridge.getState();
+      final state = await session.getState();
       _api = api;
       coreVersion = version;
       _androidFd = state.vpnActive ? state.fd : 0;
@@ -697,8 +667,14 @@ class AppController extends ChangeNotifier {
   Future<void> stopAndroid() async {
     _stopSession();
     try {
-      await AndroidVpnBridge.stopVpn();
+      final session = _androidSession;
+      if (session != null) {
+        await session.stop();
+      } else {
+        await AndroidVpnBridge.stopVpn();
+      }
     } catch (_) {}
+    _androidSession = null;
     _androidFd = 0;
     running = false;
     connecting = false;
@@ -763,16 +739,9 @@ class AppController extends ChangeNotifier {
     downTotal = 0;
     downHistory = List<int>.filled(20, 0);
     upHistory = List<int>.filled(20, 0);
-    connections = [];
-    _connectionsSignature = '';
-    if (!keepProxies) {
-      proxyGroups = [];
-      _proxiesSignature = '';
-      _proxiesRaw = {};
-    }
-    exitIpInfo = null;
-    exitIpError = null;
-    checkingExitIp = false;
+    _connectionFeed.reset();
+    if (!keepProxies) _proxyStore.clearGroups();
+    _exitMonitor.clear();
     startedAt = null;
     _healthFails = 0;
   }
@@ -918,7 +887,7 @@ class AppController extends ChangeNotifier {
     }
     try {
       await _launchLocal(elevated: elevated);
-      _restartAttempt = 0;
+      _restartBackoff.reset();
       _supervisorTimer?.cancel();
       _supervisorTimer = null;
     } catch (e) {
@@ -929,7 +898,7 @@ class AppController extends ChangeNotifier {
         connecting = true;
         try {
           await _launchLocal(elevated: false);
-          _restartAttempt = 0;
+          _restartBackoff.reset();
           showToast('$firstError，已以普通模式启动（未启用 TUN）');
           return;
         } catch (fallbackError) {
@@ -1078,144 +1047,74 @@ class AppController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   void _startStreams() {
-    _sessionId++;
-    final session = _sessionId;
-    _connectTraffic(session);
-    _connectLogs(session);
+    final api = _api;
+    if (api == null || !running) return;
+    _streams.start(
+      trafficUri: api.wsUri('/traffic'),
+      logsUri: api.wsUri('/logs', {'level': 'info'}),
+      isActive: () => running,
+      onTraffic: _handleTrafficMessage,
+      onLog: _handleLogMessage,
+    );
   }
 
-  void _connectTraffic(int session) {
-    if (session != _sessionId || !running) return;
-    final api = _api;
-    if (api == null) return;
+  void _handleTrafficMessage(dynamic event) {
     try {
-      final channel = WebSocketChannel.connect(api.wsUri('/traffic'));
-      _trafficChannel = channel;
-      _trafficSub = channel.stream.listen(
-        (event) {
-          if (session != _sessionId || !running) return;
-          try {
-            final data = jsonDecode(event.toString());
-            if (data is! Map) return;
-            final newUp = (data['up'] as num?)?.toInt() ?? 0;
-            final newDown = (data['down'] as num?)?.toInt() ?? 0;
-            final newUpTotal = (data['upTotal'] as num?)?.toInt() ?? upTotal;
-            final newDownTotal =
-                (data['downTotal'] as num?)?.toInt() ?? downTotal;
-            final newDownHistory = [...downHistory.skip(1), newDown];
-            final newUpHistory = [...upHistory.skip(1), newUp];
-            final changed =
-                newUp != upSpeed ||
-                newDown != downSpeed ||
-                newUpTotal != upTotal ||
-                newDownTotal != downTotal ||
-                !listEquals(newDownHistory, downHistory) ||
-                !listEquals(newUpHistory, upHistory);
-            upSpeed = newUp;
-            downSpeed = newDown;
-            upTotal = newUpTotal;
-            downTotal = newDownTotal;
-            downHistory = newDownHistory;
-            upHistory = newUpHistory;
-            if (changed) notifyListeners();
-          } catch (_) {}
-        },
-        onDone: () {
-          if (session == _sessionId && running) {
-            _trafficReconnect?.cancel();
-            _trafficReconnect = Timer(const Duration(milliseconds: 1500), () {
-              _connectTraffic(session);
-            });
-          }
-        },
-        onError: (_) {
-          if (session == _sessionId && running) {
-            _trafficReconnect?.cancel();
-            _trafficReconnect = Timer(const Duration(milliseconds: 1500), () {
-              _connectTraffic(session);
-            });
-          }
-        },
-        cancelOnError: true,
-      );
-    } catch (_) {
-      _trafficReconnect?.cancel();
-      _trafficReconnect = Timer(const Duration(milliseconds: 1500), () {
-        _connectTraffic(session);
-      });
-    }
+      final data = jsonDecode(event.toString());
+      if (data is! Map) return;
+      final newUp = (data['up'] as num?)?.toInt() ?? 0;
+      final newDown = (data['down'] as num?)?.toInt() ?? 0;
+      final newUpTotal = (data['upTotal'] as num?)?.toInt() ?? upTotal;
+      final newDownTotal = (data['downTotal'] as num?)?.toInt() ?? downTotal;
+      final newDownHistory = [...downHistory.skip(1), newDown];
+      final newUpHistory = [...upHistory.skip(1), newUp];
+      final changed =
+          newUp != upSpeed ||
+          newDown != downSpeed ||
+          newUpTotal != upTotal ||
+          newDownTotal != downTotal ||
+          !listEquals(newDownHistory, downHistory) ||
+          !listEquals(newUpHistory, upHistory);
+      upSpeed = newUp;
+      downSpeed = newDown;
+      upTotal = newUpTotal;
+      downTotal = newDownTotal;
+      downHistory = newDownHistory;
+      upHistory = newUpHistory;
+      if (changed) notifyListeners();
+    } catch (_) {}
   }
 
-  void _connectLogs(int session) {
-    if (session != _sessionId || !running) return;
-    final api = _api;
-    if (api == null) return;
+  void _handleLogMessage(dynamic event) {
     try {
-      final channel = WebSocketChannel.connect(
-        api.wsUri('/logs', {'level': 'info'}),
-      );
-      _logsChannel = channel;
-      _logsSub = channel.stream.listen(
-        (event) {
-          if (session != _sessionId || !running) return;
-          try {
-            final data = jsonDecode(event.toString());
-            if (data is! Map) return;
-            final payload = data['payload']?.toString() ?? '';
-            if (payload.isEmpty) return;
-            final type = (data['type']?.toString() ?? 'info').toLowerCase();
-            String level;
-            if (type.contains('warn')) {
-              level = 'WARN';
-            } else if (type.contains('err')) {
-              level = 'ERROR';
-            } else if (payload.contains(' match ') ||
-                (payload.contains('-->') && payload.contains(' using '))) {
-              level = 'MATCH';
-            } else {
-              level = 'INFO';
-            }
-            if (logPaused) return;
-            _addLog(LogEntry(time: nowClock(), level: level, message: payload));
-          } catch (_) {}
-        },
-        onDone: () {
-          if (session == _sessionId && running) {
-            _logsReconnect?.cancel();
-            _logsReconnect = Timer(const Duration(milliseconds: 1500), () {
-              _connectLogs(session);
-            });
-          }
-        },
-        onError: (_) {
-          if (session == _sessionId && running) {
-            _logsReconnect?.cancel();
-            _logsReconnect = Timer(const Duration(milliseconds: 1500), () {
-              _connectLogs(session);
-            });
-          }
-        },
-        cancelOnError: true,
-      );
-    } catch (_) {
-      _logsReconnect?.cancel();
-      _logsReconnect = Timer(const Duration(milliseconds: 1500), () {
-        _connectLogs(session);
-      });
-    }
+      final data = jsonDecode(event.toString());
+      if (data is! Map) return;
+      final payload = data['payload']?.toString() ?? '';
+      if (payload.isEmpty) return;
+      final type = (data['type']?.toString() ?? 'info').toLowerCase();
+      String level;
+      if (type.contains('warn')) {
+        level = 'WARN';
+      } else if (type.contains('err')) {
+        level = 'ERROR';
+      } else if (payload.contains(' match ') ||
+          (payload.contains('-->') && payload.contains(' using '))) {
+        level = 'MATCH';
+      } else {
+        level = 'INFO';
+      }
+      if (_logStore.paused) return;
+      _addLog(LogEntry(time: nowClock(), level: level, message: payload));
+    } catch (_) {}
   }
 
   void _addLog(LogEntry entry) {
-    logs.add(entry);
-    if (logs.length > 800) {
-      logs.removeRange(0, logs.length - 800);
-    }
+    _logStore.add(entry);
     notifyListeners();
   }
 
   void _addSystemLog(String message) {
-    logs.add(LogEntry(time: nowClock(), level: 'INFO', message: message));
-    if (logs.length > 800) logs.removeRange(0, logs.length - 800);
+    _logStore.addSystem(message);
   }
 
   void _startTimers() {
@@ -1244,25 +1143,11 @@ class AppController extends ChangeNotifier {
   }
 
   void _stopStreams() {
-    _trafficReconnect?.cancel();
-    _logsReconnect?.cancel();
-    _trafficReconnect = null;
-    _logsReconnect = null;
-    _trafficSub?.cancel();
-    _logsSub?.cancel();
-    _trafficSub = null;
-    _logsSub = null;
-    _trafficChannel?.sink.close();
-    _logsChannel?.sink.close();
-    _trafficChannel = null;
-    _logsChannel = null;
+    _streams.stop();
   }
 
   void _stopSession() {
-    _sessionId++;
-    _exitCheckTimer?.cancel();
-    _exitCheckTimer = null;
-    _exitCheckPending = false;
+    _exitMonitor.invalidate();
     _stopStreams();
     _stopTimers();
   }
@@ -1310,6 +1195,7 @@ class AppController extends ChangeNotifier {
       try {
         await AndroidVpnBridge.stopVpn();
       } catch (_) {}
+      _androidSession = null;
       _androidFd = 0;
       settings.proxyEnabled = false;
       await _persistSettings();
@@ -1525,471 +1411,65 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _autoCheckExitIp() async {
-    if (checkingExitIp) {
-      _exitCheckPending = true;
-      return;
-    }
-    final api = _api;
-    if (!running || api == null) return;
-    final session = _sessionId;
-    checkingExitIp = true;
-    exitIpError = null;
-    notifyListeners();
-    Object? lastError;
-    try {
-      const delays = [0, 500, 800, 1200, 1600];
-      for (final delay in delays) {
-        if (session != _sessionId || !running) return;
-        if (delay > 0) {
-          await Future<void>.delayed(Duration(milliseconds: delay));
-        }
-        if (session != _sessionId || !running) return;
-        final direct = _exitProbeDirect;
-        try {
-          final info = await api.checkExitIp(direct: direct);
-          if (direct != _exitProbeDirect) {
-            _exitCheckPending = true;
-            return;
-          }
-          exitIpInfo = info;
-          exitIpError = null;
-          lastError = null;
-          break;
-        } catch (e) {
-          lastError = e;
-        }
-      }
-      if (session != _sessionId) return;
-      if (lastError != null) {
-        exitIpError = lastError is ExitIpException
-            ? lastError.message
-            : _errorText(lastError);
-      }
-    } finally {
-      checkingExitIp = false;
-      notifyListeners();
-      if (_exitCheckPending && running && !_shuttingDown) {
-        _exitCheckPending = false;
-        _scheduleExitCheck(120);
-      }
-    }
-  }
+  Future<void> _autoCheckExitIp() => _exitMonitor.autoCheck();
 
-  void _scheduleExitCheck([int delayMs = 450]) {
-    _exitCheckTimer?.cancel();
-    _exitCheckTimer = Timer(Duration(milliseconds: delayMs), () {
-      _exitCheckTimer = null;
-      unawaited(checkExitIp(silent: true));
-    });
-  }
+  void _scheduleExitCheck([int delayMs = 450]) => _exitMonitor.schedule(delayMs);
 
-  Future<void> checkExitIp({bool silent = false}) async {
-    if (checkingExitIp) {
-      _exitCheckPending = true;
-      return;
-    }
-    final api = _api;
-    if (!running || api == null) {
-      if (!silent) showToast('内核未运行');
-      return;
-    }
-    checkingExitIp = true;
-    exitIpError = null;
-    notifyListeners();
-    final direct = _exitProbeDirect;
-    try {
-      final info = await api.checkExitIp(direct: direct);
-      if (direct != _exitProbeDirect) {
-        _exitCheckPending = true;
-        return;
-      }
-      exitIpInfo = info;
-    } on ExitIpException catch (e) {
-      if (direct != _exitProbeDirect) {
-        _exitCheckPending = true;
-        return;
-      }
-      exitIpError = e.message;
-      if (!silent) showToast(e.message);
-    } catch (e) {
-      if (direct != _exitProbeDirect) {
-        _exitCheckPending = true;
-        return;
-      }
-      exitIpError = _errorText(e);
-      if (!silent) showToast(exitIpError!);
-    } finally {
-      checkingExitIp = false;
-      notifyListeners();
-      if (_exitCheckPending && running && !_shuttingDown) {
-        _exitCheckPending = false;
-        _scheduleExitCheck(120);
-      }
-    }
-  }
+  Future<void> checkExitIp({bool silent = false}) =>
+      _exitMonitor.check(silent: silent);
 
   // ---------------------------------------------------------------------------
   // Proxies
   // ---------------------------------------------------------------------------
 
-  Future<void> fetchProxies({bool silent = false}) async {
-    final api = _api;
-    if (api == null || _fetchingProxies) return;
-    _fetchingProxies = true;
-    try {
-      final results = await Future.wait([
-        api.getProxies(),
-        api.getProviderProxies(),
-      ]);
-      _applyProxies(
-        Map<String, dynamic>.from(results[0]),
-        Map<String, dynamic>.from(results[1]),
-      );
-      final signature = proxyGroups
-          .map(
-            (g) =>
-                '${g.name}:${g.type}:${g.now}:${g.nodes.map((n) => '${n.name}/${n.type}/${n.providerName}/${n.delay}/${n.alive}').join(',')}',
-          )
-          .join('|');
-      if (signature != _proxiesSignature) {
-        _proxiesSignature = signature;
-        notifyListeners();
-      }
-    } catch (e) {
-      if (!silent) showToast(_errorText(e));
-    } finally {
-      _fetchingProxies = false;
-    }
-  }
+  Future<void> fetchProxies({bool silent = false}) =>
+      _proxyStore.fetch(silent: silent);
 
-  void _applyProxies(
-    Map<String, dynamic> raw, [
-    Map<String, dynamic> providers = const {},
-  ]) {
-    final parsed = parseProxies(raw, providers, _profileGroupOrder());
-    _proxiesRaw = parsed.entries;
-    proxyGroups = parsed.groups;
-    final groups = visibleProxyGroups;
-    if (groups.isEmpty) {
-      activeGroup = '';
-    } else if (!groups.any((g) => g.name == activeGroup)) {
-      final hasGlobal = groups.any((g) => g.name == 'GLOBAL');
-      activeGroup = settings.mode == 'global' && hasGlobal
-          ? 'GLOBAL'
-          : groups.first.name;
-    }
-  }
+  void _syncActiveGroupForMode() => _proxyStore.syncActiveGroupForMode();
 
-  void _syncActiveGroupForMode() {
-    final groups = visibleProxyGroups;
-    if (groups.isEmpty) {
-      activeGroup = '';
-      return;
-    }
-    if (settings.mode == 'global' && groups.any((g) => g.name == 'GLOBAL')) {
-      activeGroup = 'GLOBAL';
-      return;
-    }
-    if (!groups.any((g) => g.name == activeGroup)) {
-      activeGroup = groups.first.name;
-    }
-  }
+  void selectGroup(String name) => _proxyStore.selectGroup(name);
 
-  List<String> _profileGroupOrder() {
-    final active = activeProfileOrNull;
-    if (active == null) return [];
-    try {
-      final doc = loadYaml(active.rawYaml);
-      if (doc is Map) {
-        final list = doc['proxy-groups'];
-        if (list is List) {
-          return list
-              .whereType<Map>()
-              .map((e) => e['name']?.toString() ?? '')
-              .where((e) => e.isNotEmpty)
-              .toList();
-        }
-      }
-    } catch (_) {}
-    return [];
-  }
+  void setProxySearch(String value) => _proxyStore.setSearch(value);
 
-  void selectGroup(String name) {
-    if (activeGroup == name) return;
-    activeGroup = name;
-    notifyListeners();
-  }
+  void toggleProxySort() => _proxyStore.toggleSort();
 
-  void setProxySearch(String value) {
-    proxySearch = value;
-    notifyListeners();
-  }
+  Future<void> selectNode(String nodeName) => _proxyStore.selectNode(nodeName);
 
-  void toggleProxySort() {
-    proxySortLatency = !proxySortLatency;
-    notifyListeners();
-  }
-
-  Future<void> selectNode(String nodeName) async {
-    final api = _api;
-    final group = currentGroup;
-    if (!running || api == null || group == null) {
-      showToast('内核未运行');
-      return;
-    }
-    if (!group.canSelect) {
-      showToast('「${group.name}」是${group.displayType}分组，无法手动切换');
-      return;
-    }
-    final previous = group.now;
-    if (previous == nodeName) return;
-    proxyGroups = proxyGroups
-        .map(
-          (g) => g.name == group.name
-              ? ProxyGroup(
-                  name: g.name,
-                  type: g.type,
-                  now: nodeName,
-                  all: g.all,
-                  nodes: g.nodes,
-                )
-              : g,
-        )
-        .toList();
-    notifyListeners();
-    try {
-      await api.selectProxy(group.name, nodeName);
-      showToast('${group.name} → $nodeName');
-    } catch (e) {
-      proxyGroups = proxyGroups
-          .map(
-            (g) => g.name == group.name
-                ? ProxyGroup(
-                    name: g.name,
-                    type: g.type,
-                    now: previous,
-                    all: g.all,
-                    nodes: g.nodes,
-                  )
-                : g,
-          )
-          .toList();
-      notifyListeners();
-      showToast(_errorText(e));
-    }
-  }
-
-  Future<void> testLatency() async {
-    final api = _api;
-    final group = currentGroup;
-    if (!running || api == null) {
-      showToast('请先启动内核');
-      return;
-    }
-    if (testingLatency) return;
-    if (group == null) {
-      showToast('当前没有可测试的分组');
-      return;
-    }
-    final targets = group.nodes.where(isLatencyTestable).toList();
-    if (targets.isEmpty) {
-      showToast('当前分组没有可测速的节点');
-      return;
-    }
-    testingLatency = true;
-    notifyListeners();
-    final results = <String, int>{};
-    var cursor = 0;
-    Future<void> worker() async {
-      while (true) {
-        final idx = cursor++;
-        if (idx >= targets.length) break;
-        final node = targets[idx];
-        final delay = node.hasProvider
-            ? await api.getProviderDelay(node.providerName, node.name)
-            : await api.getDelay(node.name);
-        results[node.name] = delay ?? 0;
-      }
-    }
-
-    final workers = List.generate(min(6, targets.length), (_) => worker());
-    try {
-      await Future.wait(workers);
-    } catch (_) {}
-    final groupName = group.name;
-    proxyGroups = proxyGroups.map((g) {
-      if (g.name != groupName) return g;
-      final nodes = g.nodes.map((n) {
-        if (!results.containsKey(n.name)) return n;
-        final d = results[n.name]!;
-        final hist = [...n.history, d];
-        return ProxyEntry(
-          name: n.name,
-          type: n.type,
-          now: n.now,
-          all: n.all,
-          delay: d,
-          alive: d > 0,
-          history: hist,
-          providerName: n.providerName,
-        );
-      }).toList();
-      return ProxyGroup(
-        name: g.name,
-        type: g.type,
-        now: g.now,
-        all: g.all,
-        nodes: nodes,
-      );
-    }).toList();
-    testingLatency = false;
-    notifyListeners();
-    showToast('$groupName 测速完成');
-  }
+  Future<void> testLatency() => _proxyStore.testLatency();
 
   // ---------------------------------------------------------------------------
   // Connections
   // ---------------------------------------------------------------------------
 
-  Future<void> fetchConnections({bool silent = false}) async {
-    final api = _api;
-    if (api == null || _fetchingConnections) return;
-    _fetchingConnections = true;
-    try {
-      final data = await api.getConnections();
-      final rawList = data['connections'];
-      final items = <ConnectionItem>[];
-      if (rawList is List) {
-        for (final raw in rawList) {
-          if (raw is! Map) continue;
-          final m = Map<String, dynamic>.from(raw);
-          final meta = m['metadata'] is Map
-              ? Map<String, dynamic>.from(m['metadata'] as Map)
-              : <String, dynamic>{};
-          final chains =
-              (m['chains'] as List?)?.map((e) => e.toString()).toList() ?? [];
-          final chain = chains.isNotEmpty ? chains.first : 'DIRECT';
-          final upperChain = chain.toUpperCase();
-          final isProxy =
-              chain.isNotEmpty &&
-              upperChain != 'DIRECT' &&
-              upperChain != 'REJECT' &&
-              upperChain != 'REJECT-DROP' &&
-              upperChain != 'PASS';
-          var host = meta['host']?.toString() ?? '';
-          if (host.isEmpty) host = meta['destinationIP']?.toString() ?? '未知目标';
-          final portRaw = meta['destinationPort'];
-          final port = portRaw is num
-              ? portRaw.toInt()
-              : int.tryParse('${portRaw ?? ''}') ?? 0;
-          final destIp = meta['destinationIP']?.toString() ?? '';
-          if (meta['host'] != null &&
-              host == destIp &&
-              destIp.contains(':') &&
-              port > 0) {
-            host = '[$host]:$port';
-          } else if (port > 0) {
-            host = '$host:$port';
-          }
-          final network = (meta['network']?.toString() ?? 'tcp').toUpperCase();
-          var process = '';
-          final processPath = meta['processPath']?.toString() ?? '';
-          if (processPath.isNotEmpty) {
-            process = processPath.replaceAll('\\', '/').split('/').last;
-          }
-          if (process.isEmpty) process = '未知进程';
-          items.add(
-            ConnectionItem(
-              id: m['id']?.toString() ?? '',
-              host: host,
-              network: network,
-              process: process,
-              chain: chain,
-              rule:
-                  '${m['rule'] ?? ''}${m['rulePayload'] != null && '${m['rulePayload']}'.isNotEmpty ? '(${m['rulePayload']})' : ''}',
-              download: (m['download'] as num?)?.toInt() ?? 0,
-              upload: (m['upload'] as num?)?.toInt() ?? 0,
-              start: DateTime.tryParse(m['start']?.toString() ?? ''),
-              isProxy: isProxy,
-            ),
-          );
-        }
-      }
-      final signature = items
-          .map(
-            (c) =>
-                '${c.id}|${c.host}|${c.chain}|${c.process}|${c.download}|${c.upload}',
-          )
-          .join(';');
-      if (signature != _connectionsSignature) {
-        _connectionsSignature = signature;
-        connections = items;
-        notifyListeners();
-      }
-    } catch (e, st) {
-      debugPrint('fetchConnections failed: $e\n$st');
-      if (!silent) showToast(_errorText(e));
-    } finally {
-      _fetchingConnections = false;
-    }
-  }
+  Future<void> fetchConnections({bool silent = false}) =>
+      _connectionFeed.fetch(silent: silent);
 
-  Future<void> closeConnection(ConnectionItem item) async {
-    final api = _api;
-    if (api == null) return;
-    try {
-      await api.closeConnection(item.id);
-      connections = connections.where((c) => c.id != item.id).toList();
-      _connectionsSignature = '';
-      notifyListeners();
-      showToast('已断开连接');
-    } catch (e) {
-      showToast(_errorText(e));
-    }
-  }
+  Future<void> closeConnection(ConnectionItem item) =>
+      _connectionFeed.close(item);
 
-  Future<void> clearConnections() async {
-    final api = _api;
-    if (api == null) return;
-    try {
-      await api.clearConnections();
-      connections = [];
-      _connectionsSignature = '';
-      notifyListeners();
-      showToast('已清空全部连接');
-    } catch (e) {
-      showToast(_errorText(e));
-    }
-  }
+  Future<void> clearConnections() => _connectionFeed.clear();
 
-  void setConnFilter(String filter) {
-    connFilter = filter;
-    notifyListeners();
-  }
+  void setConnFilter(String filter) => _connectionFeed.setFilter(filter);
 
-  void setConnSearch(String value) {
-    connSearch = value;
-    notifyListeners();
-  }
+  void setConnSearch(String value) => _connectionFeed.setSearch(value);
 
   // ---------------------------------------------------------------------------
   // Logs
   // ---------------------------------------------------------------------------
 
   void setLogFilter(String filter) {
-    logFilter = filter;
+    _logStore.filter = filter;
     notifyListeners();
   }
 
   void toggleLogPause() {
-    logPaused = !logPaused;
+    _logStore.paused = !_logStore.paused;
     notifyListeners();
-    showToast(logPaused ? '日志输出已暂停' : '日志输出已恢复');
+    showToast(_logStore.paused ? '日志输出已暂停' : '日志输出已恢复');
   }
 
   void clearLogs() {
-    logs = [];
+    _logStore.clear();
     notifyListeners();
     showToast('已清空日志');
   }
@@ -1998,39 +1478,7 @@ class AppController extends ChangeNotifier {
   // Profiles
   // ---------------------------------------------------------------------------
 
-  Future<void> selectProfile(String id) async {
-    final profile = _findProfile(id);
-    if (profile == null) return;
-    if (activeProfileId == id) return;
-    final previousId = activeProfileId;
-    activeProfileId = id;
-    await _persistProfiles();
-    notifyListeners();
-    if (running) {
-      try {
-        await applyActiveProfile();
-        showToast('已切换配置：${profile.name}');
-      } catch (e) {
-        activeProfileId = previousId;
-        await _persistProfiles();
-        notifyListeners();
-        try {
-          await applyActiveProfile();
-        } catch (_) {}
-        showToast('切换配置失败：${_errorText(e)}');
-      }
-      unawaited(fetchProxies(silent: true));
-    } else {
-      showToast('已切换配置：${profile.name}');
-    }
-  }
-
-  Profile? _findProfile(String id) {
-    for (final profile in profiles) {
-      if (profile.id == id) return profile;
-    }
-    return null;
-  }
+  Future<void> selectProfile(String id) => _profiles.select(id);
 
   String _runtimeYamlForActive() {
     return buildRuntimeConfig(
@@ -2052,113 +1500,20 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  Future<void> _waitAndroidRestart(
-    MihomoApi api, {
-    required bool expectVpn,
-    required int afterGeneration,
-    Duration timeout = const Duration(seconds: 25),
-  }) async {
-    coreVersion = await _waitAndroidCore(
-      api,
-      expectVpn: expectVpn,
-      afterGeneration: afterGeneration,
-      timeout: timeout,
-    );
-    final state = await AndroidVpnBridge.getState();
-    _androidFd = state.vpnActive ? state.fd : 0;
-  }
-
   /// Android uses the CMFA mihomo build, where PUT/PATCH /configs is disabled.
   /// Apply a new runtime YAML by rewriting the file and restarting the native
   /// core (re-establishing the VPN TUN when it was active).
   Future<void> _reloadAndroidRuntime() async {
-    final api = _api;
-    if (api == null) throw CoreException('内核尚未启动');
-    final runtimePath = _androidRuntimePath();
-    final previous = await PlatformAdapter.readText(runtimePath);
-    final yaml = _runtimeYamlForActive();
-    await PlatformAdapter.writeText(runtimePath, yaml);
-    final before = await AndroidVpnBridge.getState();
-    final wasVpn = before.vpnActive;
-    final mode = settings.effectivePerAppMode;
-    final packages = settings.perAppSelected;
-    final home = p.join(_dataDir, 'core');
-    try {
-      if (wasVpn) {
-        await AndroidVpnBridge.setVpnEnabled(
-          false,
-          perAppMode: mode,
-          packages: packages,
-        );
-        await _waitAndroidRestart(
-          api,
-          expectVpn: false,
-          afterGeneration: before.generation,
-        );
-        final mid = await AndroidVpnBridge.getState();
-        await AndroidVpnBridge.setVpnEnabled(
-          true,
-          perAppMode: mode,
-          packages: packages,
-        );
-        await _waitAndroidRestart(
-          api,
-          expectVpn: true,
-          afterGeneration: mid.generation,
-        );
-      } else {
-        await AndroidVpnBridge.startCore(
-          homeDir: home,
-          configPath: runtimePath,
-          controller: _controllerAddr,
-          secret: _secret,
-          perAppMode: mode,
-          packages: packages,
-        );
-        await _waitAndroidRestart(
-          api,
-          expectVpn: false,
-          afterGeneration: before.generation,
-        );
-      }
-    } catch (e) {
-      _androidFd = 0;
-      if (previous != null && previous != yaml) {
-        try {
-          final beforeRestore = await AndroidVpnBridge.getState();
-          await PlatformAdapter.writeText(runtimePath, previous);
-          await AndroidVpnBridge.startCore(
-            homeDir: home,
-            configPath: runtimePath,
-            controller: _controllerAddr,
-            secret: _secret,
-            perAppMode: mode,
-            packages: packages,
-          );
-          await _waitAndroidRestart(
-            api,
-            expectVpn: false,
-            afterGeneration: beforeRestore.generation,
-            timeout: const Duration(seconds: 15),
-          );
-          if (wasVpn) {
-            final rolledBack = await AndroidVpnBridge.getState();
-            await AndroidVpnBridge.setVpnEnabled(
-              true,
-              perAppMode: mode,
-              packages: packages,
-            );
-            await _waitAndroidRestart(
-              api,
-              expectVpn: true,
-              afterGeneration: rolledBack.generation,
-              timeout: const Duration(seconds: 20),
-            );
-          }
-        } catch (_) {}
-      }
-      rethrow;
-    }
+    final session = _androidSession;
+    if (session == null) throw CoreException('内核尚未启动');
+    final result = await session.applyRuntimeYaml(
+      yaml: _runtimeYamlForActive(),
+      perAppMode: settings.effectivePerAppMode,
+      packages: settings.perAppSelected,
+    );
+    coreVersion = result.version;
+    final state = result.state;
+    _androidFd = state.vpnActive ? state.fd : 0;
   }
 
   Future<void> applyActiveProfile() async {
@@ -2182,242 +1537,32 @@ class AppController extends ChangeNotifier {
     required String profileId,
     String? rawYaml,
     String? overrideYaml,
-  }) async {
-    final idx = profiles.indexWhere((p) => p.id == profileId);
-    if (idx < 0) throw CoreException('配置不存在');
-    final old = profiles[idx];
-    final newRaw = rawYaml ?? old.rawYaml;
-    final yamlError = validateYamlFragment(newRaw);
-    if (yamlError != null) {
-      throw FormatException(yamlError);
-    }
-    if (overrideYaml != null) {
-      final overrideError = validateYamlFragment(
-        overrideYaml,
-        allowEmpty: true,
-      );
-      if (overrideError != null) {
-        throw FormatException('覆写配置：$overrideError');
-      }
-    }
-    final updated = Profile(
-      id: old.id,
-      name: old.name,
-      url: old.url,
-      rawYaml: newRaw,
-      overrideYaml: overrideYaml ?? old.overrideYaml,
-      updatedAt: old.updatedAt,
-    );
-    profiles[idx] = updated;
-    await _persistProfiles();
-    final isActive = activeProfileId == profileId;
-    if (isActive && running) {
-      try {
-        await applyActiveProfile();
-      } catch (e) {
-        profiles[idx] = old;
-        await _persistProfiles();
-        try {
-          await applyActiveProfile();
-        } catch (_) {}
-        rethrow;
-      }
-    }
-    // Validate that an override fragment can actually be merged even when stopped.
-    if (isActive && !running) {
-      try {
-        buildRuntimeConfig(
-          profile: updated,
-          settings: settings,
-          isAndroid: isAndroid,
-          androidFd: _androidFd > 0 ? _androidFd : 1,
-        );
-      } catch (e) {
-        profiles[idx] = old;
-        await _persistProfiles();
-        rethrow;
-      }
-    }
-    notifyListeners();
-  }
+  }) => _profiles.save(
+    profileId: profileId,
+    rawYaml: rawYaml,
+    overrideYaml: overrideYaml,
+  );
 
   Future<void> addUrlProfile({
     required String name,
     required String url,
-  }) async {
-    final raw = await SubscriptionFetcher.fetch(url);
-    final trimmedUrl = url.trim();
-    var finalName = name.trim();
-    if (finalName.isEmpty) {
-      final host = Uri.tryParse(trimmedUrl)?.host ?? '';
-      finalName = host.isNotEmpty ? host : '订阅配置';
-    }
-    final profile = Profile(
-      id: 'p_${DateTime.now().millisecondsSinceEpoch}',
-      name: finalName,
-      url: trimmedUrl,
-      rawYaml: raw,
-      overrideYaml: Profile.defaultOverrideYaml,
-      updatedAt: DateTime.now(),
-    );
-    await _addProfileAndActivate(profile);
-  }
+  }) => _profiles.addUrl(name: name, url: url);
 
   Future<void> addLocalProfile({
     required String name,
     required String content,
-  }) async {
-    final yamlError = validateYamlFragment(content);
-    if (yamlError != null) throw FormatException(yamlError);
-    var finalName = name.trim();
-    if (finalName.isEmpty) finalName = '本地配置';
-    final profile = Profile(
-      id: 'p_${DateTime.now().millisecondsSinceEpoch}',
-      name: finalName,
-      url: '',
-      rawYaml: content,
-      overrideYaml: Profile.defaultOverrideYaml,
-      updatedAt: DateTime.now(),
-    );
-    await _addProfileAndActivate(profile);
-  }
+  }) => _profiles.addLocal(name: name, content: content);
 
-  Future<void> _addProfileAndActivate(Profile profile) async {
-    final oldProfiles = List<Profile>.from(profiles);
-    final oldActive = activeProfileId;
-    profiles = [profile, ...profiles];
-    activeProfileId = profile.id;
-    await _persistProfiles();
-    if (running) {
-      try {
-        await applyActiveProfile();
-      } catch (e) {
-        profiles = oldProfiles;
-        activeProfileId = oldActive;
-        await _persistProfiles();
-        rethrow;
-      }
-    }
-    notifyListeners();
-  }
+  Future<bool> updateProfile(String id) => _profiles.update(id);
 
-  Future<bool> updateProfile(String id) async {
-    final profile = _findProfile(id);
-    if (profile == null) return false;
-    if (profile.url.trim().isEmpty) {
-      showToast('「${profile.name}」是本地配置，无法在线更新');
-      return false;
-    }
-    if (updatingProfiles.contains(id)) return false;
-    updatingProfiles.add(id);
-    notifyListeners();
-    try {
-      final raw = await SubscriptionFetcher.fetch(profile.url);
-      final idx = profiles.indexWhere((p) => p.id == id);
-      if (idx < 0) return false;
-      final current = profiles[idx];
-      profiles[idx] = Profile(
-        id: current.id,
-        name: current.name,
-        url: current.url,
-        rawYaml: raw,
-        overrideYaml: current.overrideYaml,
-        updatedAt: DateTime.now(),
-      );
-      await _persistProfiles();
-      if (activeProfileId == id && running) {
-        await applyActiveProfile();
-      }
-      if (activeProfileId == id) unawaited(fetchProxies(silent: true));
-      notifyListeners();
-      showToast('订阅 ${profile.name} 已更新');
-      return true;
-    } catch (e) {
-      showToast('更新失败：${_errorText(e)}');
-      return false;
-    } finally {
-      updatingProfiles.remove(id);
-      notifyListeners();
-    }
-  }
-
-  Future<void> updateAllProfiles() async {
-    final targets = profiles.where((p) => p.url.trim().isNotEmpty).toList();
-    if (targets.isEmpty) {
-      showToast('没有可在线更新的订阅');
-      return;
-    }
-    for (final target in targets) {
-      updatingProfiles.add(target.id);
-    }
-    notifyListeners();
-    var success = 0;
-    var failed = 0;
-    var activeChanged = false;
-    for (final target in targets) {
-      try {
-        final raw = await SubscriptionFetcher.fetch(target.url);
-        final idx = profiles.indexWhere((p) => p.id == target.id);
-        if (idx >= 0) {
-          final current = profiles[idx];
-          profiles[idx] = Profile(
-            id: current.id,
-            name: current.name,
-            url: current.url,
-            rawYaml: raw,
-            overrideYaml: current.overrideYaml,
-            updatedAt: DateTime.now(),
-          );
-          if (current.id == activeProfileId) activeChanged = true;
-          success++;
-        }
-      } catch (_) {
-        failed++;
-      }
-      updatingProfiles.remove(target.id);
-      notifyListeners();
-    }
-    await _persistProfiles();
-    if (activeChanged && running) {
-      try {
-        await applyActiveProfile();
-      } catch (e) {
-        showToast('订阅已下载，但应用到内核失败：${_errorText(e)}');
-        notifyListeners();
-        return;
-      }
-    }
-    if (activeChanged) unawaited(fetchProxies(silent: true));
-    notifyListeners();
-    if (failed == 0) {
-      showToast('全部订阅已更新（$success 个）');
-    } else {
-      showToast('已更新 $success 个订阅，$failed 个失败');
-    }
-  }
+  Future<void> updateAllProfiles() => _profiles.updateAll();
 
   Future<void> deleteProfile(String id) async {
-    final wasActive = activeProfileId == id;
-    profiles.removeWhere((p) => p.id == id);
-    if (wasActive) {
-      activeProfileId = profiles.isEmpty ? '' : profiles.first.id;
-    }
     if (editingProfileId == id) {
       editingProfileId = null;
       editingOverride = false;
     }
-    await _persistProfiles();
-    notifyListeners();
-    final deletedLast = profiles.isEmpty;
-    if (wasActive && running) {
-      try {
-        await applyActiveProfile();
-      } catch (e) {
-        showToast('配置已删除，但热重载失败：${_errorText(e)}');
-        return;
-      }
-    }
-    showToast(deletedLast ? '已删除最后一个配置（内核保持运行）' : '已删除配置');
+    await _profiles.delete(id);
   }
 
   void openEditor(String profileId, {bool override = false}) {
@@ -2507,30 +1652,15 @@ class AppController extends ChangeNotifier {
     if (_masterSwitching) return;
     _masterSwitching = true;
     try {
-      final api = _api;
-      if (api == null) return;
-      final before = await AndroidVpnBridge.getState();
-      await AndroidVpnBridge.setVpnEnabled(
-        false,
+      final session = _androidSession;
+      if (session == null) return;
+      final result = await session.restartVpn(
         perAppMode: settings.effectivePerAppMode,
         packages: settings.perAppSelected,
       );
-      await _waitAndroidRestart(
-        api,
-        expectVpn: false,
-        afterGeneration: before.generation,
-      );
-      final mid = await AndroidVpnBridge.getState();
-      await AndroidVpnBridge.setVpnEnabled(
-        true,
-        perAppMode: settings.effectivePerAppMode,
-        packages: settings.perAppSelected,
-      );
-      await _waitAndroidRestart(
-        api,
-        expectVpn: true,
-        afterGeneration: mid.generation,
-      );
+      if (result.version.isNotEmpty) coreVersion = result.version;
+      final state = result.state;
+      _androidFd = state.vpnActive ? state.fd : 0;
     } catch (_) {
     } finally {
       _masterSwitching = false;
@@ -2566,9 +1696,7 @@ class AppController extends ChangeNotifier {
     _shuttingDown = true;
     _supervisorTimer?.cancel();
     _supervisorTimer = null;
-    _exitCheckTimer?.cancel();
-    _exitCheckTimer = null;
-    _exitCheckPending = false;
+    _exitMonitor.invalidate();
     PlatformAdapter.onCoreExit = null;
     _stopSession();
     final tasks = <Future<void>>[];
@@ -2585,6 +1713,7 @@ class AppController extends ChangeNotifier {
       );
     }
     if (isAndroid) {
+      _androidSession = null;
       tasks.add(
         AndroidVpnBridge.stopVpn()
             .timeout(const Duration(seconds: 3))
@@ -2609,6 +1738,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _stopSession();
+    _exitMonitor.dispose();
     toastNotifier.dispose();
     super.dispose();
   }

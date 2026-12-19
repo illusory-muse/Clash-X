@@ -54,7 +54,7 @@ class ConnectionsView extends StatelessWidget {
     final c = AppScope.of(context);
     final list = _filtered(c.connections, c.connFilter, c.connSearch);
 
-    return SingleChildScrollView(
+    return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -89,30 +89,31 @@ class ConnectionsView extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          GlassCard(
-            padding: EdgeInsets.zero,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(15),
-              child: list.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Center(
-                        child: Text(
-                          c.running ? '暂无活跃连接' : '内核未运行',
-                          style: context.text(size: 12, color: cx.text3),
+          Expanded(
+            child: GlassCard(
+              padding: EdgeInsets.zero,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(15),
+                child: list.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Center(
+                          child: Text(
+                            c.running ? '暂无活跃连接' : '内核未运行',
+                            style: context.text(size: 12, color: cx.text3),
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: EdgeInsets.zero,
+                        itemCount: list.length,
+                        itemBuilder: (context, index) => _DesktopConnRow(
+                          item: list[index],
+                          first: index == 0,
+                          onClose: () => c.closeConnection(list[index]),
                         ),
                       ),
-                    )
-                  : Column(
-                      children: [
-                        for (var i = 0; i < list.length; i++)
-                          _DesktopConnRow(
-                            item: list[i],
-                            first: i == 0,
-                            onClose: () => c.closeConnection(list[i]),
-                          ),
-                      ],
-                    ),
+              ),
             ),
           ),
         ],
