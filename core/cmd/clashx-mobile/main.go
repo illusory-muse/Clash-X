@@ -174,7 +174,19 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 	controller := goString(env, controllerJ)
 	secret := goString(env, secretJ)
 
+	// The fd handed over by Kotlin is always owned by this function until a
+	// successful start commits it to ownedTunFd. Any early failure must close
+	// it so Android can tear the VPN interface down.
+	incomingFd := int(fd)
+	pendingFd := incomingFd
+	closePending := func() {
+		if pendingFd > 0 {
+			_ = syscall.Close(pendingFd)
+			pendingFd = 0
+		}
+	}
 	fail := func(err error) unsafe.Pointer {
+		closePending()
 		return javaString(env, err.Error())
 	}
 
@@ -188,26 +200,46 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 	if err != nil {
 		return fail(fmt.Errorf("无法读取运行时配置: %w", err))
 	}
-	patched, err := patchTunForFD(raw, int(fd))
+
+	// sing-tun wraps the descriptor in an os.File and closes it on stop. Give
+	// it a private dup so pendingFd is closed exactly once here on stop,
+	// without double-closing the descriptor sing-tun owns.
+	tunFd := 0
+	if pendingFd > 0 {
+		dup, dupErr := syscall.Dup(pendingFd)
+		if dupErr != nil {
+			return fail(fmt.Errorf("复制 TUN 文件描述符失败: %w", dupErr))
+		}
+		tunFd = dup
+	}
+	patched, err := patchTunForFD(raw, tunFd)
 	if err != nil {
+		if tunFd > 0 {
+			_ = syscall.Close(tunFd)
+		}
 		return fail(err)
 	}
 
 	stateMu.Lock()
 	if coreRunning {
 		stateMu.Unlock()
+		if tunFd > 0 {
+			_ = syscall.Close(tunFd)
+		}
 		return fail(errors.New("内核已在运行"))
 	}
 	stateMu.Unlock()
 
 	attached := false
-	if fd > 0 {
+	if tunFd > 0 {
 		if rc := C.cx_jni_attach(env, vpn); rc != 0 {
+			_ = syscall.Close(tunFd)
 			return fail(fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc)))
 		}
 		attached = true
 		if err := installProtectHook(); err != nil {
 			C.cx_jni_release(env)
+			_ = syscall.Close(tunFd)
 			return fail(err)
 		}
 	}
@@ -228,19 +260,16 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 		if attached {
 			C.cx_jni_release(env)
 		}
-		if fd > 0 {
-			_ = syscall.Close(int(fd))
+		if tunFd > 0 {
+			_ = syscall.Close(tunFd)
 		}
 		return fail(fmt.Errorf("Mihomo 内核启动失败: %w", err))
 	}
 
 	stateMu.Lock()
 	coreRunning = true
-	if fd > 0 {
-		ownedTunFd = int(fd)
-	} else {
-		ownedTunFd = -1
-	}
+	ownedTunFd = pendingFd
+	pendingFd = 0
 	stateMu.Unlock()
 	return nil
 }
@@ -254,11 +283,12 @@ func Java_com_clashx_core_NativeCore_stop(env unsafe.Pointer, thiz unsafe.Pointe
 	ownedTunFd = -1
 	stateMu.Unlock()
 	if wasRunning {
+		// StopAll closes the private dup owned by sing-tun.
 		cxcore.StopAll()
 	}
 	if tunFd >= 0 {
-		// Guarantee the TUN file descriptor is closed so Android cancels the
-		// VPN interface (sing-tun may already have closed it; EBADF is fine).
+		// Close our own incoming descriptor exactly once; Kotlin keeps and
+		// closes the original ParcelFileDescriptor separately.
 		_ = syscall.Close(tunFd)
 	}
 	removeProtectHook()

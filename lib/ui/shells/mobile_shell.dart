@@ -113,26 +113,20 @@ class _MobileShellState extends State<MobileShell> {
     );
   }
 
+  static const _pageOrder = [
+    'control',
+    'proxies',
+    'profiles',
+    'tools',
+    'connections',
+    'logs',
+    'perapp',
+  ];
+
   int _mobilePageOrder(AppController c) {
     if (c.activeTab == 'profiles' && c.editingProfileId != null) return 10;
-    switch (c.activeTab) {
-      case 'control':
-        return 0;
-      case 'proxies':
-        return 1;
-      case 'profiles':
-        return 2;
-      case 'tools':
-        return 3;
-      case 'connections':
-        return 4;
-      case 'logs':
-        return 5;
-      case 'perapp':
-        return 6;
-      default:
-        return 0;
-    }
+    final idx = _pageOrder.indexOf(c.activeTab);
+    return idx < 0 ? 0 : idx;
   }
 
   String _currentMobileTab(AppController c) {

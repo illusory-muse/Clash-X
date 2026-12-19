@@ -392,7 +392,7 @@ class AppleSegmented<T> extends StatelessWidget {
   }
 }
 
-class _SegButton<T> extends StatefulWidget {
+class _SegButton<T> extends StatelessWidget {
   const _SegButton({
     required this.item,
     required this.selected,
@@ -408,21 +408,15 @@ class _SegButton<T> extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_SegButton<T>> createState() => _SegButtonState<T>();
-}
-
-class _SegButtonState<T> extends State<_SegButton<T>> {
-  @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final selected = widget.selected;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
+        onTap: onTap,
         child: Container(
-          height: widget.height,
+          height: height,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: selected ? cx.glassCardHover : Colors.transparent,
@@ -431,9 +425,9 @@ class _SegButtonState<T> extends State<_SegButton<T>> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (widget.item.icon != null) ...[
+              if (item.icon != null) ...[
                 Icon(
-                  widget.item.icon,
+                  item.icon,
                   size: 13,
                   color: selected ? cx.text1 : cx.text2,
                 ),
@@ -441,11 +435,11 @@ class _SegButtonState<T> extends State<_SegButton<T>> {
               ],
               Flexible(
                 child: Text(
-                  widget.item.label,
+                  item.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.text(
-                    size: widget.textSize,
+                    size: textSize,
                     weight: selected ? FontWeight.w600 : FontWeight.w500,
                     color: selected ? cx.text1 : cx.text2,
                   ),
@@ -1326,9 +1320,6 @@ class _CxPageSwitcherState extends State<CxPageSwitcher>
         }
       });
 
-  late Widget _current = widget.child;
-  late Object _currentKey = widget.pageKey;
-  late int _currentOrder = widget.order;
   Widget? _previous;
   Object? _previousKey;
   int _direction = 1;
@@ -1336,17 +1327,11 @@ class _CxPageSwitcherState extends State<CxPageSwitcher>
   @override
   void didUpdateWidget(covariant CxPageSwitcher oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.pageKey != _currentKey) {
-      _previous = _current;
-      _previousKey = _currentKey;
-      _direction = widget.order >= _currentOrder ? 1 : -1;
-      _current = widget.child;
-      _currentKey = widget.pageKey;
-      _currentOrder = widget.order;
+    if (widget.pageKey != oldWidget.pageKey) {
+      _previous = oldWidget.child;
+      _previousKey = oldWidget.pageKey;
+      _direction = widget.order >= oldWidget.order ? 1 : -1;
       _controller.forward(from: 0);
-    } else {
-      _current = widget.child;
-      _currentOrder = widget.order;
     }
   }
 
@@ -1367,24 +1352,29 @@ class _CxPageSwitcherState extends State<CxPageSwitcher>
               ? 1.0
               : Curves.easeOutCubic.transform(_controller.value);
           final current = KeyedSubtree(
-            key: ValueKey<Object>(_currentKey),
+            key: ValueKey<Object>(widget.pageKey),
             child: FractionalTranslation(
               translation: Offset(_direction * (1 - t), 0),
-              child: _current,
+              child: widget.child,
             ),
           );
-          if (previous == null) return current;
           return Stack(
             fit: StackFit.expand,
             children: [
-              FractionalTranslation(
-                translation: Offset(-_direction * t, 0),
-                child: KeyedSubtree(
-                  key: ValueKey<Object>(_previousKey ?? 'prev'),
-                  child: previous,
+              if (previous != null)
+                IgnorePointer(
+                  child: FractionalTranslation(
+                    translation: Offset(-_direction * t, 0),
+                    child: KeyedSubtree(
+                      key: ValueKey<Object>(_previousKey!),
+                      child: previous,
+                    ),
+                  ),
                 ),
+              IgnorePointer(
+                ignoring: previous != null && _controller.value < 1.0,
+                child: current,
               ),
-              IgnorePointer(ignoring: _controller.value < 1.0, child: current),
             ],
           );
         },

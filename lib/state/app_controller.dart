@@ -123,6 +123,8 @@ class AppController extends ChangeNotifier {
   Timer? _healthTimer;
   Timer? _perAppApplyTimer;
   Timer? _supervisorTimer;
+  Timer? _exitCheckTimer;
+  bool _exitCheckPending = false;
   int _restartAttempt = 0;
   bool _shuttingDown = false;
   bool _masterSwitching = false;
@@ -146,8 +148,9 @@ class AppController extends ChangeNotifier {
   /// Master proxy switch. On desktop the core daemon keeps running regardless
   /// of this switch; only traffic takeover (TUN / system proxy) is toggled.
   bool get proxyMasterOn => settings.proxyEnabled;
-  bool get tunActive =>
-      isWeb ? settings.tunEnabled : (settings.proxyEnabled && settings.tunEnabled);
+  bool get tunActive => isWeb
+      ? settings.tunEnabled
+      : (settings.proxyEnabled && settings.tunEnabled);
   bool get systemProxyActive =>
       settings.proxyEnabled && settings.systemProxyEnabled;
   bool get masterBusy => _masterSwitching || connecting;
@@ -1244,6 +1247,9 @@ class AppController extends ChangeNotifier {
 
   void _stopSession() {
     _sessionId++;
+    _exitCheckTimer?.cancel();
+    _exitCheckTimer = null;
+    _exitCheckPending = false;
     _stopStreams();
     _stopTimers();
   }
@@ -1340,11 +1346,7 @@ class AppController extends ChangeNotifier {
     try {
       await api.patchConfigs({'mode': mode});
       showToast(label);
-      unawaited(
-        Future<void>.delayed(const Duration(milliseconds: 500), () {
-          if (running) unawaited(checkExitIp(silent: true));
-        }),
-      );
+      _scheduleExitCheck(500);
     } catch (e) {
       settings.mode = previousMode;
       activeGroup = previousGroup;
@@ -1483,9 +1485,7 @@ class AppController extends ChangeNotifier {
     if (!settings.tunEnabled) settings.proxyEnabled = false;
     await _persistSettings();
     notifyListeners();
-    showToast(
-      settings.proxyEnabled ? '系统代理已关闭，TUN 保持开启' : '系统代理已关闭',
-    );
+    showToast(settings.proxyEnabled ? '系统代理已关闭，TUN 保持开启' : '系统代理已关闭');
     _scheduleExitCheck();
   }
 
@@ -1506,7 +1506,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _autoCheckExitIp() async {
-    if (checkingExitIp) return;
+    if (checkingExitIp) {
+      _exitCheckPending = true;
+      return;
+    }
     final api = _api;
     if (!running || api == null) return;
     final session = _sessionId;
@@ -1514,42 +1517,58 @@ class AppController extends ChangeNotifier {
     exitIpError = null;
     notifyListeners();
     Object? lastError;
-    const delays = [0, 500, 800, 1200, 1600];
-    for (final delay in delays) {
-      if (session != _sessionId || !running) return;
-      if (delay > 0) {
-        await Future<void>.delayed(Duration(milliseconds: delay));
+    try {
+      const delays = [0, 500, 800, 1200, 1600];
+      for (final delay in delays) {
+        if (session != _sessionId || !running) return;
+        if (delay > 0) {
+          await Future<void>.delayed(Duration(milliseconds: delay));
+        }
+        if (session != _sessionId || !running) return;
+        final direct = _exitProbeDirect;
+        try {
+          final info = await api.checkExitIp(direct: direct);
+          if (direct != _exitProbeDirect) {
+            _exitCheckPending = true;
+            return;
+          }
+          exitIpInfo = info;
+          exitIpError = null;
+          lastError = null;
+          break;
+        } catch (e) {
+          lastError = e;
+        }
       }
-      if (session != _sessionId || !running) return;
-      try {
-        exitIpInfo = await api.checkExitIp(direct: _exitProbeDirect);
-        exitIpError = null;
-        lastError = null;
-        break;
-      } catch (e) {
-        lastError = e;
+      if (session != _sessionId) return;
+      if (lastError != null) {
+        exitIpError = lastError is ExitIpException
+            ? lastError.message
+            : _errorText(lastError);
+      }
+    } finally {
+      checkingExitIp = false;
+      notifyListeners();
+      if (_exitCheckPending && running && !_shuttingDown) {
+        _exitCheckPending = false;
+        _scheduleExitCheck(120);
       }
     }
-    if (session != _sessionId) return;
-    if (lastError != null) {
-      exitIpError = lastError is ExitIpException
-          ? lastError.message
-          : _errorText(lastError);
-    }
-    checkingExitIp = false;
-    notifyListeners();
   }
 
   void _scheduleExitCheck([int delayMs = 450]) {
-    unawaited(
-      Future<void>.delayed(Duration(milliseconds: delayMs), () {
-        if (running) unawaited(checkExitIp(silent: true));
-      }),
-    );
+    _exitCheckTimer?.cancel();
+    _exitCheckTimer = Timer(Duration(milliseconds: delayMs), () {
+      _exitCheckTimer = null;
+      unawaited(checkExitIp(silent: true));
+    });
   }
 
   Future<void> checkExitIp({bool silent = false}) async {
-    if (checkingExitIp) return;
+    if (checkingExitIp) {
+      _exitCheckPending = true;
+      return;
+    }
     final api = _api;
     if (!running || api == null) {
       if (!silent) showToast('内核未运行');
@@ -1558,17 +1577,35 @@ class AppController extends ChangeNotifier {
     checkingExitIp = true;
     exitIpError = null;
     notifyListeners();
+    final direct = _exitProbeDirect;
     try {
-      exitIpInfo = await api.checkExitIp(direct: _exitProbeDirect);
+      final info = await api.checkExitIp(direct: direct);
+      if (direct != _exitProbeDirect) {
+        _exitCheckPending = true;
+        return;
+      }
+      exitIpInfo = info;
     } on ExitIpException catch (e) {
+      if (direct != _exitProbeDirect) {
+        _exitCheckPending = true;
+        return;
+      }
       exitIpError = e.message;
       if (!silent) showToast(e.message);
     } catch (e) {
+      if (direct != _exitProbeDirect) {
+        _exitCheckPending = true;
+        return;
+      }
       exitIpError = _errorText(e);
       if (!silent) showToast(exitIpError!);
     } finally {
       checkingExitIp = false;
       notifyListeners();
+      if (_exitCheckPending && running && !_shuttingDown) {
+        _exitCheckPending = false;
+        _scheduleExitCheck(120);
+      }
     }
   }
 
@@ -1630,8 +1667,7 @@ class AppController extends ChangeNotifier {
       activeGroup = '';
       return;
     }
-    if (settings.mode == 'global' &&
-        groups.any((g) => g.name == 'GLOBAL')) {
+    if (settings.mode == 'global' && groups.any((g) => g.name == 'GLOBAL')) {
       activeGroup = 'GLOBAL';
       return;
     }
@@ -1989,11 +2025,7 @@ class AppController extends ChangeNotifier {
     await api.putConfigsPayload(yaml);
     await fetchConfigs(silent: true);
     await fetchProxies(silent: true);
-    unawaited(
-      Future<void>.delayed(const Duration(milliseconds: 400), () {
-        if (running) unawaited(checkExitIp(silent: true));
-      }),
-    );
+    _scheduleExitCheck(400);
   }
 
   Future<void> saveProfile({
@@ -2377,30 +2409,42 @@ class AppController extends ChangeNotifier {
     _shuttingDown = true;
     _supervisorTimer?.cancel();
     _supervisorTimer = null;
+    _exitCheckTimer?.cancel();
+    _exitCheckTimer = null;
+    _exitCheckPending = false;
     PlatformAdapter.onCoreExit = null;
     _stopSession();
+    final tasks = <Future<void>>[];
     if (isDesktopNative && settings.systemProxyEnabled) {
-      try {
-        await PlatformAdapter.setSystemProxy(
+      final restoreTimeout = defaultTargetPlatform == TargetPlatform.macOS
+          ? const Duration(seconds: 20)
+          : const Duration(seconds: 4);
+      tasks.add(
+        PlatformAdapter.setSystemProxy(
           enable: false,
           host: '127.0.0.1',
           port: mixedPort,
-        ).timeout(const Duration(seconds: 3));
-      } catch (_) {}
+        ).timeout(restoreTimeout).catchError((_) {}),
+      );
     }
     if (isAndroid) {
-      try {
-        await AndroidVpnBridge.stopVpn();
-      } catch (_) {}
+      tasks.add(
+        AndroidVpnBridge.stopVpn()
+            .timeout(const Duration(seconds: 3))
+            .catchError((_) {}),
+      );
     }
     if (_controllerAddr.isNotEmpty && _localMode) {
-      try {
-        await PlatformAdapter.stopCore(
+      tasks.add(
+        PlatformAdapter.stopCore(
           controller: _controllerAddr,
           secret: _secret,
           elevated: _elevated,
-        ).timeout(const Duration(seconds: 3));
-      } catch (_) {}
+        ).timeout(const Duration(seconds: 3)).catchError((_) {}),
+      );
+    }
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks).timeout(const Duration(seconds: 24));
     }
     PlatformAdapter.disposeAll();
   }

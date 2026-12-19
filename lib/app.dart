@@ -59,8 +59,11 @@ class _CxAppState extends State<CxApp> with WindowListener {
   Future<void> _handleWindowClose() async {
     if (_closing) return;
     _closing = true;
+    final budget = defaultTargetPlatform == TargetPlatform.macOS
+        ? const Duration(seconds: 25)
+        : const Duration(seconds: 10);
     try {
-      await _controller.shutdown().timeout(const Duration(seconds: 5));
+      await _controller.shutdown().timeout(budget);
     } catch (_) {
       // Never block window closing on core/proxy cleanup.
     }
@@ -118,7 +121,9 @@ class _AppHome extends StatelessWidget {
               controller: controller,
               child: MeshBackground(
                 dark: dark,
-                child: c.loaded ? const _AdaptiveShell() : const _LoadingScreen(),
+                child: c.loaded
+                    ? const _AdaptiveShell()
+                    : const _LoadingScreen(),
               ),
             ),
           );
@@ -156,11 +161,18 @@ class _LoadingScreen extends StatelessWidget {
             ),
             child: Text(
               'X',
-              style: context.text(size: 20, weight: FontWeight.w700, color: Colors.white),
+              style: context.text(
+                size: 20,
+                weight: FontWeight.w700,
+                color: Colors.white,
+              ),
             ),
           ),
           const SizedBox(height: 14),
-          Text('Clash-X', style: context.text(size: 15, weight: FontWeight.w700)),
+          Text(
+            'Clash-X',
+            style: context.text(size: 15, weight: FontWeight.w700),
+          ),
           const SizedBox(height: 4),
           Text(
             '正在准备 Mihomo 内核...',
@@ -188,7 +200,10 @@ class _AdaptiveShellState extends State<_AdaptiveShell> {
     super.dispose();
   }
 
-  Future<void> _openCommandPalette(BuildContext context, AppController c) async {
+  Future<void> _openCommandPalette(
+    BuildContext context,
+    AppController c,
+  ) async {
     await showGlassDialog<void>(
       context: context,
       maxWidth: 460,
@@ -232,11 +247,7 @@ class _AdaptiveShellState extends State<_AdaptiveShell> {
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
             _openCommandPalette(context, c),
       },
-      child: Focus(
-        focusNode: _focusNode,
-        autofocus: true,
-        child: shell,
-      ),
+      child: Focus(focusNode: _focusNode, autofocus: true, child: shell),
     );
   }
 }

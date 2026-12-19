@@ -40,7 +40,8 @@ class ClashXVpnService : VpnService() {
     private var statsExecutor: ScheduledExecutorService? = null
 
     @Volatile
-    private var lastNotifyKey = ""
+    private var notificationShown = false
+    private var lastNotifyText = ""
 
     private var lastDownTotal = 0L
     private var lastUpTotal = 0L
@@ -64,14 +65,7 @@ class ClashXVpnService : VpnService() {
         val action = intent?.action ?: return START_NOT_STICKY
         if (action == ACTION_STOP) {
             stopping = true
-            try {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } catch (_: Throwable) {
-            }
-            try {
-                getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-            } catch (_: Throwable) {
-            }
+            hideNotification()
             operations.execute {
                 stopStatsUpdates()
                 synchronized(lock) {
@@ -109,7 +103,8 @@ class ClashXVpnService : VpnService() {
                     NOTIFICATION_ID,
                     buildNotification("Clash-X 正在连接 VPN…", "正在启用 VPN 接管…"),
                 )
-                lastNotifyKey = ""
+                notificationShown = true
+                lastNotifyText = ""
                 operations.execute { handleSwitchVpn(true) }
             }
             ACTION_VPN_OFF -> operations.execute { handleSwitchVpn(false) }
@@ -138,7 +133,7 @@ class ClashXVpnService : VpnService() {
             stopSelf()
             return
         }
-        lastNotifyKey = ""
+        lastNotifyText = ""
         updateNotification()
     }
 
@@ -157,7 +152,7 @@ class ClashXVpnService : VpnService() {
         }
         if (failure == null) {
             CoreRuntime.lastError = null
-            lastNotifyKey = ""
+            lastNotifyText = ""
             updateNotification()
             return
         }
@@ -170,7 +165,7 @@ class ClashXVpnService : VpnService() {
                     startNativeLocked(useVpn = false)
                 }
                 CoreRuntime.lastError = message
-                lastNotifyKey = ""
+                lastNotifyText = ""
                 updateNotification()
             } catch (t2: Throwable) {
                 CoreRuntime.lastError = message
@@ -348,33 +343,36 @@ class ClashXVpnService : VpnService() {
         }
     }
 
+    private fun hideNotification() {
+        lastNotifyText = ""
+        if (!notificationShown) return
+        notificationShown = false
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {
+        }
+        try {
+            getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun updateNotification(statusText: String? = null) {
         if (stopping) return
         val vpnOn = CoreRuntime.vpnActive && CoreRuntime.running && CoreRuntime.startResult
         if (!vpnOn) {
             // No persistent notification when VPN is off (local-only core).
-            if (lastNotifyKey != "hidden") {
-                lastNotifyKey = "hidden"
-                try {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } catch (_: Throwable) {
-                }
-                try {
-                    getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-                } catch (_: Throwable) {
-                }
-            }
+            hideNotification()
             return
         }
-        val title = "Clash-X 已连接"
         val text = statusText ?: "正在获取网速…"
-        val key = "$title|$text"
-        if (key == lastNotifyKey) return
-        lastNotifyKey = key
+        if (notificationShown && text == lastNotifyText) return
+        notificationShown = true
+        lastNotifyText = text
         try {
             getSystemService(NotificationManager::class.java).notify(
                 NOTIFICATION_ID,
-                buildNotification(title, text),
+                buildNotification("Clash-X 已连接", text),
             )
         } catch (_: Throwable) {
         }
@@ -406,14 +404,7 @@ class ClashXVpnService : VpnService() {
         CoreRuntime.startResult = false
         CoreRuntime.vpnActive = false
         CoreRuntime.vpnFd = 0
-        try {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } catch (_: Throwable) {
-        }
-        try {
-            getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-        } catch (_: Throwable) {
-        }
+        hideNotification()
         super.onDestroy()
     }
 

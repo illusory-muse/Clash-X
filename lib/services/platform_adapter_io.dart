@@ -95,7 +95,8 @@ class PlatformAdapter {
       );
       for (final iface in interfaces) {
         final name = iface.name.toLowerCase();
-        final virtual = name.startsWith('docker') ||
+        final virtual =
+            name.startsWith('docker') ||
             name.startsWith('br-') ||
             name.startsWith('veth') ||
             name.startsWith('virbr') ||
@@ -111,10 +112,10 @@ class PlatformAdapter {
           final score = ip.startsWith('192.168.')
               ? 0
               : ip.startsWith('10.')
-                  ? 1
-                  : ip.startsWith('172.')
-                      ? 2
-                      : 3;
+              ? 1
+              : ip.startsWith('172.')
+              ? 2
+              : 3;
           scored.add(MapEntry(score, ip));
         }
       }
@@ -133,7 +134,10 @@ class PlatformAdapter {
   static Future<bool> isPortFree(int port) async {
     if (port <= 0 || port > 65535) return false;
     try {
-      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
+      final socket = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        port,
+      );
       await socket.close();
       return true;
     } catch (_) {
@@ -181,8 +185,7 @@ class PlatformAdapter {
 
   static String _psSingle(String value) => "'${value.replaceAll("'", "''")}'";
 
-  static String _psArg(String value) =>
-      '"${value.replaceAll('"', '\\"')}"';
+  static String _psArg(String value) => '"${value.replaceAll('"', '\\"')}"';
 
   static String _appleScriptEscape(String value) =>
       value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
@@ -246,12 +249,14 @@ class PlatformAdapter {
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen(entry.addLine, onError: (_) {});
-      unawaited(proc.exitCode.then((code) {
-        entry.exitCode = code;
-        if (!entry.exiting && identical(_procs[controller], entry)) {
-          onCoreExit?.call(controller);
-        }
-      }));
+      unawaited(
+        proc.exitCode.then((code) {
+          entry.exitCode = code;
+          if (!entry.exiting && identical(_procs[controller], entry)) {
+            onCoreExit?.call(controller);
+          }
+        }),
+      );
       return LocalCoreLaunch(pid: proc.pid, elevated: false);
     }
 
@@ -261,10 +266,12 @@ class PlatformAdapter {
           "\$ErrorActionPreference='Stop'; Start-Process -FilePath ${_psSingle(binary)} -ArgumentList @($argList) -Verb RunAs -WindowStyle Hidden";
       final ProcessResult res;
       try {
-        res = await Process.run(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-Command', script],
-        );
+        res = await Process.run('powershell.exe', [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          script,
+        ]);
       } on ProcessException catch (e) {
         throw Exception('无法请求管理员权限：${e.message}');
       }
@@ -320,21 +327,21 @@ class PlatformAdapter {
           .listen(entry.addLine, onError: (_) {});
       var exited = false;
       int? code;
-      unawaited(proc.exitCode.then((value) {
-        exited = true;
-        code = value;
-        entry.exitCode = value;
-        if (!entry.exiting && identical(_procs[controller], entry)) {
-          onCoreExit?.call(controller);
-        }
-      }));
+      unawaited(
+        proc.exitCode.then((value) {
+          exited = true;
+          code = value;
+          entry.exitCode = value;
+          if (!entry.exiting && identical(_procs[controller], entry)) {
+            onCoreExit?.call(controller);
+          }
+        }),
+      );
       await Future<void>.delayed(const Duration(milliseconds: 800));
       if (exited && code != 0) {
         _procs.remove(controller);
         final msg = entry.output.join(' ').trim();
-        throw Exception(
-          msg.isNotEmpty ? '管理员授权失败：$msg' : '管理员授权被取消或失败',
-        );
+        throw Exception(msg.isNotEmpty ? '管理员授权失败：$msg' : '管理员授权被取消或失败');
       }
       return LocalCoreLaunch(pid: proc.pid, elevated: true);
     }
@@ -343,9 +350,10 @@ class PlatformAdapter {
   }
 
   static Future<void> _requestShutdown(String controller, String secret) async {
-    final base = controller.startsWith('http') ? controller : 'http://$controller';
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 2);
+    final base = controller.startsWith('http')
+        ? controller
+        : 'http://$controller';
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
     try {
       final request = await client
           .postUrl(Uri.parse('$base/cx/shutdown'))
@@ -353,7 +361,9 @@ class PlatformAdapter {
       if (secret.isNotEmpty) {
         request.headers.set('Authorization', 'Bearer $secret');
       }
-      final response = await request.close().timeout(const Duration(seconds: 2));
+      final response = await request.close().timeout(
+        const Duration(seconds: 2),
+      );
       await response.drain<void>().timeout(const Duration(seconds: 2));
     } catch (_) {
       // The core may already be gone; fall back to the process handle below.
@@ -417,17 +427,34 @@ class PlatformAdapter {
     exit(0);
   }
 
+  static Future<ProcessResult> _runProcessTimed(
+    String executable,
+    List<String> args,
+    Duration timeout,
+  ) async {
+    final proc = await Process.start(executable, args);
+    final outFuture = proc.stdout.transform(utf8.decoder).join();
+    final errFuture = proc.stderr.transform(utf8.decoder).join();
+    try {
+      final code = await proc.exitCode.timeout(timeout);
+      return ProcessResult(proc.pid, code, await outFuture, await errFuture);
+    } on TimeoutException {
+      try {
+        proc.kill();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
   static Future<ProcessResult> _mustRun(
     String executable,
     List<String> args,
-    String action,
-  ) async {
+    String action, {
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
     final ProcessResult result;
     try {
-      result = await Process.run(
-        executable,
-        args,
-      ).timeout(const Duration(seconds: 6));
+      result = await _runProcessTimed(executable, args, timeout);
     } on ProcessException catch (e) {
       throw Exception('$action 失败：${e.message}');
     } on TimeoutException {
@@ -442,39 +469,36 @@ class PlatformAdapter {
     return result;
   }
 
-  static Future<void> _setWindowsProxy(bool enable, String host, int port) async {
-    const key = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
-    await _mustRun(
-      'reg',
-      [
+  static Future<void> _setWindowsProxy(
+    bool enable,
+    String host,
+    int port,
+  ) async {
+    const key =
+        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+    await _mustRun('reg', [
+      'add',
+      key,
+      '/v',
+      'ProxyEnable',
+      '/t',
+      'REG_DWORD',
+      '/d',
+      enable ? '1' : '0',
+      '/f',
+    ], '写入系统代理设置');
+    if (enable) {
+      await _mustRun('reg', [
         'add',
         key,
         '/v',
-        'ProxyEnable',
+        'ProxyServer',
         '/t',
-        'REG_DWORD',
+        'REG_SZ',
         '/d',
-        enable ? '1' : '0',
+        '$host:$port',
         '/f',
-      ],
-      '写入系统代理设置',
-    );
-    if (enable) {
-      await _mustRun(
-        'reg',
-        [
-          'add',
-          key,
-          '/v',
-          'ProxyServer',
-          '/t',
-          'REG_SZ',
-          '/d',
-          '$host:$port',
-          '/f',
-        ],
-        '写入代理服务器地址',
-      );
+      ], '写入代理服务器地址');
     }
     const refresh = r'''
 $sig = '[DllImport("wininet.dll", SetLastError = true)] public static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);'
@@ -483,21 +507,21 @@ Add-Type -Namespace ClashXWinInet -Name Native -MemberDefinition $sig
 [ClashXWinInet.Native]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null
 ''';
     try {
-      await Process.run(
+      await _mustRun(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-Command', refresh],
-      ).timeout(const Duration(seconds: 3));
+        '刷新系统代理',
+        timeout: const Duration(seconds: 3),
+      );
     } catch (_) {
       // The registry values are already written; refresh failure is non-fatal.
     }
   }
 
   static Future<void> _setMacProxy(bool enable, String host, int port) async {
-    final list = await _mustRun(
-      'networksetup',
-      ['-listallnetworkservices'],
-      '读取网络服务列表',
-    );
+    final list = await _mustRun('networksetup', [
+      '-listallnetworkservices',
+    ], '读取网络服务列表');
     final lines = '${list.stdout}'
         .split('\n')
         .map((e) => e.trim())

@@ -55,31 +55,32 @@ List<dynamic> _mergeListPreferOverride(
   List<dynamic> override,
 ) {
   final result = <dynamic>[];
-  final incomingNamedKeys = <String>{};
-  final incoming = override.map(_deepCopy).toList();
-  for (final item in incoming) {
+  final nameIndex = <String, int>{};
+  final unnamedIncoming = <dynamic>[];
+  for (final raw in override) {
+    final item = _deepCopy(raw);
     final key = _namedItemKey(item);
     if (key != null) {
-      incomingNamedKeys.add(key);
-      final existing = result.indexWhere((e) => _namedItemKey(e) == key);
-      if (existing >= 0) {
+      final existing = nameIndex[key];
+      if (existing != null) {
         result[existing] = item;
-        continue;
+      } else {
+        nameIndex[key] = result.length;
+        result.add(item);
       }
+    } else {
+      unnamedIncoming.add(item);
+      result.add(item);
     }
-    result.add(item);
   }
   for (final baseItem in base) {
-    final copy = _deepCopy(baseItem);
-    final key = _namedItemKey(copy);
+    final key = _namedItemKey(baseItem);
     if (key != null) {
-      if (incomingNamedKeys.contains(key)) continue;
-    } else if (incoming.any(
-      (e) => _namedItemKey(e) == null && _deepEquals(e, copy),
-    )) {
+      if (nameIndex.containsKey(key)) continue;
+    } else if (unnamedIncoming.any((e) => _deepEquals(e, baseItem))) {
       continue;
     }
-    result.add(copy);
+    result.add(_deepCopy(baseItem));
   }
   return result;
 }
@@ -91,14 +92,10 @@ Map<String, dynamic> _mergeMapPreferOverride(
   Map<String, dynamic> override,
 ) {
   final result = <String, dynamic>{};
-  final handled = <String>{};
   override.forEach((rawKey, value) {
     final key = rawKey.toString();
-    handled.add(key);
-    final baseValue = base[key];
     if (key.endsWith('+')) {
       final target = key.substring(0, key.length - 1);
-      handled.add(target);
       final baseTarget = base[target];
       if (value is List) {
         final baseList = baseTarget is List
@@ -118,6 +115,7 @@ Map<String, dynamic> _mergeMapPreferOverride(
       }
       return;
     }
+    final baseValue = base[key];
     if (value is Map && baseValue is Map) {
       result[key] = _mergeMapPreferOverride(
         _deepCopyMap(baseValue),
@@ -129,16 +127,10 @@ Map<String, dynamic> _mergeMapPreferOverride(
   });
   base.forEach((rawKey, value) {
     final key = rawKey.toString();
-    if (handled.contains(key)) return;
+    if (result.containsKey(key)) return;
     result[key] = _deepCopy(value);
   });
   return result;
-}
-
-void _mergeOverride(Map<String, dynamic> base, Map<String, dynamic> override) {
-  final merged = _mergeMapPreferOverride(base, override);
-  base.clear();
-  base.addAll(merged);
 }
 
 Map<String, dynamic> _defaultTunDns() => {
@@ -161,7 +153,7 @@ String buildRuntimeConfig({
   required bool isAndroid,
   int androidFd = 0,
 }) {
-  final Map<String, dynamic> merged;
+  Map<String, dynamic> merged;
   if (profile == null) {
     // Built-in empty config so the core daemon can always run even before the
     // user adds a profile.
@@ -181,7 +173,9 @@ String buildRuntimeConfig({
     if (profile.overrideEnabled && profile.overrideYaml.trim().isNotEmpty) {
       try {
         final override = tryParseYamlMap(profile.overrideYaml);
-        if (override != null) _mergeOverride(merged, override);
+        if (override != null) {
+          merged = _mergeMapPreferOverride(merged, override);
+        }
       } on FormatException catch (e) {
         throw FormatException('覆写配置解析失败：${e.message}');
       } on Exception catch (e) {
