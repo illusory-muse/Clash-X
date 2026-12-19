@@ -285,8 +285,6 @@ class _DesktopHero extends StatelessWidget {
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  StatusOrb(on: c.running, size: 8),
-                  const SizedBox(width: 8),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -294,6 +292,8 @@ class _DesktopHero extends StatelessWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            StatusOrb(on: c.running, size: 8),
+                            const SizedBox(width: 8),
                             Flexible(
                               child: Text(
                                 ipText,
@@ -316,7 +316,7 @@ class _DesktopHero extends StatelessWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 3),
+                        const SizedBox(height: 2),
                         Text(
                           regionText,
                           maxLines: 1,
@@ -329,22 +329,19 @@ class _DesktopHero extends StatelessWidget {
                   const SizedBox(width: 16),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       _SpeedBlock(
                         label: '↓ 下载',
                         value: down.value,
                         unit: down.unit,
-                        primary: true,
-                        monoSize: 20,
                       ),
                       if (showUp) ...[
-                        const SizedBox(width: 18),
+                        const SizedBox(width: 16),
                         _SpeedBlock(
                           label: '↑ 上传',
                           value: up.value,
                           unit: up.unit,
-                          primary: false,
-                          monoSize: 16,
                         ),
                       ],
                     ],
@@ -372,15 +369,11 @@ class _SpeedBlock extends StatelessWidget {
     required this.label,
     required this.value,
     required this.unit,
-    required this.primary,
-    required this.monoSize,
   });
 
   final String label;
   final String value;
   final String unit;
-  final bool primary;
-  final double monoSize;
 
   @override
   Widget build(BuildContext context) {
@@ -399,15 +392,18 @@ class _SpeedBlock extends StatelessWidget {
             AnimatedSpeedText(
               value: value,
               style: context.text(
-                size: monoSize,
-                weight: primary ? FontWeight.w600 : FontWeight.w500,
-                color: primary ? cx.text1 : cx.text2,
+                size: 20,
+                weight: FontWeight.w600,
+                color: cx.text1,
                 mono: true,
                 letterSpacing: -0.4,
               ),
             ),
-            const SizedBox(width: 3),
-            Text(unit, style: context.text(size: 10, color: cx.text3)),
+            const SizedBox(width: 2),
+            Text(
+              unit,
+              style: context.text(size: 10, color: cx.text3, mono: true),
+            ),
           ],
         ),
       ],

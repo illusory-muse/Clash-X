@@ -1,5 +1,5 @@
 import 'package:clashx/models/models.dart';
-import 'package:clashx/services/proxy_parser.dart';
+import 'package:clashx/domain/proxy_parser.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 

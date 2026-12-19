@@ -1,0 +1,54 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+List<File> _dartFiles(String dir) => Directory(dir)
+    .listSync(recursive: true)
+    .whereType<File>()
+    .where((f) => f.path.endsWith('.dart'))
+    .toList();
+
+void _expectNoImport(String dir, List<String> forbidden) {
+  final violations = <String>[];
+  for (final file in _dartFiles(dir)) {
+    for (final line in file.readAsLinesSync()) {
+      final trimmed = line.trim();
+      if (!trimmed.startsWith('import ')) continue;
+      for (final pattern in forbidden) {
+        if (trimmed.contains(pattern)) {
+          violations.add('${file.path}: $trimmed');
+        }
+      }
+    }
+  }
+  expect(violations, isEmpty, reason: violations.join('\n'));
+}
+
+void main() {
+  test('UI layer only depends on state/models/theme/widgets, not infrastructure', () {
+    _expectNoImport('lib/ui', ['/services/', 'package:file_picker']);
+  });
+
+  test('application state never reaches into UI or platform plugins directly', () {
+    _expectNoImport('lib/state', [
+      '../ui/',
+      'package:file_picker',
+      'package:shared_preferences',
+    ]);
+  });
+
+  test('services do not depend on application state or UI', () {
+    _expectNoImport('lib/services', ['/state/', '/ui/']);
+  });
+
+  test('domain logic is independent from services, state, UI and Flutter plugins', () {
+    _expectNoImport('lib/domain', [
+      '/services/',
+      '/state/',
+      '/ui/',
+      'package:flutter',
+      'package:shared_preferences',
+      'package:file_picker',
+    ]);
+  });
+}

@@ -5,7 +5,7 @@ import 'package:yaml/yaml.dart';
 
 import '../../models/models.dart';
 import '../../services/mihomo_api.dart';
-import '../../services/proxy_parser.dart';
+import '../../domain/proxy_parser.dart';
 
 class ProxyStore {
   ProxyStore({

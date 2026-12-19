@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import '../utils/format.dart';
-import 'runtime_config.dart';
+import '../domain/runtime_config.dart';
 
 class SubscriptionFetchException implements Exception {
   SubscriptionFetchException(this.message);

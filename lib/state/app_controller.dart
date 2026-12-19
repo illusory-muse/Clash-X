@@ -4,15 +4,16 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
 import '../services/android_vpn.dart';
+import '../services/key_value_store.dart';
 import '../services/mihomo_api.dart';
 import '../services/mihomo_stream_client.dart';
-import '../services/restart_backoff.dart';
+import '../domain/restart_backoff.dart';
 import '../services/platform_adapter.dart';
-import '../services/runtime_config.dart';
+import '../services/profile_file_picker.dart';
+import '../domain/runtime_config.dart';
 import '../utils/format.dart';
 import 'features/android_core_session.dart';
 import 'features/connection_feed.dart';
@@ -54,7 +55,7 @@ class AppController extends ChangeNotifier {
     );
     _streams = MihomoStreamClient();
     _profiles = ProfileLibrary(
-      prefsProvider: () => _prefs,
+      storage: _storage,
       settingsProvider: () => settings,
       runningProvider: () => running,
       isAndroidProvider: () => isAndroid,
@@ -69,7 +70,7 @@ class AppController extends ChangeNotifier {
 
   static const _settingsKey = 'cx_settings_v1';
 
-  SharedPreferences? _prefs;
+  final KeyValueStore _storage = KeyValueStore();
   late AppSettings settings;
   late final ProfileLibrary _profiles;
 
@@ -208,9 +209,9 @@ class AppController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> initialize() async {
-    _prefs = await SharedPreferences.getInstance();
+    await _storage.load();
     try {
-      final rawSettings = _prefs!.getString(_settingsKey);
+      final rawSettings = _storage.getString(_settingsKey);
       settings = rawSettings == null
           ? AppSettings()
           : AppSettings.fromJson(
@@ -269,10 +270,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _persistSettings() async {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    await prefs.setString(_settingsKey, jsonEncode(settings.toJson()));
+    await _storage.setString(_settingsKey, jsonEncode(settings.toJson()));
   }
+
+  Future<PickedProfileFile?> pickProfileFile() => ProfileFilePicker.pick();
 
   String _randomSecret() {
     final rnd = Random.secure();

@@ -1,8 +1,6 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../../services/platform_adapter.dart';
 import '../../../state/app_controller.dart';
 import '../../../theme/cx_theme.dart';
 import '../../widgets/common.dart';
@@ -45,24 +43,14 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
 
   Future<void> _pickFile() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: const ['yaml', 'yml', 'txt'],
-        withData: true,
-      );
-      if (result == null || result.files.isEmpty) return;
-      final file = result.files.first;
-      final content = await PlatformAdapter.readPickedFile(
-        file.path,
-        file.bytes,
-      );
-      if (!mounted) return;
+      final picked = await widget.controller.pickProfileFile();
+      if (!mounted || picked == null) return;
       setState(() {
-        _fileName = file.name;
-        _fileContent = content;
+        _fileName = picked.name;
+        _fileContent = picked.content;
         _error = null;
         if (_name.text.trim().isEmpty) {
-          _name.text = file.name.replaceFirst(
+          _name.text = picked.name.replaceFirst(
             RegExp(r'\.(ya?ml|txt)$', caseSensitive: false),
             '',
           );

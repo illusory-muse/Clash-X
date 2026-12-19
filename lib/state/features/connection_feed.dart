@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../models/models.dart';
-import '../../services/connection_parser.dart';
+import '../../domain/connection_parser.dart';
 import '../../services/mihomo_api.dart';
 
 class ConnectionFeed {

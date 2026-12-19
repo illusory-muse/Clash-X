@@ -1,10 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../../models/models.dart';
-import '../../services/runtime_config.dart';
+import '../../domain/runtime_config.dart';
+import '../../services/key_value_store.dart';
 import '../../services/subscription.dart';
 
 /// Owns the profile list, active selection, persistence, validation and
@@ -12,7 +11,7 @@ import '../../services/subscription.dart';
 /// so this feature stays independent from the controller lifecycle.
 class ProfileLibrary {
   ProfileLibrary({
-    required SharedPreferences? Function() prefsProvider,
+    required KeyValueStore storage,
     required AppSettings Function() settingsProvider,
     required bool Function() runningProvider,
     required bool Function() isAndroidProvider,
@@ -22,7 +21,7 @@ class ProfileLibrary {
     required void Function(String message) onToast,
     required String Function(Object error) describeError,
     required VoidCallback onRefreshProxies,
-  }) : _prefsProvider = prefsProvider,
+  }) : _storage = storage,
        _settingsProvider = settingsProvider,
        _runningProvider = runningProvider,
        _isAndroidProvider = isAndroidProvider,
@@ -36,7 +35,7 @@ class ProfileLibrary {
   static const String _profilesKey = 'cx_profiles_v1';
   static const String _activeProfileKey = 'cx_active_profile_v1';
 
-  final SharedPreferences? Function() _prefsProvider;
+  final KeyValueStore _storage;
   final AppSettings Function() _settingsProvider;
   final bool Function() _runningProvider;
   final bool Function() _isAndroidProvider;
@@ -60,10 +59,8 @@ class ProfileLibrary {
   }
 
   void load() {
-    final prefs = _prefsProvider();
-    if (prefs == null) return;
-    profiles = Profile.decodeList(prefs.getString(_profilesKey) ?? '');
-    activeProfileId = prefs.getString(_activeProfileKey) ?? '';
+    profiles = Profile.decodeList(_storage.getString(_profilesKey) ?? '');
+    activeProfileId = _storage.getString(_activeProfileKey) ?? '';
     if (profiles.isEmpty) {
       activeProfileId = '';
     } else if (!profiles.any((e) => e.id == activeProfileId)) {
@@ -72,10 +69,8 @@ class ProfileLibrary {
   }
 
   Future<void> persist() async {
-    final prefs = _prefsProvider();
-    if (prefs == null) return;
-    await prefs.setString(_profilesKey, Profile.encodeList(profiles));
-    await prefs.setString(_activeProfileKey, activeProfileId);
+    await _storage.setString(_profilesKey, Profile.encodeList(profiles));
+    await _storage.setString(_activeProfileKey, activeProfileId);
   }
 
   Profile? find(String id) {

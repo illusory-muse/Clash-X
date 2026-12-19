@@ -1,5 +1,5 @@
 import 'package:clashx/models/models.dart';
-import 'package:clashx/services/runtime_config.dart';
+import 'package:clashx/domain/runtime_config.dart';
 import 'package:clashx/utils/format.dart';
 import 'package:flutter_test/flutter_test.dart';
 
