@@ -170,7 +170,7 @@ String buildRuntimeConfig({
     }
     merged = _deepCopyMap(base);
 
-    if (profile.overrideEnabled && profile.overrideYaml.trim().isNotEmpty) {
+    if (profile.overrideYaml.trim().isNotEmpty) {
       try {
         final override = tryParseYamlMap(profile.overrideYaml);
         if (override != null) {

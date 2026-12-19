@@ -956,7 +956,6 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
         ? widget.profile.overrideYaml
         : widget.profile.rawYaml,
   );
-  late bool _overrideEnabled = widget.profile.overrideEnabled;
   bool _saving = false;
 
   @override
@@ -975,7 +974,6 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
         await c.saveProfile(
           profileId: widget.profile.id,
           overrideYaml: _text.text,
-          overrideEnabled: _overrideEnabled,
         );
       } else {
         await c.saveProfile(profileId: widget.profile.id, rawYaml: _text.text);
@@ -1013,28 +1011,6 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (widget.isOverride) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '更新订阅后保留这里的配置',
-                      style: context.text(size: 12, color: cx.text2),
-                    ),
-                  ),
-                  MacSwitch(
-                    scale: 0.84,
-                    value: _overrideEnabled,
-                    onChanged: (v) => setState(() => _overrideEnabled = v),
-                  ),
-                ],
-              ),
-            ),
-            Divider(height: 1, color: cx.borderSoft),
-            const SizedBox(height: 10),
-          ],
           Expanded(
             child: Container(
               decoration: BoxDecoration(
@@ -1060,14 +1036,6 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
                   isCollapsed: false,
                 ),
               ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Text(
-              '保存后自动校验并热重载。',
-              style: context.text(size: 11, color: cx.text3),
             ),
           ),
         ],

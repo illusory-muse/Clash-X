@@ -9,6 +9,7 @@ class AndroidVpnState {
     required this.fd,
     this.vpnActive = false,
     this.error,
+    this.generation = 0,
   });
 
   final bool running;
@@ -16,6 +17,7 @@ class AndroidVpnState {
   final int fd;
   final bool vpnActive;
   final String? error;
+  final int generation;
 }
 
 class AndroidVpnBridge {
@@ -73,6 +75,7 @@ class AndroidVpnBridge {
         fd: (map['fd'] as num?)?.toInt() ?? 0,
         vpnActive: map['vpnActive'] == true,
         error: map['error'] as String?,
+        generation: (map['generation'] as num?)?.toInt() ?? 0,
       );
     } on MissingPluginException {
       return AndroidVpnState(running: false, started: false, fd: 0);

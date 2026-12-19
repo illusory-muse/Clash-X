@@ -9,7 +9,6 @@ class Profile {
     required this.updatedAt,
     this.url = '',
     this.overrideYaml = defaultOverrideYaml,
-    this.overrideEnabled = true,
   });
 
   static const String defaultOverrideYaml = '''# 覆写配置（更新订阅时自动保留，不会被覆盖）
@@ -28,7 +27,6 @@ class Profile {
   String url;
   String rawYaml;
   String overrideYaml;
-  bool overrideEnabled;
   DateTime updatedAt;
 
   Map<String, dynamic> toJson() => {
@@ -37,7 +35,6 @@ class Profile {
         'url': url,
         'rawYaml': rawYaml,
         'overrideYaml': overrideYaml,
-        'overrideEnabled': overrideEnabled,
         'updatedAt': updatedAt.toIso8601String(),
       };
 
@@ -47,7 +44,6 @@ class Profile {
         url: json['url'] as String? ?? '',
         rawYaml: json['rawYaml'] as String? ?? '',
         overrideYaml: json['overrideYaml'] as String? ?? defaultOverrideYaml,
-        overrideEnabled: json['overrideEnabled'] as bool? ?? true,
         updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
             DateTime.now(),
       );

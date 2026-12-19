@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 var (
@@ -31,6 +33,7 @@ func RegisterRoutes() {
 			r.Get("/cx/info", handleInfo)
 			r.Post("/cx/shutdown", handleShutdown)
 			r.Get("/cx/exit-ip", handleExitIP)
+			r.Post("/cx/mode", handleMode)
 		})
 	})
 }
@@ -133,6 +136,25 @@ func handleShutdown(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(80 * time.Millisecond)
 		Shutdown()
 	}()
+}
+
+// handleMode switches the tunnel mode without going through PATCH /configs,
+// which mihomo disables in its CMFA/embed build (used by the Android core).
+func handleMode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, r, 400, "请求格式错误")
+		return
+	}
+	mode, ok := tunnel.ModeMapping[strings.ToLower(strings.TrimSpace(req.Mode))]
+	if !ok {
+		writeJSONError(w, r, 400, "无效的模式")
+		return
+	}
+	tunnel.SetMode(mode)
+	render.JSON(w, r, render.M{"mode": mode.String()})
 }
 
 func writeJSONError(w http.ResponseWriter, r *http.Request, status int, message string) {

@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
@@ -15,6 +17,8 @@ import com.clashx.core.NativeCore
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.io.FileInputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -218,10 +222,61 @@ class ClashXVpnService : VpnService() {
         CoreRuntime.startResult = false
     }
 
+    /** Called from Go via JNI while the VPN TUN is active (CMFA resolver). */
+    @Suppress("unused")
+    fun resolvePackage(uid: Int): String {
+        if (uid <= 0) return ""
+        return try {
+            packageManager.getPackagesForUid(uid)?.firstOrNull().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    /** Called from Go via JNI while the VPN TUN is active (CMFA resolver). */
+    @Suppress("unused")
+    fun resolveUid(protocol: Int, sourceIp: String, sourcePort: Int, targetIp: String, targetPort: Int): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1
+        if (sourceIp.isBlank() || targetIp.isBlank()) return -1
+        return try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return -1
+            val source = InetSocketAddress(InetAddress.getByName(sourceIp), sourcePort)
+            val target = InetSocketAddress(InetAddress.getByName(targetIp), targetPort)
+            cm.getConnectionOwnerUid(protocol, source, target)
+        } catch (_: Throwable) {
+            -1
+        }
+    }
+
+    /** Underlying (non-VPN) system DNS servers for mihomo's `system` resolver. */
+    @Suppress("unused")
+    fun systemDns(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return ""
+        return try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return ""
+            val servers = LinkedHashSet<String>()
+            for (network in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(network) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                val props = cm.getLinkProperties(network) ?: continue
+                for (addr in props.dnsServers) {
+                    val host = addr.hostAddress ?: continue
+                    if (host.isBlank() || host == "::1" || host.startsWith("127.")) continue
+                    servers.add(host)
+                }
+            }
+            servers.joinToString(",")
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
     private fun startNativeLocked(useVpn: Boolean) {
         stopNativeLocked()
         CoreRuntime.running = true
         CoreRuntime.startResult = false
+        CoreRuntime.lastError = null
         var fd = 0
         if (useVpn) {
             ensureStdioOpen()
@@ -297,6 +352,7 @@ class ClashXVpnService : VpnService() {
             throw IllegalStateException(error)
         }
         CoreRuntime.startResult = true
+        CoreRuntime.generation += 1L
         startStatsUpdates()
     }
 

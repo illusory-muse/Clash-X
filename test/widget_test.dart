@@ -175,6 +175,24 @@ dns:
     expect(yaml, contains('enable: false'));
   });
 
+  test('override config is always retained, including legacy disabled profiles', () {
+    final profile = Profile.fromJson({
+      'id': 'legacy',
+      'name': 'Legacy',
+      'rawYaml': 'rules:\n  - MATCH,DIRECT\n',
+      'overrideYaml': 'rules+:\n  - DOMAIN,override.example,DIRECT\n',
+      'overrideEnabled': false,
+      'updatedAt': '2026-01-01T00:00:00.000',
+    });
+    final yaml = buildRuntimeConfig(
+      profile: profile,
+      settings: AppSettings(),
+      isAndroid: false,
+    );
+    final rules = (tryParseYamlMap(yaml)!['rules'] as List).cast<String>();
+    expect(rules.first, 'DOMAIN,override.example,DIRECT');
+  });
+
   test('settings keep master proxy state and migrate old settings', () {
     final migrated = AppSettings.fromJson({
       'tunEnabled': true,

@@ -241,7 +241,7 @@ git push origin v1.0.0
 
 ## 配置与「覆写配置」规则
 
-- 每个配置由 **原始配置** 与 **覆写配置** 组成；覆写配置开启时，在生成运行时 YAML 前合并，所有覆写项 **排在前面**，与原配置冲突时 **覆写优先**：
+- 每个配置由 **原始配置** 与 **覆写配置** 组成；覆写配置非空时始终在生成运行时 YAML 前合并（不再提供开关，更新订阅也始终保留覆写内容），所有覆写项 **排在前面**，与原配置冲突时 **覆写优先**：
   - `rules+`：覆写规则放在原始规则之前（优先匹配）；与原始规则完全相同的条目只保留覆写中的一份
   - `proxies+` / `proxy-groups+`：覆写条目放在列表前面；与原配置 **同名** 的节点 / 分组会被覆写版本替换并移除原位置，避免重复定义
   - 其他以 `+` 结尾的列表：同样覆写项靠前、重复项去重并以覆写为准
@@ -249,7 +249,7 @@ git push origin v1.0.0
   - 普通键（如 `dns`、`tun` 的子项）：递归合并，覆写键排在前面，相同子键以覆写为准；普通列表直接整体替换为覆写列表
 - Clash-X 在最终运行时配置里强制写入自己的运行参数：`mixed-port`（默认 7890）、`mode`（界面选择）、`log-level: info`、`tun`（桌面由 TUN 开关控制；Android 注入 VPN fd）。
 - 保存原始配置 / 覆写配置时会先做 YAML 校验，再通过 `PUT /configs?force=true` 热重载；内核解析失败会回滚并提示具体错误。
-- 编辑订阅的原始配置不会自动覆盖「覆写配置」，更新订阅时覆写配置始终保留。
+- 编辑订阅的原始配置不会自动覆盖「覆写配置」，更新订阅时覆写配置始终保留。编辑覆写配置页不再显示「更新订阅后保留这里的配置」开关与底部提示。
 
 ## 稳定性细节（已修复的常见问题）
 
@@ -283,7 +283,9 @@ git push origin v1.0.0
 - **配置「覆写配置」**：原「追加配置」统一更名为「覆写配置」（菜单、编辑页标题、命令面板、默认模板与文档）。合并逻辑改为所有覆写列表项排在原配置前面；同名节点 / 分组 / Provider 以及完全相同的规则去重，只保留覆写版本；映射递归合并时覆写键在前且同名键覆写优先。
 - **配置更多菜单圆角**：去掉移动端下拉菜单外层浅色边框（它会叠在红色删除行底部形成白边瑕疵），改由外层裁剪保证底部圆角干净。
 - **Windows 关闭窗口卡住**：`onWindowClose` 以前直接 `await shutdown(); await destroy()`，任何清理步骤抛异常或外部命令（如刷新系统代理的 PowerShell / reg）卡住都会导致窗口永远关不掉。现在清理流程每步都有超时（系统代理 3s、停止内核 3s，`_mustRun` 6s、PowerShell 刷新 3s），`disposeAll` 杀死进程加异常保护；`onWindowClose` 增加 `_closing` 防重入并用 `try/finally` 确保一定执行 `windowManager.destroy()`，最后兜底 `exit(0)`，最坏 7 秒内必定退出（正常路径仍是毫秒级）。
-- **Android 开启 VPN 后仍然断网（mihomo `cmfa` 构建标签缺失）**：真机日志显示 `Start TUN listening error: build android rules: read packages list: open /data/system/packages.xml: permission denied`。mihomo 的 `listener/sing_tun/server_android.go` 带 `//go:build android && !cmfa`，未加 `cmfa` 时会尝试读取受 SELinux 保护的 `/data/system/packages.xml` 来构建 Android 进程规则，读取失败导致 sing-tun 根本没有创建 TUN 监听器——VpnService 已建立 `tun0` 接管路由，但没人读写这个 fd，于是整机断网、节点测速回环超时。`scripts/build_core.sh android` 现在使用 `-tags "with_gvisor cmfa"`，改走 `server_notandroid.go` 的空 buildAndroidRules，TUN 监听正常启动。代价是 mihomo 内核内的进程名/包名匹配暂不可用（分应用仍由 Android VpnService 的 allowed/disallowed 列表处理），后续可按 CMFA 方式补 JNI 包名解析。
+- **Android 开启 VPN 后仍然断网（mihomo `cmfa` 构建标签缺失）**：真机日志显示 `Start TUN listening error: build android rules: read packages list: open /data/system/packages.xml: permission denied`。mihomo 的 `listener/sing_tun/server_android.go` 带 `//go:build android && !cmfa`，未加 `cmfa` 时会尝试读取受 SELinux 保护的 `/data/system/packages.xml` 来构建 Android 进程规则，读取失败导致 sing-tun 根本没有创建 TUN 监听器——VpnService 已建立 `tun0` 接管路由，但没人读写这个 fd，于是整机断网、节点测速回环超时。`scripts/build_core.sh android` 现在使用 `-tags "with_gvisor cmfa"`，改走 `server_notandroid.go` 的空 buildAndroidRules，TUN 监听正常启动。
+- **CMFA 构建的 Android 进程/包名与系统 DNS 补齐**：`cmfa` 模式下 mihomo 跳过原生 `/proc` 进程查找，改调 `process.DefaultPackageNameResolver`；之前未注册该解析器，导致 PROCESS-NAME 规则与连接列表里的进程名为空。现在 Go 侧注册 JNI 解析器：Kotlin `ClashXVpnService.resolveUid` 用 `ConnectivityManager.getConnectionOwnerUid`、`resolvePackage` 用 `PackageManager.getPackagesForUid`，并回退读取 `metadata.RawDstAddr` 以保留 fake-IP 连接被 `preHandleMetadata` 清空前的原始目标地址；同时把底层非 VPN 网络的 DNS 通过 `dns.UpdateSystemDNS` 注入 mihomo（带 `:53` 端口），`nameserver: system` 也能工作。
+- **CMFA/embed 模式禁用 `PATCH/PUT /configs`**：mihomo `hub/route/configs.go` 在 embed 模式（`cmfa` 默认开启）下不注册配置更新路由。Android 上切换运行模式改走自研 `POST /cx/mode`（直接 `tunnel.SetMode`）并同步改写 `runtime.yaml`；应用配置（保存/切换/更新订阅）改为重写 `runtime.yaml` 后在服务内重启原生内核（VPN 开启时关闭并重新建立 TUN），并用内核启动代次 `generation` 等待新实例真正就绪，失败时回滚旧 YAML 与 VPN 状态。
 - **Android 空状态卡片宽度 / 本次流量卡片底部空白**：移动端配置页、节点页空状态卡片外层补 `SizedBox(width: double.infinity)`，与设计稿 `w-full` 一致；`本次流量` 卡片改为 `spaceBetween` 三组布局（标题 / 数值+横条 / 下载上传图例），在固定高度内撑满，不再在底部留空白。
 - **Android 开启 VPN 后仍然断网（TUN 网段与内核网段不一致）**：Kotlin `VpnService.Builder` 之前配置 `172.19.0.1/30` + DNS `172.19.0.2`，但 mihomo 根据 `dns.fake-ip-range` 推导出的 sing-tun `inet4-address` 是 `198.18.0.1/30`。TUN 子网不匹配会导致 sing-tun 丢弃入站包 / DNS 回包无法送达，表现仍是 VPN 已建立但整机无网、测速失败。现在对齐为 `198.18.0.1/30` + DNS `198.18.0.2`（与 mihomo 默认及 FlClash 当前做法一致），Android 运行时强制 `enhanced-mode: fake-ip` 与 `fake-ip-range: 198.18.0.1/16` 保证推导稳定。
 - **Android 开启 VPN 后仍然断网（fd 落在标准流 / 多次 dup）**：Android 应用进程启动时标准流 fd 0/1/2 可能是关闭的，`ParcelFileDescriptor.dup()` 会分配到 0/1/2，而 mihomo/sing-tun 以 `fd <= 0` 作为“无 TUN”哨兵，导致真正 VPN fd 被当成本地模式（无 TUN 监听、无 protect 钩子，但系统 VPN 已接管路由）。服务现在启动时先用 `/dev/null` 占住标准流槽位，VPN fd 必须 `> 2` 才使用；并回归到标准 VpnService 交接方式：`builder.establish().detachFd()` 直接把原始 TUN fd 交给原生内核，由 sing-tun 全权持有并在停止时关闭；Go 仅在启动失败路径兜底关闭，不再额外多次 `dup`，也不再自行重复关闭。

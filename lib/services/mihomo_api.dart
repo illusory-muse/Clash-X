@@ -103,6 +103,16 @@ class MihomoApi {
     }
   }
 
+  /// Custom Clash-X endpoint: works in CMFA/embed builds where PATCH /configs
+  /// is disabled.
+  Future<void> cxSetMode(String mode) async {
+    try {
+      await _dio.post('/cx/mode', data: {'mode': mode});
+    } catch (e) {
+      _fail(e, '切换模式失败');
+    }
+  }
+
   Future<void> putConfigsPayload(String payload) async {
     try {
       await _dio.put(

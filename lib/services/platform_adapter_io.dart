@@ -171,6 +171,14 @@ class PlatformAdapter {
     await file.writeAsString(content, flush: true);
   }
 
+  static Future<String?> readText(String path) async {
+    try {
+      return await File(path).readAsString();
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<String> readPickedFile(String? path, Uint8List? bytes) async {
     if (bytes != null && bytes.isNotEmpty) {
       return utf8.decode(bytes, allowMalformed: true);

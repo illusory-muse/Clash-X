@@ -146,6 +146,7 @@ class MainActivity : FlutterActivity() {
         "fd" to CoreRuntime.vpnFd,
         "vpnActive" to CoreRuntime.vpnActive,
         "error" to CoreRuntime.lastError,
+        "generation" to CoreRuntime.generation,
     )
 
     private fun loadInstalledAppsAsync(result: MethodChannel.Result) {

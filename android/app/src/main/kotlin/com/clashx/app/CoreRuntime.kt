@@ -21,4 +21,8 @@ object CoreRuntime {
 
     @Volatile
     var secret: String = ""
+
+    /** Incremented after every successful native core (re)start. */
+    @Volatile
+    var generation: Long = 0L
 }

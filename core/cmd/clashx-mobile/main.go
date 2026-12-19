@@ -10,7 +10,11 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -18,7 +22,9 @@ import (
 	"clashx/core/internal/cxcore"
 
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/hub"
 	"github.com/sirupsen/logrus"
 	"go.yaml.in/yaml/v3"
@@ -160,6 +166,119 @@ func installProtectHook() error {
 	return nil
 }
 
+// resolvePackageName supplies Android UID/package metadata under the CMFA
+// build tag. mihomo's CMFA mode skips the native process lookup and delegates
+// to process.DefaultPackageNameResolver; without this hook PROCESS-NAME rules
+// and process names in the connections view would stay empty.
+func resolvePackageName(metadata *constant.Metadata) (string, error) {
+	if metadata == nil {
+		return "", process.ErrNotFound
+	}
+	if metadata.Uid != 0 {
+		if pkg := callResolvePackage(int(metadata.Uid)); pkg != "" {
+			return pkg, nil
+		}
+	}
+	if !metadata.SrcIP.IsValid() {
+		return "", process.ErrNotFound
+	}
+	protocol := 17
+	switch metadata.NetWork {
+	case constant.TCP:
+		protocol = 6
+	case constant.UDP:
+		protocol = 17
+	default:
+		return "", process.ErrNotFound
+	}
+	srcIP := metadata.SrcIP.Unmap().String()
+	dstIP := ""
+	dstPort := int(metadata.DstPort)
+	if metadata.DstIP.IsValid() {
+		dstIP = metadata.DstIP.Unmap().String()
+	} else if rawDst := rawDstAddrPort(metadata.RawDstAddr); rawDst.IsValid() {
+		// For fake-IP connections preHandleMetadata clears DstIP and keeps
+		// only Host; Android conntrack still knows the original fake-IP tuple.
+		dstIP = rawDst.Addr().Unmap().String()
+		dstPort = int(rawDst.Port())
+	}
+	if dstIP == "" {
+		return "", process.ErrNotFound
+	}
+	csrc := C.CString(srcIP)
+	cdst := C.CString(dstIP)
+	defer C.cx_free(unsafe.Pointer(csrc))
+	defer C.cx_free(unsafe.Pointer(cdst))
+	uid := int(C.cx_call_resolve_uid(C.jint(protocol), csrc, C.jint(metadata.SrcPort), cdst, C.jint(dstPort)))
+	if uid <= 0 {
+		return "", process.ErrNotFound
+	}
+	metadata.Uid = uint32(uid)
+	pkg := callResolvePackage(uid)
+	if pkg == "" {
+		return "", process.ErrNotFound
+	}
+	return pkg, nil
+}
+
+func rawDstAddrPort(addr net.Addr) netip.AddrPort {
+	if addr == nil {
+		return netip.AddrPort{}
+	}
+	if ap, ok := addr.(interface{ AddrPort() netip.AddrPort }); ok {
+		if p := ap.AddrPort(); p.IsValid() && p.Port() != 0 {
+			return p
+		}
+	}
+	host, port, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return netip.AddrPort{}
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.AddrPort{}
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n <= 0 || n > 65535 {
+		return netip.AddrPort{}
+	}
+	return netip.AddrPortFrom(ip.Unmap(), uint16(n))
+}
+
+func callResolvePackage(uid int) string {
+	if uid <= 0 {
+		return ""
+	}
+	ptr := C.cx_call_resolve_package(C.jint(uid))
+	if ptr == nil {
+		return ""
+	}
+	defer C.cx_free(unsafe.Pointer(ptr))
+	return C.GoString(ptr)
+}
+
+func installPackageResolver() {
+	process.DefaultPackageNameResolver = resolvePackageName
+	if ptr := C.cx_call_system_dns(); ptr != nil {
+		raw := C.GoString(ptr)
+		C.cx_free(unsafe.Pointer(ptr))
+		servers := make([]string, 0, 4)
+		for _, part := range strings.Split(raw, ",") {
+			if addr := strings.TrimSpace(part); addr != "" {
+				servers = append(servers, net.JoinHostPort(addr, "53"))
+			}
+		}
+		if len(servers) > 0 {
+			dns.UpdateSystemDNS(servers)
+		}
+	}
+}
+
+func removePackageResolver() {
+	process.DefaultPackageNameResolver = nil
+	dns.UpdateSystemDNS(nil)
+}
+
 func removeProtectHook() {
 	stateMu.Lock()
 	defer stateMu.Unlock()
@@ -230,6 +349,7 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 			C.cx_jni_release(env)
 			return fail(err)
 		}
+		installPackageResolver()
 	}
 
 	if err := cxcore.EnsureGeodata(homeDir); err != nil {
@@ -244,6 +364,7 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 		hub.WithExternalController(controller),
 		hub.WithSecret(secret),
 	); err != nil {
+		removePackageResolver()
 		removeProtectHook()
 		if attached {
 			C.cx_jni_release(env)
@@ -272,6 +393,7 @@ func Java_com_clashx_core_NativeCore_stop(env unsafe.Pointer, thiz unsafe.Pointe
 		// StopAll -> listener.Cleanup -> sing-tun Close closes the TUN fd.
 		cxcore.StopAll()
 	}
+	removePackageResolver()
 	removeProtectHook()
 	C.cx_jni_release(env)
 }

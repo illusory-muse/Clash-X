@@ -547,6 +547,7 @@ class AppController extends ChangeNotifier {
         androidFd: 0,
       );
       await PlatformAdapter.writeText(runtimePath, yaml);
+      final beforeStart = await AndroidVpnBridge.getState();
 
       await AndroidVpnBridge.startCore(
         homeDir: home,
@@ -558,7 +559,11 @@ class AppController extends ChangeNotifier {
       );
 
       final api = MihomoApi(baseUrl: baseUrl, secret: secret);
-      final version = await _waitAndroidCore(api, expectVpn: false);
+      final version = await _waitAndroidCore(
+        api,
+        expectVpn: false,
+        afterGeneration: beforeStart.generation,
+      );
       final state = await AndroidVpnBridge.getState();
       _androidFd = state.vpnActive ? state.fd : 0;
       _api = api;
@@ -585,6 +590,7 @@ class AppController extends ChangeNotifier {
   Future<String> _waitAndroidCore(
     MihomoApi api, {
     required bool expectVpn,
+    int? afterGeneration,
     Duration timeout = const Duration(seconds: 25),
   }) async {
     final deadline = DateTime.now().add(timeout);
@@ -601,6 +607,9 @@ class AppController extends ChangeNotifier {
         break;
       }
       if (!state.started) continue;
+      if (afterGeneration != null && state.generation <= afterGeneration) {
+        continue;
+      }
       try {
         final version = await api.getVersion().timeout(
           const Duration(seconds: 2),
@@ -644,7 +653,11 @@ class AppController extends ChangeNotifier {
       final api =
           _api ??
           MihomoApi(baseUrl: 'http://$_controllerAddr', secret: _secret);
-      final version = await _waitAndroidCore(api, expectVpn: enable);
+      final version = await _waitAndroidCore(
+        api,
+        expectVpn: enable,
+        afterGeneration: initialState.generation,
+      );
       final state = await AndroidVpnBridge.getState();
       _api = api;
       coreVersion = version;
@@ -1344,7 +1357,14 @@ class AppController extends ChangeNotifier {
       return;
     }
     try {
-      await api.patchConfigs({'mode': mode});
+      if (isAndroid) {
+        // CMFA build disables PATCH /configs; use our route and refresh the
+        // runtime YAML so later VPN/core restarts keep the selected mode.
+        await api.cxSetMode(mode);
+        await _writeAndroidRuntimeYaml();
+      } else {
+        await api.patchConfigs({'mode': mode});
+      }
       showToast(label);
       _scheduleExitCheck(500);
     } catch (e) {
@@ -1982,6 +2002,7 @@ class AppController extends ChangeNotifier {
     final profile = _findProfile(id);
     if (profile == null) return;
     if (activeProfileId == id) return;
+    final previousId = activeProfileId;
     activeProfileId = id;
     await _persistProfiles();
     notifyListeners();
@@ -1990,6 +2011,12 @@ class AppController extends ChangeNotifier {
         await applyActiveProfile();
         showToast('已切换配置：${profile.name}');
       } catch (e) {
+        activeProfileId = previousId;
+        await _persistProfiles();
+        notifyListeners();
+        try {
+          await applyActiveProfile();
+        } catch (_) {}
         showToast('切换配置失败：${_errorText(e)}');
       }
       unawaited(fetchProxies(silent: true));
@@ -2014,12 +2041,135 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  String _androidRuntimePath() => p.join(_dataDir, 'core', 'runtime.yaml');
+
+  Future<void> _writeAndroidRuntimeYaml() async {
+    if (!isAndroid) return;
+    await PlatformAdapter.ensureDir(p.join(_dataDir, 'core'));
+    await PlatformAdapter.writeText(
+      _androidRuntimePath(),
+      _runtimeYamlForActive(),
+    );
+  }
+
+  Future<void> _waitAndroidRestart(
+    MihomoApi api, {
+    required bool expectVpn,
+    required int afterGeneration,
+    Duration timeout = const Duration(seconds: 25),
+  }) async {
+    coreVersion = await _waitAndroidCore(
+      api,
+      expectVpn: expectVpn,
+      afterGeneration: afterGeneration,
+      timeout: timeout,
+    );
+    final state = await AndroidVpnBridge.getState();
+    _androidFd = state.vpnActive ? state.fd : 0;
+  }
+
+  /// Android uses the CMFA mihomo build, where PUT/PATCH /configs is disabled.
+  /// Apply a new runtime YAML by rewriting the file and restarting the native
+  /// core (re-establishing the VPN TUN when it was active).
+  Future<void> _reloadAndroidRuntime() async {
+    final api = _api;
+    if (api == null) throw CoreException('内核尚未启动');
+    final runtimePath = _androidRuntimePath();
+    final previous = await PlatformAdapter.readText(runtimePath);
+    final yaml = _runtimeYamlForActive();
+    await PlatformAdapter.writeText(runtimePath, yaml);
+    final before = await AndroidVpnBridge.getState();
+    final wasVpn = before.vpnActive;
+    final mode = settings.effectivePerAppMode;
+    final packages = settings.perAppSelected;
+    final home = p.join(_dataDir, 'core');
+    try {
+      if (wasVpn) {
+        await AndroidVpnBridge.setVpnEnabled(
+          false,
+          perAppMode: mode,
+          packages: packages,
+        );
+        await _waitAndroidRestart(
+          api,
+          expectVpn: false,
+          afterGeneration: before.generation,
+        );
+        final mid = await AndroidVpnBridge.getState();
+        await AndroidVpnBridge.setVpnEnabled(
+          true,
+          perAppMode: mode,
+          packages: packages,
+        );
+        await _waitAndroidRestart(
+          api,
+          expectVpn: true,
+          afterGeneration: mid.generation,
+        );
+      } else {
+        await AndroidVpnBridge.startCore(
+          homeDir: home,
+          configPath: runtimePath,
+          controller: _controllerAddr,
+          secret: _secret,
+          perAppMode: mode,
+          packages: packages,
+        );
+        await _waitAndroidRestart(
+          api,
+          expectVpn: false,
+          afterGeneration: before.generation,
+        );
+      }
+    } catch (e) {
+      _androidFd = 0;
+      if (previous != null && previous != yaml) {
+        try {
+          final beforeRestore = await AndroidVpnBridge.getState();
+          await PlatformAdapter.writeText(runtimePath, previous);
+          await AndroidVpnBridge.startCore(
+            homeDir: home,
+            configPath: runtimePath,
+            controller: _controllerAddr,
+            secret: _secret,
+            perAppMode: mode,
+            packages: packages,
+          );
+          await _waitAndroidRestart(
+            api,
+            expectVpn: false,
+            afterGeneration: beforeRestore.generation,
+            timeout: const Duration(seconds: 15),
+          );
+          if (wasVpn) {
+            final rolledBack = await AndroidVpnBridge.getState();
+            await AndroidVpnBridge.setVpnEnabled(
+              true,
+              perAppMode: mode,
+              packages: packages,
+            );
+            await _waitAndroidRestart(
+              api,
+              expectVpn: true,
+              afterGeneration: rolledBack.generation,
+              timeout: const Duration(seconds: 20),
+            );
+          }
+        } catch (_) {}
+      }
+      rethrow;
+    }
+  }
+
   Future<void> applyActiveProfile() async {
     final api = _api;
     if (!running || api == null) return;
     if (isAndroid) {
-      final state = await AndroidVpnBridge.getState();
-      _androidFd = state.vpnActive ? state.fd : 0;
+      await _reloadAndroidRuntime();
+      await fetchConfigs(silent: true);
+      await fetchProxies(silent: true);
+      _scheduleExitCheck(400);
+      return;
     }
     final yaml = _runtimeYamlForActive();
     await api.putConfigsPayload(yaml);
@@ -2032,7 +2182,6 @@ class AppController extends ChangeNotifier {
     required String profileId,
     String? rawYaml,
     String? overrideYaml,
-    bool? overrideEnabled,
   }) async {
     final idx = profiles.indexWhere((p) => p.id == profileId);
     if (idx < 0) throw CoreException('配置不存在');
@@ -2057,7 +2206,6 @@ class AppController extends ChangeNotifier {
       url: old.url,
       rawYaml: newRaw,
       overrideYaml: overrideYaml ?? old.overrideYaml,
-      overrideEnabled: overrideEnabled ?? old.overrideEnabled,
       updatedAt: old.updatedAt,
     );
     profiles[idx] = updated;
@@ -2069,6 +2217,9 @@ class AppController extends ChangeNotifier {
       } catch (e) {
         profiles[idx] = old;
         await _persistProfiles();
+        try {
+          await applyActiveProfile();
+        } catch (_) {}
         rethrow;
       }
     }
@@ -2171,7 +2322,6 @@ class AppController extends ChangeNotifier {
         url: current.url,
         rawYaml: raw,
         overrideYaml: current.overrideYaml,
-        overrideEnabled: current.overrideEnabled,
         updatedAt: DateTime.now(),
       );
       await _persistProfiles();
@@ -2216,7 +2366,6 @@ class AppController extends ChangeNotifier {
             url: current.url,
             rawYaml: raw,
             overrideYaml: current.overrideYaml,
-            overrideEnabled: current.overrideEnabled,
             updatedAt: DateTime.now(),
           );
           if (current.id == activeProfileId) activeChanged = true;
@@ -2360,20 +2509,28 @@ class AppController extends ChangeNotifier {
     try {
       final api = _api;
       if (api == null) return;
+      final before = await AndroidVpnBridge.getState();
       await AndroidVpnBridge.setVpnEnabled(
         false,
         perAppMode: settings.effectivePerAppMode,
         packages: settings.perAppSelected,
       );
-      await _waitAndroidCore(api, expectVpn: false);
+      await _waitAndroidRestart(
+        api,
+        expectVpn: false,
+        afterGeneration: before.generation,
+      );
+      final mid = await AndroidVpnBridge.getState();
       await AndroidVpnBridge.setVpnEnabled(
         true,
         perAppMode: settings.effectivePerAppMode,
         packages: settings.perAppSelected,
       );
-      await _waitAndroidCore(api, expectVpn: true);
-      final state = await AndroidVpnBridge.getState();
-      _androidFd = state.vpnActive ? state.fd : 0;
+      await _waitAndroidRestart(
+        api,
+        expectVpn: true,
+        afterGeneration: mid.generation,
+      );
     } catch (_) {
     } finally {
       _masterSwitching = false;
