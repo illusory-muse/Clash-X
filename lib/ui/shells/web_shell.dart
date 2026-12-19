@@ -33,13 +33,17 @@ class WebShell extends StatelessWidget {
           blur: 26,
           child: Container(
             height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 20),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(color: context.cx.glassSubtle, width: 1),
               ),
             ),
-            child: Row(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1120),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Row(
               children: [
                 Container(
                   width: 24,
@@ -147,6 +151,9 @@ class WebShell extends StatelessWidget {
                   ),
                 ),
               ],
+                  ),
+                ),
+              ),
             ),
           ),
         ),
