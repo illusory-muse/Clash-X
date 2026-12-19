@@ -812,37 +812,9 @@ class _LatencyFab extends StatefulWidget {
   State<_LatencyFab> createState() => _LatencyFabState();
 }
 
-class _LatencyFabState extends State<_LatencyFab>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
+class _LatencyFabState extends State<_LatencyFab> {
   bool _hover = false;
   bool _pressed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.testing) _pulse.repeat(reverse: true);
-  }
-
-  @override
-  void didUpdateWidget(covariant _LatencyFab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.testing && !_pulse.isAnimating) {
-      _pulse.repeat(reverse: true);
-    } else if (!widget.testing && _pulse.isAnimating) {
-      _pulse.stop();
-      _pulse.value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -850,7 +822,7 @@ class _LatencyFabState extends State<_LatencyFab>
     return Tooltip(
       message: widget.testing ? '测速中...' : '一键测速',
       child: MouseRegion(
-        cursor: SystemMouseCursors.click,
+        cursor: widget.testing ? MouseCursor.defer : SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
@@ -859,9 +831,10 @@ class _LatencyFabState extends State<_LatencyFab>
           onTapUp: (_) => setState(() => _pressed = false),
           onTap: widget.testing ? null : widget.onTap,
           child: AnimatedScale(
-            scale: _pressed ? 0.95 : (_hover ? 1.05 : 1.0),
+            scale: _pressed ? 0.95 : (_hover && !widget.testing ? 1.05 : 1.0),
             duration: const Duration(milliseconds: 150),
-            child: Container(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
               width: widget.size,
               height: widget.size,
               decoration: BoxDecoration(
@@ -869,20 +842,28 @@ class _LatencyFabState extends State<_LatencyFab>
                 shape: BoxShape.circle,
                 boxShadow: [
                   BoxShadow(
-                    color: cx.accent.withValues(alpha: 0.36),
+                    color: cx.accent.withValues(alpha: 0.35),
                     blurRadius: 16,
                     spreadRadius: -4,
                     offset: const Offset(0, 6),
                   ),
                 ],
               ),
-              child: FadeTransition(
-                opacity: Tween<double>(begin: 0.55, end: 1).animate(_pulse),
-                child: Icon(
-                  LucideIcons.zap,
-                  size: widget.size * 0.4,
-                  color: Colors.white,
-                ),
+              child: Center(
+                child: widget.testing
+                    ? SizedBox(
+                        width: widget.size * 0.4,
+                        height: widget.size * 0.4,
+                        child: const CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation(Colors.white),
+                        ),
+                      )
+                    : Icon(
+                        LucideIcons.zap,
+                        size: widget.size * 0.4,
+                        color: Colors.white,
+                      ),
               ),
             ),
           ),

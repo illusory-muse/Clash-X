@@ -14,6 +14,7 @@ import android.os.SystemClock
 import com.clashx.core.NativeCore
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.io.FileInputStream
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -53,10 +54,30 @@ class ClashXVpnService : VpnService() {
     private var secret = ""
     private var perAppMode = "all"
     private var packages: ArrayList<String> = arrayListOf()
+    private val stdioKeepAlive = ArrayList<FileInputStream>()
+    private var stdioEnsured = false
 
     override fun onCreate() {
         super.onCreate()
+        ensureStdioOpen()
         createChannel()
+    }
+
+    /**
+     * Android app processes may start with fd 0/1/2 closed. mihomo/sing-tun
+     * uses fd 0 as the "no tun" sentinel, so occupy stdio slots before
+     * duplicating a VPN descriptor; otherwise ParcelFileDescriptor.dup() can
+     * return fd 0 or 1 and the VPN would be silently disabled.
+     */
+    private fun ensureStdioOpen() {
+        if (stdioEnsured) return
+        stdioEnsured = true
+        for (i in 0..2) {
+            try {
+                stdioKeepAlive.add(FileInputStream("/dev/null"))
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -203,6 +224,7 @@ class ClashXVpnService : VpnService() {
         CoreRuntime.startResult = false
         var fd = 0
         if (useVpn) {
+            ensureStdioOpen()
             val builder = Builder()
                 .setSession("Clash-X")
                 .setMtu(9000)
@@ -237,21 +259,18 @@ class ClashXVpnService : VpnService() {
                 }
             }
             val pfd = builder.establish() ?: throw IllegalStateException("系统拒绝了 VPN 连接")
-            // Keep the original ParcelFileDescriptor attached so closing it on
-            // VPN-off always tears down the system VPN interface, even if the
-            // native core failed to start. The native core gets its own dup fd.
-            tunPfd = pfd
-            val nativePfd = try {
-                ParcelFileDescriptor.dup(pfd.fileDescriptor)
-            } catch (t: Throwable) {
+            // Standard VpnService handoff: detach the TUN fd and pass ownership
+            // to the native core. The core/sing-tun closes it on stop or on any
+            // start failure, which tears down the system VPN interface.
+            fd = pfd.detachFd()
+            tunPfd = null
+            if (fd <= 2) {
                 try {
-                    pfd.close()
+                    ParcelFileDescriptor.adoptFd(fd).close()
                 } catch (_: Throwable) {
                 }
-                tunPfd = null
-                throw IllegalStateException("无法复制 VPN 文件描述符: ${t.message}")
+                throw IllegalStateException("VPN 文件描述符分配异常: fd=$fd")
             }
-            fd = nativePfd.detachFd()
         }
         CoreRuntime.vpnFd = fd
         CoreRuntime.vpnActive = useVpn

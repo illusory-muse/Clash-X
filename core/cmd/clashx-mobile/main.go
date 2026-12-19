@@ -28,7 +28,6 @@ var (
 	stateMu      sync.Mutex
 	coreRunning  bool
 	protectHooks = false
-	ownedTunFd   = -1
 )
 
 func main() {}
@@ -54,7 +53,7 @@ func javaString(env unsafe.Pointer, text string) unsafe.Pointer {
 	return C.cx_new_string(env, cs)
 }
 
-func patchTunForFD(raw []byte, fd int) ([]byte, error) {
+func patchTunForFD(raw []byte, fd int, useVpn bool) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("配置 YAML 解析失败: %w", err)
@@ -72,12 +71,15 @@ func patchTunForFD(raw []byte, fd int) ([]byte, error) {
 	if tunNode.Kind != yaml.MappingNode {
 		return nil, errors.New("tun 配置必须是映射")
 	}
-	if fd <= 0 {
+	if !useVpn {
 		// Local-only daemon mode (VPN master switch off): keep the core alive
 		// with local proxy/API listeners but no TUN takeover.
 		setMapValue(tunNode, "enable", boolNode(false))
 		removeMapValue(tunNode, "file-descriptor")
 		return yaml.Marshal(&doc)
+	}
+	if fd <= 0 {
+		return nil, fmt.Errorf("无效的 VPN 文件描述符: %d", fd)
 	}
 	setMapValue(tunNode, "enable", boolNode(true))
 	setMapValue(tunNode, "file-descriptor", intNode(fd))
@@ -174,11 +176,14 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 	controller := goString(env, controllerJ)
 	secret := goString(env, secretJ)
 
-	// The fd handed over by Kotlin is always owned by this function until a
-	// successful start commits it to ownedTunFd. Any early failure must close
-	// it so Android can tear the VPN interface down.
-	incomingFd := int(fd)
-	pendingFd := incomingFd
+	// The fd handed over by Kotlin belongs to the native core once parsing
+	// succeeds (sing-tun closes it on StopAll). Any early failure must close it
+	// here so Android can tear the VPN interface down.
+	useVpn := vpn != nil
+	pendingFd := int(fd)
+	if !useVpn {
+		pendingFd = 0
+	}
 	closePending := func() {
 		if pendingFd > 0 {
 			_ = syscall.Close(pendingFd)
@@ -193,6 +198,9 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 	if homeDir == "" || configPath == "" || controller == "" {
 		return fail(errors.New("缺少核心启动参数"))
 	}
+	if useVpn && pendingFd <= 2 {
+		return fail(fmt.Errorf("无效的 VPN 文件描述符: %d", pendingFd))
+	}
 	if err := os.MkdirAll(homeDir, 0o755); err != nil {
 		return fail(fmt.Errorf("无法创建数据目录: %w", err))
 	}
@@ -200,46 +208,26 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 	if err != nil {
 		return fail(fmt.Errorf("无法读取运行时配置: %w", err))
 	}
-
-	// sing-tun wraps the descriptor in an os.File and closes it on stop. Give
-	// it a private dup so pendingFd is closed exactly once here on stop,
-	// without double-closing the descriptor sing-tun owns.
-	tunFd := 0
-	if pendingFd > 0 {
-		dup, dupErr := syscall.Dup(pendingFd)
-		if dupErr != nil {
-			return fail(fmt.Errorf("复制 TUN 文件描述符失败: %w", dupErr))
-		}
-		tunFd = dup
-	}
-	patched, err := patchTunForFD(raw, tunFd)
+	patched, err := patchTunForFD(raw, pendingFd, useVpn)
 	if err != nil {
-		if tunFd > 0 {
-			_ = syscall.Close(tunFd)
-		}
 		return fail(err)
 	}
 
 	stateMu.Lock()
 	if coreRunning {
 		stateMu.Unlock()
-		if tunFd > 0 {
-			_ = syscall.Close(tunFd)
-		}
 		return fail(errors.New("内核已在运行"))
 	}
 	stateMu.Unlock()
 
 	attached := false
-	if tunFd > 0 {
+	if useVpn {
 		if rc := C.cx_jni_attach(env, vpn); rc != 0 {
-			_ = syscall.Close(tunFd)
 			return fail(fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc)))
 		}
 		attached = true
 		if err := installProtectHook(); err != nil {
 			C.cx_jni_release(env)
-			_ = syscall.Close(tunFd)
 			return fail(err)
 		}
 	}
@@ -260,22 +248,15 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 		if attached {
 			C.cx_jni_release(env)
 		}
-		if tunFd > 0 {
-			_ = syscall.Close(tunFd)
+		if pendingFd > 0 {
+			_ = syscall.Close(pendingFd)
+			pendingFd = 0
 		}
 		return fail(fmt.Errorf("Mihomo 内核启动失败: %w", err))
 	}
 
 	stateMu.Lock()
 	coreRunning = true
-	// Never store 0 here: fd 0 is stdin, and treating it as an owned TUN fd
-	// makes the next stop close stdin and causes the next establish dup to
-	// reuse fd 0 (which would be mistaken for local-only mode).
-	if pendingFd > 0 {
-		ownedTunFd = pendingFd
-	} else {
-		ownedTunFd = -1
-	}
 	pendingFd = 0
 	stateMu.Unlock()
 	return nil
@@ -286,17 +267,10 @@ func Java_com_clashx_core_NativeCore_stop(env unsafe.Pointer, thiz unsafe.Pointe
 	stateMu.Lock()
 	wasRunning := coreRunning
 	coreRunning = false
-	tunFd := ownedTunFd
-	ownedTunFd = -1
 	stateMu.Unlock()
 	if wasRunning {
-		// StopAll closes the private dup owned by sing-tun.
+		// StopAll -> listener.Cleanup -> sing-tun Close closes the TUN fd.
 		cxcore.StopAll()
-	}
-	if tunFd > 0 {
-		// Close our own incoming descriptor exactly once; Kotlin keeps and
-		// closes the original ParcelFileDescriptor separately. Never close 0.
-		_ = syscall.Close(tunFd)
 	}
 	removeProtectHook()
 	C.cx_jni_release(env)
