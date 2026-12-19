@@ -267,8 +267,8 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
         ? '仅以下勾选的 $selectedCount 个应用走代理'
         : '以下勾选的 $selectedCount 个应用绕过代理';
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -289,31 +289,47 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
           ),
           const SizedBox(height: 12),
           if (mode == 'all')
-            GlassCard(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 40),
-              child: Column(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: cx.glassSubtle,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(LucideIcons.layers, size: 20, color: cx.text3),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: GlassCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 40,
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    '当前为全局接管',
-                    style: context.text(size: 12, weight: FontWeight.w600),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: cx.glassSubtle,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Icon(
+                          LucideIcons.layers,
+                          size: 20,
+                          color: cx.text3,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '当前为全局接管',
+                        style: context.text(size: 12, weight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '切换到「白名单」或「黑名单」即可单独指定应用。',
+                        textAlign: TextAlign.center,
+                        style: context.text(
+                          size: 11,
+                          color: cx.text3,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '切换到「白名单」或「黑名单」即可单独指定应用。',
-                    textAlign: TextAlign.center,
-                    style: context.text(size: 11, color: cx.text3, height: 1.4),
-                  ),
-                ],
+                ),
               ),
             )
           else ...[
@@ -351,23 +367,28 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
                 ),
               )
             else
-              GlassCard(
-                padding: EdgeInsets.zero,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(15),
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < filtered.length; i++)
-                        _AppRow(
-                          app: filtered[i],
-                          selected: c.settings.perAppSelected.contains(
-                            filtered[i].packageName,
-                          ),
-                          tint: _tintFor(filtered[i].packageName),
-                          first: i == 0,
-                          onTap: () => c.togglePerApp(filtered[i].packageName),
+              Flexible(
+                fit: FlexFit.loose,
+                child: GlassCard(
+                  padding: EdgeInsets.zero,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(15),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      primary: false,
+                      padding: EdgeInsets.zero,
+                      physics: const ClampingScrollPhysics(),
+                      itemCount: filtered.length,
+                      itemBuilder: (context, i) => _AppRow(
+                        app: filtered[i],
+                        selected: c.settings.perAppSelected.contains(
+                          filtered[i].packageName,
                         ),
-                    ],
+                        tint: _tintFor(filtered[i].packageName),
+                        first: i == 0,
+                        onTap: () => c.togglePerApp(filtered[i].packageName),
+                      ),
+                    ),
                   ),
                 ),
               ),

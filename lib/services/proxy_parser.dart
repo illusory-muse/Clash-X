@@ -30,6 +30,25 @@ List<int> parseProxyHistory(dynamic history) {
   return out;
 }
 
+const Set<String> _untestableProxyTypes = {
+  'Reject',
+  'RejectDrop',
+  'Pass',
+  'PassRule',
+  'Compatible',
+  'Dummy',
+  'Unknown',
+};
+
+const Set<String> _untestableProxyNames = {'REJECT', 'REJECT-DROP', 'PASS'};
+
+/// DIRECT is testable through Mihomo's `/proxies/DIRECT/delay` endpoint;
+/// reject/pass/synthetic entries are not.
+bool isLatencyTestable(ProxyEntry entry) =>
+    !entry.isGroup &&
+    !_untestableProxyTypes.contains(entry.type) &&
+    !_untestableProxyNames.contains(entry.name.toUpperCase());
+
 ProxyEntry parseProxyEntry(
   String name,
   Map<String, dynamic> m, {
@@ -58,10 +77,12 @@ class ParsedProxies {
 }
 
 int countLeafNodes(Map<String, ProxyEntry> entries) => entries.values
-    .where((e) =>
-        !e.isGroup &&
-        !_builtInProxyNames.contains(e.name.toUpperCase()) &&
-        !_builtInProxyTypes.contains(e.type))
+    .where(
+      (e) =>
+          !e.isGroup &&
+          !_builtInProxyNames.contains(e.name.toUpperCase()) &&
+          !_builtInProxyTypes.contains(e.type),
+    )
     .length;
 
 /// Merges `/proxies` with non-Compatible entries from `/providers/proxies`.
@@ -100,8 +121,10 @@ ParsedProxies parseProxies(
     }
   });
 
-  final groupNames =
-      entries.values.where((e) => e.isGroup).map((e) => e.name).toList();
+  final groupNames = entries.values
+      .where((e) => e.isGroup)
+      .map((e) => e.name)
+      .toList();
   final ordered = <String>[];
   for (final name in preferredGroupOrder) {
     if (groupNames.contains(name) && !ordered.contains(name)) ordered.add(name);
@@ -117,17 +140,22 @@ ParsedProxies parseProxies(
     final nodes = g.all.map((name) {
       final e = entries[name];
       if (e != null) return e;
-      final guessed =
-          name == 'DIRECT' ? 'Direct' : name == 'REJECT' ? 'Reject' : 'Unknown';
+      final guessed = name == 'DIRECT'
+          ? 'Direct'
+          : name == 'REJECT'
+          ? 'Reject'
+          : 'Unknown';
       return ProxyEntry(name: name, type: guessed);
     }).toList();
-    groups.add(ProxyGroup(
-      name: g.name,
-      type: g.type,
-      now: g.now,
-      all: g.all,
-      nodes: nodes,
-    ));
+    groups.add(
+      ProxyGroup(
+        name: g.name,
+        type: g.type,
+        now: g.now,
+        all: g.all,
+        nodes: nodes,
+      ),
+    );
   }
   return ParsedProxies(entries, groups);
 }

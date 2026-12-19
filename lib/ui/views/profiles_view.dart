@@ -160,7 +160,11 @@ class ProfilesView extends StatelessWidget {
                       c.profiles[i].id == c.activeProfileId,
                     ),
                     onSelect: () => c.selectProfile(c.profiles[i].id),
-                    onMore: () => _showMobileSheet(context, c, c.profiles[i]),
+                    onEditRaw: () => c.openEditor(c.profiles[i].id),
+                    onEditOverride: () =>
+                        c.openEditor(c.profiles[i].id, override: true),
+                    onUpdate: () => c.updateProfile(c.profiles[i].id),
+                    onDelete: () => c.deleteProfile(c.profiles[i].id),
                   ),
                 ],
               ],
@@ -173,168 +177,6 @@ class ProfilesView extends StatelessWidget {
           child: _AddProfileFab(onTap: () => showAddProfileModal(context, c)),
         ),
       ],
-    );
-  }
-
-  Future<void> _showMobileSheet(
-    BuildContext context,
-    AppController c,
-    Profile p,
-  ) async {
-    final cx = context.cx;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: const Color.fromRGBO(15, 23, 42, 0.38),
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        return Container(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-          decoration: BoxDecoration(
-            color: cx.isDark ? const Color(0xFF20242E) : Colors.white,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            border: Border.all(color: cx.borderSoft),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.28),
-                blurRadius: 40,
-                spreadRadius: -8,
-                offset: const Offset(0, 12),
-              ),
-            ],
-          ),
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: cx.borderStrong,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    p.name,
-                    style: context.text(size: 12, weight: FontWeight.w600),
-                  ),
-                ),
-                Divider(height: 1, color: cx.borderSoft),
-                const SizedBox(height: 10),
-                _SheetButton(
-                  icon: LucideIcons.fileCode2,
-                  iconColor: cx.accent,
-                  label: '编辑配置',
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    c.openEditor(p.id);
-                  },
-                ),
-                const SizedBox(height: 8),
-                _SheetButton(
-                  icon: LucideIcons.layers,
-                  iconColor: cx.accent,
-                  label: '追加配置',
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    c.openEditor(p.id, override: true);
-                  },
-                ),
-                const SizedBox(height: 8),
-                _SheetButton(
-                  icon: LucideIcons.refreshCw,
-                  iconColor: cx.text2,
-                  label: c.updatingProfiles.contains(p.id) ? '正在更新...' : '更新订阅',
-                  onTap: c.updatingProfiles.contains(p.id)
-                      ? null
-                      : () {
-                          Navigator.of(sheetContext).pop();
-                          c.updateProfile(p.id);
-                        },
-                ),
-                const SizedBox(height: 8),
-                _SheetButton(
-                  icon: LucideIcons.trash2,
-                  iconColor: cx.bad,
-                  label: '删除此配置',
-                  background: cx.bad.withValues(alpha: 0.08),
-                  color: cx.bad,
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    c.deleteProfile(p.id);
-                  },
-                ),
-                const SizedBox(height: 8),
-                _SheetButton(
-                  icon: null,
-                  label: '取消',
-                  background: Colors.transparent,
-                  onTap: () => Navigator.of(sheetContext).pop(),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _SheetButton extends StatelessWidget {
-  const _SheetButton({
-    required this.icon,
-    this.iconColor,
-    required this.label,
-    required this.onTap,
-    this.background,
-    this.color,
-  });
-
-  final IconData? icon;
-  final Color? iconColor;
-  final String label;
-  final VoidCallback? onTap;
-  final Color? background;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    return MouseRegion(
-      cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          height: 46,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: BoxDecoration(
-            color: background ?? cx.glassSubtle,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 16, color: iconColor ?? cx.text2),
-                const SizedBox(width: 12),
-              ],
-              Text(
-                label,
-                style: context.text(
-                  size: 12,
-                  weight: FontWeight.w600,
-                  color: color ?? cx.text1,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -753,6 +595,226 @@ class _MenuRowState extends State<_MenuRow> {
   }
 }
 
+class _MobileProfileMenuButton extends StatefulWidget {
+  const _MobileProfileMenuButton({
+    required this.updating,
+    required this.onEditRaw,
+    required this.onEditOverride,
+    required this.onUpdate,
+    required this.onDelete,
+  });
+
+  final bool updating;
+  final VoidCallback onEditRaw;
+  final VoidCallback onEditOverride;
+  final VoidCallback onUpdate;
+  final VoidCallback onDelete;
+
+  @override
+  State<_MobileProfileMenuButton> createState() =>
+      _MobileProfileMenuButtonState();
+}
+
+class _MobileProfileMenuButtonState extends State<_MobileProfileMenuButton> {
+  final OverlayPortalController _portal = OverlayPortalController();
+  final LayerLink _link = LayerLink();
+
+  void _toggle() {
+    if (_portal.isShowing) {
+      _portal.hide();
+    } else {
+      _portal.show();
+    }
+    setState(() {});
+  }
+
+  void _hide() {
+    if (_portal.isShowing) {
+      _portal.hide();
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    final overlay = Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: _hide,
+          ),
+        ),
+        CompositedTransformFollower(
+          link: _link,
+          showWhenUnlinked: false,
+          targetAnchor: Alignment.bottomRight,
+          followerAnchor: Alignment.topRight,
+          offset: const Offset(4, 0),
+          child: Material(
+            color: Colors.transparent,
+            child: Container(
+              width: 192,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: cx.isDark ? const Color(0xFF242834) : Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: cx.borderSoft),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                      alpha: cx.isDark ? 0.55 : 0.22,
+                    ),
+                    blurRadius: 36,
+                    spreadRadius: -6,
+                    offset: const Offset(0, 14),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _MobileMenuRow(
+                    icon: LucideIcons.fileCode2,
+                    label: '编辑配置',
+                    onTap: () {
+                      _hide();
+                      widget.onEditRaw();
+                    },
+                  ),
+                  _MobileMenuRow(
+                    icon: LucideIcons.layers,
+                    label: '追加配置',
+                    divider: true,
+                    onTap: () {
+                      _hide();
+                      widget.onEditOverride();
+                    },
+                  ),
+                  _MobileMenuRow(
+                    icon: LucideIcons.refreshCw,
+                    label: widget.updating ? '正在更新...' : '更新订阅',
+                    divider: true,
+                    onTap: widget.updating
+                        ? null
+                        : () {
+                            _hide();
+                            widget.onUpdate();
+                          },
+                  ),
+                  _MobileMenuRow(
+                    icon: LucideIcons.trash2,
+                    label: '删除',
+                    danger: true,
+                    onTap: () {
+                      _hide();
+                      widget.onDelete();
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return OverlayPortal(
+      controller: _portal,
+      overlayChildBuilder: (_) => overlay,
+      child: CompositedTransformTarget(
+        link: _link,
+        child: SoftIconButton(
+          icon: LucideIcons.moreVertical,
+          size: 32,
+          iconSize: 16,
+          radius: 999,
+          bg: cx.glassSubtle,
+          active: _portal.isShowing,
+          tooltip: '更多操作',
+          onTap: _toggle,
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileMenuRow extends StatefulWidget {
+  const _MobileMenuRow({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.divider = false,
+    this.danger = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool divider;
+  final bool danger;
+
+  @override
+  State<_MobileMenuRow> createState() => _MobileMenuRowState();
+}
+
+class _MobileMenuRowState extends State<_MobileMenuRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    final danger = widget.danger;
+    final fg = danger ? Colors.white : cx.text1;
+    final iconColor = danger ? Colors.white : cx.text2;
+    final background = danger
+        ? const Color(0xFFDC2626)
+        : (_hover ? cx.accent.withValues(alpha: 0.06) : Colors.transparent);
+    return MouseRegion(
+      cursor: widget.onTap == null
+          ? MouseCursor.defer
+          : SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            color: background,
+            border: widget.divider
+                ? Border(top: BorderSide(color: cx.borderSoft))
+                : null,
+          ),
+          child: Opacity(
+            opacity: danger && _hover ? 0.9 : 1,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(widget.icon, size: 16, color: iconColor),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      widget.label,
+                      style: context.text(
+                        size: 13,
+                        weight: FontWeight.w500,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MobileProfileCard extends StatelessWidget {
   const _MobileProfileCard({
     required this.profile,
@@ -760,7 +822,10 @@ class _MobileProfileCard extends StatelessWidget {
     required this.updating,
     required this.nodes,
     required this.onSelect,
-    required this.onMore,
+    required this.onEditRaw,
+    required this.onEditOverride,
+    required this.onUpdate,
+    required this.onDelete,
   });
 
   final Profile profile;
@@ -768,7 +833,10 @@ class _MobileProfileCard extends StatelessWidget {
   final bool updating;
   final int nodes;
   final VoidCallback onSelect;
-  final VoidCallback onMore;
+  final VoidCallback onEditRaw;
+  final VoidCallback onEditOverride;
+  final VoidCallback onUpdate;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -829,14 +897,12 @@ class _MobileProfileCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              SoftIconButton(
-                icon: LucideIcons.moreVertical,
-                size: 32,
-                iconSize: 16,
-                radius: 999,
-                bg: cx.glassSubtle,
-                active: false,
-                onTap: onMore,
+              _MobileProfileMenuButton(
+                updating: updating,
+                onEditRaw: onEditRaw,
+                onEditOverride: onEditOverride,
+                onUpdate: onUpdate,
+                onDelete: onDelete,
               ),
             ],
           ),

@@ -141,11 +141,25 @@ class AppController extends ChangeNotifier {
 
   int get leafNodeCount => countLeafNodes(_proxiesRaw);
 
+  /// The built-in GLOBAL group is only meaningful in global mode; there it
+  /// leads the list so it is the default/first tab.
+  List<ProxyGroup> get visibleProxyGroups {
+    final showGlobal = settings.mode == 'global';
+    return [
+      if (showGlobal)
+        for (final g in proxyGroups)
+          if (g.name == 'GLOBAL') g,
+      for (final g in proxyGroups)
+        if (g.name != 'GLOBAL') g,
+    ];
+  }
+
   ProxyGroup? get currentGroup {
-    if (proxyGroups.isEmpty) return null;
-    return proxyGroups.firstWhere(
+    final groups = visibleProxyGroups;
+    if (groups.isEmpty) return null;
+    return groups.firstWhere(
       (g) => g.name == activeGroup,
-      orElse: () => proxyGroups.first,
+      orElse: () => groups.first,
     );
   }
 
@@ -1033,7 +1047,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> setMode(String mode) async {
     if (!const ['rule', 'global', 'direct'].contains(mode)) return;
+    final previousMode = settings.mode;
+    final previousGroup = activeGroup;
     settings.mode = mode;
+    _syncActiveGroupForMode();
     await _persistSettings();
     notifyListeners();
     final label = mode == 'rule'
@@ -1046,7 +1063,6 @@ class AppController extends ChangeNotifier {
       showToast('已选择$label');
       return;
     }
-    final previous = settings.mode;
     try {
       await api.patchConfigs({'mode': mode});
       showToast(label);
@@ -1056,7 +1072,8 @@ class AppController extends ChangeNotifier {
         }),
       );
     } catch (e) {
-      settings.mode = previous;
+      settings.mode = previousMode;
+      activeGroup = previousGroup;
       await _persistSettings();
       notifyListeners();
       showToast(_errorText(e));
@@ -1251,10 +1268,30 @@ class AppController extends ChangeNotifier {
     final parsed = parseProxies(raw, providers, _profileGroupOrder());
     _proxiesRaw = parsed.entries;
     proxyGroups = parsed.groups;
-    if (proxyGroups.isEmpty) {
+    final groups = visibleProxyGroups;
+    if (groups.isEmpty) {
       activeGroup = '';
-    } else if (!proxyGroups.any((g) => g.name == activeGroup)) {
-      activeGroup = proxyGroups.first.name;
+    } else if (!groups.any((g) => g.name == activeGroup)) {
+      final hasGlobal = groups.any((g) => g.name == 'GLOBAL');
+      activeGroup = settings.mode == 'global' && hasGlobal
+          ? 'GLOBAL'
+          : groups.first.name;
+    }
+  }
+
+  void _syncActiveGroupForMode() {
+    final groups = visibleProxyGroups;
+    if (groups.isEmpty) {
+      activeGroup = '';
+      return;
+    }
+    if (settings.mode == 'global' &&
+        groups.any((g) => g.name == 'GLOBAL')) {
+      activeGroup = 'GLOBAL';
+      return;
+    }
+    if (!groups.any((g) => g.name == activeGroup)) {
+      activeGroup = groups.first.name;
     }
   }
 
@@ -1354,25 +1391,7 @@ class AppController extends ChangeNotifier {
       showToast('当前没有可测试的分组');
       return;
     }
-    const builtInTypes = {
-      'Direct',
-      'Reject',
-      'RejectDrop',
-      'Pass',
-      'PassRule',
-      'Compatible',
-      'Dummy',
-      'Unknown',
-    };
-    final targets = group.nodes
-        .where(
-          (n) =>
-              !n.isGroup &&
-              !builtInTypes.contains(n.type) &&
-              n.name.toUpperCase() != 'DIRECT' &&
-              n.name.toUpperCase() != 'REJECT',
-        )
-        .toList();
+    final targets = group.nodes.where(isLatencyTestable).toList();
     if (targets.isEmpty) {
       showToast('当前分组没有可测速的节点');
       return;

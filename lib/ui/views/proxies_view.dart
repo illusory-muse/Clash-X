@@ -83,7 +83,7 @@ class ProxiesView extends StatelessWidget {
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: _GroupPills(
-                          groups: c.proxyGroups,
+                          groups: c.visibleProxyGroups,
                           activeGroup: c.activeGroup,
                           onSelect: c.selectGroup,
                           accent: false,
@@ -229,7 +229,7 @@ class ProxiesView extends StatelessWidget {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.only(bottom: 2),
                   child: _GroupPills(
-                    groups: c.proxyGroups,
+                    groups: c.visibleProxyGroups,
                     activeGroup: c.activeGroup,
                     onSelect: c.selectGroup,
                     accent: true,
