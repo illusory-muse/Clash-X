@@ -153,11 +153,10 @@ class _CxAppState extends State<CxApp> with WindowListener {
       );
     } catch (_) {}
     unawaited(windowManager.destroy());
-    try {
-      await DesktopSingleInstance.dispose().timeout(
-        const Duration(milliseconds: 250),
-      );
-    } catch (_) {}
+    // Never await cleanup before exit: releasing the Windows single-instance
+    // file lock can block indefinitely and keep the process alive. The OS
+    // releases the lock/handle when the process exits.
+    unawaited(DesktopSingleInstance.dispose());
     PlatformAdapter.forceExit();
   }
 
