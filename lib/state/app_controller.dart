@@ -152,6 +152,10 @@ class AppController extends ChangeNotifier {
       settings.proxyEnabled && settings.systemProxyEnabled;
   bool get masterBusy => _masterSwitching || connecting;
 
+  /// When the master proxy switch is off the system's real egress is direct,
+  /// so exit detection should bypass the core's mixed proxy port.
+  bool get _exitProbeDirect => !isWeb && !proxyMasterOn;
+
   int get leafNodeCount => countLeafNodes(_proxiesRaw);
 
   int? get coreProcessPid => PlatformAdapter.corePid(_controllerAddr);
@@ -814,6 +818,7 @@ class AppController extends ChangeNotifier {
     } else {
       showToast('代理已关闭（内核继续运行）');
     }
+    _scheduleExitCheck();
   }
 
   Future<void> _enableMasterProxy() async {
@@ -857,6 +862,7 @@ class AppController extends ChangeNotifier {
           port: mixedPort,
         );
         showToast('代理已开启');
+        _scheduleExitCheck();
       } catch (e) {
         settings.systemProxyEnabled = false;
         settings.proxyEnabled = false;
@@ -866,6 +872,7 @@ class AppController extends ChangeNotifier {
       }
     } else {
       showToast('代理已开启');
+      _scheduleExitCheck();
     }
   }
 
@@ -1399,6 +1406,7 @@ class AppController extends ChangeNotifier {
           _failStart(_errorText(e));
           _scheduleSupervisorRestart();
         }
+        _scheduleExitCheck();
       } finally {
         _masterSwitching = false;
         notifyListeners();
@@ -1421,6 +1429,7 @@ class AppController extends ChangeNotifier {
     try {
       await _restartLocalCore(elevated: false);
       showToast(settings.proxyEnabled ? 'TUN 已关闭，系统代理保持开启' : 'TUN 已关闭');
+      _scheduleExitCheck();
     } catch (e) {
       _failStart(_errorText(e));
       _scheduleSupervisorRestart();
@@ -1453,6 +1462,7 @@ class AppController extends ChangeNotifier {
         await _persistSettings();
         notifyListeners();
         showToast('系统代理已开启');
+        _scheduleExitCheck();
       } catch (e) {
         settings.systemProxyEnabled = false;
         await _persistSettings();
@@ -1476,6 +1486,7 @@ class AppController extends ChangeNotifier {
     showToast(
       settings.proxyEnabled ? '系统代理已关闭，TUN 保持开启' : '系统代理已关闭',
     );
+    _scheduleExitCheck();
   }
 
   Future<void> _applySystemProxyAfterStart() async {
@@ -1511,7 +1522,7 @@ class AppController extends ChangeNotifier {
       }
       if (session != _sessionId || !running) return;
       try {
-        exitIpInfo = await api.checkExitIp();
+        exitIpInfo = await api.checkExitIp(direct: _exitProbeDirect);
         exitIpError = null;
         lastError = null;
         break;
@@ -1529,6 +1540,14 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _scheduleExitCheck([int delayMs = 450]) {
+    unawaited(
+      Future<void>.delayed(Duration(milliseconds: delayMs), () {
+        if (running) unawaited(checkExitIp(silent: true));
+      }),
+    );
+  }
+
   Future<void> checkExitIp({bool silent = false}) async {
     if (checkingExitIp) return;
     final api = _api;
@@ -1540,7 +1559,7 @@ class AppController extends ChangeNotifier {
     exitIpError = null;
     notifyListeners();
     try {
-      exitIpInfo = await api.checkExitIp();
+      exitIpInfo = await api.checkExitIp(direct: _exitProbeDirect);
     } on ExitIpException catch (e) {
       exitIpError = e.message;
       if (!silent) showToast(e.message);

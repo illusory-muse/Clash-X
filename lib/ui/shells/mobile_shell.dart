@@ -88,6 +88,7 @@ class _MobileShellState extends State<MobileShell> {
                         child: CxPageSwitcher(
                           pageKey:
                               '${c.activeTab}|${c.editingProfileId ?? ''}|${c.editingOverride}',
+                          order: _mobilePageOrder(c),
                           child: body,
                         ),
                       ),
@@ -110,6 +111,28 @@ class _MobileShellState extends State<MobileShell> {
         ),
       ),
     );
+  }
+
+  int _mobilePageOrder(AppController c) {
+    if (c.activeTab == 'profiles' && c.editingProfileId != null) return 10;
+    switch (c.activeTab) {
+      case 'control':
+        return 0;
+      case 'proxies':
+        return 1;
+      case 'profiles':
+        return 2;
+      case 'tools':
+        return 3;
+      case 'connections':
+        return 4;
+      case 'logs':
+        return 5;
+      case 'perapp':
+        return 6;
+      default:
+        return 0;
+    }
   }
 
   String _currentMobileTab(AppController c) {

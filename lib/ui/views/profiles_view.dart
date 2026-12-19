@@ -660,7 +660,6 @@ class _MobileProfileMenuButtonState extends State<_MobileProfileMenuButton> {
               decoration: BoxDecoration(
                 color: cx.isDark ? const Color(0xFF242834) : Colors.white,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: cx.borderSoft),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withValues(

@@ -146,6 +146,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     controller.setTab('perapp');
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('白名单'), findsOneWidget);
     expect(find.byType(ListView), findsOneWidget);

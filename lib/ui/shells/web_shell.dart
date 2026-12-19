@@ -61,7 +61,10 @@ class WebShell extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text('Clash-X', style: context.text(size: 12, weight: FontWeight.w600)),
+                Text(
+                  'Clash-X',
+                  style: context.text(size: 12, weight: FontWeight.w600),
+                ),
                 if (connected) ...[
                   const SizedBox(width: 18),
                   _WebNavItem(
@@ -103,7 +106,9 @@ class WebShell extends StatelessWidget {
                 StatusOrb(on: connected, size: 7),
                 const SizedBox(width: 10),
                 SoftIconButton(
-                  icon: c.settings.darkMode ? LucideIcons.sun : LucideIcons.moon,
+                  icon: c.settings.darkMode
+                      ? LucideIcons.sun
+                      : LucideIcons.moon,
                   size: 28,
                   iconSize: 14,
                   radius: 999,
@@ -119,14 +124,21 @@ class WebShell extends StatelessWidget {
                     child: GestureDetector(
                       onTap: onOpenCommandPalette,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
                         decoration: BoxDecoration(
                           color: context.cx.glassSubtle,
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
                           'Ctrl K',
-                          style: context.text(size: 10, color: context.cx.text3, mono: true),
+                          style: context.text(
+                            size: 10,
+                            color: context.cx.text3,
+                            mono: true,
+                          ),
                         ),
                       ),
                     ),
@@ -145,6 +157,7 @@ class WebShell extends StatelessWidget {
                     child: CxPageSwitcher(
                       pageKey:
                           '${c.activeTab}|${c.editingProfileId ?? ''}|${c.editingOverride}',
+                      order: _webPageOrder(c),
                       child: _view(c),
                     ),
                   ),
@@ -152,6 +165,24 @@ class WebShell extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  int _webPageOrder(AppController c) {
+    if (c.activeTab == 'profiles' && c.editingProfileId != null) return 10;
+    switch (c.activeTab) {
+      case 'control':
+        return 0;
+      case 'proxies':
+        return 1;
+      case 'profiles':
+        return 2;
+      case 'connections':
+        return 3;
+      case 'logs':
+        return 4;
+      default:
+        return 0;
+    }
   }
 
   Widget _view(AppController c) {
@@ -252,10 +283,16 @@ class _WebGate extends StatelessWidget {
           SizedBox(
             width: 26,
             height: 26,
-            child: CircularProgressIndicator(strokeWidth: 2.4, color: cx.accent),
+            child: CircularProgressIndicator(
+              strokeWidth: 2.4,
+              color: cx.accent,
+            ),
           ),
           const SizedBox(height: 14),
-          Text('正在连接 Clash-X 服务...', style: context.text(size: 12, color: cx.text2)),
+          Text(
+            '正在连接 Clash-X 服务...',
+            style: context.text(size: 12, color: cx.text2),
+          ),
         ],
       );
     } else {
@@ -266,7 +303,9 @@ class _WebGate extends StatelessWidget {
             width: 56,
             height: 56,
             decoration: BoxDecoration(
-              color: needsLogin ? cx.accentSoft : cx.bad.withValues(alpha: 0.10),
+              color: needsLogin
+                  ? cx.accentSoft
+                  : cx.bad.withValues(alpha: 0.10),
               borderRadius: BorderRadius.circular(18),
             ),
             child: Icon(
@@ -278,7 +317,11 @@ class _WebGate extends StatelessWidget {
           const SizedBox(height: 16),
           Text(
             needsLogin ? '需要登录' : '无法连接到 Clash-X 服务',
-            style: context.text(size: 16, weight: FontWeight.w700, letterSpacing: -0.2),
+            style: context.text(
+              size: 16,
+              weight: FontWeight.w700,
+              letterSpacing: -0.2,
+            ),
           ),
           const SizedBox(height: 8),
           Text(

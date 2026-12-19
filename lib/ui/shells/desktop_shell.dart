@@ -428,7 +428,9 @@ class _ContentArea extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     final view = CxPageSwitcher(
-      pageKey: '${c.activeTab}|${c.editingProfileId ?? ''}|${c.editingOverride}',
+      pageKey:
+          '${c.activeTab}|${c.editingProfileId ?? ''}|${c.editingOverride}',
+      order: _desktopPageOrder(c),
       child: _viewFor(c),
     );
     if (style == DesktopStyle.macos) {
@@ -527,6 +529,24 @@ class _ContentArea extends StatelessWidget {
         Expanded(child: view),
       ],
     );
+  }
+
+  int _desktopPageOrder(AppController c) {
+    if (c.activeTab == 'profiles' && c.editingProfileId != null) return 10;
+    switch (c.activeTab) {
+      case 'control':
+        return 0;
+      case 'proxies':
+        return 1;
+      case 'profiles':
+        return 2;
+      case 'connections':
+        return 3;
+      case 'logs':
+        return 4;
+      default:
+        return 0;
+    }
   }
 
   Widget _viewFor(AppController c) {

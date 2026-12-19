@@ -249,10 +249,11 @@ class MihomoApi {
     }
   }
 
-  Future<ExitIpInfo> checkExitIp() async {
+  Future<ExitIpInfo> checkExitIp({bool direct = false}) async {
     try {
       final res = await _dio.get(
         '/cx/exit-ip',
+        queryParameters: direct ? {'direct': '1'} : null,
         options: Options(receiveTimeout: const Duration(seconds: 14)),
       );
       final data = res.data;

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	stdhttp "net/http"
 	"strings"
 	"time"
@@ -98,7 +99,8 @@ var geoProviders = []geoProvider{
 func handleExitIP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 14*time.Second)
 	defer cancel()
-	result, err := detectExitIP(ctx)
+	direct := r.URL.Query().Get("direct") == "1"
+	result, err := detectExitIP(ctx, direct)
 	if err != nil {
 		writeJSONError(w, r, stdhttp.StatusBadGateway, err.Error())
 		return
@@ -106,34 +108,41 @@ func handleExitIP(w http.ResponseWriter, r *http.Request) {
 	render.JSON(w, r, result)
 }
 
-func detectExitIP(ctx context.Context) (*exitIPResponse, error) {
-	general := executor.GetGeneral()
-	port := 0
-	if general != nil {
-		port = general.MixedPort
-		if port == 0 {
-			port = general.Port
-		}
-		if port == 0 {
-			port = general.SocksPort
-		}
-	}
-	if port == 0 {
-		return nil, fmt.Errorf("内核未开启本地代理端口，无法探测出口")
-	}
-
-	dialer, err := proxy.SOCKS5("tcp", fmt.Sprintf("127.0.0.1:%d", port), nil, proxy.Direct)
-	if err != nil {
-		return nil, fmt.Errorf("初始化代理拨号失败: %w", err)
-	}
-	ctxDialer, ok := dialer.(proxy.ContextDialer)
-	if !ok {
-		return nil, fmt.Errorf("代理拨号器不支持上下文")
-	}
+func detectExitIP(ctx context.Context, direct bool) (*exitIPResponse, error) {
 	transport := &stdhttp.Transport{
-		DialContext:       ctxDialer.DialContext,
 		DisableKeepAlives: true,
 		ForceAttemptHTTP2: false,
+	}
+	if direct {
+		// Master proxy switch is off: probe the real local/direct egress
+		// instead of routing through the core's mixed proxy port.
+		d := &net.Dialer{Timeout: 4 * time.Second}
+		transport.DialContext = d.DialContext
+	} else {
+		general := executor.GetGeneral()
+		port := 0
+		if general != nil {
+			port = general.MixedPort
+			if port == 0 {
+				port = general.Port
+			}
+			if port == 0 {
+				port = general.SocksPort
+			}
+		}
+		if port == 0 {
+			return nil, fmt.Errorf("内核未开启本地代理端口，无法探测出口")
+		}
+
+		dialer, err := proxy.SOCKS5("tcp", fmt.Sprintf("127.0.0.1:%d", port), nil, proxy.Direct)
+		if err != nil {
+			return nil, fmt.Errorf("初始化代理拨号失败: %w", err)
+		}
+		ctxDialer, ok := dialer.(proxy.ContextDialer)
+		if !ok {
+			return nil, fmt.Errorf("代理拨号器不支持上下文")
+		}
+		transport.DialContext = ctxDialer.DialContext
 	}
 	client := &stdhttp.Client{Transport: transport, Timeout: 5 * time.Second}
 

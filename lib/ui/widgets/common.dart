@@ -434,15 +434,6 @@ class _SegButtonState<T> extends State<_SegButton<T>> {
                 ? cx.glassCardHover
                 : (_hover ? cx.glassSubtle : Colors.transparent),
             borderRadius: BorderRadius.circular(8),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: const Color(0x140F172A),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -558,15 +549,6 @@ class _PillButtonState<T> extends State<_PillButton<T>> {
                 ? cx.glassCardHover
                 : (_hover ? cx.glassSubtle : Colors.transparent),
             borderRadius: BorderRadius.circular(8),
-            boxShadow: widget.selected
-                ? [
-                    BoxShadow(
-                      color: const Color(0x140F172A),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
           ),
           child: Text(
             widget.item.label,
@@ -1319,43 +1301,112 @@ const IconData cxIconTools = LucideIcons.layoutGrid;
 /// above the floating bottom navigation bar.
 const double mobileFabBottom = 12;
 
-/// Soft fade + slight slide transition used when switching main tabs/pages.
-class CxPageSwitcher extends StatelessWidget {
-  const CxPageSwitcher({super.key, required this.pageKey, required this.child});
+/// Direction-aware horizontal slide transition used when switching tabs/pages.
+class CxPageSwitcher extends StatefulWidget {
+  const CxPageSwitcher({
+    super.key,
+    required this.pageKey,
+    required this.order,
+    required this.child,
+  });
 
   final Object pageKey;
+  final int order;
   final Widget child;
 
   @override
+  State<CxPageSwitcher> createState() => _CxPageSwitcherState();
+}
+
+class _CxPageSwitcherState extends State<CxPageSwitcher>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 240),
+      )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() {
+            _previous = null;
+            _previousKey = null;
+          });
+        }
+      });
+
+  late Widget _current = widget.child;
+  late Object _currentKey = widget.pageKey;
+  late int _currentOrder = widget.order;
+  Widget? _previous;
+  Object? _previousKey;
+  int _direction = 1;
+
+  @override
+  void didUpdateWidget(covariant CxPageSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pageKey != _currentKey) {
+      _previous = _current;
+      _previousKey = _currentKey;
+      _direction = widget.order >= _currentOrder ? 1 : -1;
+      _current = widget.child;
+      _currentKey = widget.pageKey;
+      _currentOrder = widget.order;
+      _controller.forward(from: 0);
+    } else {
+      _current = widget.child;
+      _currentOrder = widget.order;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      reverseDuration: const Duration(milliseconds: 150),
-      layoutBuilder: (currentChild, previousChildren) => Stack(
-        fit: StackFit.expand,
-        children: [
-          ...previousChildren,
-          if (currentChild != null) currentChild,
-        ],
+    return ClipRect(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final previous = _previous;
+          final t = previous == null
+              ? 1.0
+              : Curves.easeOutCubic.transform(_controller.value);
+          final incoming = FractionalTranslation(
+            translation: Offset(_direction * (1 - t) * 0.20, 0),
+            child: Opacity(
+              opacity: (0.55 + 0.45 * t).clamp(0.0, 1.0),
+              child: _current,
+            ),
+          );
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (previous != null)
+                IgnorePointer(
+                  child: FractionalTranslation(
+                    translation: Offset(-_direction * t * 0.14, 0),
+                    child: Opacity(
+                      opacity: (1 - 0.5 * t).clamp(0.0, 1.0),
+                      child: KeyedSubtree(
+                        key: ValueKey<Object>(_previousKey ?? 'prev'),
+                        child: previous,
+                      ),
+                    ),
+                  ),
+                ),
+              IgnorePointer(
+                ignoring: previous != null && _controller.value < 1.0,
+                child: KeyedSubtree(
+                  key: ValueKey<Object>(_currentKey),
+                  child: incoming,
+                ),
+              ),
+            ],
+          );
+        },
       ),
-      transitionBuilder: (child, animation) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0.022, 0.012),
-              end: Offset.zero,
-            ).animate(curved),
-            child: child,
-          ),
-        );
-      },
-      child: KeyedSubtree(key: ValueKey<Object>(pageKey), child: child),
     );
   }
 }
