@@ -11,6 +11,9 @@ object CoreRuntime {
     var vpnFd: Int = 0
 
     @Volatile
+    var vpnActive: Boolean = false
+
+    @Volatile
     var lastError: String? = null
 
     @Volatile

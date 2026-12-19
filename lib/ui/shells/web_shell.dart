@@ -142,7 +142,11 @@ class WebShell extends StatelessWidget {
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1120),
-                    child: SizedBox.expand(child: _view(c)),
+                    child: CxPageSwitcher(
+                      pageKey:
+                          '${c.activeTab}|${c.editingProfileId ?? ''}|${c.editingOverride}',
+                      child: _view(c),
+                    ),
                   ),
                 ),
         ),

@@ -27,7 +27,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('local core can start, stop and start again', () async {
-    final bin = Platform.environment['CLASHX_CORE_BIN'] ??
+    final bin =
+        Platform.environment['CLASHX_CORE_BIN'] ??
         '${Directory.current.path}/core/bin/clashx-core';
     if (!File(bin).existsSync()) {
       markTestSkipped('core binary not built at $bin');
@@ -53,11 +54,29 @@ void main() {
 
     await controller.initialize();
     expect(controller.profiles, isEmpty);
-    await controller.addLocalProfile(name: 'Test', content: starterRawYaml);
-    await controller.startLocal();
-    await waitFor(() => controller.running, reason: 'initial core start');
+    await waitFor(() => controller.running, reason: 'empty-config core start');
     expect(controller.coreVersion, isNotEmpty);
     expect(controller.mixedPort, greaterThan(0));
+
+    // Adding the first profile hot-applies to the already running daemon.
+    await controller.addLocalProfile(name: 'Test', content: starterRawYaml);
+    await waitFor(
+      () => controller.proxyGroups.isNotEmpty,
+      reason: 'profile applied to running core',
+    );
+
+    // The supervisor restarts the core automatically if it crashes.
+    final firstPid = controller.coreProcessPid;
+    expect(firstPid, isNotNull);
+    Process.killPid(firstPid!, ProcessSignal.sigkill);
+    await waitFor(
+      () =>
+          controller.coreProcessPid != null &&
+          controller.coreProcessPid != firstPid &&
+          controller.running,
+      reason: 'supervisor auto-restart',
+    );
+    expect(controller.coreError, isNull);
 
     for (var round = 1; round <= 2; round++) {
       await controller.stopLocal();
@@ -65,7 +84,10 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
 
       await controller.startLocal();
-      await waitFor(() => controller.running, reason: 'restart in round $round');
+      await waitFor(
+        () => controller.running,
+        reason: 'restart in round $round',
+      );
       expect(controller.coreError, isNull, reason: 'no error in round $round');
       expect(controller.coreVersion, contains('v1.19'));
     }

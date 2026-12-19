@@ -70,9 +70,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('Empty profile list shows empty states and blocks core start', (
-    tester,
-  ) async {
+  testWidgets('Empty profile list shows empty states', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -108,14 +106,6 @@ void main() {
     await tester.pump();
     expect(find.text('还没有配置文件'), findsOneWidget);
     expect(find.text('导入订阅链接或本地文件即可开始使用'), findsOneWidget);
-
-    // With no profile, starting the core is refused and surfaces a hint.
-    controller.setTab('control');
-    await tester.pump();
-    await controller.togglePower();
-    await tester.pump();
-    expect(controller.running, isFalse);
-    expect(controller.toastNotifier.value?.message, '请先添加配置');
 
     controller.dispose();
     tester.view.resetPhysicalSize();

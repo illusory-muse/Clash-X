@@ -452,19 +452,29 @@ class _AppRow extends StatelessWidget {
               width: 36,
               height: 36,
               alignment: Alignment.center,
+              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
-                color: tint.$1,
+                color: app.iconBytes == null ? tint.$1 : cx.glassSubtle,
                 borderRadius: BorderRadius.circular(11),
               ),
-              child: Text(
-                _tag,
-                style: context.text(
-                  size: 11,
-                  weight: FontWeight.w700,
-                  mono: true,
-                  color: tint.$2,
-                ),
-              ),
+              child: app.iconBytes == null
+                  ? Text(
+                      _tag,
+                      style: context.text(
+                        size: 11,
+                        weight: FontWeight.w700,
+                        mono: true,
+                        color: tint.$2,
+                      ),
+                    )
+                  : Image.memory(
+                      app.iconBytes!,
+                      width: 36,
+                      height: 36,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                      filterQuality: FilterQuality.medium,
+                    ),
             ),
             const SizedBox(width: 12),
             Expanded(

@@ -422,7 +422,7 @@ class _TunCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
-    final on = c.settings.tunEnabled;
+    final on = c.tunActive;
     return SizedBox(
       height: 104,
       child: GlassCard(
@@ -460,7 +460,7 @@ class _TunCard extends StatelessWidget {
                 ),
                 MacSwitch(
                   value: on,
-                  onChanged: c.connecting ? null : (v) => c.setTun(v),
+                  onChanged: c.masterBusy ? null : (v) => c.setTun(v),
                 ),
               ],
             ),
@@ -492,7 +492,7 @@ class _SystemProxyCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
-    final on = c.settings.systemProxyEnabled;
+    final on = c.systemProxyActive;
     final supported = c.supportsSystemProxy;
     return SizedBox(
       height: 104,
@@ -533,7 +533,7 @@ class _SystemProxyCard extends StatelessWidget {
                   ),
                   MacSwitch(
                     value: on,
-                    onChanged: supported && !c.connecting
+                    onChanged: supported && !c.masterBusy
                         ? (v) => c.setSystemProxy(v)
                         : null,
                   ),
@@ -1329,6 +1329,7 @@ class _MobileTrafficCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Container(
+            width: double.infinity,
             height: 10,
             padding: const EdgeInsets.all(1.5),
             decoration: BoxDecoration(
@@ -1437,8 +1438,8 @@ class _PowerFabState extends State<_PowerFab> {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = widget.controller;
-    final on = c.running;
-    final busy = c.connecting;
+    final on = c.proxyMasterOn;
+    final busy = c.masterBusy;
     final bg = on ? cx.accent : cx.glassSubtle;
     final fg = on ? Colors.white : cx.text3;
     final icon = busy
@@ -1458,8 +1459,8 @@ class _PowerFabState extends State<_PowerFab> {
     final tooltip = busy
         ? '处理中...'
         : on
-        ? (c.isAndroid ? '断开 VPN' : '停止内核')
-        : (c.isAndroid ? '连接 VPN' : '启动内核');
+        ? (c.isAndroid ? '断开 VPN' : '关闭代理')
+        : (c.isAndroid ? '连接 VPN' : '开启代理');
     return Tooltip(
       message: tooltip,
       child: MouseRegion(

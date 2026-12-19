@@ -1318,3 +1318,44 @@ const IconData cxIconTools = LucideIcons.layoutGrid;
 /// Bottom offset for mobile FABs inside the body area, which already ends
 /// above the floating bottom navigation bar.
 const double mobileFabBottom = 12;
+
+/// Soft fade + slight slide transition used when switching main tabs/pages.
+class CxPageSwitcher extends StatelessWidget {
+  const CxPageSwitcher({super.key, required this.pageKey, required this.child});
+
+  final Object pageKey;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      reverseDuration: const Duration(milliseconds: 150),
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        fit: StackFit.expand,
+        children: [
+          ...previousChildren,
+          if (currentChild != null) currentChild,
+        ],
+      ),
+      transitionBuilder: (child, animation) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.022, 0.012),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      child: KeyedSubtree(key: ValueKey<Object>(pageKey), child: child),
+    );
+  }
+}

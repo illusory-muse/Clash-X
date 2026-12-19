@@ -84,7 +84,13 @@ class _MobileShellState extends State<MobileShell> {
                   child: Column(
                     children: [
                       if (header != null) header,
-                      Expanded(child: body),
+                      Expanded(
+                        child: CxPageSwitcher(
+                          pageKey:
+                              '${c.activeTab}|${c.editingProfileId ?? ''}|${c.editingOverride}',
+                          child: body,
+                        ),
+                      ),
                     ],
                   ),
                 ),

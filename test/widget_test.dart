@@ -27,7 +27,11 @@ dns:
       updatedAt: DateTime(2026, 1, 1),
     );
     final settings = AppSettings(mode: 'global', mixedPort: 7899);
-    final yaml = buildRuntimeConfig(profile: profile, settings: settings, isAndroid: false);
+    final yaml = buildRuntimeConfig(
+      profile: profile,
+      settings: settings,
+      isAndroid: false,
+    );
     expect(yaml, contains('mode: global'));
     expect(yaml, contains('mixed-port: 7899'));
     expect(yaml, contains('DOMAIN-SUFFIX,local,DIRECT'));
@@ -50,5 +54,36 @@ dns:
     );
     expect(yaml, contains('file-descriptor: 42'));
     expect(yaml, contains('enable: true'));
+  });
+
+  test('empty runtime config starts core without a profile', () {
+    final yaml = buildRuntimeConfig(
+      profile: null,
+      settings: AppSettings(),
+      isAndroid: false,
+    );
+    expect(yaml, contains('MATCH,DIRECT'));
+    expect(yaml, isNot(contains('proxies:')));
+    expect(yaml, contains('tun'));
+    expect(yaml, contains('enable: false'));
+  });
+
+  test('settings keep master proxy state and migrate old settings', () {
+    final migrated = AppSettings.fromJson({
+      'tunEnabled': true,
+      'systemProxyEnabled': false,
+    });
+    expect(migrated.proxyEnabled, isTrue);
+    expect(migrated.resumeTunEnabled, isTrue);
+    final round = AppSettings.fromJson({
+      'tunEnabled': false,
+      'systemProxyEnabled': false,
+      'proxyEnabled': false,
+      'resumeTunEnabled': true,
+      'resumeSystemProxyEnabled': true,
+    });
+    expect(round.proxyEnabled, isFalse);
+    expect(round.resumeTunEnabled, isTrue);
+    expect(round.resumeSystemProxyEnabled, isTrue);
   });
 }

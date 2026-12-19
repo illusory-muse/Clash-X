@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 class Profile {
   Profile({
@@ -69,6 +70,9 @@ class AppSettings {
     this.mode = 'rule',
     this.tunEnabled = false,
     this.systemProxyEnabled = false,
+    this.proxyEnabled = false,
+    this.resumeTunEnabled = false,
+    this.resumeSystemProxyEnabled = false,
     this.mixedPort = 7890,
     this.perAppProxy = false,
     this.perAppMode = 'whitelist',
@@ -79,6 +83,9 @@ class AppSettings {
   String mode;
   bool tunEnabled;
   bool systemProxyEnabled;
+  bool proxyEnabled;
+  bool resumeTunEnabled;
+  bool resumeSystemProxyEnabled;
   int mixedPort;
   bool perAppProxy;
   String perAppMode;
@@ -91,24 +98,35 @@ class AppSettings {
         'mode': mode,
         'tunEnabled': tunEnabled,
         'systemProxyEnabled': systemProxyEnabled,
+        'proxyEnabled': proxyEnabled,
+        'resumeTunEnabled': resumeTunEnabled,
+        'resumeSystemProxyEnabled': resumeSystemProxyEnabled,
         'mixedPort': mixedPort,
         'perAppProxy': perAppProxy,
         'perAppMode': perAppMode,
         'perAppSelected': perAppSelected,
       };
 
-  static AppSettings fromJson(Map<String, dynamic> json) => AppSettings(
-        darkMode: json['darkMode'] as bool? ?? false,
-        mode: json['mode'] as String? ?? 'rule',
-        tunEnabled: json['tunEnabled'] as bool? ?? false,
-        systemProxyEnabled: json['systemProxyEnabled'] as bool? ?? false,
-        mixedPort: json['mixedPort'] as int? ?? 7890,
-        perAppProxy: json['perAppProxy'] as bool? ?? false,
-        perAppMode: json['perAppMode'] as String? ?? 'whitelist',
-        perAppSelected: (json['perAppSelected'] as List<dynamic>? ?? [])
-            .whereType<String>()
-            .toList(),
-      );
+  static AppSettings fromJson(Map<String, dynamic> json) {
+    final tun = json['tunEnabled'] as bool? ?? false;
+    final sys = json['systemProxyEnabled'] as bool? ?? false;
+    return AppSettings(
+      darkMode: json['darkMode'] as bool? ?? false,
+      mode: json['mode'] as String? ?? 'rule',
+      tunEnabled: tun,
+      systemProxyEnabled: sys,
+      proxyEnabled: json['proxyEnabled'] as bool? ?? (tun || sys),
+      resumeTunEnabled: json['resumeTunEnabled'] as bool? ?? tun,
+      resumeSystemProxyEnabled:
+          json['resumeSystemProxyEnabled'] as bool? ?? sys,
+      mixedPort: json['mixedPort'] as int? ?? 7890,
+      perAppProxy: json['perAppProxy'] as bool? ?? false,
+      perAppMode: json['perAppMode'] as String? ?? 'whitelist',
+      perAppSelected: (json['perAppSelected'] as List<dynamic>? ?? [])
+          .whereType<String>()
+          .toList(),
+    );
+  }
 }
 
 class ProxyEntry {
@@ -247,8 +265,13 @@ class CoreException implements Exception {
 }
 
 class InstalledApp {
-  InstalledApp({required this.name, required this.packageName});
+  InstalledApp({
+    required this.name,
+    required this.packageName,
+    this.iconBytes,
+  });
 
   final String name;
   final String packageName;
+  final Uint8List? iconBytes;
 }

@@ -122,6 +122,10 @@ class AppController extends ChangeNotifier {
   Timer? _proxyTimer;
   Timer? _healthTimer;
   Timer? _perAppApplyTimer;
+  Timer? _supervisorTimer;
+  int _restartAttempt = 0;
+  bool _shuttingDown = false;
+  bool _masterSwitching = false;
   int _healthFails = 0;
   bool _fetchingProxies = false;
 
@@ -139,7 +143,18 @@ class AppController extends ChangeNotifier {
   bool get supportsSystemProxy => isDesktopNative;
   bool get supportsProfiles => true;
 
+  /// Master proxy switch. On desktop the core daemon keeps running regardless
+  /// of this switch; only traffic takeover (TUN / system proxy) is toggled.
+  bool get proxyMasterOn => settings.proxyEnabled;
+  bool get tunActive =>
+      isWeb ? settings.tunEnabled : (settings.proxyEnabled && settings.tunEnabled);
+  bool get systemProxyActive =>
+      settings.proxyEnabled && settings.systemProxyEnabled;
+  bool get masterBusy => _masterSwitching || connecting;
+
   int get leafNodeCount => countLeafNodes(_proxiesRaw);
+
+  int? get coreProcessPid => PlatformAdapter.corePid(_controllerAddr);
 
   /// The built-in GLOBAL group is only meaningful in global mode; there it
   /// leads the list so it is the default/first tab.
@@ -211,12 +226,21 @@ class AppController extends ChangeNotifier {
     if (isAndroid) {
       loaded = true;
       notifyListeners();
+      unawaited(_ensureAndroidCore());
       return;
     }
 
+    PlatformAdapter.onCoreExit = _onCoreProcessExit;
     loaded = true;
     notifyListeners();
-    if (profiles.isNotEmpty) unawaited(startLocal());
+    unawaited(startLocal(silent: true));
+  }
+
+  void _onCoreProcessExit(String controller) {
+    if (_shuttingDown || _stopping || _masterSwitching) return;
+    if (isWeb || isAndroid) return;
+    if (controller != _controllerAddr) return;
+    _handleLostConnection('内核意外退出，正在自动重启…');
   }
 
   String? _queryParam(String key) {
@@ -253,19 +277,18 @@ class AppController extends ChangeNotifier {
   // Core lifecycle: local desktop sidecar
   // ---------------------------------------------------------------------------
 
-  Future<void> startLocal() async {
+  Future<void> startLocal({bool silent = false}) async {
     if (isWeb || isAndroid) return;
-    if (profiles.isEmpty) {
-      showToast('请先添加配置');
-      return;
-    }
-    if (running || connecting) return;
+    if (running || connecting || _shuttingDown) return;
     connecting = true;
     coreError = null;
     notifyListeners();
-    final wantTun = settings.tunEnabled;
+    final wantTun = settings.proxyEnabled && settings.tunEnabled;
     try {
       await _launchLocal(elevated: wantTun);
+      _restartAttempt = 0;
+      _supervisorTimer?.cancel();
+      _supervisorTimer = null;
     } catch (e) {
       if (wantTun) {
         // Elevation was denied or TUN failed: fall back to running without TUN.
@@ -274,14 +297,31 @@ class AppController extends ChangeNotifier {
         await _persistSettings();
         try {
           await _launchLocal(elevated: false);
-          showToast('$firstError，已以普通模式启动（未启用 TUN）');
+          _restartAttempt = 0;
+          if (!silent) {
+            showToast('$firstError，已以普通模式启动（未启用 TUN）');
+          }
         } catch (fallbackError) {
           _failStart(_errorText(fallbackError));
+          _scheduleSupervisorRestart();
         }
       } else {
         _failStart(_errorText(e));
+        _scheduleSupervisorRestart();
       }
     }
+  }
+
+  void _scheduleSupervisorRestart() {
+    if (_shuttingDown || isWeb || isAndroid) return;
+    _supervisorTimer?.cancel();
+    final shift = _restartAttempt > 4 ? 4 : _restartAttempt;
+    final delayMs = 800 * (1 << shift);
+    _restartAttempt++;
+    _supervisorTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (_shuttingDown || running || connecting) return;
+      unawaited(startLocal(silent: true));
+    });
   }
 
   Future<int> _ensureUsableMixedPort() async {
@@ -341,7 +381,7 @@ class AppController extends ChangeNotifier {
     final baseUrl = 'http://$controller';
 
     final yaml = buildRuntimeConfig(
-      profile: activeProfile,
+      profile: activeProfileOrNull,
       settings: settings,
       isAndroid: false,
     );
@@ -477,20 +517,12 @@ class AppController extends ChangeNotifier {
   // Core lifecycle: Android VPN
   // ---------------------------------------------------------------------------
 
-  Future<void> startAndroid() async {
+  Future<void> _ensureAndroidCore() async {
     if (!isAndroid || running || connecting) return;
-    if (profiles.isEmpty) {
-      showToast('请先添加配置');
-      return;
-    }
     connecting = true;
     coreError = null;
     notifyListeners();
     try {
-      final granted = await AndroidVpnBridge.prepareVpn();
-      if (!granted) {
-        throw CoreException('需要授予 VPN 权限才能启动 Clash-X');
-      }
       _dataDir = await PlatformAdapter.appDataDir();
       final home = p.join(_dataDir, 'core');
       await PlatformAdapter.ensureDir(home);
@@ -502,14 +534,14 @@ class AppController extends ChangeNotifier {
       final baseUrl = 'http://$controller';
       final runtimePath = p.join(home, 'runtime.yaml');
       final yaml = buildRuntimeConfig(
-        profile: activeProfile,
+        profile: activeProfileOrNull,
         settings: settings,
         isAndroid: true,
         androidFd: 0,
       );
       await PlatformAdapter.writeText(runtimePath, yaml);
 
-      await AndroidVpnBridge.startVpn(
+      await AndroidVpnBridge.startCore(
         homeDir: home,
         configPath: runtimePath,
         controller: controller,
@@ -519,33 +551,9 @@ class AppController extends ChangeNotifier {
       );
 
       final api = MihomoApi(baseUrl: baseUrl, secret: secret);
-      final deadline = DateTime.now().add(const Duration(seconds: 25));
-      String? version;
-      String? stateError;
-      while (DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        final state = await AndroidVpnBridge.getState();
-        if (state.error != null && state.error!.isNotEmpty) {
-          stateError = state.error;
-          break;
-        }
-        if (!state.running && !state.started) {
-          stateError = state.error ?? 'VPN 服务已停止';
-          break;
-        }
-        try {
-          version = await api.getVersion().timeout(const Duration(seconds: 2));
-          break;
-        } catch (_) {}
-      }
-      if (version == null) {
-        throw CoreException(stateError ?? '内核启动超时');
-      }
+      final version = await _waitAndroidCore(api, expectVpn: false);
       final state = await AndroidVpnBridge.getState();
-      _androidFd = state.fd;
-      if (_androidFd <= 0) {
-        throw CoreException('无法获取 VPN 文件描述符');
-      }
+      _androidFd = state.vpnActive ? state.fd : 0;
       _api = api;
       _secret = secret;
       _controllerAddr = controller;
@@ -553,11 +561,10 @@ class AppController extends ChangeNotifier {
       _localMode = true;
       coreVersion = version;
       await _onConnected(isAndroidStart: true);
+      if (settings.proxyEnabled) {
+        unawaited(_switchAndroidVpn(true));
+      }
     } catch (e) {
-      try {
-        await AndroidVpnBridge.stopVpn();
-      } catch (_) {}
-      _androidFd = 0;
       final message = _errorText(e);
       running = false;
       connecting = false;
@@ -565,6 +572,105 @@ class AppController extends ChangeNotifier {
       _api = null;
       notifyListeners();
       showToast(message);
+    }
+  }
+
+  Future<String> _waitAndroidCore(
+    MihomoApi api, {
+    required bool expectVpn,
+    Duration timeout = const Duration(seconds: 25),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    String? lastError;
+    while (DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      final state = await AndroidVpnBridge.getState();
+      if (state.error != null && state.error!.isNotEmpty) {
+        lastError = state.error;
+        break;
+      }
+      if (!state.running && !state.started) {
+        lastError = '内核服务已停止';
+        break;
+      }
+      if (!state.started) continue;
+      try {
+        final version = await api.getVersion().timeout(
+          const Duration(seconds: 2),
+        );
+        if (state.vpnActive == expectVpn) return version;
+      } catch (e) {
+        lastError = _errorText(e);
+      }
+    }
+    throw CoreException(lastError ?? '内核启动超时');
+  }
+
+  Future<void> _switchAndroidVpn(bool enable) async {
+    if (!isAndroid) return;
+    if (_masterSwitching) return;
+    final initialState = await AndroidVpnBridge.getState();
+    if (settings.proxyEnabled == enable &&
+        initialState.vpnActive == enable &&
+        initialState.started) {
+      return;
+    }
+    _masterSwitching = true;
+    try {
+      if (enable) {
+        final granted = await AndroidVpnBridge.prepareVpn();
+        if (!granted) {
+          showToast('需要授予 VPN 权限才能开启');
+          return;
+        }
+      }
+      settings.proxyEnabled = enable;
+      await _persistSettings();
+      connecting = true;
+      coreError = null;
+      notifyListeners();
+      await AndroidVpnBridge.setVpnEnabled(
+        enable,
+        perAppMode: settings.effectivePerAppMode,
+        packages: settings.perAppSelected,
+      );
+      final api =
+          _api ??
+          MihomoApi(baseUrl: 'http://$_controllerAddr', secret: _secret);
+      final version = await _waitAndroidCore(api, expectVpn: enable);
+      final state = await AndroidVpnBridge.getState();
+      _api = api;
+      coreVersion = version;
+      _androidFd = state.vpnActive ? state.fd : 0;
+      running = true;
+      connecting = false;
+      coreError = null;
+      notifyListeners();
+      await fetchConfigs(silent: true);
+      await _refreshInfo();
+      await fetchProxies(silent: true);
+      showToast(enable ? 'VPN 已连接' : 'VPN 已断开，内核继续运行');
+      unawaited(_autoCheckExitIp());
+    } catch (e) {
+      final message = _errorText(e);
+      final state = await AndroidVpnBridge.getState();
+      settings.proxyEnabled = state.started && state.vpnActive;
+      await _persistSettings();
+      if (state.running && state.started) {
+        running = true;
+        connecting = false;
+        _androidFd = state.vpnActive ? state.fd : 0;
+        coreError = null;
+      } else {
+        running = false;
+        connecting = false;
+        coreError = message;
+      }
+      notifyListeners();
+      showToast(message);
+    } finally {
+      _masterSwitching = false;
+      notifyListeners();
     }
   }
 
@@ -580,6 +686,7 @@ class AppController extends ChangeNotifier {
     _api = null;
     _secret = '';
     _controllerAddr = '';
+    settings.proxyEnabled = false;
     _resetRuntimeState();
     notifyListeners();
     showToast('VPN 已断开');
@@ -629,7 +736,7 @@ class AppController extends ChangeNotifier {
     if (wasRunning) showToast(isAndroid ? 'VPN 已断开' : '内核已停止');
   }
 
-  void _resetRuntimeState() {
+  void _resetRuntimeState({bool keepProxies = false}) {
     upSpeed = 0;
     downSpeed = 0;
     upTotal = 0;
@@ -638,9 +745,11 @@ class AppController extends ChangeNotifier {
     upHistory = List<int>.filled(20, 0);
     connections = [];
     _connectionsSignature = '';
-    proxyGroups = [];
-    _proxiesSignature = '';
-    _proxiesRaw = {};
+    if (!keepProxies) {
+      proxyGroups = [];
+      _proxiesSignature = '';
+      _proxiesRaw = {};
+    }
     exitIpInfo = null;
     exitIpError = null;
     checkingExitIp = false;
@@ -650,27 +759,161 @@ class AppController extends ChangeNotifier {
 
   Future<void> togglePower() async {
     if (isWeb) return;
+    await toggleMasterProxy();
+  }
+
+  Future<void> toggleMasterProxy() async {
+    if (isWeb || _masterSwitching) return;
     if (isAndroid) {
-      if (running || connecting) {
-        if (connecting) {
-          try {
-            await AndroidVpnBridge.stopVpn();
-          } catch (_) {}
-          connecting = false;
-          running = false;
-          notifyListeners();
-        } else {
-          await stopAndroid();
-        }
+      await _switchAndroidVpn(!settings.proxyEnabled);
+      return;
+    }
+    _masterSwitching = true;
+    try {
+      if (settings.proxyEnabled) {
+        await _disableMasterProxy();
       } else {
-        await startAndroid();
+        await _enableMasterProxy();
+      }
+    } finally {
+      _masterSwitching = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _disableMasterProxy() async {
+    if (!settings.proxyEnabled) return;
+    final wasTun = settings.tunEnabled;
+    final wasSys = settings.systemProxyEnabled;
+    settings.resumeTunEnabled = wasTun;
+    settings.resumeSystemProxyEnabled = wasSys;
+    if (wasSys && isDesktopNative) {
+      try {
+        await PlatformAdapter.setSystemProxy(
+          enable: false,
+          host: '127.0.0.1',
+          port: mixedPort,
+        );
+      } catch (_) {}
+    }
+    settings.proxyEnabled = false;
+    settings.tunEnabled = false;
+    settings.systemProxyEnabled = false;
+    await _persistSettings();
+    notifyListeners();
+    if (wasTun) {
+      connecting = true;
+      notifyListeners();
+      try {
+        await _restartLocalCore(elevated: false);
+        showToast('代理已关闭（内核继续运行）');
+      } catch (e) {
+        _failStart(_errorText(e));
+        _scheduleSupervisorRestart();
+      }
+    } else {
+      showToast('代理已关闭（内核继续运行）');
+    }
+  }
+
+  Future<void> _enableMasterProxy() async {
+    var wantTun = settings.resumeTunEnabled && supportsTun;
+    var wantSys = settings.resumeSystemProxyEnabled && supportsSystemProxy;
+    if (!wantTun && !wantSys) {
+      if (supportsSystemProxy) {
+        wantSys = true;
+        settings.resumeSystemProxyEnabled = true;
+      } else if (supportsTun) {
+        wantTun = true;
+        settings.resumeTunEnabled = true;
+      }
+    }
+    settings.proxyEnabled = true;
+    settings.tunEnabled = wantTun;
+    settings.systemProxyEnabled = wantSys;
+    await _persistSettings();
+    notifyListeners();
+    if (wantTun) {
+      connecting = true;
+      notifyListeners();
+      try {
+        await _restartLocalCore(elevated: true, fallbackOnElevationError: true);
+      } catch (e) {
+        _failStart(_errorText(e));
+        _scheduleSupervisorRestart();
       }
       return;
     }
-    if (running || connecting) {
-      await stopLocal();
+    if (wantSys) {
+      if (!running) {
+        // The daemon is still starting; _onConnected will apply system proxy.
+        showToast('代理已开启，内核就绪后生效');
+        return;
+      }
+      try {
+        await PlatformAdapter.setSystemProxy(
+          enable: true,
+          host: '127.0.0.1',
+          port: mixedPort,
+        );
+        showToast('代理已开启');
+      } catch (e) {
+        settings.systemProxyEnabled = false;
+        settings.proxyEnabled = false;
+        await _persistSettings();
+        notifyListeners();
+        showToast((e.toString().replaceFirst('Exception: ', '')).trim());
+      }
     } else {
-      await startLocal();
+      showToast('代理已开启');
+    }
+  }
+
+  Future<void> _restartLocalCore({
+    required bool elevated,
+    bool fallbackOnElevationError = false,
+  }) async {
+    final oldController = _controllerAddr;
+    final oldSecret = _secret;
+    final oldElevated = _elevated;
+    _stopSession();
+    _api = null;
+    running = false;
+    connecting = true;
+    _controllerAddr = '';
+    _secret = '';
+    _elevated = false;
+    notifyListeners();
+    if (oldController.isNotEmpty) {
+      try {
+        await PlatformAdapter.stopCore(
+          controller: oldController,
+          secret: oldSecret,
+          elevated: oldElevated,
+        );
+      } catch (_) {}
+    }
+    try {
+      await _launchLocal(elevated: elevated);
+      _restartAttempt = 0;
+      _supervisorTimer?.cancel();
+      _supervisorTimer = null;
+    } catch (e) {
+      if (elevated && fallbackOnElevationError) {
+        final firstError = _errorText(e);
+        settings.tunEnabled = false;
+        await _persistSettings();
+        connecting = true;
+        try {
+          await _launchLocal(elevated: false);
+          _restartAttempt = 0;
+          showToast('$firstError，已以普通模式启动（未启用 TUN）');
+          return;
+        } catch (fallbackError) {
+          rethrow;
+        }
+      }
+      rethrow;
     }
   }
 
@@ -725,7 +968,7 @@ class AppController extends ChangeNotifier {
     if (isWeb) {
       await connectWeb();
     } else if (isAndroid) {
-      if (!running && !connecting) await startAndroid();
+      if (!running && !connecting) await _ensureAndroidCore();
     } else {
       if (!running && !connecting) await startLocal();
     }
@@ -756,7 +999,7 @@ class AppController extends ChangeNotifier {
     await fetchConfigs(silent: true);
     await _refreshInfo();
     await fetchProxies(silent: true);
-    if (isDesktopNative && settings.systemProxyEnabled) {
+    if (isDesktopNative && proxyMasterOn && settings.systemProxyEnabled) {
       await _applySystemProxyAfterStart();
     }
     unawaited(fetchConnections(silent: true));
@@ -1025,20 +1268,44 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _handleLostConnection(String message) async {
-    if (!running) return;
+    if (!running && !connecting) return;
+    final oldController = _controllerAddr;
+    final oldSecret = _secret;
+    final oldElevated = _elevated;
     _stopSession();
     _api = null;
     running = false;
     connecting = false;
-    _resetRuntimeState();
+    _controllerAddr = '';
+    _secret = '';
+    _elevated = false;
     if (isAndroid) {
+      _resetRuntimeState();
       try {
         await AndroidVpnBridge.stopVpn();
       } catch (_) {}
       _androidFd = 0;
+      settings.proxyEnabled = false;
+      await _persistSettings();
+      notifyListeners();
+      showToast(message);
+      return;
     }
+    // Desktop: keep the last node snapshot visible while the supervisor
+    // restarts the core daemon.
+    _resetRuntimeState(keepProxies: true);
     notifyListeners();
     showToast(message);
+    if (oldController.isNotEmpty) {
+      try {
+        await PlatformAdapter.stopCore(
+          controller: oldController,
+          secret: oldSecret,
+          elevated: oldElevated,
+        );
+      } catch (_) {}
+    }
+    if (!_shuttingDown) _scheduleSupervisorRestart();
   }
 
   // ---------------------------------------------------------------------------
@@ -1111,16 +1378,56 @@ class AppController extends ChangeNotifier {
       }
       return;
     }
-    settings.tunEnabled = value;
-    await _persistSettings();
-    notifyListeners();
-    if (!running && !connecting) {
-      showToast(value ? 'TUN 已开启（将在启动内核后生效）' : 'TUN 已关闭');
+    if (_masterSwitching) return;
+    if (value) {
+      if (settings.proxyEnabled && settings.tunEnabled) return;
+      _masterSwitching = true;
+      try {
+        settings.proxyEnabled = true;
+        settings.tunEnabled = true;
+        settings.resumeTunEnabled = true;
+        await _persistSettings();
+        notifyListeners();
+        connecting = true;
+        notifyListeners();
+        try {
+          await _restartLocalCore(
+            elevated: true,
+            fallbackOnElevationError: true,
+          );
+        } catch (e) {
+          _failStart(_errorText(e));
+          _scheduleSupervisorRestart();
+        }
+      } finally {
+        _masterSwitching = false;
+        notifyListeners();
+      }
       return;
     }
-    // Restart the local core so TUN can be created with the right privileges.
-    await stopLocal(disableSystemProxy: false);
-    await startLocal();
+    final wasActive = settings.tunEnabled;
+    settings.tunEnabled = false;
+    settings.resumeTunEnabled = false;
+    if (!settings.systemProxyEnabled) settings.proxyEnabled = false;
+    await _persistSettings();
+    notifyListeners();
+    if (!wasActive) {
+      showToast('TUN 已关闭');
+      return;
+    }
+    _masterSwitching = true;
+    connecting = true;
+    notifyListeners();
+    try {
+      await _restartLocalCore(elevated: false);
+      showToast(settings.proxyEnabled ? 'TUN 已关闭，系统代理保持开启' : 'TUN 已关闭');
+    } catch (e) {
+      _failStart(_errorText(e));
+      _scheduleSupervisorRestart();
+    } finally {
+      _masterSwitching = false;
+      notifyListeners();
+    }
   }
 
   Future<void> setSystemProxy(bool value) async {
@@ -1128,29 +1435,47 @@ class AppController extends ChangeNotifier {
       showToast('当前环境不支持设置系统代理');
       return;
     }
-    if (value && !running) {
-      settings.systemProxyEnabled = false;
-      await _persistSettings();
-      notifyListeners();
-      showToast('请先启动内核再开启系统代理');
+    if (value) {
+      if (settings.proxyEnabled && settings.systemProxyEnabled) return;
+      if (!running) {
+        showToast('内核正在启动，请稍后再开启系统代理');
+        return;
+      }
+      try {
+        await PlatformAdapter.setSystemProxy(
+          enable: true,
+          host: '127.0.0.1',
+          port: mixedPort,
+        );
+        settings.proxyEnabled = true;
+        settings.systemProxyEnabled = true;
+        settings.resumeSystemProxyEnabled = true;
+        await _persistSettings();
+        notifyListeners();
+        showToast('系统代理已开启');
+      } catch (e) {
+        settings.systemProxyEnabled = false;
+        await _persistSettings();
+        notifyListeners();
+        showToast(_errorText(e));
+      }
       return;
     }
     try {
       await PlatformAdapter.setSystemProxy(
-        enable: value,
+        enable: false,
         host: '127.0.0.1',
         port: mixedPort,
       );
-      settings.systemProxyEnabled = value;
-      await _persistSettings();
-      notifyListeners();
-      showToast(value ? '系统代理已开启' : '系统代理已关闭');
-    } catch (e) {
-      settings.systemProxyEnabled = false;
-      await _persistSettings();
-      notifyListeners();
-      showToast(_errorText(e));
-    }
+    } catch (_) {}
+    settings.systemProxyEnabled = false;
+    settings.resumeSystemProxyEnabled = false;
+    if (!settings.tunEnabled) settings.proxyEnabled = false;
+    await _persistSettings();
+    notifyListeners();
+    showToast(
+      settings.proxyEnabled ? '系统代理已关闭，TUN 保持开启' : '系统代理已关闭',
+    );
   }
 
   Future<void> _applySystemProxyAfterStart() async {
@@ -1162,6 +1487,7 @@ class AppController extends ChangeNotifier {
       );
     } catch (e) {
       settings.systemProxyEnabled = false;
+      if (!settings.tunEnabled) settings.proxyEnabled = false;
       await _persistSettings();
       notifyListeners();
       showToast('系统代理开启失败：${_errorText(e)}');
@@ -1626,7 +1952,7 @@ class AppController extends ChangeNotifier {
 
   String _runtimeYamlForActive() {
     return buildRuntimeConfig(
-      profile: activeProfileOrNull!,
+      profile: activeProfileOrNull,
       settings: settings,
       isAndroid: isAndroid,
       androidFd: _androidFd,
@@ -1635,13 +1961,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> applyActiveProfile() async {
     final api = _api;
-    if (!running || api == null || activeProfileOrNull == null) return;
-    if (isAndroid && _androidFd <= 0) {
+    if (!running || api == null) return;
+    if (isAndroid) {
       final state = await AndroidVpnBridge.getState();
-      _androidFd = state.fd;
-      if (_androidFd <= 0) {
-        throw CoreException('VPN 文件描述符不可用，请重新连接 VPN');
-      }
+      _androidFd = state.vpnActive ? state.fd : 0;
     }
     final yaml = _runtimeYamlForActive();
     await api.putConfigsPayload(yaml);
@@ -1887,15 +2210,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     final deletedLast = profiles.isEmpty;
     if (wasActive && running) {
-      if (deletedLast) {
-        if (isAndroid) {
-          await stopAndroid();
-        } else {
-          await stopLocal(disableSystemProxy: true);
-        }
-        showToast('已删除最后一个配置');
-        return;
-      }
       try {
         await applyActiveProfile();
       } catch (e) {
@@ -1903,7 +2217,7 @@ class AppController extends ChangeNotifier {
         return;
       }
     }
-    showToast(deletedLast ? '已删除最后一个配置' : '已删除配置');
+    showToast(deletedLast ? '已删除最后一个配置（内核保持运行）' : '已删除配置');
   }
 
   void openEditor(String profileId, {bool override = false}) {
@@ -1979,17 +2293,41 @@ class AppController extends ChangeNotifier {
   }
 
   void _scheduleVpnApply() {
-    if (!running || !isAndroid) return;
+    if (!running || !isAndroid || !settings.proxyEnabled) return;
     _perAppApplyTimer?.cancel();
     _perAppApplyTimer = Timer(const Duration(milliseconds: 450), () {
-      if (running && isAndroid) unawaited(_restartAndroidVpn());
+      if (running && isAndroid && settings.proxyEnabled) {
+        unawaited(_restartAndroidVpn());
+      }
     });
   }
 
   Future<void> _restartAndroidVpn() async {
-    if (!running || !isAndroid) return;
-    await stopAndroid();
-    await startAndroid();
+    if (!running || !isAndroid || !settings.proxyEnabled) return;
+    if (_masterSwitching) return;
+    _masterSwitching = true;
+    try {
+      final api = _api;
+      if (api == null) return;
+      await AndroidVpnBridge.setVpnEnabled(
+        false,
+        perAppMode: settings.effectivePerAppMode,
+        packages: settings.perAppSelected,
+      );
+      await _waitAndroidCore(api, expectVpn: false);
+      await AndroidVpnBridge.setVpnEnabled(
+        true,
+        perAppMode: settings.effectivePerAppMode,
+        packages: settings.perAppSelected,
+      );
+      await _waitAndroidCore(api, expectVpn: true);
+      final state = await AndroidVpnBridge.getState();
+      _androidFd = state.vpnActive ? state.fd : 0;
+    } catch (_) {
+    } finally {
+      _masterSwitching = false;
+      notifyListeners();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -2017,8 +2355,12 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> shutdown() async {
+    _shuttingDown = true;
+    _supervisorTimer?.cancel();
+    _supervisorTimer = null;
+    PlatformAdapter.onCoreExit = null;
     _stopSession();
-    if (settings.systemProxyEnabled && isDesktopNative) {
+    if (isDesktopNative && settings.systemProxyEnabled) {
       try {
         await PlatformAdapter.setSystemProxy(
           enable: false,
@@ -2026,8 +2368,6 @@ class AppController extends ChangeNotifier {
           port: mixedPort,
         );
       } catch (_) {}
-      settings.systemProxyEnabled = false;
-      await _persistSettings();
     }
     if (isAndroid) {
       try {

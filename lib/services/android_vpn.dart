@@ -7,12 +7,14 @@ class AndroidVpnState {
     required this.running,
     required this.started,
     required this.fd,
+    this.vpnActive = false,
     this.error,
   });
 
   final bool running;
   final bool started;
   final int fd;
+  final bool vpnActive;
   final String? error;
 }
 
@@ -24,7 +26,7 @@ class AndroidVpnBridge {
     return result ?? false;
   }
 
-  static Future<void> startVpn({
+  static Future<void> startCore({
     required String homeDir,
     required String configPath,
     required String controller,
@@ -32,7 +34,7 @@ class AndroidVpnBridge {
     required String perAppMode,
     required List<String> packages,
   }) async {
-    await _channel.invokeMethod('startVpn', {
+    await _channel.invokeMethod('startCore', {
       'homeDir': homeDir,
       'configPath': configPath,
       'controller': controller,
@@ -42,6 +44,19 @@ class AndroidVpnBridge {
     });
   }
 
+  static Future<void> setVpnEnabled(
+    bool enabled, {
+    String? perAppMode,
+    List<String>? packages,
+  }) async {
+    await _channel.invokeMethod('setVpnEnabled', {
+      'enabled': enabled,
+      if (perAppMode != null) 'perAppMode': perAppMode,
+      if (packages != null) 'packages': packages,
+    });
+  }
+
+  /// Kept for compatibility; stops the foreground core service completely.
   static Future<void> stopVpn() async {
     await _channel.invokeMethod('stopVpn');
   }
@@ -56,6 +71,7 @@ class AndroidVpnBridge {
         running: map['running'] == true,
         started: map['started'] == true,
         fd: (map['fd'] as num?)?.toInt() ?? 0,
+        vpnActive: map['vpnActive'] == true,
         error: map['error'] as String?,
       );
     } on MissingPluginException {
@@ -73,7 +89,14 @@ class AndroidVpnBridge {
           final name = item['name']?.toString() ?? '';
           final pkg = item['packageName']?.toString() ?? '';
           if (pkg.isNotEmpty) {
-            apps.add(InstalledApp(name: name.isEmpty ? pkg : name, packageName: pkg));
+            final rawIcon = item['icon'];
+            apps.add(
+              InstalledApp(
+                name: name.isEmpty ? pkg : name,
+                packageName: pkg,
+                iconBytes: rawIcon is Uint8List ? rawIcon : null,
+              ),
+            );
           }
         }
       }

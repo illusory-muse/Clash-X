@@ -15,7 +15,9 @@ class _CoreProc {
   final Process? process;
   final bool elevated;
   int? exitCode;
+  bool exiting = false;
   final List<String> output = [];
+  void Function()? onExit;
 
   void addLine(String line) {
     if (line.trim().isEmpty) return;
@@ -26,6 +28,10 @@ class _CoreProc {
 
 class PlatformAdapter {
   static final Map<String, _CoreProc> _procs = {};
+
+  /// Called when a supervised core process exits without stopCore() removing
+  /// it first. The controller uses this to auto-restart crashed cores.
+  static void Function(String controller)? onCoreExit;
 
   @visibleForTesting
   static String? dataDirOverride;
@@ -240,7 +246,12 @@ class PlatformAdapter {
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen(entry.addLine, onError: (_) {});
-      unawaited(proc.exitCode.then((code) => entry.exitCode = code));
+      unawaited(proc.exitCode.then((code) {
+        entry.exitCode = code;
+        if (!entry.exiting && identical(_procs[controller], entry)) {
+          onCoreExit?.call(controller);
+        }
+      }));
       return LocalCoreLaunch(pid: proc.pid, elevated: false);
     }
 
@@ -313,6 +324,9 @@ class PlatformAdapter {
         exited = true;
         code = value;
         entry.exitCode = value;
+        if (!entry.exiting && identical(_procs[controller], entry)) {
+          onCoreExit?.call(controller);
+        }
       }));
       await Future<void>.delayed(const Duration(milliseconds: 800));
       if (exited && code != 0) {
@@ -353,6 +367,7 @@ class PlatformAdapter {
     required String secret,
     required bool elevated,
   }) async {
+    _procs[controller]?.exiting = true;
     await _requestShutdown(controller, secret);
     final entry = _procs.remove(controller);
     if (entry == null) return;
@@ -383,8 +398,11 @@ class PlatformAdapter {
 
   static int? coreExitCode(String controller) => _procs[controller]?.exitCode;
 
+  static int? corePid(String controller) => _procs[controller]?.process?.pid;
+
   static void disposeAll() {
     for (final entry in _procs.values) {
+      entry.exiting = true;
       final proc = entry.process;
       if (proc != null && !entry.elevated) {
         proc.kill();

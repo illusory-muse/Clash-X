@@ -45,9 +45,9 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     if (!c.isWeb) {
       list.add(
         _PaletteCommand(
-          c.running
-              ? (c.isAndroid ? '断开 VPN' : '停止内核')
-              : (c.isAndroid ? '连接 VPN' : '启动内核'),
+          c.proxyMasterOn
+              ? (c.isAndroid ? '断开 VPN' : '关闭代理')
+              : (c.isAndroid ? '连接 VPN' : '开启代理'),
           '核心',
           c.togglePower,
         ),
@@ -56,18 +56,18 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     if (c.supportsTun) {
       list.add(
         _PaletteCommand(
-          '${c.settings.tunEnabled ? '关闭' : '开启'} 虚拟网卡 (TUN)',
+          '${c.tunActive ? '关闭' : '开启'} 虚拟网卡 (TUN)',
           '核心',
-          () => c.setTun(!c.settings.tunEnabled),
+          () => c.setTun(!c.tunActive),
         ),
       );
     }
     if (c.supportsSystemProxy) {
       list.add(
         _PaletteCommand(
-          '${c.settings.systemProxyEnabled ? '关闭' : '开启'} 系统代理',
+          '${c.systemProxyActive ? '关闭' : '开启'} 系统代理',
           '核心',
-          () => c.setSystemProxy(!c.settings.systemProxyEnabled),
+          () => c.setSystemProxy(!c.systemProxyActive),
         ),
       );
     }

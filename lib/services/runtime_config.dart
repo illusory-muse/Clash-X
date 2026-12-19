@@ -67,28 +67,37 @@ Map<String, dynamic> _defaultTunDns() => {
 /// Builds the final Mihomo runtime configuration from the active profile,
 /// the user's override fragment and Clash-X runtime settings.
 String buildRuntimeConfig({
-  required Profile profile,
+  required Profile? profile,
   required AppSettings settings,
   required bool isAndroid,
   int androidFd = 0,
 }) {
-  if (profile.rawYaml.trim().isEmpty) {
-    throw const FormatException('配置文件内容为空');
-  }
-  final base = tryParseYamlMap(profile.rawYaml);
-  if (base == null) {
-    throw const FormatException('配置文件内容为空');
-  }
-  final merged = _deepCopyMap(base);
+  final Map<String, dynamic> merged;
+  if (profile == null) {
+    // Built-in empty config so the core daemon can always run even before the
+    // user adds a profile.
+    merged = <String, dynamic>{
+      'rules': ['MATCH,DIRECT'],
+    };
+  } else {
+    if (profile.rawYaml.trim().isEmpty) {
+      throw const FormatException('配置文件内容为空');
+    }
+    final base = tryParseYamlMap(profile.rawYaml);
+    if (base == null) {
+      throw const FormatException('配置文件内容为空');
+    }
+    merged = _deepCopyMap(base);
 
-  if (profile.overrideEnabled && profile.overrideYaml.trim().isNotEmpty) {
-    try {
-      final override = tryParseYamlMap(profile.overrideYaml);
-      if (override != null) _mergeOverride(merged, override);
-    } on FormatException catch (e) {
-      throw FormatException('追加配置解析失败：${e.message}');
-    } on Exception catch (e) {
-      throw FormatException('追加配置解析失败：$e');
+    if (profile.overrideEnabled && profile.overrideYaml.trim().isNotEmpty) {
+      try {
+        final override = tryParseYamlMap(profile.overrideYaml);
+        if (override != null) _mergeOverride(merged, override);
+      } on FormatException catch (e) {
+        throw FormatException('追加配置解析失败：${e.message}');
+      } on Exception catch (e) {
+        throw FormatException('追加配置解析失败：$e');
+      }
     }
   }
 
@@ -100,15 +109,20 @@ String buildRuntimeConfig({
   merged.putIfAbsent('unified-delay', () => true);
 
   if (isAndroid) {
-    merged['tun'] = {
-      'enable': true,
-      'stack': 'mixed',
-      'auto-route': false,
-      'auto-detect-interface': false,
-      'dns-hijack': ['any:53'],
-      'file-descriptor': androidFd,
-    };
-    merged.putIfAbsent('dns', _defaultTunDns);
+    final vpnOn = androidFd > 0;
+    if (vpnOn) {
+      merged['tun'] = {
+        'enable': true,
+        'stack': 'mixed',
+        'auto-route': false,
+        'auto-detect-interface': false,
+        'dns-hijack': ['any:53'],
+        'file-descriptor': androidFd,
+      };
+      merged.putIfAbsent('dns', _defaultTunDns);
+    } else {
+      merged['tun'] = {'enable': false};
+    }
   } else if (settings.tunEnabled) {
     merged['tun'] = {
       'enable': true,

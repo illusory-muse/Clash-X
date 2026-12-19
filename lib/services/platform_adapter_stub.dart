@@ -4,6 +4,7 @@ import 'platform_types.dart';
 
 class PlatformAdapter {
   static String? dataDirOverride;
+  static void Function(String controller)? onCoreExit;
 
   static bool get supportsLocalCore => false;
 
@@ -55,6 +56,8 @@ class PlatformAdapter {
   static String? coreOutput(String controller) => null;
 
   static int? coreExitCode(String controller) => null;
+
+  static int? corePid(String controller) => null;
 
   static void disposeAll() {}
 }

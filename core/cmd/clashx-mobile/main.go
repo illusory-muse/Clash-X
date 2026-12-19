@@ -71,6 +71,13 @@ func patchTunForFD(raw []byte, fd int) ([]byte, error) {
 	if tunNode.Kind != yaml.MappingNode {
 		return nil, errors.New("tun 配置必须是映射")
 	}
+	if fd <= 0 {
+		// Local-only daemon mode (VPN master switch off): keep the core alive
+		// with local proxy/API listeners but no TUN takeover.
+		setMapValue(tunNode, "enable", boolNode(false))
+		removeMapValue(tunNode, "file-descriptor")
+		return yaml.Marshal(&doc)
+	}
 	setMapValue(tunNode, "enable", boolNode(true))
 	setMapValue(tunNode, "file-descriptor", intNode(fd))
 	setMapValue(tunNode, "auto-route", boolNode(false))
@@ -103,6 +110,15 @@ func setMapValue(mapping *yaml.Node, key string, value *yaml.Node) {
 		}
 	}
 	mapping.Content = append(mapping.Content, stringNode(key), value)
+}
+
+func removeMapValue(mapping *yaml.Node, key string) {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			mapping.Content = append(mapping.Content[:i], mapping.Content[i+2:]...)
+			return
+		}
+	}
 }
 
 func stringNode(value string) *yaml.Node {
@@ -183,11 +199,16 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 	}
 	stateMu.Unlock()
 
-	if rc := C.cx_jni_attach(env, vpn); rc != 0 {
-		return fail(fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc)))
-	}
-	if err := installProtectHook(); err != nil {
-		return fail(err)
+	attached := false
+	if fd > 0 {
+		if rc := C.cx_jni_attach(env, vpn); rc != 0 {
+			return fail(fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc)))
+		}
+		attached = true
+		if err := installProtectHook(); err != nil {
+			C.cx_jni_release(env)
+			return fail(err)
+		}
 	}
 
 	if err := cxcore.EnsureGeodata(homeDir); err != nil {
@@ -203,7 +224,9 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 		hub.WithSecret(secret),
 	); err != nil {
 		removeProtectHook()
-		C.cx_jni_release(env)
+		if attached {
+			C.cx_jni_release(env)
+		}
 		return fail(fmt.Errorf("Mihomo 内核启动失败: %w", err))
 	}
 

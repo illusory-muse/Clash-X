@@ -11,7 +11,7 @@ object NativeCore {
         homeDir: String,
         configPath: String,
         fd: Int,
-        vpn: VpnService,
+        vpn: VpnService?,
         controller: String,
         secret: String,
     ): String?

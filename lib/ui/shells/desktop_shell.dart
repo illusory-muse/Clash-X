@@ -427,7 +427,10 @@ class _ContentArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
-    final view = _viewFor(c);
+    final view = CxPageSwitcher(
+      pageKey: '${c.activeTab}|${c.editingProfileId ?? ''}|${c.editingOverride}',
+      child: _viewFor(c),
+    );
     if (style == DesktopStyle.macos) {
       return Stack(
         children: [
