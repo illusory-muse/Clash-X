@@ -67,10 +67,10 @@ class _GlassCardState extends State<GlassCard> {
         : hovered
         ? [
             BoxShadow(
-              color: const Color(0x1A0F172A),
-              blurRadius: 26,
-              spreadRadius: -6,
-              offset: const Offset(0, 10),
+              color: const Color(0x140F172A),
+              blurRadius: 18,
+              spreadRadius: -4,
+              offset: const Offset(0, 5),
             ),
           ]
         : cx.isDark
@@ -127,8 +127,9 @@ class _GlassCardState extends State<GlassCard> {
               )
             : null,
       ),
+      transformAlignment: Alignment.center,
       transform: hovered && !_pressed
-          ? Matrix4.translationValues(0, -1, 0)
+          ? Matrix4.diagonal3Values(1.008, 1.008, 1)
           : Matrix4.identity(),
       child: widget.child,
     );
@@ -1121,6 +1122,107 @@ Future<T?> showGlassDialog<T>({
       );
     },
   );
+}
+
+/// Keeps the base page mounted underneath and slides an overlay page in from
+/// the right. Used for desktop/web secondary pages (profile editor).
+class CxSlideOverlay extends StatefulWidget {
+  const CxSlideOverlay({
+    super.key,
+    required this.child,
+    required this.overlay,
+    this.overlayKey,
+  });
+
+  final Widget child;
+  final Widget? overlay;
+  final Object? overlayKey;
+
+  @override
+  State<CxSlideOverlay> createState() => _CxSlideOverlayState();
+}
+
+class _CxSlideOverlayState extends State<CxSlideOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 230),
+  );
+  late final Animation<double> _curve = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  Widget? _overlay;
+  Object? _overlayKey;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.overlay != null) {
+      _overlay = widget.overlay;
+      _overlayKey = widget.overlayKey;
+      _controller.value = 1;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CxSlideOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.overlay != null) {
+      final keyChanged =
+          oldWidget.overlay == null || oldWidget.overlayKey != widget.overlayKey;
+      _overlay = widget.overlay;
+      _overlayKey = widget.overlayKey;
+      _closing = false;
+      if (keyChanged) {
+        _controller.forward(from: 0);
+      }
+    } else if (oldWidget.overlay != null && _overlay != null) {
+      _closing = true;
+      _controller.reverse().whenComplete(() {
+        if (!mounted || !_closing) return;
+        setState(() {
+          _overlay = null;
+          _overlayKey = null;
+          _closing = false;
+        });
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final overlay = _overlay;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        if (overlay != null)
+          AnimatedBuilder(
+            animation: _curve,
+            child: KeyedSubtree(
+              key: ValueKey<Object?>(_overlayKey),
+              child: overlay,
+            ),
+            builder: (context, child) {
+              final t = _curve.value;
+              return FractionalTranslation(
+                translation: Offset(1 - t, 0),
+                child: IgnorePointer(ignoring: t < 0.999, child: child),
+              );
+            },
+          ),
+      ],
+    );
+  }
 }
 
 class ToastHost extends StatefulWidget {

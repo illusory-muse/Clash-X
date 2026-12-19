@@ -46,6 +46,7 @@ class AppController extends ChangeNotifier {
       onChanged: notifyListeners,
       onToast: showToast,
       describeError: _errorText,
+      onProxySelected: () => _scheduleExitCheck(500),
     );
     _connectionFeed = ConnectionFeed(
       apiProvider: () => _api,

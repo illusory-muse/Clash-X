@@ -38,6 +38,8 @@ class _MobileShellState extends State<MobileShell> {
     final cx = context.cx;
     final c = AppScope.of(context);
     final editing = c.activeTab == 'profiles' && c.editingProfileId != null;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0.5;
+    final showNav = !keyboardOpen;
     final currentTab = _currentMobileTab(c);
     final toolSubpage =
         c.activeTab == 'connections' ||
@@ -78,7 +80,7 @@ class _MobileShellState extends State<MobileShell> {
             order: editing ? 100 : 0,
             child: editing
                 ? _buildBody(context, c)
-                : _buildShellContent(context, c, currentTab),
+                : _buildShellContent(context, c, currentTab, showNav),
           ),
         ),
       ),
@@ -89,16 +91,16 @@ class _MobileShellState extends State<MobileShell> {
     BuildContext context,
     AppController c,
     String currentTab,
+    bool showNav,
   ) {
     final header = _buildHeader(context, c);
     final body = _buildBody(context, c);
+    final navBottom = 12 + MediaQuery.paddingOf(context).bottom;
     return Stack(
       children: [
         Positioned.fill(
           child: Padding(
-            padding: EdgeInsets.only(
-              bottom: 84 + MediaQuery.paddingOf(context).bottom,
-            ),
+            padding: EdgeInsets.only(bottom: showNav ? 84 + navBottom - 12 : 0),
             child: Column(
               children: [
                 header,
@@ -113,15 +115,16 @@ class _MobileShellState extends State<MobileShell> {
             ),
           ),
         ),
-        Positioned(
-          left: 14,
-          right: 14,
-          bottom: 12 + MediaQuery.paddingOf(context).bottom,
-          child: _MobileBottomNav(
-            currentTab: currentTab,
-            onSelect: (tab) => _switchTab(c, tab),
+        if (showNav)
+          Positioned(
+            left: 14,
+            right: 14,
+            bottom: navBottom,
+            child: _MobileBottomNav(
+              currentTab: currentTab,
+              onSelect: (tab) => _switchTab(c, tab),
+            ),
           ),
-        ),
       ],
     );
   }

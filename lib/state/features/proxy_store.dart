@@ -16,13 +16,15 @@ class ProxyStore {
     required VoidCallback onChanged,
     required void Function(String message) onToast,
     required String Function(Object error) describeError,
+    VoidCallback? onProxySelected,
   }) : _apiProvider = apiProvider,
        _runningProvider = runningProvider,
        _modeProvider = modeProvider,
        _activeRawYamlProvider = activeRawYamlProvider,
        _onChanged = onChanged,
        _onToast = onToast,
-       _describeError = describeError;
+       _describeError = describeError,
+       _onProxySelected = onProxySelected;
 
   final MihomoApi? Function() _apiProvider;
   final bool Function() _runningProvider;
@@ -31,6 +33,7 @@ class ProxyStore {
   final VoidCallback _onChanged;
   final void Function(String message) _onToast;
   final String Function(Object error) _describeError;
+  final VoidCallback? _onProxySelected;
 
   Map<String, ProxyEntry> _raw = {};
   List<ProxyGroup> groups = [];
@@ -196,6 +199,7 @@ class ProxyStore {
     _onChanged();
     try {
       await api.selectProxy(group.name, nodeName);
+      _onProxySelected?.call();
     } catch (e) {
       groups = groups
           .map(

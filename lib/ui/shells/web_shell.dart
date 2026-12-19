@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 import '../views/connections_view.dart';
@@ -155,7 +156,7 @@ class WebShell extends StatelessWidget {
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1120),
-                    child: SizedBox.expand(child: _animatedView(c)),
+                    child: SizedBox.expand(child: _animatedView(context, c)),
                   ),
                 ),
         ),
@@ -163,45 +164,42 @@ class WebShell extends StatelessWidget {
     );
   }
 
-  Widget _animatedView(AppController c) {
+  Widget _animatedView(BuildContext context, AppController c) {
     final editingId = c.editingProfileId;
     final editing =
         c.activeTab == 'profiles' &&
         editingId != null &&
         c.profiles.isNotEmpty;
-    const order = {
-      'control': 0,
-      'proxies': 1,
-      'profiles': 2,
-      'connections': 3,
-      'logs': 4,
-    };
-    return CxPageSwitcher(
-      pageKey: editing
-          ? 'editor:$editingId:${c.editingOverride}'
-          : c.activeTab,
-      order: editing ? 100 : (order[c.activeTab] ?? 0),
+    final Profile? editingProfile = editing
+        ? c.profiles.firstWhere(
+            (p) => p.id == editingId,
+            orElse: () => c.profiles.first,
+          )
+        : null;
+    return CxSlideOverlay(
+      overlayKey: editingProfile == null
+          ? null
+          : '${editingProfile.id}:${c.editingOverride}',
+      overlay: editingProfile == null
+          ? null
+          : GlassBlur(
+              color: context.cx.glassContent,
+              blur: 22,
+              child: ProfileEditorView(
+                key: ValueKey(
+                  '${editingProfile.id}_${c.editingOverride}',
+                ),
+                controller: c,
+                profile: editingProfile,
+                isOverride: c.editingOverride,
+                isMobile: false,
+              ),
+            ),
       child: _view(c),
     );
   }
 
   Widget _view(AppController c) {
-    final editingId = c.editingProfileId;
-    if (c.activeTab == 'profiles' &&
-        editingId != null &&
-        c.profiles.isNotEmpty) {
-      final profile = c.profiles.firstWhere(
-        (p) => p.id == editingId,
-        orElse: () => c.profiles.first,
-      );
-      return ProfileEditorView(
-        key: ValueKey('${profile.id}_${c.editingOverride}'),
-        controller: c,
-        profile: profile,
-        isOverride: c.editingOverride,
-        isMobile: false,
-      );
-    }
     switch (c.activeTab) {
       case 'proxies':
         return const ProxiesView(isMobile: false);

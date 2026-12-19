@@ -18,6 +18,10 @@ class LogsView extends StatefulWidget {
 
 class _LogsViewState extends State<LogsView> {
   final ScrollController _scroll = ScrollController();
+  String? _lastFilter;
+  String _lastSignature = '';
+  bool _initialized = false;
+  bool _revealed = false;
 
   List<LogEntry> _filtered(List<LogEntry> logs, String filter) {
     if (filter == 'all') return List<LogEntry>.from(logs);
@@ -37,7 +41,38 @@ class _LogsViewState extends State<LogsView> {
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     final filtered = _filtered(c.logs, c.logFilter);
-    return widget.isMobile ? _buildMobile(context, c, filtered) : _buildDesktop(context, c, filtered);
+    final signature = filtered.isEmpty
+        ? '0'
+        : '${filtered.length}:${filtered.last.time}:${filtered.last.message}';
+    if (!_initialized) {
+      _initialized = true;
+      _lastSignature = signature;
+      _lastFilter = c.logFilter;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_scroll.hasClients) {
+          _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        }
+        setState(() => _revealed = true);
+      });
+    } else if (signature != _lastSignature || _lastFilter != c.logFilter) {
+      final filterChanged = _lastFilter != c.logFilter;
+      _lastSignature = signature;
+      _lastFilter = c.logFilter;
+      final followBottom =
+          filterChanged ||
+          !_scroll.hasClients ||
+          _scroll.position.maxScrollExtent - _scroll.offset <= 48;
+      if (followBottom) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scroll.hasClients) return;
+          _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        });
+      }
+    }
+    return widget.isMobile
+        ? _buildMobile(context, c, filtered)
+        : _buildDesktop(context, c, filtered);
   }
 
   Widget _buildDesktop(BuildContext context, AppController c, List<LogEntry> filtered) {
@@ -82,28 +117,32 @@ class _LogsViewState extends State<LogsView> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
               ),
-              child: filtered.isEmpty
-                  ? Center(
-                      child: Text(
-                        '暂无日志输出',
-                        style: context.text(
-                          size: 12,
-                          color: cx.codeFg.withValues(alpha: 0.5),
-                          mono: true,
+              child: Opacity(
+                opacity: _revealed ? 1 : 0,
+                child: filtered.isEmpty
+                    ? Center(
+                        child: Text(
+                          '暂无日志输出',
+                          style: context.text(
+                            size: 12,
+                            color: cx.codeFg.withValues(alpha: 0.5),
+                            mono: true,
+                          ),
+                        ),
+                      )
+                    : Scrollbar(
+                        controller: _scroll,
+                        thumbVisibility: true,
+                        child: _LogList(
+                          key: ValueKey('desktop-logs-${c.logFilter}'),
+                          controller: _scroll,
+                          filtered: filtered,
+                          builder: (entry, index) =>
+                              _DesktopLogRow(entry: entry),
+                          padding: const EdgeInsets.all(16),
                         ),
                       ),
-                    )
-                  : Scrollbar(
-                      controller: _scroll,
-                      thumbVisibility: true,
-                      child: _LogList(
-                        key: ValueKey('desktop-logs-${c.logFilter}'),
-                        controller: _scroll,
-                        filtered: filtered,
-                        builder: (entry, index) => _DesktopLogRow(entry: entry),
-                        padding: const EdgeInsets.all(16),
-                      ),
-                    ),
+              ),
             ),
           ),
         ],
@@ -147,35 +186,38 @@ class _LogsViewState extends State<LogsView> {
               padding: EdgeInsets.zero,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(15),
-                child: filtered.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(32),
-                          child: Text(
-                            '暂无日志输出',
-                            style: context.text(size: 12, color: cx.text3),
+                child: Opacity(
+                  opacity: _revealed ? 1 : 0,
+                  child: filtered.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Text(
+                              '暂无日志输出',
+                              style: context.text(size: 12, color: cx.text3),
+                            ),
                           ),
-                        ),
-                      )
-                    : _LogList(
-                        key: ValueKey('mobile-logs-${c.logFilter}'),
-                        controller: _scroll,
-                        filtered: filtered,
-                        padding: EdgeInsets.zero,
-                        rowBuilder: (entry, index, isTop) => DecoratedBox(
-                          decoration: BoxDecoration(
-                            border: isTop
-                                ? null
-                                : Border(
-                                    top: BorderSide(
-                                      color: cx.borderSoft,
-                                      width: 1,
+                        )
+                      : _LogList(
+                          key: ValueKey('mobile-logs-${c.logFilter}'),
+                          controller: _scroll,
+                          filtered: filtered,
+                          padding: EdgeInsets.zero,
+                          rowBuilder: (entry, index, isFirst) => DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: isFirst
+                                  ? null
+                                  : Border(
+                                      top: BorderSide(
+                                        color: cx.borderSoft,
+                                        width: 1,
+                                      ),
                                     ),
-                                  ),
+                            ),
+                            child: _MobileLogRow(entry: entry),
                           ),
-                          child: _MobileLogRow(entry: entry),
                         ),
-                      ),
+                ),
               ),
             ),
           ),
@@ -199,26 +241,19 @@ class _LogList extends StatelessWidget {
   final List<LogEntry> filtered;
   final EdgeInsetsGeometry padding;
   final Widget Function(LogEntry entry, int index)? builder;
-  final Widget Function(LogEntry entry, int index, bool isTop)? rowBuilder;
+  final Widget Function(LogEntry entry, int index, bool isFirst)? rowBuilder;
 
   @override
   Widget build(BuildContext context) {
-    final keyToBuilderIndex = <ObjectKey, int>{};
-    for (var i = 0; i < filtered.length; i++) {
-      keyToBuilderIndex[ObjectKey(filtered[i])] = filtered.length - 1 - i;
-    }
     return ListView.builder(
       controller: controller,
-      reverse: true,
       cacheExtent: 700,
       padding: padding,
       itemCount: filtered.length,
-      findChildIndexCallback: (key) => keyToBuilderIndex[key],
       itemBuilder: (context, index) {
-        final entry = filtered[filtered.length - 1 - index];
-        final isTop = index == filtered.length - 1;
+        final entry = filtered[index];
         final row = rowBuilder != null
-            ? rowBuilder!(entry, index, isTop)
+            ? rowBuilder!(entry, index, index == 0)
             : builder!(entry, index);
         return KeyedSubtree(key: ObjectKey(entry), child: row);
       },
