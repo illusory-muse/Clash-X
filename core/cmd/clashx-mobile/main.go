@@ -268,7 +268,14 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 
 	stateMu.Lock()
 	coreRunning = true
-	ownedTunFd = pendingFd
+	// Never store 0 here: fd 0 is stdin, and treating it as an owned TUN fd
+	// makes the next stop close stdin and causes the next establish dup to
+	// reuse fd 0 (which would be mistaken for local-only mode).
+	if pendingFd > 0 {
+		ownedTunFd = pendingFd
+	} else {
+		ownedTunFd = -1
+	}
 	pendingFd = 0
 	stateMu.Unlock()
 	return nil
@@ -286,9 +293,9 @@ func Java_com_clashx_core_NativeCore_stop(env unsafe.Pointer, thiz unsafe.Pointe
 		// StopAll closes the private dup owned by sing-tun.
 		cxcore.StopAll()
 	}
-	if tunFd >= 0 {
+	if tunFd > 0 {
 		// Close our own incoming descriptor exactly once; Kotlin keeps and
-		// closes the original ParcelFileDescriptor separately.
+		// closes the original ParcelFileDescriptor separately. Never close 0.
 		_ = syscall.Close(tunFd)
 	}
 	removeProtectHook()

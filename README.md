@@ -282,7 +282,8 @@ git push origin v1.0.0
 - **配置「覆写配置」**：原「追加配置」统一更名为「覆写配置」（菜单、编辑页标题、命令面板、默认模板与文档）。合并逻辑改为所有覆写列表项排在原配置前面；同名节点 / 分组 / Provider 以及完全相同的规则去重，只保留覆写版本；映射递归合并时覆写键在前且同名键覆写优先。
 - **配置更多菜单圆角**：去掉移动端下拉菜单外层浅色边框（它会叠在红色删除行底部形成白边瑕疵），改由外层裁剪保证底部圆角干净。
 - **Windows 关闭窗口卡住**：`onWindowClose` 以前直接 `await shutdown(); await destroy()`，任何清理步骤抛异常或外部命令（如刷新系统代理的 PowerShell / reg）卡住都会导致窗口永远关不掉。现在清理流程每步都有超时（系统代理 3s、停止内核 3s，`_mustRun` 6s、PowerShell 刷新 3s），`disposeAll` 杀死进程加异常保护；`onWindowClose` 增加 `_closing` 防重入并用 `try/finally` 确保一定执行 `windowManager.destroy()`，最后兜底 `exit(0)`，最坏 7 秒内必定退出（正常路径仍是毫秒级）。
-- **Android 开启 VPN 后无法上网**：本地常驻内核使用 `tun.enable: false` 的运行时配置；之前只有 `androidFd > 0` 才注入默认 DNS，而服务切换 VPN 时只由 Go 侧补丁开启 TUN / fd，不会补 DNS。结果 TUN 的 `dns-hijack: any:53` 把 DNS 请求交给未启用的 DNS 模块，手机表现为连上 VPN 但无法解析域名、无法上网。现在 Android 运行时配置无论本地还是 VPN 模式都会始终写入并启用 `dns`（以默认 fake-ip 配置兜底，保留配置里的 nameserver 等字段并强制 `enable: true`）。
+- **Android 开启 VPN 后整机断网、测速全超时**：原生内核本地模式启动时 `ownedTunFd` 被错误写成 `0`（应表示“无 TUN”的哨兵是 `-1`）。随后开启 VPN 调用 `NativeCore.stop()` 时执行了 `syscall.Close(0)`，把进程的标准输入 fd 0 关掉；接着 `ParcelFileDescriptor.dup()` 分配到了 fd 0，Go 侧用 `fd > 0` 判断 VPN/TUN 模式，于是把真正的 VPN fd 当成“本地模式”：既没有启用 TUN 监听，也没有安装 `VpnService.protect` 防回环钩子，但 Android 系统的 VPN 接口已经建立并接管全部路由，导致整机数据包被黑洞、延迟测试流量回环超时。现在本地模式固定存 `-1`，停止时只关闭 `> 0` 的 fd，并在成功启动时明确区分本地模式与 VPN fd。
+- **Android 开启 VPN 后无法上网（DNS）**：本地常驻内核使用 `tun.enable: false` 的运行时配置；之前只有 `androidFd > 0` 才注入默认 DNS，而服务切换 VPN 时只由 Go 侧补丁开启 TUN / fd，不会补 DNS。结果 TUN 的 `dns-hijack: any:53` 把 DNS 请求交给未启用的 DNS 模块，手机表现为连上 VPN 但无法解析域名、无法上网。现在 Android 运行时配置无论本地还是 VPN 模式都会始终写入并启用 `dns`（以默认 fake-ip 配置兜底，保留配置里的 nameserver 等字段并强制 `enable: true`）。
 - **Android 关闭 VPN 后残留导致断网**：之前 `Builder.establish()` 返回的 `ParcelFileDescriptor` 被直接 `detachFd()`，服务持有的 PFD 已失效，`close()` 是空操作；当原生内核停止/启动失败或切换本地内核时，若原生 fd 未被关闭，Android VPN 接口会残留并吞掉流量导致手机断网。现在保留原始 PFD 所有权，用 `ParcelFileDescriptor.dup()` 复制一份 fd 交给原生内核；停止时先 `NativeCore.stop()`，再关闭原始 PFD，Go 侧停止/启动失败路径也会显式 `syscall.Close` 原生 fd，双保险确保 VPN 接口一定被取消。
 
 ## 已知限制
