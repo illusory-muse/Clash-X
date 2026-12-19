@@ -17,14 +17,22 @@ import '../widgets/common.dart';
 enum DesktopStyle { macos, windows, linux }
 
 class DesktopShell extends StatelessWidget {
-  const DesktopShell({super.key, required this.controller, required this.style});
+  const DesktopShell({
+    super.key,
+    required this.controller,
+    required this.style,
+  });
 
   final AppController controller;
   final DesktopStyle style;
 
   static DesktopStyle styleForPlatform() {
-    if (defaultTargetPlatform == TargetPlatform.macOS) return DesktopStyle.macos;
-    if (defaultTargetPlatform == TargetPlatform.windows) return DesktopStyle.windows;
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
+      return DesktopStyle.macos;
+    }
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      return DesktopStyle.windows;
+    }
     return DesktopStyle.linux;
   }
 
@@ -121,7 +129,9 @@ class _Sidebar extends StatelessWidget {
           ),
         Expanded(
           child: SingleChildScrollView(
-            padding: EdgeInsets.symmetric(horizontal: style == DesktopStyle.windows ? 6 : 8),
+            padding: EdgeInsets.symmetric(
+              horizontal: style == DesktopStyle.windows ? 6 : 8,
+            ),
             child: Column(
               children: [
                 _RailItem(
@@ -185,7 +195,9 @@ class _Sidebar extends StatelessWidget {
           child: Tooltip(
             message: 'Mihomo 内核 ${c.coreVersion.isEmpty ? '' : c.coreVersion}',
             child: Text(
-              versionLabel.length > 9 ? versionLabel.substring(0, 9) : versionLabel,
+              versionLabel.length > 9
+                  ? versionLabel.substring(0, 9)
+                  : versionLabel,
               style: context.text(size: 10, color: cx.text3, mono: true),
             ),
           ),
@@ -267,15 +279,24 @@ class _TrafficDotState extends State<_TrafficDot> {
           decoration: BoxDecoration(
             color: _hover ? widget.color : widget.color.withValues(alpha: 0.95),
             shape: BoxShape.circle,
-            border: Border.all(color: Colors.black.withValues(alpha: 0.08), width: 0.5),
+            border: Border.all(
+              color: Colors.black.withValues(alpha: 0.08),
+              width: 0.5,
+            ),
           ),
           child: _hover
-              ? Icon(widget.icon, size: 6, color: Colors.black.withValues(alpha: 0.55))
+              ? Icon(
+                  widget.icon,
+                  size: 6,
+                  color: Colors.black.withValues(alpha: 0.55),
+                )
               : null,
         ),
       ),
     );
-    return widget.tooltip == null ? dot : Tooltip(message: widget.tooltip!, child: dot);
+    return widget.tooltip == null
+        ? dot
+        : Tooltip(message: widget.tooltip!, child: dot);
   }
 }
 
@@ -334,9 +355,7 @@ class _RailItemState extends State<_RailItem> {
     final Color bg;
     final Color fg;
     if (windows) {
-      bg = active
-          ? cx.glassSubtle
-          : (_hover ? cx.glassSubtle.withValues(alpha: 0.6) : Colors.transparent);
+      bg = active || _hover ? cx.glassSubtle : Colors.transparent;
       fg = active ? cx.text1 : (_hover ? cx.text1 : cx.text2);
     } else {
       bg = active
@@ -418,7 +437,10 @@ class _ContentArea extends StatelessWidget {
             right: 0,
             top: 0,
             height: 20,
-            child: _DragArea(doubleTapMaximize: true, child: const SizedBox.expand()),
+            child: _DragArea(
+              doubleTapMaximize: true,
+              child: const SizedBox.expand(),
+            ),
           ),
         ],
       );
@@ -431,7 +453,10 @@ class _ContentArea extends StatelessWidget {
             child: Row(
               children: [
                 const Expanded(
-                  child: _DragArea(doubleTapMaximize: true, child: SizedBox.expand()),
+                  child: _DragArea(
+                    doubleTapMaximize: true,
+                    child: SizedBox.expand(),
+                  ),
                 ),
                 _WinCaptionButton(
                   icon: LucideIcons.minus,
@@ -463,7 +488,10 @@ class _ContentArea extends StatelessWidget {
           child: Row(
             children: [
               const Expanded(
-                child: _DragArea(doubleTapMaximize: true, child: SizedBox.expand()),
+                child: _DragArea(
+                  doubleTapMaximize: true,
+                  child: SizedBox.expand(),
+                ),
               ),
               Padding(
                 padding: const EdgeInsets.only(right: 16),
@@ -540,8 +568,12 @@ class _WinCaptionButtonState extends State<_WinCaptionButton> {
     final cx = context.cx;
     final hoverBg = widget.close
         ? const Color(0xFFE81123)
-        : (cx.isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.05));
-    final fg = widget.close && _hover ? Colors.white : (_hover ? cx.text1 : cx.text3);
+        : (cx.isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.05));
+    final fg = widget.close && _hover
+        ? Colors.white
+        : (_hover ? cx.text1 : cx.text3);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),

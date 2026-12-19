@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:clashx/services/platform_adapter.dart';
 import 'package:clashx/state/app_controller.dart';
+import 'package:clashx/utils/format.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -51,6 +52,9 @@ void main() {
     });
 
     await controller.initialize();
+    expect(controller.profiles, isEmpty);
+    await controller.addLocalProfile(name: 'Test', content: starterRawYaml);
+    await controller.startLocal();
     await waitFor(() => controller.running, reason: 'initial core start');
     expect(controller.coreVersion, isNotEmpty);
     expect(controller.mixedPort, greaterThan(0));

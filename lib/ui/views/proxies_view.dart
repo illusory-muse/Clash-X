@@ -7,6 +7,7 @@ import '../../theme/cx_theme.dart';
 import '../../utils/format.dart';
 import '../widgets/common.dart';
 import 'control_view.dart' show AppScope;
+import 'profiles_view.dart' show showAddProfileModal;
 
 class ProxiesView extends StatelessWidget {
   const ProxiesView({
@@ -32,10 +33,12 @@ class ProxiesView extends StatelessWidget {
     final q = c.proxySearch.trim().toLowerCase();
     if (q.isNotEmpty) {
       nodes = nodes
-          .where((n) =>
-              n.name.toLowerCase().contains(q) ||
-              n.type.toLowerCase().contains(q) ||
-              protocolLabel(n.type).toLowerCase().contains(q))
+          .where(
+            (n) =>
+                n.name.toLowerCase().contains(q) ||
+                n.type.toLowerCase().contains(q) ||
+                protocolLabel(n.type).toLowerCase().contains(q),
+          )
           .toList();
     }
     if (c.proxySortLatency) {
@@ -51,9 +54,20 @@ class ProxiesView extends StatelessWidget {
   }
 
   Widget _buildDesktop(BuildContext context) {
-    final cx = context.cx;
     final c = AppScope.of(context);
+    if (c.profiles.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(20),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 384),
+            child: _ProxiesNoProfilesCard(controller: c, mobile: false),
+          ),
+        ),
+      );
+    }
     final nodes = _filteredNodes(c);
+    final groupNodes = c.currentGroup?.nodes ?? const <ProxyEntry>[];
 
     return Stack(
       children: [
@@ -96,26 +110,17 @@ class ProxiesView extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 14),
-                if (c.proxyGroups.isEmpty)
-                  _EmptyProxyState(running: c.running)
+                if (groupNodes.isEmpty)
+                  _ProxyNoNodesCard(controller: c, mobile: false)
                 else if (nodes.isEmpty)
-                  GlassCard(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Center(
-                      child: Text(
-                        '无匹配节点',
-                        style: context.text(size: 12, color: cx.text3),
-                      ),
-                    ),
-                  )
+                  _SearchEmptyProxyCard(controller: c)
                 else
                   LayoutBuilder(
                     builder: (context, constraints) {
                       final width = constraints.maxWidth;
                       final cols = width >= 660 ? 3 : (width >= 430 ? 2 : 1);
                       const gap = 12.0;
-                      final itemWidth =
-                          (width - gap * (cols - 1)) / cols;
+                      final itemWidth = (width - gap * (cols - 1)) / cols;
                       final group = c.currentGroup;
                       return Wrap(
                         spacing: gap,
@@ -157,14 +162,23 @@ class ProxiesView extends StatelessWidget {
   Widget _buildMobile(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
+    if (c.profiles.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Center(
+          child: _ProxiesNoProfilesCard(controller: c, mobile: true),
+        ),
+      );
+    }
     final nodes = _filteredNodes(c);
     final group = c.currentGroup;
+    final groupNodes = group?.nodes ?? const <ProxyEntry>[];
 
     return Stack(
       children: [
         Positioned.fill(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -194,7 +208,10 @@ class ProxiesView extends StatelessWidget {
                       HoverRegion(
                         onTap: onCloseMobileSearch,
                         builder: (context, hover) => Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 8,
+                          ),
                           child: Text(
                             '取消',
                             style: context.text(
@@ -219,36 +236,28 @@ class ProxiesView extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                if (c.proxyGroups.isEmpty)
-                  _EmptyProxyState(running: c.running, mobile: true)
+                if (groupNodes.isEmpty)
+                  _ProxyNoNodesCard(controller: c, mobile: true)
+                else if (nodes.isEmpty)
+                  _SearchEmptyProxyCard(controller: c)
                 else
                   GlassCard(
                     padding: EdgeInsets.zero,
-                    child: nodes.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Center(
-                              child: Text(
-                                '无匹配节点',
-                                style: context.text(size: 12, color: cx.text3),
-                              ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(15),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < nodes.length; i++)
+                            _MobileNodeRow(
+                              node: nodes[i],
+                              selected: group?.now == nodes[i].name,
+                              testing: c.testingLatency,
+                              first: i == 0,
+                              onTap: () => c.selectNode(nodes[i].name),
                             ),
-                          )
-                        : ClipRRect(
-                            borderRadius: BorderRadius.circular(15),
-                            child: Column(
-                              children: [
-                                for (var i = 0; i < nodes.length; i++)
-                                  _MobileNodeRow(
-                                    node: nodes[i],
-                                    selected: group?.now == nodes[i].name,
-                                    testing: c.testingLatency,
-                                    first: i == 0,
-                                    onTap: () => c.selectNode(nodes[i].name),
-                                  ),
-                              ],
-                            ),
-                          ),
+                        ],
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -256,7 +265,7 @@ class ProxiesView extends StatelessWidget {
         ),
         Positioned(
           right: 16,
-          bottom: 92,
+          bottom: mobileFabBottom,
           child: _LatencyFab(
             size: 48,
             testing: c.testingLatency,
@@ -291,9 +300,7 @@ class _GroupPills extends StatelessWidget {
       return PillTabs<String>(
         value: activeGroup,
         onChanged: onSelect,
-        items: [
-          for (final g in groups) SegItem(value: g.name, label: g.name),
-        ],
+        items: [for (final g in groups) SegItem(value: g.name, label: g.name)],
       );
     }
     return Row(
@@ -366,9 +373,7 @@ class _OutlineIconButtonState extends State<_OutlineIconButton> {
           child: Icon(
             widget.icon,
             size: 14,
-            color: widget.active
-                ? cx.accent
-                : (_hover ? cx.text1 : cx.text2),
+            color: widget.active ? cx.accent : (_hover ? cx.text1 : cx.text2),
           ),
         ),
       ),
@@ -403,15 +408,15 @@ class _DesktopNodeCard extends StatelessWidget {
     final text = showTesting
         ? '...'
         : delay == null
-            ? '—'
-            : delay == 0
-                ? '超时'
-                : '$delay ms';
+        ? '—'
+        : delay == 0
+        ? '超时'
+        : '$delay ms';
     final color = showTesting
         ? cx.text2
         : delay == null
-            ? cx.text3
-            : latencyColor(cx, delay);
+        ? cx.text3
+        : latencyColor(cx, delay);
 
     return GlassCard(
       radius: 13,
@@ -469,7 +474,10 @@ class _DesktopNodeCard extends StatelessWidget {
             children: [
               Opacity(
                 opacity: canSelect ? 1 : 0.7,
-                child: SignalBars(delay: hasDelay ? delay : (delay == 0 ? 0 : null), testing: testing),
+                child: SignalBars(
+                  delay: hasDelay ? delay : (delay == 0 ? 0 : null),
+                  testing: testing,
+                ),
               ),
               const Spacer(),
               Text(
@@ -520,15 +528,15 @@ class _MobileNodeRowState extends State<_MobileNodeRow> {
     final text = widget.testing
         ? '...'
         : delay == null
-            ? '—'
-            : delay == 0
-                ? '超时'
-                : '$delay ms';
+        ? '—'
+        : delay == 0
+        ? '超时'
+        : '$delay ms';
     final color = widget.testing
         ? cx.text2
         : delay == null
-            ? cx.text3
-            : latencyColor(cx, delay);
+        ? cx.text3
+        : latencyColor(cx, delay);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -579,12 +587,19 @@ class _MobileNodeRowState extends State<_MobileNodeRow> {
                           node.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: context.text(size: 12, weight: FontWeight.w600),
+                          style: context.text(
+                            size: 12,
+                            weight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       if (selected) ...[
                         const SizedBox(width: 6),
-                        Icon(LucideIcons.circleCheck, size: 13, color: cx.accent),
+                        Icon(
+                          LucideIcons.circleCheck,
+                          size: 13,
+                          color: cx.accent,
+                        ),
                       ],
                     ],
                   ),
@@ -617,38 +632,164 @@ class _MobileNodeRowState extends State<_MobileNodeRow> {
   }
 }
 
-class _EmptyProxyState extends StatelessWidget {
-  const _EmptyProxyState({required this.running, this.mobile = false});
+class _ProxiesNoProfilesCard extends StatelessWidget {
+  const _ProxiesNoProfilesCard({
+    required this.controller,
+    required this.mobile,
+  });
 
-  final bool running;
+  final AppController controller;
   final bool mobile;
 
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
     return GlassCard(
-      padding: EdgeInsets.symmetric(vertical: mobile ? 34 : 44, horizontal: 20),
+      padding: EdgeInsets.symmetric(
+        horizontal: mobile ? 24 : 32,
+        vertical: mobile ? 48 : 40,
+      ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: cx.glassSubtle,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(LucideIcons.globe, size: 24, color: cx.text3),
+          ),
+          const SizedBox(height: 12),
+          Text('暂无节点', style: context.text(size: 14, weight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Text(
+            '请先添加订阅链接或本地配置文件',
+            textAlign: TextAlign.center,
+            style: context.text(size: 12, color: cx.text3, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          PrimaryButton(
+            label: '添加配置',
+            icon: LucideIcons.plus,
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            onTap: () => showAddProfileModal(context, controller),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProxyNoNodesCard extends StatelessWidget {
+  const _ProxyNoNodesCard({required this.controller, required this.mobile});
+
+  final AppController controller;
+  final bool mobile;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    final active = controller.activeProfileOrNull;
+    return GlassCard(
+      padding: EdgeInsets.symmetric(horizontal: mobile ? 20 : 24, vertical: 40),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Container(
             width: 40,
             height: 40,
             decoration: BoxDecoration(
               color: cx.glassSubtle,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(16),
             ),
-            child: Icon(LucideIcons.globe, size: 20, color: cx.text3),
+            child: Icon(LucideIcons.serverOff, size: 20, color: cx.text3),
           ),
           const SizedBox(height: 10),
           Text(
-            running ? '当前配置没有可用的代理分组' : '内核未运行',
+            '当前配置无可用节点',
             style: context.text(size: 12, weight: FontWeight.w600),
           ),
           const SizedBox(height: 4),
           Text(
-            running ? '在「配置」中导入包含 proxy-groups 的订阅' : '启动内核后即可查看并切换节点',
-            style: context.text(size: 11, color: cx.text3),
+            '可能订阅为空或节点尚未拉取',
             textAlign: TextAlign.center,
+            style: context.text(size: 11, color: cx.text3),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PrimaryButton(
+                label: '更新订阅',
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                onTap: active == null
+                    ? null
+                    : () {
+                        if (active.url.trim().isEmpty) {
+                          controller.showToast('「${active.name}」是本地配置，无法在线更新');
+                          return;
+                        }
+                        controller.updateProfile(active.id);
+                      },
+              ),
+              const SizedBox(width: 8),
+              SoftButton(
+                label: '前往配置',
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                bg: cx.glassSubtle,
+                border: false,
+                onTap: () => controller.setTab('profiles'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SearchEmptyProxyCard extends StatelessWidget {
+  const _SearchEmptyProxyCard({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: cx.glassSubtle,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(LucideIcons.searchX, size: 20, color: cx.text3),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '未找到匹配「${controller.proxySearch}」的节点',
+            textAlign: TextAlign.center,
+            style: context.text(size: 12, weight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          SoftButton(
+            label: '清空搜索',
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            bg: cx.accentSoft,
+            fg: cx.accent,
+            border: false,
+            onTap: () => controller.setProxySearch(''),
           ),
         ],
       ),
@@ -737,7 +878,11 @@ class _LatencyFabState extends State<_LatencyFab>
               ),
               child: FadeTransition(
                 opacity: Tween<double>(begin: 0.55, end: 1).animate(_pulse),
-                child: Icon(LucideIcons.zap, size: widget.size * 0.4, color: Colors.white),
+                child: Icon(
+                  LucideIcons.zap,
+                  size: widget.size * 0.4,
+                  color: Colors.white,
+                ),
               ),
             ),
           ),

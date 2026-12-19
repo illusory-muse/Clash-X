@@ -20,10 +20,11 @@ class ProfilesView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
-    if (c.editingProfileId != null) {
+    final editingId = c.editingProfileId;
+    if (editingId != null && c.profiles.isNotEmpty) {
       final profile = c.profiles.firstWhere(
-        (p) => p.id == c.editingProfileId,
-        orElse: () => c.activeProfile,
+        (p) => p.id == editingId,
+        orElse: () => c.profiles.first,
       );
       return ProfileEditorView(
         key: ValueKey('${profile.id}_${c.editingOverride}'),
@@ -55,7 +56,10 @@ class ProfilesView extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('订阅与配置', style: context.text(size: 14, weight: FontWeight.w600)),
+                    Text(
+                      '订阅与配置',
+                      style: context.text(size: 14, weight: FontWeight.w600),
+                    ),
                     const SizedBox(height: 3),
                     Text(
                       '点击卡片切换生效配置，点右侧「更多」进行编辑',
@@ -78,46 +82,69 @@ class ProfilesView extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final cols = width >= 560 ? 2 : 1;
-              const gap = 14.0;
-              final itemWidth = (width - gap * (cols - 1)) / cols;
-              return Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: [
-                  for (final p in c.profiles)
-                    SizedBox(
-                      width: itemWidth,
-                      child: _DesktopProfileCard(
-                        profile: p,
-                        active: p.id == c.activeProfileId,
-                        updating: c.updatingProfiles.contains(p.id),
-                        nodes: _nodesFor(p, c, p.id == c.activeProfileId),
-                        onSelect: () => c.selectProfile(p.id),
-                        onUpdate: () => c.updateProfile(p.id),
-                        onEditRaw: () => c.openEditor(p.id),
-                        onEditOverride: () => c.openEditor(p.id, override: true),
-                        onDelete: () => c.deleteProfile(p.id),
+          if (c.profiles.isEmpty)
+            _ProfilesEmptyCard(isMobile: false, controller: c)
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                final cols = width >= 560 ? 2 : 1;
+                const gap = 14.0;
+                final itemWidth = (width - gap * (cols - 1)) / cols;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final p in c.profiles)
+                      SizedBox(
+                        width: itemWidth,
+                        child: _DesktopProfileCard(
+                          profile: p,
+                          active: p.id == c.activeProfileId,
+                          updating: c.updatingProfiles.contains(p.id),
+                          nodes: _nodesFor(p, c, p.id == c.activeProfileId),
+                          onSelect: () => c.selectProfile(p.id),
+                          onUpdate: () => c.updateProfile(p.id),
+                          onEditRaw: () => c.openEditor(p.id),
+                          onEditOverride: () =>
+                              c.openEditor(p.id, override: true),
+                          onDelete: () => c.deleteProfile(p.id),
+                        ),
                       ),
-                    ),
-                ],
-              );
-            },
-          ),
+                  ],
+                );
+              },
+            ),
         ],
       ),
     );
   }
 
   Widget _buildMobile(BuildContext context, AppController c) {
+    if (c.profiles.isEmpty) {
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Center(
+                child: _ProfilesEmptyCard(isMobile: true, controller: c),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 16,
+            bottom: mobileFabBottom,
+            child: _AddProfileFab(onTap: () => showAddProfileModal(context, c)),
+          ),
+        ],
+      );
+    }
     return Stack(
       children: [
         Positioned.fill(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 124),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -127,7 +154,11 @@ class ProfilesView extends StatelessWidget {
                     profile: c.profiles[i],
                     active: c.profiles[i].id == c.activeProfileId,
                     updating: c.updatingProfiles.contains(c.profiles[i].id),
-                    nodes: _nodesFor(c.profiles[i], c, c.profiles[i].id == c.activeProfileId),
+                    nodes: _nodesFor(
+                      c.profiles[i],
+                      c,
+                      c.profiles[i].id == c.activeProfileId,
+                    ),
                     onSelect: () => c.selectProfile(c.profiles[i].id),
                     onMore: () => _showMobileSheet(context, c, c.profiles[i]),
                   ),
@@ -138,14 +169,18 @@ class ProfilesView extends StatelessWidget {
         ),
         Positioned(
           right: 16,
-          bottom: 92,
+          bottom: mobileFabBottom,
           child: _AddProfileFab(onTap: () => showAddProfileModal(context, c)),
         ),
       ],
     );
   }
 
-  Future<void> _showMobileSheet(BuildContext context, AppController c, Profile p) async {
+  Future<void> _showMobileSheet(
+    BuildContext context,
+    AppController c,
+    Profile p,
+  ) async {
     final cx = context.cx;
     await showModalBottomSheet<void>(
       context: context,
@@ -304,6 +339,57 @@ class _SheetButton extends StatelessWidget {
   }
 }
 
+class _ProfilesEmptyCard extends StatelessWidget {
+  const _ProfilesEmptyCard({required this.isMobile, required this.controller});
+
+  final bool isMobile;
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    return GlassCard(
+      padding: EdgeInsets.symmetric(
+        horizontal: 24,
+        vertical: isMobile ? 48 : 56,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: cx.glassSubtle,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(LucideIcons.folderOpen, size: 24, color: cx.text3),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '还没有配置文件',
+            style: context.text(size: 14, weight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            isMobile ? '导入订阅链接或本地文件即可开始使用' : '导入订阅链接或本地配置文件即可开始使用',
+            textAlign: TextAlign.center,
+            style: context.text(size: 12, color: cx.text3, height: 1.4),
+          ),
+          const SizedBox(height: 14),
+          PrimaryButton(
+            label: '添加配置',
+            icon: LucideIcons.plus,
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            onTap: () => showAddProfileModal(context, controller),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _AddProfileFab extends StatefulWidget {
   const _AddProfileFab({required this.onTap});
 
@@ -349,7 +435,11 @@ class _AddProfileFabState extends State<_AddProfileFab> {
                   ),
                 ],
               ),
-              child: const Icon(LucideIcons.plus, size: 20, color: Colors.white),
+              child: const Icon(
+                LucideIcons.plus,
+                size: 20,
+                color: Colors.white,
+              ),
             ),
           ),
         ),
@@ -409,7 +499,10 @@ class _DesktopProfileCard extends StatelessWidget {
                     if (active) ...[
                       const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: cx.accentSoft,
                           borderRadius: BorderRadius.circular(999),
@@ -447,7 +540,10 @@ class _DesktopProfileCard extends StatelessWidget {
           const SizedBox(height: 14),
           Row(
             children: [
-              Text('$nodes 个节点', style: context.text(size: 11, color: cx.text3)),
+              Text(
+                '$nodes 个节点',
+                style: context.text(size: 11, color: cx.text3),
+              ),
               const Spacer(),
               Text(
                 '更新于 ${formatRelativeTime(profile.updatedAt)}',
@@ -514,59 +610,61 @@ class _ProfileMenuButtonState extends State<_ProfileMenuButton> {
           followerAnchor: Alignment.topRight,
           offset: const Offset(0, 6),
           child: Material(
-              color: Colors.transparent,
-              child: Container(
-                width: 164,
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: cx.isDark ? const Color(0xFF242834) : Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: cx.borderSoft),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: cx.isDark ? 0.55 : 0.16),
-                      blurRadius: 28,
-                      spreadRadius: -6,
-                      offset: const Offset(0, 10),
+            color: Colors.transparent,
+            child: Container(
+              width: 164,
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: cx.isDark ? const Color(0xFF242834) : Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: cx.borderSoft),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                      alpha: cx.isDark ? 0.55 : 0.16,
                     ),
-                  ],
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _MenuRow(
-                      icon: LucideIcons.fileCode2,
-                      label: '编辑配置',
-                      onTap: () {
-                        _hide();
-                        widget.onEditRaw();
-                      },
-                    ),
-                    _MenuRow(
-                      icon: LucideIcons.layers,
-                      label: '追加配置',
-                      onTap: () {
-                        _hide();
-                        widget.onEditOverride();
-                      },
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Divider(height: 1, color: cx.borderSoft),
-                    ),
-                    _MenuRow(
-                      icon: LucideIcons.trash2,
-                      label: '删除配置',
-                      danger: true,
-                      onTap: () {
-                        _hide();
-                        widget.onDelete();
-                      },
-                    ),
-                  ],
-                ),
+                    blurRadius: 28,
+                    spreadRadius: -6,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _MenuRow(
+                    icon: LucideIcons.fileCode2,
+                    label: '编辑配置',
+                    onTap: () {
+                      _hide();
+                      widget.onEditRaw();
+                    },
+                  ),
+                  _MenuRow(
+                    icon: LucideIcons.layers,
+                    label: '追加配置',
+                    onTap: () {
+                      _hide();
+                      widget.onEditOverride();
+                    },
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Divider(height: 1, color: cx.borderSoft),
+                  ),
+                  _MenuRow(
+                    icon: LucideIcons.trash2,
+                    label: '删除配置',
+                    danger: true,
+                    onTap: () {
+                      _hide();
+                      widget.onDelete();
+                    },
+                  ),
+                ],
               ),
             ),
+          ),
         ),
       ],
     );
@@ -626,8 +724,8 @@ class _MenuRowState extends State<_MenuRow> {
           decoration: BoxDecoration(
             color: _hover
                 ? (widget.danger
-                    ? cx.bad.withValues(alpha: 0.10)
-                    : cx.accent.withValues(alpha: 0.10))
+                      ? cx.bad.withValues(alpha: 0.10)
+                      : cx.accent.withValues(alpha: 0.10))
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
@@ -709,7 +807,10 @@ class _MobileProfileCard extends StatelessWidget {
                     if (active) ...[
                       const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: cx.accentSoft,
                           borderRadius: BorderRadius.circular(999),
@@ -742,7 +843,10 @@ class _MobileProfileCard extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              Text('$nodes 个节点', style: context.text(size: 11, color: cx.text3)),
+              Text(
+                '$nodes 个节点',
+                style: context.text(size: 11, color: cx.text3),
+              ),
               const Spacer(),
               Text(
                 '更新于 ${formatRelativeTime(profile.updatedAt)}',
@@ -780,7 +884,9 @@ class ProfileEditorView extends StatefulWidget {
 
 class _ProfileEditorViewState extends State<ProfileEditorView> {
   late final TextEditingController _text = TextEditingController(
-    text: widget.isOverride ? widget.profile.overrideYaml : widget.profile.rawYaml,
+    text: widget.isOverride
+        ? widget.profile.overrideYaml
+        : widget.profile.rawYaml,
   );
   late bool _overrideEnabled = widget.profile.overrideEnabled;
   bool _saving = false;
@@ -804,10 +910,7 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
           overrideEnabled: _overrideEnabled,
         );
       } else {
-        await c.saveProfile(
-          profileId: widget.profile.id,
-          rawYaml: _text.text,
-        );
+        await c.saveProfile(profileId: widget.profile.id, rawYaml: _text.text);
       }
       if (!mounted) return;
       c.closeEditor();
@@ -815,8 +918,14 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     } catch (e) {
       if (!mounted) return;
       var message = e.toString();
-      for (final prefix in ['FormatException: ', 'ApiException: ', 'Exception: ']) {
-        if (message.startsWith(prefix)) message = message.substring(prefix.length);
+      for (final prefix in [
+        'FormatException: ',
+        'ApiException: ',
+        'Exception: ',
+      ]) {
+        if (message.startsWith(prefix)) {
+          message = message.substring(prefix.length);
+        }
       }
       c.showToast(message);
     } finally {
@@ -828,7 +937,8 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = widget.controller;
-    final title = '${widget.isOverride ? '追加配置' : '编辑配置'} · ${widget.profile.name}';
+    final title =
+        '${widget.isOverride ? '追加配置' : '编辑配置'} · ${widget.profile.name}';
 
     final editorCard = GlassCard(
       padding: const EdgeInsets.all(12),
@@ -918,7 +1028,11 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: context.text(size: 16, weight: FontWeight.w700, letterSpacing: -0.2),
+                    style: context.text(
+                      size: 16,
+                      weight: FontWeight.w700,
+                      letterSpacing: -0.2,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -983,7 +1097,10 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
 // Add profile dialog
 // -----------------------------------------------------------------------------
 
-Future<void> showAddProfileModal(BuildContext context, AppController controller) {
+Future<void> showAddProfileModal(
+  BuildContext context,
+  AppController controller,
+) {
   return showGlassDialog<void>(
     context: context,
     maxWidth: 440,
@@ -1025,14 +1142,20 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
       );
       if (result == null || result.files.isEmpty) return;
       final file = result.files.first;
-      final content = await PlatformAdapter.readPickedFile(file.path, file.bytes);
+      final content = await PlatformAdapter.readPickedFile(
+        file.path,
+        file.bytes,
+      );
       if (!mounted) return;
       setState(() {
         _fileName = file.name;
         _fileContent = content;
         _error = null;
         if (_name.text.trim().isEmpty) {
-          _name.text = file.name.replaceFirst(RegExp(r'\.(ya?ml|txt)$', caseSensitive: false), '');
+          _name.text = file.name.replaceFirst(
+            RegExp(r'\.(ya?ml|txt)$', caseSensitive: false),
+            '',
+          );
         }
       });
     } catch (e) {
@@ -1063,7 +1186,7 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
         await c.addLocalProfile(name: name, content: _fileContent!);
       }
       if (!mounted) return;
-      final importedName = c.activeProfile.name;
+      final importedName = c.activeProfileOrNull?.name ?? '';
       Navigator.of(context).pop();
       c.showToast('已导入 $importedName 并生效');
     } catch (e) {
@@ -1075,7 +1198,9 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
         'SubscriptionFetchException: ',
         'ApiException: ',
       ]) {
-        if (message.startsWith(prefix)) message = message.substring(prefix.length);
+        if (message.startsWith(prefix)) {
+          message = message.substring(prefix.length);
+        }
       }
       setState(() => _error = message);
     } finally {
@@ -1126,15 +1251,26 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
             },
           ),
           const SizedBox(height: 14),
-          Text('配置名称', style: context.text(size: 12, weight: FontWeight.w500, color: cx.text2)),
-          const SizedBox(height: 6),
-          _DialogInput(
-            controller: _name,
-            hint: '例如：HomeLab-JP',
+          Text(
+            '配置名称',
+            style: context.text(
+              size: 12,
+              weight: FontWeight.w500,
+              color: cx.text2,
+            ),
           ),
+          const SizedBox(height: 6),
+          _DialogInput(controller: _name, hint: '例如：HomeLab-JP'),
           const SizedBox(height: 12),
           if (_mode == 'url') ...[
-            Text('订阅 URL', style: context.text(size: 12, weight: FontWeight.w500, color: cx.text2)),
+            Text(
+              '订阅 URL',
+              style: context.text(
+                size: 12,
+                weight: FontWeight.w500,
+                color: cx.text2,
+              ),
+            ),
             const SizedBox(height: 6),
             _DialogInput(
               controller: _url,
@@ -1143,7 +1279,14 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
               keyboardType: TextInputType.url,
             ),
           ] else ...[
-            Text('选择配置文件', style: context.text(size: 12, weight: FontWeight.w500, color: cx.text2)),
+            Text(
+              '选择配置文件',
+              style: context.text(
+                size: 12,
+                weight: FontWeight.w500,
+                color: cx.text2,
+              ),
+            ),
             const SizedBox(height: 6),
             MouseRegion(
               cursor: SystemMouseCursors.click,
@@ -1168,7 +1311,9 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        _fileName == null ? '支持 YAML / YML / TXT' : '${((_fileContent?.length ?? 0) / 1024).ceil()} KB · 已就绪',
+                        _fileName == null
+                            ? '支持 YAML / YML / TXT'
+                            : '${((_fileContent?.length ?? 0) / 1024).ceil()} KB · 已就绪',
                         style: context.text(size: 11, color: cx.text3),
                       ),
                     ],
@@ -1237,14 +1382,22 @@ class _DialogInput extends StatelessWidget {
       controller: controller,
       keyboardType: keyboardType,
       cursorColor: cx.accent,
-      style: context.text(size: 13, mono: mono, color: cx.text1, weight: FontWeight.w500),
+      style: context.text(
+        size: 13,
+        mono: mono,
+        color: cx.text1,
+        weight: FontWeight.w500,
+      ),
       decoration: InputDecoration(
         isDense: true,
         filled: true,
         fillColor: cx.glassSubtle,
         hintText: hint,
         hintStyle: context.text(size: 12, color: cx.text3),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 11,
+        ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: cx.borderSoft),

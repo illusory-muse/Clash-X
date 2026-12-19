@@ -10,7 +10,15 @@ import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import com.clashx.core.NativeCore
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 class ClashXVpnService : VpnService() {
     private var tunPfd: ParcelFileDescriptor? = null
@@ -18,6 +26,16 @@ class ClashXVpnService : VpnService() {
 
     @Volatile
     private var stopping = false
+
+    @Volatile
+    private var statsExecutor: ScheduledExecutorService? = null
+
+    @Volatile
+    private var lastNotifyText = ""
+
+    private var lastDownTotal = 0L
+    private var lastUpTotal = 0L
+    private var lastStatsAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -34,7 +52,7 @@ class ClashXVpnService : VpnService() {
         synchronized(lock) {
             if (stopping) return START_NOT_STICKY
         }
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForeground(NOTIFICATION_ID, buildNotification("正在建立 VPN 连接…"))
 
         val homeDir = intent?.getStringExtra(EXTRA_HOME) ?: ""
         val configPath = intent?.getStringExtra(EXTRA_CONFIG) ?: ""
@@ -134,6 +152,7 @@ class ClashXVpnService : VpnService() {
                     stopSelf()
                 } else {
                     CoreRuntime.startResult = true
+                    startStatsUpdates()
                 }
             } catch (t: Throwable) {
                 CoreRuntime.lastError = t.message ?: t.toString()
@@ -146,7 +165,88 @@ class ClashXVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
+    private fun startStatsUpdates() {
+        statsExecutor?.shutdownNow()
+        lastStatsAt = 0L
+        lastDownTotal = 0L
+        lastUpTotal = 0L
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        statsExecutor = executor
+        executor.scheduleWithFixedDelay(
+            { pollTrafficAndRefresh() },
+            0L,
+            1000L,
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
+    private fun pollTrafficAndRefresh() {
+        if (stopping || !CoreRuntime.running || !CoreRuntime.startResult) return
+        val controller = CoreRuntime.controller
+        if (controller.isEmpty()) return
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL("http://$controller/connections").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 800
+                readTimeout = 800
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/json")
+                if (CoreRuntime.secret.isNotEmpty()) {
+                    setRequestProperty("Authorization", "Bearer ${CoreRuntime.secret}")
+                }
+            }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val downTotal = json.optLong("downloadTotal", 0L)
+            val upTotal = json.optLong("uploadTotal", 0L)
+            val active = json.optJSONArray("connections")?.length() ?: 0
+            val now = SystemClock.elapsedRealtime()
+            var downSpeed = 0L
+            var upSpeed = 0L
+            if (lastStatsAt > 0L) {
+                val seconds = ((now - lastStatsAt).coerceAtLeast(1L)) / 1000.0
+                downSpeed = ((downTotal - lastDownTotal).coerceAtLeast(0L) / seconds).toLong()
+                upSpeed = ((upTotal - lastUpTotal).coerceAtLeast(0L) / seconds).toLong()
+            }
+            lastDownTotal = downTotal
+            lastUpTotal = upTotal
+            lastStatsAt = now
+            val text = "↓ ${formatSpeed(downSpeed)}  ↑ ${formatSpeed(upSpeed)} · $active 个连接"
+            updateNotification(text)
+        } catch (_: Throwable) {
+            // The core API may still be warming up; the next tick retries.
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun formatSpeed(bytesPerSecond: Long): String {
+        val value = bytesPerSecond.coerceAtLeast(0L).toDouble()
+        return when {
+            value >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB/s", value / (1024 * 1024))
+            value >= 1024 -> String.format(Locale.US, "%.1f KB/s", value / 1024)
+            else -> "${value.toLong()} B/s"
+        }
+    }
+
+    private fun updateNotification(text: String) {
+        if (stopping || text == lastNotifyText) return
+        lastNotifyText = text
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, buildNotification(text))
+    }
+
+    private fun stopStatsUpdates() {
+        try {
+            statsExecutor?.shutdownNow()
+        } catch (_: Throwable) {
+        }
+        statsExecutor = null
+    }
+
     private fun stopVpn() {
+        stopStatsUpdates()
         synchronized(lock) {
             stopping = true
             try {
@@ -160,9 +260,14 @@ class ClashXVpnService : VpnService() {
             tunPfd = null
         }
         CoreRuntime.running = false
+        CoreRuntime.startResult = false
         CoreRuntime.vpnFd = 0
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {
+        }
+        try {
+            getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         } catch (_: Throwable) {
         }
         stopSelf()
@@ -174,6 +279,7 @@ class ClashXVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        stopStatsUpdates()
         synchronized(lock) {
             stopping = true
             if (CoreRuntime.running) {
@@ -189,7 +295,16 @@ class ClashXVpnService : VpnService() {
             tunPfd = null
         }
         CoreRuntime.running = false
+        CoreRuntime.startResult = false
         CoreRuntime.vpnFd = 0
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {
+        }
+        try {
+            getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        } catch (_: Throwable) {
+        }
         super.onDestroy()
     }
 
@@ -201,12 +316,13 @@ class ClashXVpnService : VpnService() {
                 "Clash-X VPN",
                 NotificationManager.IMPORTANCE_LOW,
             )
-            channel.description = "保持 Clash-X 代理连接"
+            channel.description = "显示 VPN 连接状态、实时网速与活跃连接数"
+            channel.setShowBadge(false)
             manager.createNotificationChannel(channel)
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(statusText: String): Notification {
         val launch = Intent(this, MainActivity::class.java)
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -220,13 +336,20 @@ class ClashXVpnService : VpnService() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
-        return builder
-            .setContentTitle("Clash-X 运行中")
-            .setContentText("点击返回应用")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+        builder
+            .setContentTitle("Clash-X 已连接")
+            .setContentText(statusText)
+            .setSmallIcon(R.drawable.ic_stat_clashx)
             .setContentIntent(pending)
             .setOngoing(true)
-            .build()
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        return builder.build()
     }
 
     companion object {

@@ -40,33 +40,67 @@ class _MobileShellState extends State<MobileShell> {
     final header = editing ? null : _buildHeader(context, c);
     final currentTab = _currentMobileTab(c);
     final showNav = !editing;
+    final toolSubpage =
+        c.activeTab == 'connections' ||
+        c.activeTab == 'logs' ||
+        c.activeTab == 'perapp';
+    final hasSecondaryPage =
+        editing || toolSubpage || _proxySearchOpen || _connSearchOpen;
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      resizeToAvoidBottomInset: true,
-      body: SafeArea(
-        bottom: false,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: Column(
-                children: [
-                  if (header != null) header,
-                  Expanded(child: body),
-                ],
-              ),
-            ),
-            if (showNav)
-              Positioned(
-                left: 14,
-                right: 14,
-                bottom: 12 + MediaQuery.paddingOf(context).bottom,
-                child: _MobileBottomNav(
-                  currentTab: currentTab,
-                  onSelect: (tab) => _switchTab(c, tab),
+    return PopScope(
+      canPop: !hasSecondaryPage,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (editing) {
+          c.closeEditor();
+          return;
+        }
+        if (_connSearchOpen) {
+          setState(() => _connSearchOpen = false);
+          c.setConnSearch('');
+          return;
+        }
+        if (_proxySearchOpen) {
+          setState(() => _proxySearchOpen = false);
+          c.setProxySearch('');
+          return;
+        }
+        if (toolSubpage) c.setTab('tools');
+      },
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: true,
+        body: SafeArea(
+          bottom: false,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    bottom: showNav
+                        ? 84 + MediaQuery.paddingOf(context).bottom
+                        : 0,
+                  ),
+                  child: Column(
+                    children: [
+                      if (header != null) header,
+                      Expanded(child: body),
+                    ],
+                  ),
                 ),
               ),
-          ],
+              if (showNav)
+                Positioned(
+                  left: 14,
+                  right: 14,
+                  bottom: 12 + MediaQuery.paddingOf(context).bottom,
+                  child: _MobileBottomNav(
+                    currentTab: currentTab,
+                    onSelect: (tab) => _switchTab(c, tab),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -82,16 +116,20 @@ class _MobileShellState extends State<MobileShell> {
     final cx = context.cx;
     final tab = c.activeTab;
     Widget title(String text, {double size = 18}) => Text(
-          text,
-          style: context.text(size: size, weight: FontWeight.w700, letterSpacing: -0.3),
-        );
+      text,
+      style: context.text(
+        size: size,
+        weight: FontWeight.w700,
+        letterSpacing: -0.3,
+      ),
+    );
 
     if (tab == 'connections' || tab == 'logs' || tab == 'perapp') {
       final titleText = tab == 'connections'
           ? '活跃连接'
           : tab == 'logs'
-              ? '内核日志'
-              : '分应用代理';
+          ? '内核日志'
+          : '分应用代理';
       return Container(
         height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -170,32 +208,34 @@ class _MobileShellState extends State<MobileShell> {
           children: [
             title('节点'),
             const Spacer(),
-            SoftIconButton(
-              icon: LucideIcons.search,
-              size: 32,
-              iconSize: 15,
-              radius: 999,
-              bg: cx.glassSubtle,
-              active: _proxySearchOpen,
-              tooltip: '搜索节点',
-              onTap: () {
-                setState(() {
-                  _proxySearchOpen = !_proxySearchOpen;
-                  if (!_proxySearchOpen) c.setProxySearch('');
-                });
-              },
-            ),
-            const SizedBox(width: 6),
-            SoftIconButton(
-              icon: LucideIcons.arrowUpDown,
-              size: 32,
-              iconSize: 15,
-              radius: 999,
-              bg: cx.glassSubtle,
-              active: c.proxySortLatency,
-              tooltip: '按延迟排序',
-              onTap: c.toggleProxySort,
-            ),
+            if (c.profiles.isNotEmpty) ...[
+              SoftIconButton(
+                icon: LucideIcons.search,
+                size: 32,
+                iconSize: 15,
+                radius: 999,
+                bg: cx.glassSubtle,
+                active: _proxySearchOpen,
+                tooltip: '搜索节点',
+                onTap: () {
+                  setState(() {
+                    _proxySearchOpen = !_proxySearchOpen;
+                    if (!_proxySearchOpen) c.setProxySearch('');
+                  });
+                },
+              ),
+              const SizedBox(width: 6),
+              SoftIconButton(
+                icon: LucideIcons.arrowUpDown,
+                size: 32,
+                iconSize: 15,
+                radius: 999,
+                bg: cx.glassSubtle,
+                active: c.proxySortLatency,
+                tooltip: '按延迟排序',
+                onTap: c.toggleProxySort,
+              ),
+            ],
           ],
         ),
       );

@@ -29,7 +29,11 @@ class MobileToolsView extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
             child: Text(
               '观测',
-              style: context.text(size: 11, weight: FontWeight.w500, color: cx.text3),
+              style: context.text(
+                size: 11,
+                weight: FontWeight.w500,
+                color: cx.text3,
+              ),
             ),
           ),
           GlassCard(
@@ -64,7 +68,11 @@ class MobileToolsView extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
             child: Text(
               '偏好',
-              style: context.text(size: 11, weight: FontWeight.w500, color: cx.text3),
+              style: context.text(
+                size: 11,
+                weight: FontWeight.w500,
+                color: cx.text3,
+              ),
             ),
           ),
           GlassCard(
@@ -83,7 +91,10 @@ class MobileToolsView extends StatelessWidget {
                   ),
                   Divider(height: 1, thickness: 1, color: cx.borderSoft),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
                     child: Row(
                       children: [
                         Container(
@@ -104,7 +115,13 @@ class MobileToolsView extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('深色外观', style: context.text(size: 12, weight: FontWeight.w600)),
+                              Text(
+                                '深色外观',
+                                style: context.text(
+                                  size: 12,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
                               const SizedBox(height: 2),
                               Text(
                                 isDark ? '已开启深色毛玻璃' : '当前为浅色毛玻璃',
@@ -165,7 +182,9 @@ class _ToolTileState extends State<_ToolTile> {
       onTapUp: (_) => setState(() => _pressed = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        color: _pressed ? cx.accent.withValues(alpha: 0.05) : Colors.transparent,
+        color: _pressed
+            ? cx.accent.withValues(alpha: 0.05)
+            : Colors.transparent,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
           children: [
@@ -183,9 +202,15 @@ class _ToolTileState extends State<_ToolTile> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(widget.title, style: context.text(size: 12, weight: FontWeight.w600)),
+                  Text(
+                    widget.title,
+                    style: context.text(size: 12, weight: FontWeight.w600),
+                  ),
                   const SizedBox(height: 2),
-                  Text(widget.subtitle, style: context.text(size: 11, color: cx.text3)),
+                  Text(
+                    widget.subtitle,
+                    style: context.text(size: 11, color: cx.text3),
+                  ),
                 ],
               ),
             ),
@@ -229,17 +254,21 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
     final filtered = q.isEmpty
         ? c.installedApps
         : c.installedApps
-            .where((a) => a.name.toLowerCase().contains(q) || a.packageName.toLowerCase().contains(q))
-            .toList();
+              .where(
+                (a) =>
+                    a.name.toLowerCase().contains(q) ||
+                    a.packageName.toLowerCase().contains(q),
+              )
+              .toList();
     final selectedCount = c.settings.perAppSelected.length;
     final desc = mode == 'all'
         ? '所有应用均按当前出站规则分流'
         : mode == 'whitelist'
-            ? '仅以下勾选的 $selectedCount 个应用走代理'
-            : '以下勾选的 $selectedCount 个应用绕过代理';
+        ? '仅以下勾选的 $selectedCount 个应用走代理'
+        : '以下勾选的 $selectedCount 个应用绕过代理';
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -274,7 +303,10 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
                     child: Icon(LucideIcons.layers, size: 20, color: cx.text3),
                   ),
                   const SizedBox(height: 12),
-                  Text('当前为全局接管', style: context.text(size: 12, weight: FontWeight.w600)),
+                  Text(
+                    '当前为全局接管',
+                    style: context.text(size: 12, weight: FontWeight.w600),
+                  ),
                   const SizedBox(height: 4),
                   Text(
                     '切换到「白名单」或「黑名单」即可单独指定应用。',
@@ -328,7 +360,9 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
                       for (var i = 0; i < filtered.length; i++)
                         _AppRow(
                           app: filtered[i],
-                          selected: c.settings.perAppSelected.contains(filtered[i].packageName),
+                          selected: c.settings.perAppSelected.contains(
+                            filtered[i].packageName,
+                          ),
                           tint: _tintFor(filtered[i].packageName),
                           first: i == 0,
                           onTap: () => c.togglePerApp(filtered[i].packageName),
@@ -427,7 +461,11 @@ class _AppRow extends StatelessWidget {
                     app.packageName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: context.text(size: 10.5, color: cx.text3, mono: true),
+                    style: context.text(
+                      size: 10.5,
+                      color: cx.text3,
+                      mono: true,
+                    ),
                   ),
                 ],
               ),
@@ -440,7 +478,9 @@ class _AppRow extends StatelessWidget {
               decoration: BoxDecoration(
                 color: selected ? cx.accent : Colors.transparent,
                 shape: BoxShape.circle,
-                border: selected ? null : Border.all(color: cx.borderStrong, width: 1.5),
+                border: selected
+                    ? null
+                    : Border.all(color: cx.borderStrong, width: 1.5),
                 boxShadow: selected
                     ? [
                         BoxShadow(

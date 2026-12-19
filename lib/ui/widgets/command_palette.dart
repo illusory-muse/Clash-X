@@ -43,40 +43,54 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     final list = <_PaletteCommand>[];
 
     if (!c.isWeb) {
-      list.add(_PaletteCommand(
-        c.running ? (c.isAndroid ? '断开 VPN' : '停止内核') : (c.isAndroid ? '连接 VPN' : '启动内核'),
-        '核心',
-        c.togglePower,
-      ));
+      list.add(
+        _PaletteCommand(
+          c.running
+              ? (c.isAndroid ? '断开 VPN' : '停止内核')
+              : (c.isAndroid ? '连接 VPN' : '启动内核'),
+          '核心',
+          c.togglePower,
+        ),
+      );
     }
     if (c.supportsTun) {
-      list.add(_PaletteCommand(
-        '${c.settings.tunEnabled ? '关闭' : '开启'} 虚拟网卡 (TUN)',
-        '核心',
-        () => c.setTun(!c.settings.tunEnabled),
-      ));
+      list.add(
+        _PaletteCommand(
+          '${c.settings.tunEnabled ? '关闭' : '开启'} 虚拟网卡 (TUN)',
+          '核心',
+          () => c.setTun(!c.settings.tunEnabled),
+        ),
+      );
     }
     if (c.supportsSystemProxy) {
-      list.add(_PaletteCommand(
-        '${c.settings.systemProxyEnabled ? '关闭' : '开启'} 系统代理',
-        '核心',
-        () => c.setSystemProxy(!c.settings.systemProxyEnabled),
-      ));
+      list.add(
+        _PaletteCommand(
+          '${c.settings.systemProxyEnabled ? '关闭' : '开启'} 系统代理',
+          '核心',
+          () => c.setSystemProxy(!c.settings.systemProxyEnabled),
+        ),
+      );
     }
     const modes = [('rule', '规则'), ('global', '全局'), ('direct', '直连')];
     for (final m in modes) {
-      list.add(_PaletteCommand(
-        '切换为${m.$2}模式',
-        '模式',
-        () => c.setMode(m.$1),
-      ));
+      list.add(_PaletteCommand('切换为${m.$2}模式', '模式', () => c.setMode(m.$1)));
     }
     list.addAll([
       _PaletteCommand('检查出口 IP', '核心', () => c.checkExitIp()),
-      _PaletteCommand('编辑当前配置', '配置', () => c.openEditor(c.activeProfile.id)),
-      _PaletteCommand('编辑追加配置', '配置', () => c.openEditor(c.activeProfile.id, override: true)),
+      if (c.activeProfileOrNull != null) ...[
+        _PaletteCommand('编辑当前配置', '配置', () => c.openEditor(c.activeProfile.id)),
+        _PaletteCommand(
+          '编辑追加配置',
+          '配置',
+          () => c.openEditor(c.activeProfile.id, override: true),
+        ),
+        _PaletteCommand(
+          '更新当前订阅',
+          '配置',
+          () => c.updateProfile(c.activeProfile.id),
+        ),
+      ],
       _PaletteCommand('添加订阅...', '配置', () => showAddProfileModal(host, c)),
-      _PaletteCommand('更新当前订阅', '配置', () => c.updateProfile(c.activeProfile.id)),
       _PaletteCommand('前往 控制', '导航', () => c.setTab('control')),
       _PaletteCommand('前往 节点', '导航', () => c.setTab('proxies')),
       _PaletteCommand('前往 配置', '导航', () => c.setTab('profiles')),
@@ -92,9 +106,11 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     final cmds = _commands();
     if (q.isEmpty) return cmds;
     return cmds
-        .where((cmd) =>
-            cmd.label.toLowerCase().contains(q) ||
-            cmd.tag.toLowerCase().contains(q))
+        .where(
+          (cmd) =>
+              cmd.label.toLowerCase().contains(q) ||
+              cmd.tag.toLowerCase().contains(q),
+        )
         .toList();
   }
 
@@ -147,14 +163,21 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                 GestureDetector(
                   onTap: () => Navigator.of(context).pop(),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: cx.glassSubtle,
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
                       'ESC',
-                      style: context.text(size: 10, color: cx.text3, mono: true),
+                      style: context.text(
+                        size: 10,
+                        color: cx.text3,
+                        mono: true,
+                      ),
                     ),
                   ),
                 ),
@@ -177,10 +200,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                     child: Column(
                       children: [
                         for (final cmd in results)
-                          _PaletteRow(
-                            command: cmd,
-                            onTap: () => _execute(cmd),
-                          ),
+                          _PaletteRow(command: cmd, onTap: () => _execute(cmd)),
                       ],
                     ),
                   ),
@@ -217,7 +237,9 @@ class _PaletteRowState extends State<_PaletteRow> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           decoration: BoxDecoration(
-            color: _hover ? cx.accent.withValues(alpha: 0.09) : Colors.transparent,
+            color: _hover
+                ? cx.accent.withValues(alpha: 0.09)
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
           ),
           child: Row(

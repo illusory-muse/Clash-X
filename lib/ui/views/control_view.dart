@@ -8,9 +8,14 @@ import '../../theme/cx_theme.dart';
 import '../../utils/format.dart';
 import '../widgets/common.dart';
 import '../widgets/speed_chart.dart';
+import 'profiles_view.dart' show showAddProfileModal;
 
 class ControlView extends StatelessWidget {
-  const ControlView({super.key, required this.controller, required this.isMobile});
+  const ControlView({
+    super.key,
+    required this.controller,
+    required this.isMobile,
+  });
 
   final AppController controller;
   final bool isMobile;
@@ -77,7 +82,7 @@ class ControlView extends StatelessWidget {
       children: [
         Positioned.fill(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 124),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -93,7 +98,10 @@ class ControlView extends StatelessWidget {
                     Expanded(
                       child: Column(
                         children: [
-                          SizedBox(height: 174, child: _ModeCard(mobileBento: true)),
+                          SizedBox(
+                            height: 174,
+                            child: _ModeCard(mobileBento: true),
+                          ),
                           SizedBox(height: 12),
                           SizedBox(height: 84, child: _LanIpCard(mobile: true)),
                         ],
@@ -119,7 +127,7 @@ class ControlView extends StatelessWidget {
         ),
         Positioned(
           right: 16,
-          bottom: 92,
+          bottom: mobileFabBottom,
           child: _PowerFab(controller: c, size: 48),
         ),
       ],
@@ -154,7 +162,10 @@ class _ErrorBanner extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('内核未运行', style: context.text(size: 12, weight: FontWeight.w600)),
+                Text(
+                  '内核未运行',
+                  style: context.text(size: 12, weight: FontWeight.w600),
+                ),
                 const SizedBox(height: 2),
                 Text(
                   controller.coreError ?? '',
@@ -238,10 +249,7 @@ class _RefreshActionState extends State<_RefreshAction>
             color: hover ? cx.text1 : cx.text3,
           ),
         );
-        final padded = Padding(
-          padding: const EdgeInsets.all(4),
-          child: icon,
-        );
+        final padded = Padding(padding: const EdgeInsets.all(4), child: icon);
         if (widget.tooltip == null) return padded;
         return Tooltip(message: widget.tooltip!, child: padded);
       },
@@ -259,15 +267,12 @@ class _DesktopHero extends StatelessWidget {
     final down = formatSpeed(c.running ? c.downSpeed : 0);
     final up = formatSpeed(c.running ? c.upSpeed : 0);
     final exit = c.exitIpInfo;
-    final ipText = c.checkingExitIp
-        ? '检测中...'
-        : (exit?.ip ?? '—');
+    final ipText = c.checkingExitIp ? '检测中...' : (exit?.ip ?? '—');
     final regionText = c.checkingExitIp
         ? '正在探测出口'
         : (exit != null
-            ? exit.region
-            : (c.exitIpError ??
-                (c.running ? '点击刷新检测出口' : '内核未运行')));
+              ? exit.region
+              : (c.exitIpError ?? (c.running ? '点击刷新检测出口' : '内核未运行')));
 
     return GlassCard(
       padding: const EdgeInsets.all(16),
@@ -462,7 +467,10 @@ class _TunCard extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('虚拟网卡 TUN', style: context.text(size: 12, weight: FontWeight.w600)),
+                Text(
+                  '虚拟网卡 TUN',
+                  style: context.text(size: 12, weight: FontWeight.w600),
+                ),
                 const SizedBox(height: 2),
                 Text(
                   on ? '接管全系统流量' : '已关闭',
@@ -534,7 +542,10 @@ class _SystemProxyCard extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('系统代理', style: context.text(size: 12, weight: FontWeight.w600)),
+                  Text(
+                    '系统代理',
+                    style: context.text(size: 12, weight: FontWeight.w600),
+                  ),
                   const SizedBox(height: 2),
                   Text(
                     supported ? '127.0.0.1:${c.mixedPort}' : '仅在桌面客户端可用',
@@ -567,13 +578,9 @@ class _ModeCard extends StatelessWidget {
     final desc = mode == 'rule'
         ? '按分流规则'
         : mode == 'global'
-            ? '全局代理'
-            : '全部直连';
-    const modes = [
-      ('rule', '规则'),
-      ('global', '全局'),
-      ('direct', '直连'),
-    ];
+        ? '全局代理'
+        : '全部直连';
+    const modes = [('rule', '规则'), ('global', '全局'), ('direct', '直连')];
 
     if (mobileBento) {
       return GlassCard(
@@ -585,7 +592,10 @@ class _ModeCard extends StatelessWidget {
               children: [
                 Icon(LucideIcons.gitBranch, size: 14, color: cx.text2),
                 const SizedBox(width: 6),
-                Text('出站模式', style: context.text(size: 12, weight: FontWeight.w600)),
+                Text(
+                  '出站模式',
+                  style: context.text(size: 12, weight: FontWeight.w600),
+                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -614,7 +624,10 @@ class _ModeCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Text('出站模式', style: context.text(size: 12, weight: FontWeight.w600)),
+                Text(
+                  '出站模式',
+                  style: context.text(size: 12, weight: FontWeight.w600),
+                ),
                 const Spacer(),
                 Text(desc, style: context.text(size: 10, color: cx.text3)),
               ],
@@ -637,7 +650,11 @@ class _ModeCard extends StatelessWidget {
 }
 
 class _ModeRow extends StatefulWidget {
-  const _ModeRow({required this.label, required this.selected, required this.onTap});
+  const _ModeRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
   final String label;
   final bool selected;
@@ -668,8 +685,10 @@ class _ModeRowState extends State<_ModeRow> {
             color: selected
                 ? cx.accentSoft
                 : (_hover
-                    ? (cx.isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0x0D007AFF))
-                    : Colors.transparent),
+                      ? (cx.isDark
+                            ? Colors.white.withValues(alpha: 0.05)
+                            : const Color(0x0D007AFF))
+                      : Colors.transparent),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
@@ -723,7 +742,53 @@ class _ProfileStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
-    final p = c.activeProfile;
+    final p = c.activeProfileOrNull;
+    if (p == null) {
+      return GlassCard(
+        padding: isMobile
+            ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
+            : const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: cx.glassSubtle,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(LucideIcons.filePlus2, size: 16, color: cx.text3),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    isMobile ? '暂无配置' : '暂无配置文件',
+                    style: context.text(size: 12, weight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    isMobile ? '添加订阅或本地文件后启动' : '添加订阅链接或导入本地文件即可开始使用',
+                    style: context.text(size: 11, color: cx.text3),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            PrimaryButton(
+              label: isMobile ? '添加' : '添加配置',
+              icon: isMobile ? null : LucideIcons.plus,
+              height: isMobile ? 30 : 32,
+              padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 12),
+              onTap: () => showAddProfileModal(context, c),
+            ),
+          ],
+        ),
+      );
+    }
     final nodes = math.max(countProxyNodes(p.rawYaml), c.leafNodeCount);
     final updating = c.updatingProfiles.contains(p.id);
     final subtitle = isMobile
@@ -822,50 +887,50 @@ class _BottomStrip extends StatelessWidget {
     return SizedBox(
       height: 76,
       child: Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Expanded(flex: 4, child: _SessionTrafficCard()),
-        const SizedBox(width: 14),
-        Expanded(
-          flex: 4,
-          child: GlassCard(
-            padding: const EdgeInsets.all(14),
-            hoverable: true,
-            onTap: () => c.setTab('connections'),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '活跃连接',
-                        style: context.text(
-                          size: 11,
-                          color: context.cx.text3,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Expanded(flex: 4, child: _SessionTrafficCard()),
+          const SizedBox(width: 14),
+          Expanded(
+            flex: 4,
+            child: GlassCard(
+              padding: const EdgeInsets.all(14),
+              hoverable: true,
+              onTap: () => c.setTab('connections'),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '活跃连接',
+                          style: context.text(
+                            size: 11,
+                            color: context.cx.text3,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '${c.connections.length}',
-                        style: context.text(
-                          size: 14,
-                          weight: FontWeight.w600,
-                          mono: true,
+                        const SizedBox(height: 3),
+                        Text(
+                          '${c.connections.length}',
+                          style: context.text(
+                            size: 14,
+                            weight: FontWeight.w600,
+                            mono: true,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                _StripIcon(icon: LucideIcons.arrowLeftRight),
-              ],
+                  _StripIcon(icon: LucideIcons.arrowLeftRight),
+                ],
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 14),
-        const Expanded(flex: 4, child: _LanIpCard()),
-      ],
+          const SizedBox(width: 14),
+          const Expanded(flex: 4, child: _LanIpCard()),
+        ],
       ),
     );
   }
@@ -994,7 +1059,14 @@ class _LanIpCard extends StatelessWidget {
               children: [
                 Icon(LucideIcons.smartphone, size: 14, color: cx.text3),
                 const SizedBox(width: 6),
-                Text('内网 IP', style: context.text(size: 11, weight: FontWeight.w500, color: cx.text3)),
+                Text(
+                  '内网 IP',
+                  style: context.text(
+                    size: 11,
+                    weight: FontWeight.w500,
+                    color: cx.text3,
+                  ),
+                ),
               ],
             ),
             Column(
@@ -1004,7 +1076,11 @@ class _LanIpCard extends StatelessWidget {
                   c.lanIp,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: context.text(size: 12, weight: FontWeight.w600, mono: true),
+                  style: context.text(
+                    size: 12,
+                    weight: FontWeight.w600,
+                    mono: true,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text('局域网', style: context.text(size: 10, color: cx.text3)),
@@ -1029,7 +1105,11 @@ class _LanIpCard extends StatelessWidget {
                   c.lanIp,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: context.text(size: 14, weight: FontWeight.w600, mono: true),
+                  style: context.text(
+                    size: 14,
+                    weight: FontWeight.w600,
+                    mono: true,
+                  ),
                 ),
               ],
             ),
@@ -1059,27 +1139,49 @@ class _MobileHeroChart extends StatelessWidget {
             children: [
               Icon(LucideIcons.gauge, size: 16, color: cx.text2),
               const SizedBox(width: 8),
-              Text('网络速度', style: context.text(size: 12, weight: FontWeight.w600)),
+              Text(
+                '网络速度',
+                style: context.text(size: 12, weight: FontWeight.w600),
+              ),
               const Spacer(),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.baseline,
                 textBaseline: TextBaseline.alphabetic,
                 children: [
-                  Text('↑ ', style: context.text(size: 11, color: cx.text2, mono: true)),
+                  Text(
+                    '↑ ',
+                    style: context.text(size: 11, color: cx.text2, mono: true),
+                  ),
                   Text(
                     up.value,
-                    style: context.text(size: 11, color: cx.text1, weight: FontWeight.w600, mono: true),
+                    style: context.text(
+                      size: 11,
+                      color: cx.text1,
+                      weight: FontWeight.w600,
+                      mono: true,
+                    ),
                   ),
                   const SizedBox(width: 3),
                   Text(up.unit, style: context.text(size: 10, color: cx.text3)),
                   const SizedBox(width: 10),
-                  Text('↓ ', style: context.text(size: 11, color: cx.text2, mono: true)),
+                  Text(
+                    '↓ ',
+                    style: context.text(size: 11, color: cx.text2, mono: true),
+                  ),
                   Text(
                     down.value,
-                    style: context.text(size: 11, color: cx.text1, weight: FontWeight.w600, mono: true),
+                    style: context.text(
+                      size: 11,
+                      color: cx.text1,
+                      weight: FontWeight.w600,
+                      mono: true,
+                    ),
                   ),
                   const SizedBox(width: 3),
-                  Text(down.unit, style: context.text(size: 10, color: cx.text3)),
+                  Text(
+                    down.unit,
+                    style: context.text(size: 10, color: cx.text3),
+                  ),
                 ],
               ),
             ],
@@ -1106,14 +1208,12 @@ class _ExitIpCard extends StatelessWidget {
     final cx = context.cx;
     final c = AppScope.of(context);
     final exit = c.exitIpInfo;
-    final ip = c.checkingExitIp
-        ? '检测中...'
-        : (exit?.ip ?? '未检测');
+    final ip = c.checkingExitIp ? '检测中...' : (exit?.ip ?? '未检测');
     final region = c.checkingExitIp
         ? '正在探测出口'
         : (exit != null
-            ? exit.region
-            : (c.exitIpError ?? (c.running ? '点击重新检测出口' : '内核未运行')));
+              ? exit.region
+              : (c.exitIpError ?? (c.running ? '点击重新检测出口' : '内核未运行')));
     return GlassCard(
       padding: const EdgeInsets.all(14),
       hoverable: true,
@@ -1196,7 +1296,10 @@ class _MobileTrafficCard extends StatelessWidget {
             children: [
               Icon(LucideIcons.activity, size: 14, color: cx.text2),
               const SizedBox(width: 6),
-              Text('本次流量', style: context.text(size: 12, weight: FontWeight.w600)),
+              Text(
+                '本次流量',
+                style: context.text(size: 12, weight: FontWeight.w600),
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -1216,7 +1319,11 @@ class _MobileTrafficCard extends StatelessWidget {
               const SizedBox(width: 5),
               Text(
                 totalUnit.unit,
-                style: context.text(size: 11, weight: FontWeight.w500, color: cx.text3),
+                style: context.text(
+                  size: 11,
+                  weight: FontWeight.w500,
+                  color: cx.text3,
+                ),
               ),
             ],
           ),
@@ -1351,8 +1458,8 @@ class _PowerFabState extends State<_PowerFab> {
     final tooltip = busy
         ? '处理中...'
         : on
-            ? (c.isAndroid ? '断开 VPN' : '停止内核')
-            : (c.isAndroid ? '连接 VPN' : '启动内核');
+        ? (c.isAndroid ? '断开 VPN' : '停止内核')
+        : (c.isAndroid ? '连接 VPN' : '启动内核');
     return Tooltip(
       message: tooltip,
       child: MouseRegion(
@@ -1403,8 +1510,11 @@ class _PowerFabState extends State<_PowerFab> {
 
 /// Simple InheritedNotifier so views can access the controller and rebuild on changes.
 class AppScope extends InheritedNotifier<AppController> {
-  const AppScope({super.key, required AppController controller, required super.child})
-      : super(notifier: controller);
+  const AppScope({
+    super.key,
+    required AppController controller,
+    required super.child,
+  }) : super(notifier: controller);
 
   static AppController of(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<AppScope>();

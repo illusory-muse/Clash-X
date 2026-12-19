@@ -125,20 +125,15 @@ class AppController extends ChangeNotifier {
   int _healthFails = 0;
   bool _fetchingProxies = false;
 
-  Profile get activeProfile {
-    if (profiles.isEmpty) {
-      return Profile(
-        id: 'fallback',
-        name: 'Starter',
-        rawYaml: starterRawYaml,
-        updatedAt: DateTime.now(),
-      );
-    }
+  Profile? get activeProfileOrNull {
+    if (profiles.isEmpty) return null;
     return profiles.firstWhere(
       (e) => e.id == activeProfileId,
       orElse: () => profiles.first,
     );
   }
+
+  Profile get activeProfile => activeProfileOrNull!;
 
   bool get supportsTun => isDesktopNative || isWeb;
   bool get supportsSystemProxy => isDesktopNative;
@@ -170,24 +165,16 @@ class AppController extends ChangeNotifier {
       settings = rawSettings == null
           ? AppSettings()
           : AppSettings.fromJson(
-              Map<String, dynamic>.from(jsonDecode(rawSettings) as Map));
+              Map<String, dynamic>.from(jsonDecode(rawSettings) as Map),
+            );
     } catch (_) {
       settings = AppSettings();
     }
     profiles = Profile.decodeList(_prefs!.getString(_profilesKey) ?? '');
     activeProfileId = _prefs!.getString(_activeProfileKey) ?? '';
     if (profiles.isEmpty) {
-      profiles = [
-        Profile(
-          id: 'p_starter',
-          name: 'Starter',
-          rawYaml: starterRawYaml,
-          updatedAt: DateTime.now(),
-        ),
-      ];
-      activeProfileId = profiles.first.id;
-    }
-    if (!profiles.any((e) => e.id == activeProfileId)) {
+      activeProfileId = '';
+    } else if (!profiles.any((e) => e.id == activeProfileId)) {
       activeProfileId = profiles.first.id;
     }
     mixedPort = settings.mixedPort;
@@ -215,7 +202,7 @@ class AppController extends ChangeNotifier {
 
     loaded = true;
     notifyListeners();
-    unawaited(startLocal());
+    if (profiles.isNotEmpty) unawaited(startLocal());
   }
 
   String? _queryParam(String key) {
@@ -254,6 +241,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> startLocal() async {
     if (isWeb || isAndroid) return;
+    if (profiles.isEmpty) {
+      showToast('请先添加配置');
+      return;
+    }
     if (running || connecting) return;
     connecting = true;
     coreError = null;
@@ -319,7 +310,9 @@ class AppController extends ChangeNotifier {
     _dataDir = await PlatformAdapter.appDataDir();
     final regularHome = p.join(_dataDir, 'core');
     final separateElevated = elevated && !PlatformAdapter.elevatedUsesSameHome;
-    final home = separateElevated ? p.join(_dataDir, 'core-elevated') : regularHome;
+    final home = separateElevated
+        ? p.join(_dataDir, 'core-elevated')
+        : regularHome;
     final seedHome = separateElevated ? regularHome : '';
     final runtimePath = separateElevated
         ? p.join(_dataDir, 'runtime-elevated.yaml')
@@ -350,7 +343,19 @@ class AppController extends ChangeNotifier {
     );
 
     final api = MihomoApi(baseUrl: baseUrl, secret: secret);
-    final version = await _waitReady(api, controller, secret, elevated: elevated);
+    final version = await _waitReady(
+      api,
+      controller,
+      secret,
+      elevated: elevated,
+    );
+    if (elevated) {
+      // Mihomo's REST API starts listening slightly before the TUN adapter and
+      // its routes finish initializing. Wait for TUN to actually come up so the
+      // first config refresh does not overwrite the toggle back to "off".
+      await _waitForTunState(api, controller, secret, expected: true);
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+    }
     _api = api;
     _secret = secret;
     _controllerAddr = controller;
@@ -367,13 +372,14 @@ class AppController extends ChangeNotifier {
     bool elevated = false,
     Duration? timeout,
   }) async {
-    final limit = timeout ??
-        Duration(seconds: elevated ? 55 : 25);
+    final limit = timeout ?? Duration(seconds: elevated ? 55 : 25);
     final deadline = DateTime.now().add(limit);
     Object? lastError;
     while (DateTime.now().isBefore(deadline)) {
       try {
-        final version = await api.getVersion().timeout(const Duration(seconds: 2));
+        final version = await api.getVersion().timeout(
+          const Duration(seconds: 2),
+        );
         return version;
       } catch (e) {
         lastError = e;
@@ -405,6 +411,42 @@ class AppController extends ChangeNotifier {
     throw CoreException('内核启动超时：${lastError ?? '无响应'}');
   }
 
+  Future<void> _waitForTunState(
+    MihomoApi api,
+    String controller,
+    String secret, {
+    required bool expected,
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    Object? lastError;
+    while (DateTime.now().isBefore(deadline)) {
+      try {
+        final configs = await api.getConfigs().timeout(
+          const Duration(seconds: 2),
+        );
+        final tun = configs['tun'];
+        if (tun is Map && (tun['enable'] == true) == expected) return;
+      } catch (e) {
+        lastError = e;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    await PlatformAdapter.stopCore(
+      controller: controller,
+      secret: secret,
+      elevated: true,
+    );
+    if (expected) {
+      throw CoreException(
+        'TUN 启动失败：内核未能启用虚拟网卡${lastError == null ? '' : '（$_errorText(lastError)）'}',
+      );
+    }
+    throw CoreException(
+      'TUN 关闭失败：内核未能关闭虚拟网卡${lastError == null ? '' : '（$_errorText(lastError)）'}',
+    );
+  }
+
   String? _extractCoreError(String? output) {
     if (output == null || output.trim().isEmpty) return null;
     final lines = output.split('\n');
@@ -423,6 +465,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> startAndroid() async {
     if (!isAndroid || running || connecting) return;
+    if (profiles.isEmpty) {
+      showToast('请先添加配置');
+      return;
+    }
     connecting = true;
     coreError = null;
     notifyListeners();
@@ -537,7 +583,11 @@ class AppController extends ChangeNotifier {
     _stopSession();
     if (disableSystemProxy && settings.systemProxyEnabled && isDesktopNative) {
       try {
-        await PlatformAdapter.setSystemProxy(enable: false, host: '127.0.0.1', port: port);
+        await PlatformAdapter.setSystemProxy(
+          enable: false,
+          host: '127.0.0.1',
+          port: port,
+        );
       } catch (_) {}
       settings.systemProxyEnabled = false;
       await _persistSettings();
@@ -682,8 +732,10 @@ class AppController extends ChangeNotifier {
     coreError = null;
     startedAt = DateTime.now();
     _healthFails = 0;
-    _addSystemLog('Mihomo 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})');
-    _addSystemLog('已加载配置：${activeProfile.name}');
+    _addSystemLog(
+      'Mihomo 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})',
+    );
+    _addSystemLog('已加载配置：${activeProfileOrNull?.name ?? '无配置文件'}');
     _startStreams();
     _startTimers();
     notifyListeners();
@@ -694,7 +746,7 @@ class AppController extends ChangeNotifier {
       await _applySystemProxyAfterStart();
     }
     unawaited(fetchConnections(silent: true));
-    unawaited(checkExitIp(silent: true));
+    unawaited(_autoCheckExitIp());
   }
 
   Future<void> fetchConfigs({bool silent = false}) async {
@@ -703,7 +755,8 @@ class AppController extends ChangeNotifier {
     try {
       final configs = await api.getConfigs();
       final modeValue = configs['mode']?.toString();
-      if (modeValue != null && const ['rule', 'global', 'direct'].contains(modeValue)) {
+      if (modeValue != null &&
+          const ['rule', 'global', 'direct'].contains(modeValue)) {
         settings.mode = modeValue;
       }
       final mp = configs['mixed-port'];
@@ -728,7 +781,8 @@ class AppController extends ChangeNotifier {
     try {
       final info = await api.getCxInfo();
       if (info != null) {
-        final lans = (info['lanIps'] as List?)?.whereType<String>().toList() ?? [];
+        final lans =
+            (info['lanIps'] as List?)?.whereType<String>().toList() ?? [];
         if (lans.isNotEmpty) lanIp = lans.first;
         final mp = info['mixedPort'];
         if (mp is num && mp.toInt() > 0) mixedPort = mp.toInt();
@@ -766,10 +820,12 @@ class AppController extends ChangeNotifier {
             final newUp = (data['up'] as num?)?.toInt() ?? 0;
             final newDown = (data['down'] as num?)?.toInt() ?? 0;
             final newUpTotal = (data['upTotal'] as num?)?.toInt() ?? upTotal;
-            final newDownTotal = (data['downTotal'] as num?)?.toInt() ?? downTotal;
+            final newDownTotal =
+                (data['downTotal'] as num?)?.toInt() ?? downTotal;
             final newDownHistory = [...downHistory.skip(1), newDown];
             final newUpHistory = [...upHistory.skip(1), newUp];
-            final changed = newUp != upSpeed ||
+            final changed =
+                newUp != upSpeed ||
                 newDown != downSpeed ||
                 newUpTotal != upTotal ||
                 newDownTotal != downTotal ||
@@ -815,7 +871,9 @@ class AppController extends ChangeNotifier {
     final api = _api;
     if (api == null) return;
     try {
-      final channel = WebSocketChannel.connect(api.wsUri('/logs', {'level': 'info'}));
+      final channel = WebSocketChannel.connect(
+        api.wsUri('/logs', {'level': 'info'}),
+      );
       _logsChannel = channel;
       _logsSub = channel.stream.listen(
         (event) {
@@ -978,7 +1036,11 @@ class AppController extends ChangeNotifier {
     settings.mode = mode;
     await _persistSettings();
     notifyListeners();
-    final label = mode == 'rule' ? '规则模式' : mode == 'global' ? '全局模式' : '直连模式';
+    final label = mode == 'rule'
+        ? '规则模式'
+        : mode == 'global'
+        ? '全局模式'
+        : '直连模式';
     final api = _api;
     if (!running || api == null) {
       showToast('已选择$label');
@@ -988,9 +1050,11 @@ class AppController extends ChangeNotifier {
     try {
       await api.patchConfigs({'mode': mode});
       showToast(label);
-      unawaited(Future<void>.delayed(const Duration(milliseconds: 500), () {
-        if (running) unawaited(checkExitIp(silent: true));
-      }));
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 500), () {
+          if (running) unawaited(checkExitIp(silent: true));
+        }),
+      );
     } catch (e) {
       settings.mode = previous;
       await _persistSettings();
@@ -1087,6 +1151,41 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> _autoCheckExitIp() async {
+    if (checkingExitIp) return;
+    final api = _api;
+    if (!running || api == null) return;
+    final session = _sessionId;
+    checkingExitIp = true;
+    exitIpError = null;
+    notifyListeners();
+    Object? lastError;
+    const delays = [0, 500, 800, 1200, 1600];
+    for (final delay in delays) {
+      if (session != _sessionId || !running) return;
+      if (delay > 0) {
+        await Future<void>.delayed(Duration(milliseconds: delay));
+      }
+      if (session != _sessionId || !running) return;
+      try {
+        exitIpInfo = await api.checkExitIp();
+        exitIpError = null;
+        lastError = null;
+        break;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (session != _sessionId) return;
+    if (lastError != null) {
+      exitIpError = lastError is ExitIpException
+          ? lastError.message
+          : _errorText(lastError);
+    }
+    checkingExitIp = false;
+    notifyListeners();
+  }
+
   Future<void> checkExitIp({bool silent = false}) async {
     if (checkingExitIp) return;
     final api = _api;
@@ -1129,8 +1228,10 @@ class AppController extends ChangeNotifier {
         Map<String, dynamic>.from(results[1]),
       );
       final signature = proxyGroups
-          .map((g) =>
-              '${g.name}:${g.type}:${g.now}:${g.nodes.map((n) => '${n.name}/${n.type}/${n.providerName}/${n.delay}/${n.alive}').join(',')}')
+          .map(
+            (g) =>
+                '${g.name}:${g.type}:${g.now}:${g.nodes.map((n) => '${n.name}/${n.type}/${n.providerName}/${n.delay}/${n.alive}').join(',')}',
+          )
           .join('|');
       if (signature != _proxiesSignature) {
         _proxiesSignature = signature;
@@ -1143,7 +1244,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void _applyProxies(Map<String, dynamic> raw, [Map<String, dynamic> providers = const {}]) {
+  void _applyProxies(
+    Map<String, dynamic> raw, [
+    Map<String, dynamic> providers = const {},
+  ]) {
     final parsed = parseProxies(raw, providers, _profileGroupOrder());
     _proxiesRaw = parsed.entries;
     proxyGroups = parsed.groups;
@@ -1155,8 +1259,10 @@ class AppController extends ChangeNotifier {
   }
 
   List<String> _profileGroupOrder() {
+    final active = activeProfileOrNull;
+    if (active == null) return [];
     try {
-      final doc = loadYaml(activeProfile.rawYaml);
+      final doc = loadYaml(active.rawYaml);
       if (doc is Map) {
         final list = doc['proxy-groups'];
         if (list is List) {
@@ -1201,9 +1307,17 @@ class AppController extends ChangeNotifier {
     final previous = group.now;
     if (previous == nodeName) return;
     proxyGroups = proxyGroups
-        .map((g) => g.name == group.name
-            ? ProxyGroup(name: g.name, type: g.type, now: nodeName, all: g.all, nodes: g.nodes)
-            : g)
+        .map(
+          (g) => g.name == group.name
+              ? ProxyGroup(
+                  name: g.name,
+                  type: g.type,
+                  now: nodeName,
+                  all: g.all,
+                  nodes: g.nodes,
+                )
+              : g,
+        )
         .toList();
     notifyListeners();
     try {
@@ -1211,9 +1325,17 @@ class AppController extends ChangeNotifier {
       showToast('${group.name} → $nodeName');
     } catch (e) {
       proxyGroups = proxyGroups
-          .map((g) => g.name == group.name
-              ? ProxyGroup(name: g.name, type: g.type, now: previous, all: g.all, nodes: g.nodes)
-              : g)
+          .map(
+            (g) => g.name == group.name
+                ? ProxyGroup(
+                    name: g.name,
+                    type: g.type,
+                    now: previous,
+                    all: g.all,
+                    nodes: g.nodes,
+                  )
+                : g,
+          )
           .toList();
       notifyListeners();
       showToast(_errorText(e));
@@ -1243,11 +1365,13 @@ class AppController extends ChangeNotifier {
       'Unknown',
     };
     final targets = group.nodes
-        .where((n) =>
-            !n.isGroup &&
-            !builtInTypes.contains(n.type) &&
-            n.name.toUpperCase() != 'DIRECT' &&
-            n.name.toUpperCase() != 'REJECT')
+        .where(
+          (n) =>
+              !n.isGroup &&
+              !builtInTypes.contains(n.type) &&
+              n.name.toUpperCase() != 'DIRECT' &&
+              n.name.toUpperCase() != 'REJECT',
+        )
         .toList();
     if (targets.isEmpty) {
       showToast('当前分组没有可测速的节点');
@@ -1291,7 +1415,13 @@ class AppController extends ChangeNotifier {
           providerName: n.providerName,
         );
       }).toList();
-      return ProxyGroup(name: g.name, type: g.type, now: g.now, all: g.all, nodes: nodes);
+      return ProxyGroup(
+        name: g.name,
+        type: g.type,
+        now: g.now,
+        all: g.all,
+        nodes: nodes,
+      );
     }).toList();
     testingLatency = false;
     notifyListeners();
@@ -1317,10 +1447,12 @@ class AppController extends ChangeNotifier {
           final meta = m['metadata'] is Map
               ? Map<String, dynamic>.from(m['metadata'] as Map)
               : <String, dynamic>{};
-          final chains = (m['chains'] as List?)?.map((e) => e.toString()).toList() ?? [];
+          final chains =
+              (m['chains'] as List?)?.map((e) => e.toString()).toList() ?? [];
           final chain = chains.isNotEmpty ? chains.first : 'DIRECT';
           final upperChain = chain.toUpperCase();
-          final isProxy = chain.isNotEmpty &&
+          final isProxy =
+              chain.isNotEmpty &&
               upperChain != 'DIRECT' &&
               upperChain != 'REJECT' &&
               upperChain != 'REJECT-DROP' &&
@@ -1347,22 +1479,28 @@ class AppController extends ChangeNotifier {
             process = processPath.replaceAll('\\', '/').split('/').last;
           }
           if (process.isEmpty) process = '未知进程';
-          items.add(ConnectionItem(
-            id: m['id']?.toString() ?? '',
-            host: host,
-            network: network,
-            process: process,
-            chain: chain,
-            rule: '${m['rule'] ?? ''}${m['rulePayload'] != null && '${m['rulePayload']}'.isNotEmpty ? '(${m['rulePayload']})' : ''}',
-            download: (m['download'] as num?)?.toInt() ?? 0,
-            upload: (m['upload'] as num?)?.toInt() ?? 0,
-            start: DateTime.tryParse(m['start']?.toString() ?? ''),
-            isProxy: isProxy,
-          ));
+          items.add(
+            ConnectionItem(
+              id: m['id']?.toString() ?? '',
+              host: host,
+              network: network,
+              process: process,
+              chain: chain,
+              rule:
+                  '${m['rule'] ?? ''}${m['rulePayload'] != null && '${m['rulePayload']}'.isNotEmpty ? '(${m['rulePayload']})' : ''}',
+              download: (m['download'] as num?)?.toInt() ?? 0,
+              upload: (m['upload'] as num?)?.toInt() ?? 0,
+              start: DateTime.tryParse(m['start']?.toString() ?? ''),
+              isProxy: isProxy,
+            ),
+          );
         }
       }
       final signature = items
-          .map((c) => '${c.id}|${c.host}|${c.chain}|${c.process}|${c.download}|${c.upload}')
+          .map(
+            (c) =>
+                '${c.id}|${c.host}|${c.chain}|${c.process}|${c.download}|${c.upload}',
+          )
           .join(';');
       if (signature != _connectionsSignature) {
         _connectionsSignature = signature;
@@ -1469,7 +1607,7 @@ class AppController extends ChangeNotifier {
 
   String _runtimeYamlForActive() {
     return buildRuntimeConfig(
-      profile: activeProfile,
+      profile: activeProfileOrNull!,
       settings: settings,
       isAndroid: isAndroid,
       androidFd: _androidFd,
@@ -1478,7 +1616,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> applyActiveProfile() async {
     final api = _api;
-    if (!running || api == null) return;
+    if (!running || api == null || activeProfileOrNull == null) return;
     if (isAndroid && _androidFd <= 0) {
       final state = await AndroidVpnBridge.getState();
       _androidFd = state.fd;
@@ -1490,9 +1628,11 @@ class AppController extends ChangeNotifier {
     await api.putConfigsPayload(yaml);
     await fetchConfigs(silent: true);
     await fetchProxies(silent: true);
-    unawaited(Future<void>.delayed(const Duration(milliseconds: 400), () {
-      if (running) unawaited(checkExitIp(silent: true));
-    }));
+    unawaited(
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
+        if (running) unawaited(checkExitIp(silent: true));
+      }),
+    );
   }
 
   Future<void> saveProfile({
@@ -1510,7 +1650,10 @@ class AppController extends ChangeNotifier {
       throw FormatException(yamlError);
     }
     if (overrideYaml != null) {
-      final overrideError = validateYamlFragment(overrideYaml, allowEmpty: true);
+      final overrideError = validateYamlFragment(
+        overrideYaml,
+        allowEmpty: true,
+      );
       if (overrideError != null) {
         throw FormatException('追加配置：$overrideError');
       }
@@ -1554,7 +1697,10 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> addUrlProfile({required String name, required String url}) async {
+  Future<void> addUrlProfile({
+    required String name,
+    required String url,
+  }) async {
     final raw = await SubscriptionFetcher.fetch(url);
     final trimmedUrl = url.trim();
     var finalName = name.trim();
@@ -1573,7 +1719,10 @@ class AppController extends ChangeNotifier {
     await _addProfileAndActivate(profile);
   }
 
-  Future<void> addLocalProfile({required String name, required String content}) async {
+  Future<void> addLocalProfile({
+    required String name,
+    required String content,
+  }) async {
     final yamlError = validateYamlFragment(content);
     if (yamlError != null) throw FormatException(yamlError);
     var finalName = name.trim();
@@ -1706,20 +1855,28 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> deleteProfile(String id) async {
-    if (profiles.length <= 1) {
-      showToast('至少保留一个配置文件');
-      return;
-    }
     final wasActive = activeProfileId == id;
     profiles.removeWhere((p) => p.id == id);
-    if (wasActive) activeProfileId = profiles.first.id;
-    await _persistProfiles();
+    if (wasActive) {
+      activeProfileId = profiles.isEmpty ? '' : profiles.first.id;
+    }
     if (editingProfileId == id) {
       editingProfileId = null;
       editingOverride = false;
     }
+    await _persistProfiles();
     notifyListeners();
+    final deletedLast = profiles.isEmpty;
     if (wasActive && running) {
+      if (deletedLast) {
+        if (isAndroid) {
+          await stopAndroid();
+        } else {
+          await stopLocal(disableSystemProxy: true);
+        }
+        showToast('已删除最后一个配置');
+        return;
+      }
       try {
         await applyActiveProfile();
       } catch (e) {
@@ -1727,7 +1884,7 @@ class AppController extends ChangeNotifier {
         return;
       }
     }
-    showToast('已删除配置');
+    showToast(deletedLast ? '已删除最后一个配置' : '已删除配置');
   }
 
   void openEditor(String profileId, {bool override = false}) {
@@ -1777,7 +1934,9 @@ class AppController extends ChangeNotifier {
     }
     settings.perAppProxy = true;
     settings.perAppMode = mode;
-    if (previous != 'all' && previous != mode && settings.perAppSelected.isNotEmpty) {
+    if (previous != 'all' &&
+        previous != mode &&
+        settings.perAppSelected.isNotEmpty) {
       settings.perAppSelected = [];
       showToast('已切换为${mode == 'whitelist' ? '白名单' : '黑名单'}，已清空已选应用');
     }
@@ -1825,7 +1984,9 @@ class AppController extends ChangeNotifier {
       editingProfileId = null;
     }
     notifyListeners();
-    if (tab == 'proxies' || tab == 'control') unawaited(fetchProxies(silent: true));
+    if (tab == 'proxies' || tab == 'control') {
+      unawaited(fetchProxies(silent: true));
+    }
     if (tab == 'connections') unawaited(fetchConnections(silent: true));
     if (tab == 'perapp') unawaited(loadInstalledApps());
   }
@@ -1840,7 +2001,11 @@ class AppController extends ChangeNotifier {
     _stopSession();
     if (settings.systemProxyEnabled && isDesktopNative) {
       try {
-        await PlatformAdapter.setSystemProxy(enable: false, host: '127.0.0.1', port: mixedPort);
+        await PlatformAdapter.setSystemProxy(
+          enable: false,
+          host: '127.0.0.1',
+          port: mixedPort,
+        );
       } catch (_) {}
       settings.systemProxyEnabled = false;
       await _persistSettings();

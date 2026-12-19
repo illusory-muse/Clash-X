@@ -1,6 +1,8 @@
 package com.clashx.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
@@ -58,6 +60,15 @@ class MainActivity : FlutterActivity() {
         val secret = args["secret"] as? String ?: ""
         val perAppMode = args["perAppMode"] as? String ?: "all"
         val packages = (args["packages"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            } catch (_: Exception) {
+            }
+        }
 
         val intent = Intent(this, ClashXVpnService::class.java).apply {
             action = ClashXVpnService.ACTION_START
@@ -119,5 +130,6 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.clashx/native"
         private const val REQUEST_VPN = 0x5601
+        private const val REQUEST_NOTIFICATIONS = 0x5602
     }
 }

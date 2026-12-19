@@ -50,10 +50,11 @@ class _GlassCardState extends State<GlassCard> {
     final cx = context.cx;
     final interactive = widget.onTap != null || widget.hoverable;
     final hovered = interactive && (_hover || _pressed);
-    final bg = widget.color ??
+    final bg =
+        widget.color ??
         (widget.active || hovered ? cx.glassCardHover : cx.glassCard);
-    final border = widget.borderColor ??
-        (widget.active ? cx.accent : cx.borderSoft);
+    final border =
+        widget.borderColor ?? (widget.active ? cx.accent : cx.borderSoft);
     final defaultShadow = widget.active
         ? [
             BoxShadow(
@@ -64,31 +65,31 @@ class _GlassCardState extends State<GlassCard> {
             ),
           ]
         : hovered
-            ? [
-                BoxShadow(
-                  color: const Color(0x1A0F172A),
-                  blurRadius: 26,
-                  spreadRadius: -6,
-                  offset: const Offset(0, 10),
-                ),
-              ]
-            : cx.isDark
-                ? [
-                    BoxShadow(
-                      color: const Color(0x6B000000),
-                      blurRadius: 18,
-                      spreadRadius: -4,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                : [
-                    BoxShadow(
-                      color: const Color(0x0D0F172A),
-                      blurRadius: 10,
-                      spreadRadius: -2,
-                      offset: const Offset(0, 2),
-                    ),
-                  ];
+        ? [
+            BoxShadow(
+              color: const Color(0x1A0F172A),
+              blurRadius: 26,
+              spreadRadius: -6,
+              offset: const Offset(0, 10),
+            ),
+          ]
+        : cx.isDark
+        ? [
+            BoxShadow(
+              color: const Color(0x6B000000),
+              blurRadius: 18,
+              spreadRadius: -4,
+              offset: const Offset(0, 4),
+            ),
+          ]
+        : [
+            BoxShadow(
+              color: const Color(0x0D0F172A),
+              blurRadius: 10,
+              spreadRadius: -2,
+              offset: const Offset(0, 2),
+            ),
+          ];
 
     Widget content = AnimatedContainer(
       duration: const Duration(milliseconds: 160),
@@ -279,8 +280,8 @@ class MacSwitch extends StatelessWidget {
             color: value
                 ? cx.accent
                 : (cx.isDark
-                    ? const Color.fromRGBO(255, 255, 255, 0.10)
-                    : const Color.fromRGBO(15, 23, 42, 0.11)),
+                      ? const Color.fromRGBO(255, 255, 255, 0.10)
+                      : const Color.fromRGBO(15, 23, 42, 0.11)),
             borderRadius: BorderRadius.circular(999),
             boxShadow: value
                 ? [
@@ -307,8 +308,8 @@ class MacSwitch extends StatelessWidget {
                     color: value
                         ? Colors.white
                         : (cx.isDark
-                            ? const Color.fromRGBO(203, 213, 225, 0.55)
-                            : const Color.fromRGBO(255, 255, 255, 0.94)),
+                              ? const Color.fromRGBO(203, 213, 225, 0.55)
+                              : const Color.fromRGBO(255, 255, 255, 0.94)),
                     shape: BoxShape.circle,
                     boxShadow: value
                         ? const [
@@ -620,13 +621,15 @@ class _CxChipState extends State<CxChip> {
     final cx = context.cx;
     final selected = widget.selected;
     final bg = selected
-        ? (widget.selectedColor ?? (widget.accentStyle ? cx.accent : cx.glassCardHover))
+        ? (widget.selectedColor ??
+              (widget.accentStyle ? cx.accent : cx.glassCardHover))
         : (widget.unselectedColor ??
-            (widget.accentStyle
-                ? (_hover ? cx.glassCardHover : cx.glassCard)
-                : Colors.transparent));
+              (widget.accentStyle
+                  ? (_hover ? cx.glassCardHover : cx.glassCard)
+                  : Colors.transparent));
     final fg = selected
-        ? (widget.selectedTextColor ?? (widget.accentStyle ? Colors.white : cx.text1))
+        ? (widget.selectedTextColor ??
+              (widget.accentStyle ? Colors.white : cx.text1))
         : cx.text2;
     final borderColor = selected
         ? (widget.selectedColor ?? (widget.accentStyle ? cx.accent : cx.accent))
@@ -655,16 +658,16 @@ class _CxChipState extends State<CxChip> {
                     ),
                   ]
                 : (!selected && widget.accentStyle
-                    ? [
-                        BoxShadow(
-                          color: cx.isDark
-                              ? const Color(0x40000000)
-                              : const Color(0x0A0F172A),
-                          blurRadius: 6,
-                          offset: const Offset(0, 1),
-                        ),
-                      ]
-                    : null),
+                      ? [
+                          BoxShadow(
+                            color: cx.isDark
+                                ? const Color(0x40000000)
+                                : const Color(0x0A0F172A),
+                            blurRadius: 6,
+                            offset: const Offset(0, 1),
+                          ),
+                        ]
+                      : null),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -857,7 +860,6 @@ class CxInput extends StatelessWidget {
   }
 }
 
-
 /// Search input that keeps its own controller stable across parent rebuilds.
 class CxSearchField extends StatefulWidget {
   const CxSearchField({
@@ -882,8 +884,9 @@ class CxSearchField extends StatefulWidget {
 }
 
 class _CxSearchFieldState extends State<CxSearchField> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.value);
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.value,
+  );
 
   @override
   void didUpdateWidget(covariant CxSearchField oldWidget) {
@@ -1036,9 +1039,7 @@ class _SoftButtonState extends State<SoftButton> {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final bg = widget.active
-        ? cx.accentSoft
-        : (widget.bg ?? cx.glassCard);
+    final bg = widget.active ? cx.accentSoft : (widget.bg ?? cx.glassCard);
     final fg = widget.active
         ? cx.accent
         : (widget.fg ?? (_hover ? cx.text1 : cx.text2));
@@ -1102,7 +1103,9 @@ Future<T?> showGlassDialog<T>({
         children: [
           Positioned.fill(
             child: GestureDetector(
-              onTap: dismissible ? () => Navigator.of(dialogContext).pop() : null,
+              onTap: dismissible
+                  ? () => Navigator.of(dialogContext).pop()
+                  : null,
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
                 child: Container(
@@ -1122,14 +1125,14 @@ Future<T?> showGlassDialog<T>({
                   color: Colors.transparent,
                   child: Container(
                     decoration: BoxDecoration(
-                      color: cx.isDark
-                          ? const Color(0xFF1D212B)
-                          : Colors.white,
+                      color: cx.isDark ? const Color(0xFF1D212B) : Colors.white,
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(color: cx.borderSoft),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: cx.isDark ? 0.6 : 0.24),
+                          color: Colors.black.withValues(
+                            alpha: cx.isDark ? 0.6 : 0.24,
+                          ),
                           blurRadius: 44,
                           spreadRadius: -8,
                           offset: const Offset(0, 18),
@@ -1146,7 +1149,10 @@ Future<T?> showGlassDialog<T>({
       );
     },
     transitionBuilder: (context, animation, secondaryAnimation, child) {
-      final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
       return FadeTransition(
         opacity: curved,
         child: ScaleTransition(
@@ -1159,11 +1165,7 @@ Future<T?> showGlassDialog<T>({
 }
 
 class ToastHost extends StatefulWidget {
-  const ToastHost({
-    super.key,
-    required this.controller,
-    required this.child,
-  });
+  const ToastHost({super.key, required this.controller, required this.child});
 
   final AppController controller;
   final Widget child;
@@ -1221,7 +1223,10 @@ class _ToastHostState extends State<ToastHost> {
                   opacity: _message == null ? 0 : 1,
                   duration: const Duration(milliseconds: 180),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 9,
+                    ),
                     decoration: BoxDecoration(
                       color: cx.text1,
                       borderRadius: BorderRadius.circular(999),
@@ -1239,7 +1244,9 @@ class _ToastHostState extends State<ToastHost> {
                       style: context.text(
                         size: 12,
                         weight: FontWeight.w500,
-                        color: cx.isDark ? const Color(0xFF0F172A) : Colors.white,
+                        color: cx.isDark
+                            ? const Color(0xFF0F172A)
+                            : Colors.white,
                       ),
                     ),
                   ),
@@ -1307,3 +1314,7 @@ const IconData cxIconConnections = LucideIcons.arrowLeftRight;
 const IconData cxIconLogs = LucideIcons.terminal;
 const IconData cxIconHome = LucideIcons.house;
 const IconData cxIconTools = LucideIcons.layoutGrid;
+
+/// Bottom offset for mobile FABs inside the body area, which already ends
+/// above the floating bottom navigation bar.
+const double mobileFabBottom = 12;
