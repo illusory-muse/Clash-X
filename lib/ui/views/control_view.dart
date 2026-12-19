@@ -1291,6 +1291,7 @@ class _MobileTrafficCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             children: [
@@ -1302,81 +1303,88 @@ class _MobileTrafficCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                totalUnit.value,
-                style: context.text(
-                  size: 18,
-                  weight: FontWeight.w700,
-                  mono: true,
-                  letterSpacing: -0.4,
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    totalUnit.value,
+                    style: context.text(
+                      size: 18,
+                      weight: FontWeight.w700,
+                      mono: true,
+                      letterSpacing: -0.4,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    totalUnit.unit,
+                    style: context.text(
+                      size: 11,
+                      weight: FontWeight.w500,
+                      color: cx.text3,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 5),
-              Text(
-                totalUnit.unit,
-                style: context.text(
-                  size: 11,
-                  weight: FontWeight.w500,
-                  color: cx.text3,
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                height: 10,
+                padding: const EdgeInsets.all(1.5),
+                decoration: BoxDecoration(
+                  color: cx.glassSubtle,
+                  borderRadius: BorderRadius.circular(999),
                 ),
+                child: total <= 0
+                    ? const SizedBox.shrink()
+                    : Row(
+                        children: [
+                          Expanded(
+                            flex: downFlex,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: cx.accent,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Expanded(
+                            flex: upFlex,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: cx.accent2.withValues(alpha: 0.85),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            height: 10,
-            padding: const EdgeInsets.all(1.5),
-            decoration: BoxDecoration(
-              color: cx.glassSubtle,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: total <= 0
-                ? const SizedBox.shrink()
-                : Row(
-                    children: [
-                      Expanded(
-                        flex: downFlex,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: cx.accent,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      Expanded(
-                        flex: upFlex,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: cx.accent2.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-          ),
-          const SizedBox(height: 10),
-          _TrafficLegendRow(
-            dotColor: cx.accent,
-            label: '下载',
-            value: downUnit.value,
-            unit: downUnit.unit,
-            weight: FontWeight.w600,
-          ),
-          const SizedBox(height: 4),
-          _TrafficLegendRow(
-            dotColor: cx.accent2.withValues(alpha: 0.85),
-            label: '上传',
-            value: upUnit.value,
-            unit: upUnit.unit,
-            weight: FontWeight.w500,
+          Column(
+            children: [
+              _TrafficLegendRow(
+                dotColor: cx.accent,
+                label: '下载',
+                value: downUnit.value,
+                unit: downUnit.unit,
+                weight: FontWeight.w600,
+              ),
+              const SizedBox(height: 4),
+              _TrafficLegendRow(
+                dotColor: cx.accent2.withValues(alpha: 0.85),
+                label: '上传',
+                value: upUnit.value,
+                unit: upUnit.unit,
+                weight: FontWeight.w500,
+              ),
+            ],
           ),
         ],
       ),

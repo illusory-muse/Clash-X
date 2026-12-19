@@ -166,7 +166,10 @@ class ProxiesView extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         child: Center(
-          child: _ProxiesNoProfilesCard(controller: c, mobile: true),
+          child: SizedBox(
+            width: double.infinity,
+            child: _ProxiesNoProfilesCard(controller: c, mobile: true),
+          ),
         ),
       );
     }

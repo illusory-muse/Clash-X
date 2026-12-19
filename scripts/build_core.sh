@@ -79,7 +79,7 @@ case "$cmd" in
           CC="$TOOLCHAIN/bin/$cc_name" \
           CGO_CFLAGS="-I$TOOLCHAIN/sysroot/usr/include" \
           CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
-          go build -tags with_gvisor -buildmode=c-shared -trimpath -ldflags "$LDFLAGS" \
+          go build -tags "with_gvisor cmfa" -buildmode=c-shared -trimpath -ldflags "$LDFLAGS" \
           -o "$out_dir/libclashx_core.so" ./cmd/clashx-mobile
       )
       # The generated header is only needed for the C ABI; keep artifacts tidy.

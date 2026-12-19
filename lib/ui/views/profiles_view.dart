@@ -128,7 +128,10 @@ class ProfilesView extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: Center(
-                child: _ProfilesEmptyCard(isMobile: true, controller: c),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: _ProfilesEmptyCard(isMobile: true, controller: c),
+                ),
               ),
             ),
           ),
