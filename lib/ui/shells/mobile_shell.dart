@@ -34,6 +34,7 @@ class _MobileShellState extends State<MobileShell> {
 
   @override
   Widget build(BuildContext context) {
+    final cx = context.cx;
     final c = AppScope.of(context);
     final editing = c.activeTab == 'profiles' && c.editingProfileId != null;
     final body = _buildBody(context, c);
@@ -68,7 +69,7 @@ class _MobileShellState extends State<MobileShell> {
         if (toolSubpage) c.setTab('tools');
       },
       child: Scaffold(
-        backgroundColor: Colors.transparent,
+        backgroundColor: cx.glassContent,
         resizeToAvoidBottomInset: true,
         body: SafeArea(
           bottom: false,

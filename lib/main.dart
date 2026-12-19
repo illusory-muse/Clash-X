@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
+import 'services/desktop_single_instance.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,6 +18,12 @@ Future<void> main() async {
 
   if (isDesktopNative) {
     await windowManager.ensureInitialized();
+    final primary = await DesktopSingleInstance.acquirePrimary();
+    if (!primary) {
+      await DesktopSingleInstance.activateExisting();
+      await DesktopSingleInstance.exitApp(0);
+      return;
+    }
     const options = WindowOptions(
       size: Size(1040, 720),
       minimumSize: Size(860, 580),
@@ -38,6 +45,13 @@ Future<void> main() async {
       await windowManager.setTitle('Clash-X');
       await windowManager.show();
       await windowManager.focus();
+      await DesktopSingleInstance.startServer(() async {
+        try {
+          await windowManager.show();
+          await windowManager.restore();
+          await windowManager.focus();
+        } catch (_) {}
+      });
     });
   } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     SystemChrome.setSystemUIOverlayStyle(

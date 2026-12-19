@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'services/desktop_single_instance.dart';
+import 'services/desktop_tray.dart';
 import 'services/platform_adapter.dart';
 import 'state/app_controller.dart';
 import 'theme/cx_theme.dart';
@@ -27,6 +29,8 @@ class _CxAppState extends State<CxApp> with WindowListener {
   final ValueNotifier<bool> _dark = ValueNotifier<bool>(false);
   bool _windowHookInstalled = false;
   bool _closing = false;
+  bool _quitting = false;
+  DesktopTrayService? _tray;
 
   bool get _isDesktopNative =>
       !kIsWeb &&
@@ -43,7 +47,28 @@ class _CxAppState extends State<CxApp> with WindowListener {
       _windowHookInstalled = true;
       unawaited(windowManager.setPreventClose(true));
       windowManager.addListener(this);
+      unawaited(_initTray());
     }
+  }
+
+  Future<void> _initTray() async {
+    final tray = await DesktopTrayService.init(
+      onShow: _showWindow,
+      onQuit: _quitApp,
+    );
+    if (!mounted) {
+      await tray?.destroy();
+      return;
+    }
+    _tray = tray;
+  }
+
+  Future<void> _showWindow() async {
+    try {
+      await windowManager.show();
+      await windowManager.restore();
+      await windowManager.focus();
+    } catch (_) {}
   }
 
   void _syncTheme() {
@@ -53,22 +78,43 @@ class _CxAppState extends State<CxApp> with WindowListener {
 
   @override
   void onWindowClose() {
-    unawaited(_handleWindowClose());
+    if (_quitting) return;
+    if (_tray != null) {
+      unawaited(_hideToTray());
+      return;
+    }
+    unawaited(_quitApp());
   }
 
-  Future<void> _handleWindowClose() async {
+  Future<void> _hideToTray() async {
+    try {
+      await windowManager.hide();
+    } catch (_) {}
+  }
+
+  Future<void> _quitApp() async {
     if (_closing) return;
     _closing = true;
+    _quitting = true;
+    try {
+      await _tray?.destroy();
+    } catch (_) {}
     final budget = defaultTargetPlatform == TargetPlatform.macOS
         ? const Duration(seconds: 25)
         : const Duration(seconds: 10);
     try {
       await _controller.shutdown().timeout(budget);
     } catch (_) {
-      // Never block window closing on core/proxy cleanup.
+      // Never block exiting on core/proxy cleanup.
     }
     try {
+      await windowManager.setPreventClose(false);
+    } catch (_) {}
+    try {
       await windowManager.destroy().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    try {
+      await DesktopSingleInstance.dispose();
     } catch (_) {}
     PlatformAdapter.forceExit();
   }
@@ -79,6 +125,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
     if (_windowHookInstalled) {
       windowManager.removeListener(this);
     }
+    unawaited(_tray?.destroy());
     _dark.dispose();
     _controller.dispose();
     super.dispose();

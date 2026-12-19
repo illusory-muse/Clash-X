@@ -231,52 +231,62 @@ class ProxyStore {
     }
     testingLatency = true;
     _onChanged();
-    final results = <String, int>{};
+    final groupName = group.name;
     var cursor = 0;
+
+    void applyDelay(String nodeName, int delay) {
+      groups = groups.map((g) {
+        if (g.name != groupName) return g;
+        final nodes = g.nodes.map((n) {
+          if (n.name != nodeName) return n;
+          return ProxyEntry(
+            name: n.name,
+            type: n.type,
+            now: n.now,
+            all: n.all,
+            delay: delay,
+            alive: delay > 0,
+            history: [...n.history, delay],
+            providerName: n.providerName,
+          );
+        }).toList();
+        return ProxyGroup(
+          name: g.name,
+          type: g.type,
+          now: g.now,
+          all: g.all,
+          nodes: nodes,
+        );
+      }).toList();
+      _onChanged();
+    }
+
     Future<void> worker() async {
       while (true) {
         final idx = cursor++;
         if (idx >= targets.length) break;
         final node = targets[idx];
-        final delay = node.hasProvider
-            ? await api.getProviderDelay(node.providerName, node.name)
-            : await api.getDelay(node.name);
-        results[node.name] = delay ?? 0;
+        int delay = 0;
+        try {
+          delay =
+              (node.hasProvider
+                  ? await api.getProviderDelay(node.providerName, node.name)
+                  : await api.getDelay(node.name)) ??
+              0;
+        } catch (_) {
+          delay = 0;
+        }
+        applyDelay(node.name, delay);
       }
     }
 
-    final workers = List.generate(min(6, targets.length), (_) => worker());
     try {
+      final workers = List.generate(min(6, targets.length), (_) => worker());
       await Future.wait(workers);
-    } catch (_) {}
-    final groupName = group.name;
-    groups = groups.map((g) {
-      if (g.name != groupName) return g;
-      final nodes = g.nodes.map((n) {
-        if (!results.containsKey(n.name)) return n;
-        final d = results[n.name]!;
-        final hist = [...n.history, d];
-        return ProxyEntry(
-          name: n.name,
-          type: n.type,
-          now: n.now,
-          all: n.all,
-          delay: d,
-          alive: d > 0,
-          history: hist,
-          providerName: n.providerName,
-        );
-      }).toList();
-      return ProxyGroup(
-        name: g.name,
-        type: g.type,
-        now: g.now,
-        all: g.all,
-        nodes: nodes,
-      );
-    }).toList();
-    testingLatency = false;
-    _onChanged();
+    } finally {
+      testingLatency = false;
+      _onChanged();
+    }
   }
 
   void clearGroups() {
