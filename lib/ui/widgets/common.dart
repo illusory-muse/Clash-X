@@ -412,27 +412,20 @@ class _SegButton<T> extends StatefulWidget {
 }
 
 class _SegButtonState<T> extends State<_SegButton<T>> {
-  bool _hover = false;
-
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
     final selected = widget.selected;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+        child: Container(
           height: widget.height,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected
-                ? cx.glassCardHover
-                : (_hover ? cx.glassSubtle : Colors.transparent),
+            color: selected ? cx.glassCardHover : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
@@ -1373,36 +1366,25 @@ class _CxPageSwitcherState extends State<CxPageSwitcher>
           final t = previous == null
               ? 1.0
               : Curves.easeOutCubic.transform(_controller.value);
-          final incoming = FractionalTranslation(
-            translation: Offset(_direction * (1 - t) * 0.20, 0),
-            child: Opacity(
-              opacity: (0.55 + 0.45 * t).clamp(0.0, 1.0),
+          final current = KeyedSubtree(
+            key: ValueKey<Object>(_currentKey),
+            child: FractionalTranslation(
+              translation: Offset(_direction * (1 - t), 0),
               child: _current,
             ),
           );
+          if (previous == null) return current;
           return Stack(
             fit: StackFit.expand,
             children: [
-              if (previous != null)
-                IgnorePointer(
-                  child: FractionalTranslation(
-                    translation: Offset(-_direction * t * 0.14, 0),
-                    child: Opacity(
-                      opacity: (1 - 0.5 * t).clamp(0.0, 1.0),
-                      child: KeyedSubtree(
-                        key: ValueKey<Object>(_previousKey ?? 'prev'),
-                        child: previous,
-                      ),
-                    ),
-                  ),
-                ),
-              IgnorePointer(
-                ignoring: previous != null && _controller.value < 1.0,
+              FractionalTranslation(
+                translation: Offset(-_direction * t, 0),
                 child: KeyedSubtree(
-                  key: ValueKey<Object>(_currentKey),
-                  child: incoming,
+                  key: ValueKey<Object>(_previousKey ?? 'prev'),
+                  child: previous,
                 ),
               ),
+              IgnorePointer(ignoring: _controller.value < 1.0, child: current),
             ],
           );
         },

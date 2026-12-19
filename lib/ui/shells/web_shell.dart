@@ -154,35 +154,12 @@ class WebShell extends StatelessWidget {
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1120),
-                    child: CxPageSwitcher(
-                      pageKey:
-                          '${c.activeTab}|${c.editingProfileId ?? ''}|${c.editingOverride}',
-                      order: _webPageOrder(c),
-                      child: _view(c),
-                    ),
+                    child: SizedBox.expand(child: _view(c)),
                   ),
                 ),
         ),
       ],
     );
-  }
-
-  int _webPageOrder(AppController c) {
-    if (c.activeTab == 'profiles' && c.editingProfileId != null) return 10;
-    switch (c.activeTab) {
-      case 'control':
-        return 0;
-      case 'proxies':
-        return 1;
-      case 'profiles':
-        return 2;
-      case 'connections':
-        return 3;
-      case 'logs':
-        return 4;
-      default:
-        return 0;
-    }
   }
 
   Widget _view(AppController c) {
