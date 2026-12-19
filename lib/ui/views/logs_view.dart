@@ -16,10 +16,51 @@ class LogsView extends StatefulWidget {
   State<LogsView> createState() => _LogsViewState();
 }
 
+class _FollowingScrollController extends ScrollController {
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) {
+    return _FollowingScrollPosition(
+      physics: physics,
+      context: context,
+      initialPixels: initialScrollOffset,
+      keepScrollOffset: keepScrollOffset,
+      oldPosition: oldPosition,
+      debugLabel: debugLabel,
+    );
+  }
+}
+
+class _FollowingScrollPosition extends ScrollPositionWithSingleContext {
+  _FollowingScrollPosition({
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+    super.debugLabel,
+  });
+
+  @override
+  bool correctForNewDimensions(
+    ScrollMetrics oldPosition,
+    ScrollMetrics newPosition,
+  ) {
+    final wasAtBottom = oldPosition.maxScrollExtent - pixels <= 48;
+    if (wasAtBottom && newPosition.maxScrollExtent != pixels) {
+      correctPixels(newPosition.maxScrollExtent);
+      return false;
+    }
+    return super.correctForNewDimensions(oldPosition, newPosition);
+  }
+}
+
 class _LogsViewState extends State<LogsView> {
-  final ScrollController _scroll = ScrollController();
+  final ScrollController _scroll = _FollowingScrollController();
   String? _lastFilter;
-  String _lastSignature = '';
   bool _initialized = false;
   bool _revealed = false;
 
@@ -41,12 +82,8 @@ class _LogsViewState extends State<LogsView> {
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     final filtered = _filtered(c.logs, c.logFilter);
-    final signature = filtered.isEmpty
-        ? '0'
-        : '${filtered.length}:${filtered.last.time}:${filtered.last.message}';
     if (!_initialized) {
       _initialized = true;
-      _lastSignature = signature;
       _lastFilter = c.logFilter;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -55,20 +92,17 @@ class _LogsViewState extends State<LogsView> {
         }
         setState(() => _revealed = true);
       });
-    } else if (signature != _lastSignature || _lastFilter != c.logFilter) {
-      final filterChanged = _lastFilter != c.logFilter;
-      _lastSignature = signature;
+    } else if (_lastFilter != c.logFilter) {
       _lastFilter = c.logFilter;
-      final followBottom =
-          filterChanged ||
-          !_scroll.hasClients ||
-          _scroll.position.maxScrollExtent - _scroll.offset <= 48;
-      if (followBottom) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_scroll.hasClients) return;
+      _revealed = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_scroll.hasClients) {
           _scroll.jumpTo(_scroll.position.maxScrollExtent);
-        });
-      }
+        }
+        setState(() => _revealed = true);
+      });
+    } else {
     }
     return widget.isMobile
         ? _buildMobile(context, c, filtered)

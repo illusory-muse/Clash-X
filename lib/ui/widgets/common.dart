@@ -497,7 +497,7 @@ class PillTabs<T> extends StatelessWidget {
   }
 }
 
-class _PillButton<T> extends StatefulWidget {
+class _PillButton<T> extends StatelessWidget {
   const _PillButton({
     required this.item,
     required this.selected,
@@ -513,39 +513,25 @@ class _PillButton<T> extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_PillButton<T>> createState() => _PillButtonState<T>();
-}
-
-class _PillButtonState<T> extends State<_PillButton<T>> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
     final cx = context.cx;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: widget.padding,
+        onTap: onTap,
+        child: Container(
+          padding: padding,
           decoration: BoxDecoration(
-            color: widget.selected
-                ? cx.glassCardHover
-                : (_hover
-                    ? cx.glassSubtle
-                    : cx.glassCardHover.withValues(alpha: 0)),
+            color: selected ? cx.glassCardHover : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
-            widget.item.label,
+            item.label,
             style: context.text(
-              size: widget.textSize,
-              weight: widget.selected ? FontWeight.w600 : FontWeight.w500,
-              color: widget.selected ? cx.text1 : cx.text2,
+              size: textSize,
+              weight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: selected ? cx.text1 : cx.text2,
             ),
           ),
         ),
@@ -586,8 +572,6 @@ class CxChip extends StatefulWidget {
 }
 
 class _CxChipState extends State<CxChip> {
-  bool _hover = false;
-
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
@@ -600,7 +584,7 @@ class _CxChipState extends State<CxChip> {
         ? selectedBg
         : (widget.unselectedColor ??
               (widget.accentStyle
-                  ? (_hover ? cx.glassCardHover : cx.glassCard)
+                  ? cx.glassCard
                   : selectedBg.withValues(alpha: 0)));
     final fg = selected
         ? (widget.selectedTextColor ??
@@ -613,8 +597,6 @@ class _CxChipState extends State<CxChip> {
               : selectedBorder.withValues(alpha: 0));
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
