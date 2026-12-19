@@ -38,10 +38,13 @@ class ProxyStore {
   String search = '';
   bool sortLatency = false;
   bool testingLatency = false;
+  final Set<String> _pendingLatency = {};
   bool _fetching = false;
   String _signature = '';
 
   int get leafNodeCount => countLeafNodes(_raw);
+
+  bool isLatencyPending(String nodeName) => _pendingLatency.contains(nodeName);
 
   List<ProxyGroup> get visibleGroups {
     final showGlobal = _modeProvider() == 'global';
@@ -229,6 +232,9 @@ class ProxyStore {
       _onToast('当前分组没有可测速的节点');
       return;
     }
+    _pendingLatency
+      ..clear()
+      ..addAll(targets.map((n) => n.name));
     testingLatency = true;
     _onChanged();
     final groupName = group.name;
@@ -258,6 +264,7 @@ class ProxyStore {
           nodes: nodes,
         );
       }).toList();
+      _pendingLatency.remove(nodeName);
       _onChanged();
     }
 
@@ -284,6 +291,7 @@ class ProxyStore {
       final workers = List.generate(min(6, targets.length), (_) => worker());
       await Future.wait(workers);
     } finally {
+      _pendingLatency.clear();
       testingLatency = false;
       _onChanged();
     }

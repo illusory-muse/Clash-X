@@ -617,26 +617,6 @@ class _CxChipState extends State<CxChip> {
             color: bg,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: borderColor, width: 1),
-            boxShadow: selected && widget.accentStyle
-                ? [
-                    BoxShadow(
-                      color: cx.accentGlow,
-                      blurRadius: 10,
-                      spreadRadius: -2,
-                      offset: const Offset(0, 3),
-                    ),
-                  ]
-                : (!selected && widget.accentStyle
-                      ? [
-                          BoxShadow(
-                            color: cx.isDark
-                                ? const Color(0x40000000)
-                                : const Color(0x0A0F172A),
-                            blurRadius: 6,
-                            offset: const Offset(0, 1),
-                          ),
-                        ]
-                      : null),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,

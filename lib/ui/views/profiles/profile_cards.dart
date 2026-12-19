@@ -84,7 +84,7 @@ class _ProfileMenuButtonState extends State<ProfileMenuButton> {
                 children: [
                   _MenuRow(
                     icon: LucideIcons.fileCode2,
-                    label: '编辑配置',
+                    label: '编辑',
                     onTap: () {
                       _hide();
                       widget.onEditRaw();
@@ -92,7 +92,7 @@ class _ProfileMenuButtonState extends State<ProfileMenuButton> {
                   ),
                   _MenuRow(
                     icon: LucideIcons.layers,
-                    label: '覆写配置',
+                    label: '覆写',
                     onTap: () {
                       _hide();
                       widget.onEditOverride();
@@ -104,7 +104,7 @@ class _ProfileMenuButtonState extends State<ProfileMenuButton> {
                   ),
                   _MenuRow(
                     icon: LucideIcons.trash2,
-                    label: '删除配置',
+                    label: '删除',
                     danger: true,
                     onTap: () {
                       _hide();
@@ -284,7 +284,7 @@ class _MobileProfileMenuButtonState extends State<_MobileProfileMenuButton> {
                 children: [
                   _MobileMenuRow(
                     icon: LucideIcons.fileCode2,
-                    label: '编辑配置',
+                    label: '编辑',
                     onTap: () {
                       _hide();
                       widget.onEditRaw();
@@ -292,7 +292,7 @@ class _MobileProfileMenuButtonState extends State<_MobileProfileMenuButton> {
                   ),
                   _MobileMenuRow(
                     icon: LucideIcons.layers,
-                    label: '覆写配置',
+                    label: '覆写',
                     divider: true,
                     onTap: () {
                       _hide();
@@ -472,27 +472,6 @@ class DesktopProfileCard extends StatelessWidget {
                         style: context.text(size: 14, weight: FontWeight.w600),
                       ),
                     ),
-                    if (active) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: cx.accentSoft,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '使用中',
-                          style: context.text(
-                            size: 10,
-                            weight: FontWeight.w500,
-                            color: cx.accent,
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -592,27 +571,6 @@ class MobileProfileCard extends StatelessWidget {
                         style: context.text(size: 14, weight: FontWeight.w700),
                       ),
                     ),
-                    if (active) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: cx.accentSoft,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '使用中',
-                          style: context.text(
-                            size: 10,
-                            weight: FontWeight.w500,
-                            color: cx.accent,
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),

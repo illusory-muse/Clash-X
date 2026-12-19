@@ -76,7 +76,7 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     final cx = context.cx;
     final c = widget.controller;
     final title =
-        '${widget.isOverride ? '覆写配置' : '编辑配置'} · ${widget.profile.name}';
+        '${widget.isOverride ? '覆写' : '编辑'} · ${widget.profile.name}';
 
     final editorCard = GlassCard(
       padding: const EdgeInsets.all(12),

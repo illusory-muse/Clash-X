@@ -61,7 +61,10 @@ class ProxiesView extends StatelessWidget {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 384),
-            child: _ProxiesNoProfilesCard(controller: c, mobile: false),
+            child: SizedBox(
+              width: double.infinity,
+              child: _ProxiesNoProfilesCard(controller: c, mobile: false),
+            ),
           ),
         ),
       );
@@ -132,7 +135,7 @@ class ProxiesView extends StatelessWidget {
                               child: _DesktopNodeCard(
                                 node: node,
                                 selected: group?.now == node.name,
-                                testing: c.testingLatency,
+                                testing: c.isLatencyPending(node.name),
                                 canSelect: group?.canSelect ?? false,
                                 onTap: () => c.selectNode(node.name),
                               ),
@@ -254,7 +257,7 @@ class ProxiesView extends StatelessWidget {
                             _MobileNodeRow(
                               node: nodes[i],
                               selected: group?.now == nodes[i].name,
-                              testing: c.testingLatency,
+                              testing: c.isLatencyPending(nodes[i].name),
                               first: i == 0,
                               onTap: () => c.selectNode(nodes[i].name),
                             ),

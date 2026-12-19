@@ -207,15 +207,15 @@ void main() {
     await tester.tap(moreButton);
     await tester.pump(const Duration(milliseconds: 150));
 
-    expect(find.text('编辑配置'), findsOneWidget);
-    expect(find.text('覆写配置'), findsOneWidget);
+    expect(find.text('编辑'), findsOneWidget);
+    expect(find.text('覆写'), findsOneWidget);
     expect(find.text('更新订阅'), findsOneWidget);
     expect(find.text('删除'), findsOneWidget);
     expect(find.text('取消'), findsNothing);
 
     final menu = tester.getRect(
       find
-          .ancestor(of: find.text('编辑配置'), matching: find.byType(Container))
+          .ancestor(of: find.text('编辑'), matching: find.byType(Container))
           .first,
     );
     final buttonRect = tester.getRect(moreButton);
@@ -223,7 +223,7 @@ void main() {
     expect(menu.top, greaterThanOrEqualTo(buttonRect.bottom - 1));
     expect((menu.right - (buttonRect.right + 3)).abs(), lessThan(2));
 
-    await tester.tap(find.text('编辑配置'));
+    await tester.tap(find.text('编辑'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(controller.editingProfileId, 'p_test');
 

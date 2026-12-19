@@ -56,19 +56,9 @@ class ProfilesView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '订阅与配置',
-                      style: context.text(size: 14, weight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '点击卡片切换生效配置，点右侧「更多」进行编辑',
-                      style: context.text(size: 11, color: context.cx.text3),
-                    ),
-                  ],
+                child: Text(
+                  '配置',
+                  style: context.text(size: 14, weight: FontWeight.w600),
                 ),
               ),
               SoftButton(

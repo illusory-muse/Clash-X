@@ -812,36 +812,11 @@ class _ProfileStrip extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        p.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.text(size: 12, weight: FontWeight.w600),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: isMobile ? 6 : 6,
-                        vertical: isMobile ? 1.5 : 2.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: cx.accentSoft,
-                        borderRadius: BorderRadius.circular(isMobile ? 999 : 6),
-                      ),
-                      child: Text(
-                        '使用中',
-                        style: context.text(
-                          size: 10,
-                          weight: FontWeight.w500,
-                          color: cx.accent,
-                        ),
-                      ),
-                    ),
-                  ],
+                Text(
+                  p.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text(size: 12, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: 3),
                 Text(subtitle, style: context.text(size: 11, color: cx.text3)),

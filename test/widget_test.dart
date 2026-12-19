@@ -210,5 +210,9 @@ dns:
     expect(round.proxyEnabled, isFalse);
     expect(round.resumeTunEnabled, isTrue);
     expect(round.resumeSystemProxyEnabled, isTrue);
+    final sized = AppSettings.fromJson({'windowWidth': 1280, 'windowHeight': 800});
+    expect(sized.windowWidth, 1280);
+    expect(sized.windowHeight, 800);
+    expect(sized.toJson()['windowWidth'], 1280);
   });
 }

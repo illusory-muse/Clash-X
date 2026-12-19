@@ -245,7 +245,7 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
               ),
               const SizedBox(width: 8),
               PrimaryButton(
-                label: _busy ? '导入中...' : '导入并热重载',
+                label: _busy ? '导入中...' : '导入',
                 height: 32,
                 enabled: !_busy,
                 onTap: _save,

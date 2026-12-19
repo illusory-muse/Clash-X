@@ -77,6 +77,8 @@ class AppSettings {
     this.perAppProxy = false,
     this.perAppMode = 'whitelist',
     List<String>? perAppSelected,
+    this.windowWidth = 1040,
+    this.windowHeight = 720,
   }) : perAppSelected = perAppSelected ?? [];
 
   bool darkMode;
@@ -90,6 +92,8 @@ class AppSettings {
   bool perAppProxy;
   String perAppMode;
   List<String> perAppSelected;
+  int windowWidth;
+  int windowHeight;
 
   String get effectivePerAppMode => perAppProxy ? perAppMode : 'all';
 
@@ -105,6 +109,8 @@ class AppSettings {
         'perAppProxy': perAppProxy,
         'perAppMode': perAppMode,
         'perAppSelected': perAppSelected,
+        'windowWidth': windowWidth,
+        'windowHeight': windowHeight,
       };
 
   static AppSettings fromJson(Map<String, dynamic> json) {
@@ -125,6 +131,8 @@ class AppSettings {
       perAppSelected: (json['perAppSelected'] as List<dynamic>? ?? [])
           .whereType<String>()
           .toList(),
+      windowWidth: (json['windowWidth'] as num?)?.toInt() ?? 1040,
+      windowHeight: (json['windowHeight'] as num?)?.toInt() ?? 720,
     );
   }
 }

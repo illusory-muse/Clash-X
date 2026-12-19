@@ -31,6 +31,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
   bool _closing = false;
   bool _quitting = false;
   DesktopTrayService? _tray;
+  Timer? _windowSizeTimer;
 
   bool get _isDesktopNative =>
       !kIsWeb &&
@@ -42,7 +43,10 @@ class _CxAppState extends State<CxApp> with WindowListener {
   void initState() {
     super.initState();
     _controller.addListener(_syncTheme);
-    unawaited(_controller.initialize().then((_) => _syncTheme()));
+    unawaited(_controller.initialize().then((_) async {
+      _syncTheme();
+      await _restoreWindowSize();
+    }));
     if (_isDesktopNative) {
       _windowHookInstalled = true;
       unawaited(windowManager.setPreventClose(true));
@@ -62,6 +66,39 @@ class _CxAppState extends State<CxApp> with WindowListener {
     }
     _tray = tray;
   }
+
+  Future<void> _restoreWindowSize() async {
+    if (!_isDesktopNative) return;
+    final w = _controller.settings.windowWidth.clamp(860, 4096);
+    final h = _controller.settings.windowHeight.clamp(580, 3000);
+    try {
+      final current = await windowManager.getSize();
+      if ((current.width - w).abs() > 1 || (current.height - h).abs() > 1) {
+        await windowManager.setSize(Size(w.toDouble(), h.toDouble()));
+      }
+    } catch (_) {}
+  }
+
+  void _scheduleWindowSizeSave() {
+    if (!_isDesktopNative || _quitting) return;
+    _windowSizeTimer?.cancel();
+    _windowSizeTimer = Timer(const Duration(milliseconds: 350), () {
+      unawaited(_persistWindowSize());
+    });
+  }
+
+  Future<void> _persistWindowSize() async {
+    try {
+      final size = await windowManager.getSize();
+      await _controller.saveWindowSize(size.width, size.height);
+    } catch (_) {}
+  }
+
+  @override
+  void onWindowResize() => _scheduleWindowSizeSave();
+
+  @override
+  void onWindowResized() => _scheduleWindowSizeSave();
 
   Future<void> _showWindow() async {
     try {
@@ -96,6 +133,8 @@ class _CxAppState extends State<CxApp> with WindowListener {
     if (_closing) return;
     _closing = true;
     _quitting = true;
+    _windowSizeTimer?.cancel();
+    await _persistWindowSize();
     try {
       await _tray?.destroy();
     } catch (_) {}
@@ -125,6 +164,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
     if (_windowHookInstalled) {
       windowManager.removeListener(this);
     }
+    _windowSizeTimer?.cancel();
     unawaited(_tray?.destroy());
     _dark.dispose();
     _controller.dispose();

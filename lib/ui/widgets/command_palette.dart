@@ -78,9 +78,9 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     list.addAll([
       _PaletteCommand('检查出口 IP', '核心', () => c.checkExitIp()),
       if (c.activeProfileOrNull != null) ...[
-        _PaletteCommand('编辑当前配置', '配置', () => c.openEditor(c.activeProfile.id)),
+        _PaletteCommand('编辑配置', '配置', () => c.openEditor(c.activeProfile.id)),
         _PaletteCommand(
-          '编辑覆写配置',
+          '覆写配置',
           '配置',
           () => c.openEditor(c.activeProfile.id, override: true),
         ),

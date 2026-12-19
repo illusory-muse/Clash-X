@@ -145,6 +145,8 @@ class AppController extends ChangeNotifier {
   String get proxySearch => _proxyStore.search;
   bool get proxySortLatency => _proxyStore.sortLatency;
   bool get testingLatency => _proxyStore.testingLatency;
+  bool isLatencyPending(String nodeName) =>
+      _proxyStore.isLatencyPending(nodeName);
 
   List<ConnectionItem> get connections => _connectionFeed.items;
   String get connFilter => _connectionFeed.filter;
@@ -271,6 +273,16 @@ class AppController extends ChangeNotifier {
 
   Future<void> _persistSettings() async {
     await _storage.setString(_settingsKey, jsonEncode(settings.toJson()));
+  }
+
+  Future<void> saveWindowSize(double width, double height) async {
+    final w = width.round();
+    final h = height.round();
+    if (w < 860 || h < 580) return;
+    if (settings.windowWidth == w && settings.windowHeight == h) return;
+    settings.windowWidth = w;
+    settings.windowHeight = h;
+    await _persistSettings();
   }
 
   Future<PickedProfileFile?> pickProfileFile() => ProfileFilePicker.pick();
@@ -589,6 +601,21 @@ class AppController extends ChangeNotifier {
   Future<void> _switchAndroidVpn(bool enable) async {
     if (!isAndroid) return;
     if (_masterSwitching) return;
+    final existingApi = _api;
+    if (existingApi == null ||
+        _controllerAddr.isEmpty ||
+        _androidSession == null) {
+      if (!enable) {
+        settings.proxyEnabled = false;
+        await _persistSettings();
+        notifyListeners();
+        return;
+      }
+      settings.proxyEnabled = true;
+      await _persistSettings();
+      await _ensureAndroidCore();
+      return;
+    }
     final initialState = await AndroidVpnBridge.getState();
     if (settings.proxyEnabled == enable &&
         initialState.vpnActive == enable &&
@@ -609,17 +636,8 @@ class AppController extends ChangeNotifier {
       connecting = true;
       coreError = null;
       notifyListeners();
-      final api =
-          _api ??
-          MihomoApi(baseUrl: 'http://$_controllerAddr', secret: _secret);
-      final session = _androidSession ?? AndroidCoreSession(
-        homeDir: p.join(_dataDir, 'core'),
-        runtimePath: _androidRuntimePath(),
-        controller: _controllerAddr,
-        secret: _secret,
-        api: api,
-      );
-      _androidSession = session;
+      final api = existingApi;
+      final session = _androidSession!;
       await session.setVpnEnabled(
         enable,
         perAppMode: settings.effectivePerAppMode,
