@@ -45,6 +45,23 @@ class _FollowingScrollPosition extends ScrollPositionWithSingleContext {
   });
 
   @override
+  bool applyContentDimensions(
+    double minScrollExtent,
+    double maxScrollExtent,
+  ) {
+    final firstLayout = !hasContentDimensions;
+    final result = super.applyContentDimensions(
+      minScrollExtent,
+      maxScrollExtent,
+    );
+    if (firstLayout && result && maxScrollExtent != pixels) {
+      correctPixels(maxScrollExtent);
+      return false;
+    }
+    return result;
+  }
+
+  @override
   bool correctForNewDimensions(
     ScrollMetrics oldPosition,
     ScrollMetrics newPosition,
@@ -60,9 +77,6 @@ class _FollowingScrollPosition extends ScrollPositionWithSingleContext {
 
 class _LogsViewState extends State<LogsView> {
   final ScrollController _scroll = _FollowingScrollController();
-  String? _lastFilter;
-  bool _initialized = false;
-  bool _revealed = false;
 
   List<LogEntry> _filtered(List<LogEntry> logs, String filter) {
     if (filter == 'all') return List<LogEntry>.from(logs);
@@ -82,28 +96,6 @@ class _LogsViewState extends State<LogsView> {
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     final filtered = _filtered(c.logs, c.logFilter);
-    if (!_initialized) {
-      _initialized = true;
-      _lastFilter = c.logFilter;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (_scroll.hasClients) {
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
-        }
-        setState(() => _revealed = true);
-      });
-    } else if (_lastFilter != c.logFilter) {
-      _lastFilter = c.logFilter;
-      _revealed = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (_scroll.hasClients) {
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
-        }
-        setState(() => _revealed = true);
-      });
-    } else {
-    }
     return widget.isMobile
         ? _buildMobile(context, c, filtered)
         : _buildDesktop(context, c, filtered);
@@ -151,32 +143,29 @@ class _LogsViewState extends State<LogsView> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
               ),
-              child: Opacity(
-                opacity: _revealed ? 1 : 0,
-                child: filtered.isEmpty
-                    ? Center(
-                        child: Text(
-                          '暂无日志输出',
-                          style: context.text(
-                            size: 12,
-                            color: cx.codeFg.withValues(alpha: 0.5),
-                            mono: true,
-                          ),
-                        ),
-                      )
-                    : Scrollbar(
-                        controller: _scroll,
-                        thumbVisibility: true,
-                        child: _LogList(
-                          key: ValueKey('desktop-logs-${c.logFilter}'),
-                          controller: _scroll,
-                          filtered: filtered,
-                          builder: (entry, index) =>
-                              _DesktopLogRow(entry: entry),
-                          padding: const EdgeInsets.all(16),
+              child: filtered.isEmpty
+                  ? Center(
+                      child: Text(
+                        '暂无日志输出',
+                        style: context.text(
+                          size: 12,
+                          color: cx.codeFg.withValues(alpha: 0.5),
+                          mono: true,
                         ),
                       ),
-              ),
+                    )
+                  : Scrollbar(
+                      controller: _scroll,
+                      thumbVisibility: true,
+                      child: _LogList(
+                        key: ValueKey('desktop-logs-${c.logFilter}'),
+                        controller: _scroll,
+                        filtered: filtered,
+                        builder: (entry, index) =>
+                            _DesktopLogRow(entry: entry),
+                        padding: const EdgeInsets.all(16),
+                      ),
+                    ),
             ),
           ),
         ],
@@ -220,38 +209,35 @@ class _LogsViewState extends State<LogsView> {
               padding: EdgeInsets.zero,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(15),
-                child: Opacity(
-                  opacity: _revealed ? 1 : 0,
-                  child: filtered.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Text(
-                              '暂无日志输出',
-                              style: context.text(size: 12, color: cx.text3),
-                            ),
-                          ),
-                        )
-                      : _LogList(
-                          key: ValueKey('mobile-logs-${c.logFilter}'),
-                          controller: _scroll,
-                          filtered: filtered,
-                          padding: EdgeInsets.zero,
-                          rowBuilder: (entry, index, isFirst) => DecoratedBox(
-                            decoration: BoxDecoration(
-                              border: isFirst
-                                  ? null
-                                  : Border(
-                                      top: BorderSide(
-                                        color: cx.borderSoft,
-                                        width: 1,
-                                      ),
-                                    ),
-                            ),
-                            child: _MobileLogRow(entry: entry),
+                child: filtered.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(32),
+                          child: Text(
+                            '暂无日志输出',
+                            style: context.text(size: 12, color: cx.text3),
                           ),
                         ),
-                ),
+                      )
+                    : _LogList(
+                        key: ValueKey('mobile-logs-${c.logFilter}'),
+                        controller: _scroll,
+                        filtered: filtered,
+                        padding: EdgeInsets.zero,
+                        rowBuilder: (entry, index, isFirst) => DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: isFirst
+                                ? null
+                                : Border(
+                                    top: BorderSide(
+                                      color: cx.borderSoft,
+                                      width: 1,
+                                    ),
+                                  ),
+                          ),
+                          child: _MobileLogRow(entry: entry),
+                        ),
+                      ),
               ),
             ),
           ),
