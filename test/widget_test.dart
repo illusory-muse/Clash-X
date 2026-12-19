@@ -54,6 +54,7 @@ dns:
     expect(dns['enable'], isTrue);
     expect(dns['nameserver'], isNotEmpty);
     expect(dns['enhanced-mode'], 'fake-ip');
+    expect(dns['fake-ip-range'], '198.18.0.1/16');
   });
 
   test('android runtime forces DNS on even if the profile disabled it', () {

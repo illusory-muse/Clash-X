@@ -202,6 +202,10 @@ String buildRuntimeConfig({
       dns.addAll(_deepCopyMap(existingDns));
     }
     dns['enable'] = true;
+    // Keep the TUN address derived by mihomo deterministic and aligned with
+    // the Android VpnService address 198.18.0.1/30 + DNS 198.18.0.2.
+    dns['enhanced-mode'] = 'fake-ip';
+    dns['fake-ip-range'] = '198.18.0.1/16';
     merged['dns'] = dns;
     final vpnOn = androidFd > 0;
     if (vpnOn) {

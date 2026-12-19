@@ -228,9 +228,13 @@ class ClashXVpnService : VpnService() {
             val builder = Builder()
                 .setSession("Clash-X")
                 .setMtu(9000)
-                .addAddress("172.19.0.1", 30)
+                // Must match mihomo/sing-tun's derived inet4-address
+                // (dns.fake-ip-range 198.18.0.1/16 -> 198.18.0.1/30) and the
+                // DNS server address inside that subnet. A mismatched TUN
+                // subnet makes the stack drop packets / DNS replies.
+                .addAddress("198.18.0.1", 30)
                 .addRoute("0.0.0.0", 0)
-                .addDnsServer("172.19.0.2")
+                .addDnsServer("198.18.0.2")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)
             }
