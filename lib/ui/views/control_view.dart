@@ -1440,8 +1440,11 @@ class _PowerFabState extends State<_PowerFab> {
     final c = widget.controller;
     final on = c.proxyMasterOn;
     final busy = c.masterBusy;
-    final bg = on ? cx.accent : cx.glassSubtle;
-    final fg = on ? Colors.white : cx.text3;
+    // Design update: when OFF highlight the FAB in accent blue to invite
+    // turning on; when ON keep it understated.
+    final highlight = !on;
+    final bg = highlight ? cx.accent : cx.glassSubtle;
+    final fg = highlight ? Colors.white : cx.text3;
     final icon = busy
         ? SizedBox(
             width: widget.size * 0.4,
@@ -1482,11 +1485,11 @@ class _PowerFabState extends State<_PowerFab> {
               decoration: BoxDecoration(
                 color: bg,
                 shape: BoxShape.circle,
-                border: on ? null : Border.all(color: cx.borderSoft),
-                boxShadow: on
+                border: highlight ? null : Border.all(color: cx.borderSoft),
+                boxShadow: highlight
                     ? [
                         BoxShadow(
-                          color: cx.accent.withValues(alpha: 0.40),
+                          color: cx.accent.withValues(alpha: 0.35),
                           blurRadius: 16,
                           spreadRadius: -4,
                           offset: const Offset(0, 6),

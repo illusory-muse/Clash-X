@@ -12,11 +12,15 @@ class Profile {
     this.overrideEnabled = true,
   });
 
-  static const String defaultOverrideYaml = '''# 追加配置（更新订阅时自动保留，不会被覆盖）
-# 支持用 key+ 追加列表或映射，例如：
+  static const String defaultOverrideYaml = '''# 覆写配置（更新订阅时自动保留，不会被覆盖）
+# 支持用 key+ 覆写 / 合并列表或映射，覆写项排在前面且同名配置优先，例如：
 # rules+:
 #   - DOMAIN-SUFFIX,example.com,DIRECT
 #   - IP-CIDR,192.168.3.0/24,DIRECT,no-resolve
+# proxies+:
+#   - { name: MyNode, type: ss, server: example.com, port: 443, cipher: aes-128-gcm, password: pass }
+# proxy-groups+:
+#   - { name: MyGroup, type: select, proxies: [MyNode, DIRECT] }
 ''';
 
   String id;

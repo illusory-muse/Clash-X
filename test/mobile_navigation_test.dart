@@ -208,7 +208,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
 
     expect(find.text('编辑配置'), findsOneWidget);
-    expect(find.text('追加配置'), findsOneWidget);
+    expect(find.text('覆写配置'), findsOneWidget);
     expect(find.text('更新订阅'), findsOneWidget);
     expect(find.text('删除'), findsOneWidget);
     expect(find.text('取消'), findsNothing);

@@ -484,7 +484,7 @@ class _ProfileMenuButtonState extends State<_ProfileMenuButton> {
                   ),
                   _MenuRow(
                     icon: LucideIcons.layers,
-                    label: '追加配置',
+                    label: '覆写配置',
                     onTap: () {
                       _hide();
                       widget.onEditOverride();
@@ -684,7 +684,7 @@ class _MobileProfileMenuButtonState extends State<_MobileProfileMenuButton> {
                   ),
                   _MobileMenuRow(
                     icon: LucideIcons.layers,
-                    label: '追加配置',
+                    label: '覆写配置',
                     divider: true,
                     onTap: () {
                       _hide();
@@ -1003,7 +1003,7 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     final cx = context.cx;
     final c = widget.controller;
     final title =
-        '${widget.isOverride ? '追加配置' : '编辑配置'} · ${widget.profile.name}';
+        '${widget.isOverride ? '覆写配置' : '编辑配置'} · ${widget.profile.name}';
 
     final editorCard = GlassCard(
       padding: const EdgeInsets.all(12),

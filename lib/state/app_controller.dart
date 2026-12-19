@@ -2016,7 +2016,7 @@ class AppController extends ChangeNotifier {
         allowEmpty: true,
       );
       if (overrideError != null) {
-        throw FormatException('追加配置：$overrideError');
+        throw FormatException('覆写配置：$overrideError');
       }
     }
     final updated = Profile(

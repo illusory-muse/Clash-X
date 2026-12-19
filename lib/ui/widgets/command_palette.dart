@@ -80,7 +80,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
       if (c.activeProfileOrNull != null) ...[
         _PaletteCommand('编辑当前配置', '配置', () => c.openEditor(c.activeProfile.id)),
         _PaletteCommand(
-          '编辑追加配置',
+          '编辑覆写配置',
           '配置',
           () => c.openEditor(c.activeProfile.id, override: true),
         ),

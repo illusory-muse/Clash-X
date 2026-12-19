@@ -39,6 +39,69 @@ dns:
     expect(yaml, contains('MATCH,Proxy'));
   });
 
+  test('override entries come first and win over original duplicates', () {
+    final profile = Profile(
+      id: 'p_order',
+      name: 'Order',
+      rawYaml: """
+mode: rule
+proxies:
+  - { name: A, type: vmess, server: old.example.com, port: 1, uuid: old, alterId: 0 }
+  - { name: B, type: vmess, server: b.example.com, port: 2, uuid: b, alterId: 0 }
+proxy-groups:
+  - { name: G, type: select, proxies: [A, B] }
+  - { name: H, type: select, proxies: [B] }
+rules:
+  - DOMAIN-SUFFIX,example.com,DIRECT
+  - DOMAIN,same.com,DIRECT
+  - MATCH,DIRECT
+dns:
+  enable: false
+  fallback: [8.8.8.8]
+  nameserver: [9.9.9.9]
+""",
+      overrideYaml: """
+rules+:
+  - DOMAIN,dup.com,REJECT
+  - DOMAIN,same.com,DIRECT
+  - DOMAIN,new.com,DIRECT
+proxies+:
+  - { name: A, type: vmess, server: new.example.com, port: 3, uuid: new, alterId: 0 }
+  - { name: C, type: vmess, server: c.example.com, port: 4, uuid: c, alterId: 0 }
+proxy-groups+:
+  - { name: G, type: select, proxies: [C, A] }
+dns:
+  enable: true
+  nameserver: [1.1.1.1]
+""",
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    final yaml = buildRuntimeConfig(
+      profile: profile,
+      settings: AppSettings(),
+      isAndroid: false,
+    );
+    final map = tryParseYamlMap(yaml)!;
+    final proxies = (map['proxies'] as List).cast<Map>();
+    expect(proxies.map((p) => p['name']).toList(), ['A', 'C', 'B']);
+    expect(proxies.first['server'], 'new.example.com');
+    final groups = (map['proxy-groups'] as List).cast<Map>();
+    expect(groups.map((g) => g['name']).toList(), ['G', 'H']);
+    expect((groups.first['proxies'] as List), ['C', 'A']);
+    final rules = (map['rules'] as List).cast<String>();
+    expect(rules, [
+      'DOMAIN,dup.com,REJECT',
+      'DOMAIN,same.com,DIRECT',
+      'DOMAIN,new.com,DIRECT',
+      'DOMAIN-SUFFIX,example.com,DIRECT',
+      'MATCH,DIRECT',
+    ]);
+    final dns = map['dns'] as Map;
+    expect(dns['enable'], isTrue);
+    expect(dns['nameserver'], ['1.1.1.1']);
+    expect(dns['fallback'], ['8.8.8.8']);
+  });
+
   test('android runtime injects tun fd', () {
     final profile = Profile(
       id: 'p2',
