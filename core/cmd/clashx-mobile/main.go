@@ -28,6 +28,7 @@ var (
 	stateMu      sync.Mutex
 	coreRunning  bool
 	protectHooks = false
+	ownedTunFd   = -1
 )
 
 func main() {}
@@ -227,11 +228,19 @@ func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Point
 		if attached {
 			C.cx_jni_release(env)
 		}
+		if fd > 0 {
+			_ = syscall.Close(int(fd))
+		}
 		return fail(fmt.Errorf("Mihomo 内核启动失败: %w", err))
 	}
 
 	stateMu.Lock()
 	coreRunning = true
+	if fd > 0 {
+		ownedTunFd = int(fd)
+	} else {
+		ownedTunFd = -1
+	}
 	stateMu.Unlock()
 	return nil
 }
@@ -241,9 +250,16 @@ func Java_com_clashx_core_NativeCore_stop(env unsafe.Pointer, thiz unsafe.Pointe
 	stateMu.Lock()
 	wasRunning := coreRunning
 	coreRunning = false
+	tunFd := ownedTunFd
+	ownedTunFd = -1
 	stateMu.Unlock()
 	if wasRunning {
 		cxcore.StopAll()
+	}
+	if tunFd >= 0 {
+		// Guarantee the TUN file descriptor is closed so Android cancels the
+		// VPN interface (sing-tun may already have closed it; EBADF is fine).
+		_ = syscall.Close(tunFd)
 	}
 	removeProtectHook()
 	C.cx_jni_release(env)

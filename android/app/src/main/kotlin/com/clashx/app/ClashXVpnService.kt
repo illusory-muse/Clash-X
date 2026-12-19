@@ -235,8 +235,21 @@ class ClashXVpnService : VpnService() {
                 }
             }
             val pfd = builder.establish() ?: throw IllegalStateException("系统拒绝了 VPN 连接")
+            // Keep the original ParcelFileDescriptor attached so closing it on
+            // VPN-off always tears down the system VPN interface, even if the
+            // native core failed to start. The native core gets its own dup fd.
             tunPfd = pfd
-            fd = pfd.detachFd()
+            val nativePfd = try {
+                ParcelFileDescriptor.dup(pfd.fileDescriptor)
+            } catch (t: Throwable) {
+                try {
+                    pfd.close()
+                } catch (_: Throwable) {
+                }
+                tunPfd = null
+                throw IllegalStateException("无法复制 VPN 文件描述符: ${t.message}")
+            }
+            fd = nativePfd.detachFd()
         }
         CoreRuntime.vpnFd = fd
         CoreRuntime.vpnActive = useVpn

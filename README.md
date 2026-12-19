@@ -278,6 +278,7 @@ git push origin v1.0.0
 - **分段 Tab / 胶囊 Tab 阴影**：移除 `AppleSegmented` 与 `PillTabs` 选中项的 `BoxShadow`，并把 `AppleSegmented`（分应用代理「全部应用 / 白名单 / 黑名单」等）改为无动画、无 hover 底色的静态选中块，点击瞬间只有白色选中背景变化，不再出现阴影或过渡灰影。
 - **出口检测与总开关一致**：`/cx/exit-ip` 支持 `?direct=1` 直连探测。总开关打开时经内核本地代理端口检测代理出口 IP；总开关关闭时绕过核心直连探测真实本机出口 IP，切换开关后自动重新检测。
 - **配置更多菜单圆角**：去掉移动端下拉菜单外层浅色边框（它会叠在红色删除行底部形成白边瑕疵），改由外层裁剪保证底部圆角干净。
+- **Android 关闭 VPN 后残留导致断网**：之前 `Builder.establish()` 返回的 `ParcelFileDescriptor` 被直接 `detachFd()`，服务持有的 PFD 已失效，`close()` 是空操作；当原生内核停止/启动失败或切换本地内核时，若原生 fd 未被关闭，Android VPN 接口会残留并吞掉流量导致手机断网。现在保留原始 PFD 所有权，用 `ParcelFileDescriptor.dup()` 复制一份 fd 交给原生内核；停止时先 `NativeCore.stop()`，再关闭原始 PFD，Go 侧停止/启动失败路径也会显式 `syscall.Close` 原生 fd，双保险确保 VPN 接口一定被取消。
 
 ## 已知限制
 
