@@ -640,7 +640,6 @@ class AppController extends ChangeNotifier {
       await fetchConfigs(silent: true);
       await _refreshInfo();
       await fetchProxies(silent: true);
-      showToast(enable ? 'VPN 已连接' : 'VPN 已断开，内核继续运行');
       unawaited(_autoCheckExitIp());
     } catch (e) {
       final message = _errorText(e);
@@ -686,14 +685,12 @@ class AppController extends ChangeNotifier {
     settings.proxyEnabled = false;
     _resetRuntimeState();
     notifyListeners();
-    showToast('VPN 已断开');
   }
 
   Future<void> stopLocal({bool disableSystemProxy = true}) async {
     if (!running && !connecting && !_localMode) return;
     if (_stopping) return;
     _stopping = true;
-    final wasRunning = running;
     final elevated = _elevated;
     final controller = _controllerAddr;
     final secret = _secret;
@@ -730,7 +727,6 @@ class AppController extends ChangeNotifier {
     _resetRuntimeState();
     _stopping = false;
     notifyListeners();
-    if (wasRunning) showToast(isAndroid ? 'VPN 已断开' : '内核已停止');
   }
 
   void _resetRuntimeState({bool keepProxies = false}) {
@@ -796,13 +792,11 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       try {
         await _restartLocalCore(elevated: false);
-        showToast('代理已关闭（内核继续运行）');
       } catch (e) {
         _failStart(_errorText(e));
         _scheduleSupervisorRestart();
       }
     } else {
-      showToast('代理已关闭（内核继续运行）');
     }
     _scheduleExitCheck();
   }
@@ -838,7 +832,6 @@ class AppController extends ChangeNotifier {
     if (wantSys) {
       if (!running) {
         // The daemon is still starting; _onConnected will apply system proxy.
-        showToast('代理已开启，内核就绪后生效');
         return;
       }
       try {
@@ -847,7 +840,6 @@ class AppController extends ChangeNotifier {
           host: '127.0.0.1',
           port: mixedPort,
         );
-        showToast('代理已开启');
         _scheduleExitCheck();
       } catch (e) {
         settings.systemProxyEnabled = false;
@@ -857,7 +849,6 @@ class AppController extends ChangeNotifier {
         showToast((e.toString().replaceFirst('Exception: ', '')).trim());
       }
     } else {
-      showToast('代理已开启');
       _scheduleExitCheck();
     }
   }
@@ -1233,14 +1224,8 @@ class AppController extends ChangeNotifier {
     _syncActiveGroupForMode();
     await _persistSettings();
     notifyListeners();
-    final label = mode == 'rule'
-        ? '规则模式'
-        : mode == 'global'
-        ? '全局模式'
-        : '直连模式';
     final api = _api;
     if (!running || api == null) {
-      showToast('已选择$label');
       return;
     }
     try {
@@ -1252,7 +1237,6 @@ class AppController extends ChangeNotifier {
       } else {
         await api.patchConfigs({'mode': mode});
       }
-      showToast(label);
       _scheduleExitCheck(500);
     } catch (e) {
       settings.mode = previousMode;
@@ -1272,7 +1256,6 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       final api = _api;
       if (!running || api == null) {
-        showToast(value ? 'TUN 已开启' : 'TUN 已关闭');
         return;
       }
       try {
@@ -1283,8 +1266,6 @@ class AppController extends ChangeNotifier {
         final actual = settings.tunEnabled;
         if (actual != value) {
           showToast(value ? 'TUN 开启失败（后端可能缺少管理员权限）' : 'TUN 关闭失败');
-        } else {
-          showToast(value ? 'TUN 已开启' : 'TUN 已关闭');
         }
       } catch (e) {
         settings.tunEnabled = prev;
@@ -1329,7 +1310,6 @@ class AppController extends ChangeNotifier {
     await _persistSettings();
     notifyListeners();
     if (!wasActive) {
-      showToast('TUN 已关闭');
       return;
     }
     _masterSwitching = true;
@@ -1337,7 +1317,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       await _restartLocalCore(elevated: false);
-      showToast(settings.proxyEnabled ? 'TUN 已关闭，系统代理保持开启' : 'TUN 已关闭');
       _scheduleExitCheck();
     } catch (e) {
       _failStart(_errorText(e));
@@ -1370,7 +1349,6 @@ class AppController extends ChangeNotifier {
         settings.resumeSystemProxyEnabled = true;
         await _persistSettings();
         notifyListeners();
-        showToast('系统代理已开启');
         _scheduleExitCheck();
       } catch (e) {
         settings.systemProxyEnabled = false;
@@ -1392,7 +1370,6 @@ class AppController extends ChangeNotifier {
     if (!settings.tunEnabled) settings.proxyEnabled = false;
     await _persistSettings();
     notifyListeners();
-    showToast(settings.proxyEnabled ? '系统代理已关闭，TUN 保持开启' : '系统代理已关闭');
     _scheduleExitCheck();
   }
 
@@ -1466,13 +1443,11 @@ class AppController extends ChangeNotifier {
   void toggleLogPause() {
     _logStore.paused = !_logStore.paused;
     notifyListeners();
-    showToast(_logStore.paused ? '日志输出已暂停' : '日志输出已恢复');
   }
 
   void clearLogs() {
     _logStore.clear();
     notifyListeners();
-    showToast('已清空日志');
   }
 
   // ---------------------------------------------------------------------------

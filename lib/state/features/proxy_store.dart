@@ -193,7 +193,6 @@ class ProxyStore {
     _onChanged();
     try {
       await api.selectProxy(group.name, nodeName);
-      _onToast('${group.name} → $nodeName');
     } catch (e) {
       groups = groups
           .map(
@@ -278,7 +277,6 @@ class ProxyStore {
     }).toList();
     testingLatency = false;
     _onChanged();
-    _onToast('$groupName 测速完成');
   }
 
   void clearGroups() {

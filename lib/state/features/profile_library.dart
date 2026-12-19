@@ -91,7 +91,6 @@ class ProfileLibrary {
     if (_runningProvider()) {
       try {
         await _applyActiveProfile();
-        _onToast('已切换配置：${profile.name}');
       } catch (e) {
         activeProfileId = previousId;
         await persist();
@@ -103,7 +102,6 @@ class ProfileLibrary {
       }
       _onRefreshProxies();
     } else {
-      _onToast('已切换配置：${profile.name}');
     }
   }
 
@@ -253,7 +251,6 @@ class ProfileLibrary {
       }
       if (activeProfileId == id) _onRefreshProxies();
       _onChanged();
-      _onToast('订阅 ${profile.name} 已更新');
       return true;
     } catch (e) {
       _onToast('更新失败：${_describeError(e)}');
@@ -312,9 +309,7 @@ class ProfileLibrary {
     }
     if (activeChanged) _onRefreshProxies();
     _onChanged();
-    if (failed == 0) {
-      _onToast('全部订阅已更新（$success 个）');
-    } else {
+    if (failed > 0) {
       _onToast('已更新 $success 个订阅，$failed 个失败');
     }
   }
@@ -327,7 +322,6 @@ class ProfileLibrary {
     }
     await persist();
     _onChanged();
-    final deletedLast = profiles.isEmpty;
     if (wasActive && _runningProvider()) {
       try {
         await _applyActiveProfile();
@@ -336,6 +330,5 @@ class ProfileLibrary {
         return;
       }
     }
-    _onToast(deletedLast ? '已删除最后一个配置（内核保持运行）' : '已删除配置');
   }
 }

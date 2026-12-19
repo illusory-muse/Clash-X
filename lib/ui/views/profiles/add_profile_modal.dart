@@ -84,9 +84,7 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
         await c.addLocalProfile(name: name, content: _fileContent!);
       }
       if (!mounted) return;
-      final importedName = c.activeProfileOrNull?.name ?? '';
       Navigator.of(context).pop();
-      c.showToast('已导入 $importedName 并生效');
     } catch (e) {
       if (!mounted) return;
       var message = e.toString();

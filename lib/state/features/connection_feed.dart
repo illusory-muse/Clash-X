@@ -55,7 +55,6 @@ class ConnectionFeed {
       items = items.where((c) => c.id != item.id).toList();
       _signature = '';
       _onChanged();
-      _onToast('已断开连接');
     } catch (e) {
       _onToast(_describeError(e));
     }
@@ -69,7 +68,6 @@ class ConnectionFeed {
       items = [];
       _signature = '';
       _onChanged();
-      _onToast('已清空全部连接');
     } catch (e) {
       _onToast(_describeError(e));
     }

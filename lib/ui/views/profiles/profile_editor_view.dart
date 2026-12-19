@@ -42,7 +42,6 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     if (_saving) return;
     setState(() => _saving = true);
     final c = widget.controller;
-    final wasRunning = c.running;
     try {
       if (widget.isOverride) {
         await c.saveProfile(
@@ -54,7 +53,6 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
       }
       if (!mounted) return;
       c.closeEditor();
-      c.showToast(wasRunning ? '配置已保存并热重载' : '配置已保存，启动内核后生效');
     } catch (e) {
       if (!mounted) return;
       var message = e.toString();
