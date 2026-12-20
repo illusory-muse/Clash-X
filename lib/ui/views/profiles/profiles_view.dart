@@ -6,10 +6,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../theme/cx_theme.dart';
-import '../../../utils/format.dart';
 import '../../widgets/action_fab.dart';
 import '../../widgets/common.dart';
-import '../control_view.dart' show AppScope;
+import '../../app_scope.dart';
 
 import 'add_profile_modal.dart';
 import 'edit_profile_modal.dart';
@@ -23,16 +22,38 @@ class ProfilesView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
-    return isMobile ? _buildMobile(context, c) : _buildDesktop(context, c);
+    // The v1 library persists newest first, including existing installations.
+    final ordered = c.profiles.reversed;
+    return isMobile
+        ? _buildMobile(context, c, ordered)
+        : _buildDesktop(context, c, ordered);
   }
 
-  int _nodesFor(Profile p, AppController c, bool active) {
-    final raw = countProxyNodes(p.rawYaml);
-    final live = active ? c.leafNodeCount : 0;
-    return math.max(raw, live);
+  Widget _card(BuildContext context, AppController c, Profile profile) {
+    final id = profile.id;
+    final active = id == c.activeProfileId;
+    return ProfileCard(
+      key: isMobile ? ValueKey(id) : null,
+      mobile: isMobile,
+      profile: profile,
+      active: active,
+      updating: c.updatingProfiles.contains(id),
+      nodes: active
+          ? math.max(profile.nodeCount, c.leafNodeCount)
+          : profile.nodeCount,
+      onSelect: () => c.selectProfile(id),
+      onUpdate: () => c.updateProfile(id),
+      onEdit: () => showEditProfileModal(context, c, profile),
+      onPreview: () => c.previewProfile(id),
+      onDelete: () => c.deleteProfile(id),
+    );
   }
 
-  Widget _buildDesktop(BuildContext context, AppController c) {
+  Widget _buildDesktop(
+    BuildContext context,
+    AppController c,
+    Iterable<Profile> ordered,
+  ) {
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
       child: Column(
@@ -48,13 +69,13 @@ class ProfilesView extends StatelessWidget {
                 ),
               ),
               SoftButton(
-                label: '全部更新',
+                label: '更新',
                 icon: LucideIcons.refreshCw,
                 onTap: c.updateAllProfiles,
               ),
               const SizedBox(width: 8),
               PrimaryButton(
-                label: '添加订阅',
+                label: '添加',
                 icon: LucideIcons.plus,
                 onTap: () => showAddProfileModal(context, c),
               ),
@@ -74,21 +95,11 @@ class ProfilesView extends StatelessWidget {
                   spacing: gap,
                   runSpacing: gap,
                   children: [
-                    for (final p in c.profiles)
+                    for (final p in ordered)
                       SizedBox(
+                        key: ValueKey(p.id),
                         width: itemWidth,
-                        child: DesktopProfileCard(
-                          profile: p,
-                          active: p.id == c.activeProfileId,
-                          updating: c.updatingProfiles.contains(p.id),
-                          nodes: _nodesFor(p, c, p.id == c.activeProfileId),
-                          onSelect: () => c.selectProfile(p.id),
-                          onUpdate: () => c.updateProfile(p.id),
-                          onEdit: () => showEditProfileModal(context, c, p),
-                          onEditOverride: () =>
-                              c.openEditor(p.id, override: true),
-                          onDelete: () => c.deleteProfile(p.id),
-                        ),
+                        child: _card(context, c, p),
                       ),
                   ],
                 );
@@ -99,7 +110,11 @@ class ProfilesView extends StatelessWidget {
     );
   }
 
-  Widget _buildMobile(BuildContext context, AppController c) {
+  Widget _buildMobile(
+    BuildContext context,
+    AppController c,
+    Iterable<Profile> ordered,
+  ) {
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -118,23 +133,8 @@ class ProfilesView extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
             itemCount: c.profiles.length,
             separatorBuilder: (_, _) => const SizedBox(height: 12),
-            itemBuilder: (context, index) {
-              final profile = c.profiles[index];
-              final id = profile.id;
-              final active = id == c.activeProfileId;
-              return MobileProfileCard(
-                key: ValueKey(id),
-                profile: profile,
-                active: active,
-                updating: c.updatingProfiles.contains(id),
-                nodes: _nodesFor(profile, c, active),
-                onSelect: () => c.selectProfile(id),
-                onEdit: () => showEditProfileModal(context, c, profile),
-                onEditOverride: () => c.openEditor(id, override: true),
-                onUpdate: () => c.updateProfile(id),
-                onDelete: () => c.deleteProfile(id),
-              );
-            },
+            itemBuilder: (context, index) =>
+                _card(context, c, ordered.elementAt(index)),
           ),
         Positioned(
           right: 16,

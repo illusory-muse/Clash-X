@@ -6,414 +6,237 @@ import '../../../theme/cx_theme.dart';
 import '../../../utils/format.dart';
 import '../../widgets/common.dart';
 
-class ProfileMenuButton extends StatefulWidget {
-  const ProfileMenuButton({
-    super.key,
+class _MenuPosition extends SingleChildLayoutDelegate {
+  const _MenuPosition(this.anchor, this.offset, this.insets);
+  final Rect anchor;
+  final Offset offset;
+  final EdgeInsets insets;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen().deflate(insets + const EdgeInsets.all(8));
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final safe = (insets + const EdgeInsets.all(8)).deflateRect(
+      Offset.zero & size,
+    );
+    final below = anchor.bottom + offset.dy;
+    final above = anchor.top - offset.dy - childSize.height;
+    final y = below + childSize.height <= safe.bottom ? below : above;
+    return Offset(
+      (anchor.right + offset.dx - childSize.width)
+          .clamp(safe.left, safe.right - childSize.width)
+          .toDouble(),
+      y.clamp(safe.top, safe.bottom - childSize.height).toDouble(),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_MenuPosition old) =>
+      old.anchor != anchor || old.offset != offset || old.insets != insets;
+}
+
+class _ProfileMenu extends StatefulWidget {
+  const _ProfileMenu({
+    required this.mobile,
+    required this.updating,
     required this.onEdit,
-    required this.onEditOverride,
+    required this.onPreview,
+    required this.onUpdate,
     required this.onDelete,
   });
 
+  final bool mobile;
+  final bool updating;
   final VoidCallback onEdit;
-  final VoidCallback onEditOverride;
+  final VoidCallback onPreview;
+  final VoidCallback? onUpdate;
   final VoidCallback onDelete;
 
   @override
-  State<ProfileMenuButton> createState() => _ProfileMenuButtonState();
+  State<_ProfileMenu> createState() => _ProfileMenuState();
 }
 
-class _ProfileMenuButtonState extends State<ProfileMenuButton> {
-  final OverlayPortalController _portal = OverlayPortalController();
-  final LayerLink _link = LayerLink();
+class _ProfileMenuState extends State<_ProfileMenu> {
+  final _portal = OverlayPortalController();
 
-  void _toggle() {
-    if (_portal.isShowing) {
-      _portal.hide();
-    } else {
-      _portal.show();
-    }
-    setState(() {});
-  }
-
-  void _hide() {
-    if (_portal.isShowing) {
-      _portal.hide();
-      setState(() {});
-    }
-  }
+  void _dismiss() => setState(_portal.hide);
 
   @override
   Widget build(BuildContext context) {
-    final cx = context.cx;
-    final overlay = Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: _hide,
-          ),
-        ),
-        CompositedTransformFollower(
-          link: _link,
-          showWhenUnlinked: false,
-          targetAnchor: Alignment.bottomRight,
-          followerAnchor: Alignment.topRight,
-          offset: const Offset(0, 6),
-          child: Material(
-            color: Colors.transparent,
-            child: Container(
-              width: 164,
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: cx.isDark ? const Color(0xFF242834) : Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: cx.borderSoft),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(
-                      alpha: cx.isDark ? 0.55 : 0.16,
-                    ),
-                    blurRadius: 28,
-                    spreadRadius: -6,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _MenuRow(
-                    icon: LucideIcons.fileCode2,
-                    label: '编辑',
-                    onTap: () {
-                      _hide();
-                      widget.onEdit();
-                    },
-                  ),
-                  _MenuRow(
-                    icon: LucideIcons.layers,
-                    label: '覆写',
-                    onTap: () {
-                      _hide();
-                      widget.onEditOverride();
-                    },
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Divider(height: 1, color: cx.borderSoft),
-                  ),
-                  _MenuRow(
-                    icon: LucideIcons.trash2,
-                    label: '删除',
-                    danger: true,
-                    onTap: () {
-                      _hide();
-                      widget.onDelete();
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-
-    return OverlayPortal(
+    final mobile = widget.mobile;
+    return OverlayPortal.overlayChildLayoutBuilder(
       controller: _portal,
-      overlayChildBuilder: (_) => overlay,
-      child: CompositedTransformTarget(
-        link: _link,
-        child: SoftIconButton(
-          icon: LucideIcons.moreHorizontal,
-          size: 28,
-          iconSize: 14,
-          bg: cx.glassSubtle,
-          active: _portal.isShowing,
-          tooltip: '更多操作',
-          onTap: _toggle,
+      overlayChildBuilder: (context, info) {
+        final anchor = MatrixUtils.transformRect(
+          info.childPaintTransform,
+          Offset.zero & info.childSize,
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _dismiss,
+            ),
+            CustomSingleChildLayout(
+              delegate: _MenuPosition(
+                anchor,
+                mobile ? const Offset(4, 0) : const Offset(0, 6),
+                MediaQuery.paddingOf(context),
+              ),
+              child: SingleChildScrollView(child: _menu(context)),
+            ),
+          ],
+        );
+      },
+      child: SoftIconButton(
+        icon: mobile ? LucideIcons.moreVertical : LucideIcons.moreHorizontal,
+        size: mobile ? 32 : 28,
+        iconSize: mobile ? 16 : 14,
+        radius: mobile ? 999 : 8,
+        active: _portal.isShowing,
+        tooltip: '更多操作',
+        onTap: () => setState(_portal.toggle),
+      ),
+    );
+  }
+
+  Widget _menu(BuildContext context) {
+    final mobile = widget.mobile;
+    final cx = context.cx;
+    Widget row(
+      IconData icon,
+      String label,
+      VoidCallback? action, {
+      bool divider = false,
+      bool danger = false,
+    }) => _MenuRow(
+      icon: icon,
+      label: label,
+      mobile: mobile,
+      divider: mobile && divider,
+      danger: danger,
+      onTap: action == null
+          ? null
+          : () {
+              _dismiss();
+              action();
+            },
+    );
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        width: mobile ? 192 : 164,
+        padding: mobile ? null : const EdgeInsets.all(6),
+        clipBehavior: mobile ? Clip.antiAlias : Clip.none,
+        decoration: BoxDecoration(
+          color: cx.isDark ? const Color(0xFF242834) : Colors.white,
+          borderRadius: BorderRadius.circular(mobile ? 16 : 12),
+          border: mobile ? null : Border.all(color: cx.borderSoft),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(
+                alpha: cx.isDark
+                    ? 0.55
+                    : mobile
+                    ? 0.22
+                    : 0.16,
+              ),
+              blurRadius: mobile ? 36 : 28,
+              spreadRadius: -6,
+              offset: Offset(0, mobile ? 14 : 10),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            row(LucideIcons.fileCode2, '编辑', widget.onEdit),
+            row(LucideIcons.eye, '预览', widget.onPreview, divider: true),
+            if (widget.onUpdate != null)
+              row(
+                LucideIcons.refreshCw,
+                widget.updating ? '正在更新...' : '更新',
+                widget.updating ? null : widget.onUpdate,
+                divider: true,
+              ),
+            if (!mobile)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Divider(height: 1, color: cx.borderSoft),
+              ),
+            row(LucideIcons.trash2, '删除', widget.onDelete, danger: true),
+          ],
         ),
       ),
     );
   }
 }
 
-class _MenuRow extends StatefulWidget {
+class _MenuRow extends StatelessWidget {
   const _MenuRow({
     required this.icon,
     required this.label,
+    required this.mobile,
+    required this.divider,
+    required this.danger,
     required this.onTap,
-    this.danger = false,
   });
-
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
-  final bool danger;
-
-  @override
-  State<_MenuRow> createState() => _MenuRowState();
-}
-
-class _MenuRowState extends State<_MenuRow> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final color = widget.danger ? cx.bad : (_hover ? cx.text1 : cx.text1);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: _hover
-                ? (widget.danger
-                      ? cx.bad.withValues(alpha: 0.10)
-                      : cx.accent.withValues(alpha: 0.10))
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                widget.icon,
-                size: 14,
-                color: widget.danger ? cx.bad : cx.text2,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                widget.label,
-                style: context.text(
-                  size: 12,
-                  color: color,
-                  weight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MobileProfileMenuButton extends StatefulWidget {
-  const _MobileProfileMenuButton({
-    required this.updating,
-    required this.onEdit,
-    required this.onEditOverride,
-    required this.onUpdate,
-    required this.onDelete,
-  });
-
-  final bool updating;
-  final VoidCallback onEdit;
-  final VoidCallback onEditOverride;
-  final VoidCallback onUpdate;
-  final VoidCallback onDelete;
-
-  @override
-  State<_MobileProfileMenuButton> createState() =>
-      _MobileProfileMenuButtonState();
-}
-
-class _MobileProfileMenuButtonState extends State<_MobileProfileMenuButton> {
-  final OverlayPortalController _portal = OverlayPortalController();
-  final LayerLink _link = LayerLink();
-
-  void _toggle() {
-    if (_portal.isShowing) {
-      _portal.hide();
-    } else {
-      _portal.show();
-    }
-    setState(() {});
-  }
-
-  void _hide() {
-    if (_portal.isShowing) {
-      _portal.hide();
-      setState(() {});
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final overlay = Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: _hide,
-          ),
-        ),
-        CompositedTransformFollower(
-          link: _link,
-          showWhenUnlinked: false,
-          targetAnchor: Alignment.bottomRight,
-          followerAnchor: Alignment.topRight,
-          offset: const Offset(4, 0),
-          child: Material(
-            color: Colors.transparent,
-            child: Container(
-              width: 192,
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                color: cx.isDark ? const Color(0xFF242834) : Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(
-                      alpha: cx.isDark ? 0.55 : 0.22,
-                    ),
-                    blurRadius: 36,
-                    spreadRadius: -6,
-                    offset: const Offset(0, 14),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _MobileMenuRow(
-                    icon: LucideIcons.fileCode2,
-                    label: '编辑',
-                    onTap: () {
-                      _hide();
-                      widget.onEdit();
-                    },
-                  ),
-                  _MobileMenuRow(
-                    icon: LucideIcons.layers,
-                    label: '覆写',
-                    divider: true,
-                    onTap: () {
-                      _hide();
-                      widget.onEditOverride();
-                    },
-                  ),
-                  _MobileMenuRow(
-                    icon: LucideIcons.refreshCw,
-                    label: widget.updating ? '正在更新...' : '更新',
-                    divider: true,
-                    onTap: widget.updating
-                        ? null
-                        : () {
-                            _hide();
-                            widget.onUpdate();
-                          },
-                  ),
-                  _MobileMenuRow(
-                    icon: LucideIcons.trash2,
-                    label: '删除',
-                    danger: true,
-                    onTap: () {
-                      _hide();
-                      widget.onDelete();
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-
-    return OverlayPortal(
-      controller: _portal,
-      overlayChildBuilder: (_) => overlay,
-      child: CompositedTransformTarget(
-        link: _link,
-        child: SoftIconButton(
-          icon: LucideIcons.moreVertical,
-          size: 32,
-          iconSize: 16,
-          radius: 999,
-          bg: cx.glassSubtle,
-          active: _portal.isShowing,
-          tooltip: '更多操作',
-          onTap: _toggle,
-        ),
-      ),
-    );
-  }
-}
-
-class _MobileMenuRow extends StatefulWidget {
-  const _MobileMenuRow({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.divider = false,
-    this.danger = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
+  final bool mobile;
   final bool divider;
   final bool danger;
-
-  @override
-  State<_MobileMenuRow> createState() => _MobileMenuRowState();
-}
-
-class _MobileMenuRowState extends State<_MobileMenuRow> {
-  bool _hover = false;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final danger = widget.danger;
-    final fg = danger ? Colors.white : cx.text1;
-    final iconColor = danger ? Colors.white : cx.text2;
-    final background = danger
-        ? const Color(0xFFDC2626)
-        : (_hover ? cx.accent.withValues(alpha: 0.06) : Colors.transparent);
-    return MouseRegion(
-      cursor: widget.onTap == null
-          ? MouseCursor.defer
-          : SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            color: background,
-            border: widget.divider
-                ? Border(top: BorderSide(color: cx.borderSoft))
-                : null,
-          ),
-          child: Opacity(
-            opacity: danger && _hover ? 0.9 : 1,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  Icon(widget.icon, size: 16, color: iconColor),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      widget.label,
-                      style: context.text(
-                        size: 13,
-                        weight: FontWeight.w500,
-                        color: fg,
-                      ),
+    final solid = mobile && danger;
+    final dangerColor = solid ? Colors.white : cx.bad;
+    return HoverRegion(
+      onTap: onTap,
+      builder: (context, hover) => Container(
+        decoration: BoxDecoration(
+          color: solid
+              ? const Color(0xFFDC2626)
+              : hover
+              ? (danger ? cx.bad : cx.accent).withValues(
+                  alpha: mobile ? 0.06 : 0.10,
+                )
+              : Colors.transparent,
+          borderRadius: mobile ? null : BorderRadius.circular(8),
+          border: divider
+              ? Border(top: BorderSide(color: cx.borderSoft))
+              : null,
+        ),
+        child: Opacity(
+          opacity: solid && hover ? 0.9 : 1,
+          child: Padding(
+            padding: mobile
+                ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
+                : const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              spacing: mobile ? 12 : 8,
+              children: [
+                Icon(
+                  icon,
+                  size: mobile ? 16 : 14,
+                  color: danger ? dangerColor : cx.text2,
+                ),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: context.text(
+                      size: mobile ? 13 : 12,
+                      weight: FontWeight.w500,
+                      color: danger ? dangerColor : cx.text1,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -422,10 +245,10 @@ class _MobileMenuRowState extends State<_MobileMenuRow> {
   }
 }
 
-
-class DesktopProfileCard extends StatelessWidget {
-  const DesktopProfileCard({
+class ProfileCard extends StatelessWidget {
+  const ProfileCard({
     super.key,
+    required this.mobile,
     required this.profile,
     required this.active,
     required this.updating,
@@ -433,10 +256,11 @@ class DesktopProfileCard extends StatelessWidget {
     required this.onSelect,
     required this.onUpdate,
     required this.onEdit,
-    required this.onEditOverride,
+    required this.onPreview,
     required this.onDelete,
   });
 
+  final bool mobile;
   final Profile profile;
   final bool active;
   final bool updating;
@@ -444,7 +268,7 @@ class DesktopProfileCard extends StatelessWidget {
   final VoidCallback onSelect;
   final VoidCallback onUpdate;
   final VoidCallback onEdit;
-  final VoidCallback onEditOverride;
+  final VoidCallback onPreview;
   final VoidCallback onDelete;
 
   @override
@@ -461,130 +285,50 @@ class DesktopProfileCard extends StatelessWidget {
         children: [
           Row(
             children: [
+              if (mobile) ...[
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: active ? cx.good : cx.borderStrong,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
               Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        profile.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.text(size: 14, weight: FontWeight.w600),
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  profile.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text(
+                    size: 14,
+                    weight: mobile ? FontWeight.w700 : FontWeight.w600,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
-              SoftIconButton(
-                icon: LucideIcons.refreshCw,
-                size: 28,
-                iconSize: 14,
-                bg: cx.glassSubtle,
-                tooltip: '更新订阅',
-                onTap: updating ? null : onUpdate,
-              ),
-              const SizedBox(width: 4),
-              ProfileMenuButton(
-                onEdit: onEdit,
-                onEditOverride: onEditOverride,
-                onDelete: onDelete,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Text(
-                '$nodes 个节点',
-                style: context.text(size: 11, color: cx.text3),
-              ),
-              const Spacer(),
-              Text(
-                '更新于 ${formatRelativeTime(profile.updatedAt)}',
-                style: context.text(size: 11, color: cx.text3),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-
-class MobileProfileCard extends StatelessWidget {
-  const MobileProfileCard({
-    super.key,
-    required this.profile,
-    required this.active,
-    required this.updating,
-    required this.nodes,
-    required this.onSelect,
-    required this.onEdit,
-    required this.onEditOverride,
-    required this.onUpdate,
-    required this.onDelete,
-  });
-
-  final Profile profile;
-  final bool active;
-  final bool updating;
-  final int nodes;
-  final VoidCallback onSelect;
-  final VoidCallback onEdit;
-  final VoidCallback onEditOverride;
-  final VoidCallback onUpdate;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    return GlassCard(
-      radius: 13,
-      padding: const EdgeInsets.all(16),
-      active: active,
-      hoverable: true,
-      onTap: onSelect,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  color: active ? cx.good : cx.borderStrong,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        profile.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.text(size: 14, weight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              _MobileProfileMenuButton(
+              if (!mobile) ...[
+                if (profile.isSubscription)
+                  SoftIconButton(
+                    icon: LucideIcons.refreshCw,
+                    tooltip: '更新订阅',
+                    // Keep the tap inside the button, not the profile selector.
+                    onTap: updating ? () {} : onUpdate,
+                  ),
+                const SizedBox(width: 4),
+              ],
+              _ProfileMenu(
+                mobile: mobile,
                 updating: updating,
                 onEdit: onEdit,
-                onEditOverride: onEditOverride,
-                onUpdate: onUpdate,
+                onPreview: onPreview,
+                onUpdate: mobile && profile.isSubscription ? onUpdate : null,
                 onDelete: onDelete,
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: mobile ? 12 : 14),
           Row(
             children: [
               Text(
@@ -603,4 +347,3 @@ class MobileProfileCard extends StatelessWidget {
     );
   }
 }
-

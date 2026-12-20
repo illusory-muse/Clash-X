@@ -1,0 +1,292 @@
+import 'package:flutter/material.dart';
+
+import '../../theme/cx_theme.dart';
+
+class SoftIconButton extends StatefulWidget {
+  const SoftIconButton({
+    super.key,
+    required this.icon,
+    this.onTap,
+    this.size = 28,
+    this.iconSize = 14,
+    this.bg,
+    this.fg,
+    this.radius = 8,
+    this.border,
+    this.tooltip,
+    this.danger = false,
+    this.active = false,
+    this.padding = EdgeInsets.zero,
+  });
+
+  final IconData icon;
+  final VoidCallback? onTap;
+  final double size;
+  final double iconSize;
+  final Color? bg;
+  final Color? fg;
+  final double radius;
+  final BoxBorder? border;
+  final String? tooltip;
+  final bool danger;
+  final bool active;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  State<SoftIconButton> createState() => _SoftIconButtonState();
+}
+
+class _SoftIconButtonState extends State<SoftIconButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    Color bg = widget.bg ?? cx.glassSubtle;
+    Color fg = widget.fg ?? cx.text2;
+    if (widget.active) {
+      bg = cx.accentSoft;
+      fg = cx.accent;
+    }
+    if (_hover) {
+      if (widget.danger) {
+        fg = cx.bad;
+      } else if (widget.active) {
+        fg = cx.accent;
+      } else {
+        fg = cx.text1;
+      }
+    }
+    Widget child = AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      width: widget.size,
+      height: widget.size,
+      padding: widget.padding == EdgeInsets.zero ? EdgeInsets.zero : null,
+      decoration: BoxDecoration(
+        color: bg,
+        border: widget.border,
+        borderRadius: BorderRadius.circular(widget.radius),
+      ),
+      child: Center(
+        child: Icon(widget.icon, size: widget.iconSize, color: fg),
+      ),
+    );
+    if (widget.onTap != null) {
+      child = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: child,
+        ),
+      );
+    }
+    if (widget.tooltip != null) {
+      child = Tooltip(message: widget.tooltip!, child: child);
+    }
+    return child;
+  }
+}
+
+class PrimaryButton extends StatefulWidget {
+  const PrimaryButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.height = 34,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14),
+    this.enabled = true,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final IconData? icon;
+  final double height;
+  final EdgeInsetsGeometry padding;
+  final bool enabled;
+
+  @override
+  State<PrimaryButton> createState() => _PrimaryButtonState();
+}
+
+class _PrimaryButtonState extends State<PrimaryButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    return MouseRegion(
+      cursor: widget.enabled && widget.onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTap: widget.enabled ? widget.onTap : null,
+        child: AnimatedScale(
+          scale: _pressed ? 0.96 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            height: widget.height,
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              color: widget.enabled
+                  ? cx.accent
+                  : cx.accent.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: widget.enabled
+                  ? [
+                      BoxShadow(
+                        color: cx.accent.withValues(alpha: 0.28),
+                        blurRadius: 10,
+                        spreadRadius: -3,
+                        offset: const Offset(0, 3),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (widget.icon != null) ...[
+                  Icon(widget.icon, size: 14, color: Colors.white),
+                  const SizedBox(width: 5),
+                ],
+                Text(
+                  widget.label,
+                  style: context.text(
+                    size: 12,
+                    weight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SoftButton extends StatefulWidget {
+  const SoftButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.height = 34,
+    this.bg,
+    this.fg,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12),
+    this.border = true,
+    this.active = false,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final IconData? icon;
+  final double height;
+  final Color? bg;
+  final Color? fg;
+  final EdgeInsetsGeometry padding;
+  final bool border;
+  final bool active;
+
+  @override
+  State<SoftButton> createState() => _SoftButtonState();
+}
+
+class _SoftButtonState extends State<SoftButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    final bg = widget.active ? cx.accentSoft : (widget.bg ?? cx.glassCard);
+    final fg = widget.active
+        ? cx.accent
+        : (widget.fg ?? (_hover ? cx.text1 : cx.text2));
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          height: widget.height,
+          padding: widget.padding,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: widget.border ? cx.borderSoft : Colors.transparent,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (widget.icon != null) ...[
+                Icon(widget.icon, size: 14, color: fg),
+                const SizedBox(width: 5),
+              ],
+              Text(
+                widget.label,
+                style: context.text(
+                  size: 12,
+                  weight: FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Smooth hover region used for many small icon-only controls.
+class HoverRegion extends StatefulWidget {
+  const HoverRegion({
+    super.key,
+    required this.builder,
+    this.onTap,
+    this.cursor = SystemMouseCursors.click,
+  });
+
+  final Widget Function(BuildContext context, bool hover) builder;
+  final VoidCallback? onTap;
+  final MouseCursor cursor;
+
+  @override
+  State<HoverRegion> createState() => _HoverRegionState();
+}
+
+class _HoverRegionState extends State<HoverRegion> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: widget.onTap == null ? MouseCursor.defer : widget.cursor,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: widget.builder(context, _hover),
+      ),
+    );
+  }
+}

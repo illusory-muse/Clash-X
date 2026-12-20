@@ -1,0 +1,305 @@
+part of '../control_view.dart';
+
+class _RefreshAction extends StatefulWidget {
+  const _RefreshAction({
+    required this.spinning,
+    required this.onTap,
+    this.size = 14,
+    this.tooltip,
+  });
+
+  final bool spinning;
+  final VoidCallback? onTap;
+  final double size;
+  final String? tooltip;
+
+  @override
+  State<_RefreshAction> createState() => _RefreshActionState();
+}
+
+class _RefreshActionState extends State<_RefreshAction>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ac = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.spinning) _ac.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RefreshAction oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.spinning && !_ac.isAnimating) {
+      _ac.repeat();
+    } else if (!widget.spinning && _ac.isAnimating) {
+      _ac.stop();
+      _ac.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ac.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    return HoverRegion(
+      onTap: widget.onTap,
+      builder: (context, hover) {
+        final icon = RotationTransition(
+          turns: _ac,
+          child: Icon(
+            LucideIcons.refreshCw,
+            size: widget.size,
+            color: hover ? cx.text1 : cx.text3,
+          ),
+        );
+        final padded = Padding(padding: const EdgeInsets.all(4), child: icon);
+        if (widget.tooltip == null) return padded;
+        return Tooltip(message: widget.tooltip!, child: padded);
+      },
+    );
+  }
+}
+
+class _DesktopHero extends StatelessWidget {
+  const _DesktopHero();
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    final c = AppScope.of(context);
+    final down = formatSpeed(c.running ? c.downSpeed : 0);
+    final up = formatSpeed(c.running ? c.upSpeed : 0);
+    final exit = c.exitIpInfo;
+    final ipText = c.checkingExitIp ? '检测中...' : (exit?.ip ?? '—');
+    final regionText = c.checkingExitIp
+        ? '正在探测出口'
+        : (exit != null
+              ? exit.region
+              : (c.exitIpError ?? (c.running ? '点击刷新检测出口' : '内核未运行')));
+
+    return GlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final exitInfo = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      StatusOrb(on: c.running, size: 8),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          ipText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.text(
+                            size: 16,
+                            weight: FontWeight.w700,
+                            mono: true,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      _RefreshAction(
+                        spinning: c.checkingExitIp,
+                        onTap: c.running ? () => c.checkExitIp() : null,
+                        size: 14,
+                        tooltip: '重新检测出口',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    regionText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text(size: 11, color: cx.text3),
+                  ),
+                ],
+              );
+              final speeds = Wrap(
+                spacing: 16,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.end,
+                children: [
+                  _SpeedBlock(
+                    label: '↓ 下载',
+                    value: down.value,
+                    unit: down.unit,
+                  ),
+                  _SpeedBlock(label: '↑ 上传', value: up.value, unit: up.unit),
+                ],
+              );
+              if (constraints.maxWidth <= 470) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 10,
+                  children: [exitInfo, speeds],
+                );
+              }
+              return Row(
+                spacing: 16,
+                children: [
+                  Expanded(child: exitInfo),
+                  speeds,
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 56,
+            child: SpeedChart(
+              downHistory: c.downHistory,
+              upHistory: c.upHistory,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SpeedBlock extends StatelessWidget {
+  const _SpeedBlock({
+    required this.label,
+    required this.value,
+    required this.unit,
+  });
+
+  final String label;
+  final String value;
+  final String unit;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: context.text(size: 11, color: cx.text3)),
+        const SizedBox(height: 2),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              value,
+              style: context.text(
+                size: 20,
+                weight: FontWeight.w600,
+                mono: true,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Text(
+              unit,
+              style: context.text(size: 11, color: cx.text3, mono: true),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _MobileHeroChart extends StatelessWidget {
+  const _MobileHeroChart();
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    final c = AppScope.of(context);
+    final down = formatSpeed(c.running ? c.downSpeed : 0);
+    final up = formatSpeed(c.running ? c.upSpeed : 0);
+    return GlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  Icon(LucideIcons.gauge, size: 16, color: cx.text2),
+                  Text(
+                    '网络速度',
+                    style: context.text(size: 12, weight: FontWeight.w600),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  _MobileSpeed(speed: up, upload: true),
+                  _MobileSpeed(speed: down, upload: false),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 108,
+            child: SpeedChart(
+              downHistory: c.downHistory,
+              upHistory: c.upHistory,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileSpeed extends StatelessWidget {
+  const _MobileSpeed({required this.speed, required this.upload});
+
+  final ValueUnit speed;
+  final bool upload;
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    final style = context.text(size: 11, mono: true);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(upload ? '↑ ' : '↓ ', style: style.copyWith(color: cx.text2)),
+        Text(
+          speed.value,
+          style: style.copyWith(
+            fontWeight: upload ? FontWeight.w500 : FontWeight.w600,
+          ),
+        ),
+        const SizedBox(width: 3),
+        Text(speed.unit, style: style.copyWith(color: cx.text3)),
+      ],
+    );
+  }
+}

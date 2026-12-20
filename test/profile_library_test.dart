@@ -11,7 +11,6 @@ Profile _subscription(String id) => Profile(
   name: id,
   url: 'https://example.invalid/$id',
   rawYaml: 'rules: ["MATCH,DIRECT"]',
-  overrideYaml: 'ipv6: false',
   updatedAt: DateTime(2026),
 );
 
@@ -58,14 +57,18 @@ void main() {
     };
     final select = library.select('b');
     await started.future;
-    final edit = library.save(profileId: 'a', overrideYaml: 'ipv6: true');
+    final edit = library.save(
+      profileId: 'a',
+      name: 'renamed',
+      rawYaml: 'mode: direct',
+    );
     applying.completeError(CoreException('bad config'));
     await Future.wait([select, edit]);
     expect(applied, ['b', 'a', 'a']);
     expect(errors.single, contains('bad config'));
     library.load();
     expect(library.activeProfileId, 'a');
-    expect(library.activeProfileOrNull!.overrideYaml, 'ipv6: true');
+    expect(library.activeProfileOrNull!.name, 'renamed');
   });
 
   test(
@@ -103,7 +106,6 @@ void main() {
       expect(saved.name, '我的配置');
       expect(saved.url, address);
       expect(saved.rawYaml, original.rawYaml);
-      expect(saved.overrideYaml, original.overrideYaml);
       expect(library.profiles.last.name, '备用');
       expect(downloads, isEmpty);
       expect(applied, isEmpty);
@@ -144,7 +146,7 @@ void main() {
   );
 
   test(
-    'replacing a file applies only the active YAML and preserves overrides',
+    'replacing a file applies only the active YAML and preserves the subscription URL',
     () async {
       await library.save(profileId: 'b', rawYaml: 'mode: rule');
       expect(applied, isEmpty);
@@ -155,7 +157,6 @@ void main() {
       );
       library.load();
       expect(applied, ['a']);
-      expect(library.activeProfileOrNull!.overrideYaml, 'ipv6: false');
       expect(library.activeProfileOrNull!.rawYaml, 'mode: direct');
       expect(library.activeProfileOrNull!.name, 'renamed');
       expect(library.activeProfileOrNull!.url, 'https://example.invalid/a');
@@ -251,9 +252,8 @@ void main() {
       expect(applied, isEmpty);
       await web.update('a');
       await web.save(profileId: 'a', rawYaml: source.rawYaml);
-      await web.save(profileId: 'a', overrideYaml: source.overrideYaml);
       await web.select('a');
-      expect(applied, hasLength(4));
+      expect(applied, hasLength(3));
       expect(errors, isEmpty);
     },
   );
@@ -272,15 +272,15 @@ void main() {
     expect(errors.single, contains('订阅地址'));
   });
 
-  test('an update keeps overrides edited during the download', () async {
+  test('an update keeps a rename made during the download', () async {
     final pending = Completer<String>();
     fetch = (_) => pending.future;
     final update = library.update('a');
-    await library.save(profileId: 'a', overrideYaml: 'ipv6: true');
+    await library.save(profileId: 'a', name: 'renamed');
     pending.complete('rules: ["MATCH,REJECT"]');
     expect(await update, isTrue);
     library.load();
-    expect(library.activeProfileOrNull!.overrideYaml, 'ipv6: true');
+    expect(library.activeProfileOrNull!.name, 'renamed');
     expect(library.activeProfileOrNull!.rawYaml, contains('REJECT'));
     expect(library.updatingProfiles, isEmpty);
     expect(errors, isEmpty);
@@ -321,7 +321,6 @@ void main() {
           library.profiles.last.rawYaml,
           contains(all ? 'REJECT' : 'DIRECT'),
         );
-        expect(library.profiles.last.overrideYaml, 'ipv6: false');
       },
     );
   }

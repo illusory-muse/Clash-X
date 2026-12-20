@@ -108,7 +108,7 @@ class ClashXVpnService : VpnService() {
             CoreRuntime.current = CoreRuntime(error = message)
             return message
         } finally {
-            if (!stopping) notifications.update(CoreRuntime.current.vpnActive)
+            if (!stopping && !CoreRuntime.current.vpnActive) notifications.hide()
         }
     }
 
@@ -183,8 +183,8 @@ class ClashXVpnService : VpnService() {
         val snapshot = CoreRuntime(running = true, started = true, vpnActive = useVpn)
         CoreRuntime.current = snapshot
         if (useVpn) {
-            traffic = VpnTrafficMonitor(controller, secret) { text ->
-                if (!stopping && CoreRuntime.current === snapshot) notifications.update(true, text)
+            traffic = VpnTrafficMonitor(controller, secret) { up, down ->
+                if (!stopping && CoreRuntime.current === snapshot) notifications.updateSpeed(up, down)
             }.also { it.start() }
         }
     }

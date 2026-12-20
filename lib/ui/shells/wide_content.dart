@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme/cx_theme.dart';
 import '../views/connections_view.dart';
+import '../app_scope.dart';
 import '../views/control_view.dart';
 import '../views/logs_view.dart';
 import '../views/profiles/profile_editor_view.dart';

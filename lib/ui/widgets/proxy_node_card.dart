@@ -46,11 +46,7 @@ class ProxyNodeCard extends StatelessWidget {
           protocolLabel(node.type),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: context.text(
-            size: mobile ? 11 : 10,
-            height: 1.5,
-            color: cx.text3,
-          ),
+          style: context.text(size: 11, height: 1.5, color: cx.text3),
         ),
       ],
     );

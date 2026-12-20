@@ -40,7 +40,21 @@ class DesktopCoreSession extends CoreSession {
     await _launch;
     final status = await _waitForApi();
     await _waitForListeners();
+    _checkProcess();
     return status;
+  }
+
+  void _checkProcess() {
+    final code = PlatformAdapter.coreExitCode(_controller);
+    if (code != null) {
+      throw CoreStopped(_startupError() ?? '内核已退出（退出码 $code）');
+    }
+  }
+
+  @override
+  Future<CoreStatus> checkHealth() async {
+    _checkProcess();
+    return super.checkHealth();
   }
 
   Future<CoreStatus> _waitForApi() async {
@@ -48,10 +62,7 @@ class DesktopCoreSession extends CoreSession {
     final elapsed = Stopwatch()..start();
     Object? lastError;
     while (!closed && elapsed.elapsed < timeout) {
-      final code = PlatformAdapter.coreExitCode(_controller);
-      if (code != null) {
-        throw CoreStopped(_startupError() ?? '内核启动失败（退出码 $code）');
-      }
+      _checkProcess();
       try {
         final version = await api.getVersion().timeout(
           const Duration(seconds: 2),
@@ -84,6 +95,7 @@ class DesktopCoreSession extends CoreSession {
     Object? lastError;
     var mixedReady = false;
     while (!closed && elapsed.elapsed < const Duration(seconds: 8)) {
+      _checkProcess();
       try {
         final configs = await api.getConfigs().timeout(
           const Duration(seconds: 2),
@@ -100,7 +112,7 @@ class DesktopCoreSession extends CoreSession {
       } catch (e) {
         lastError = e;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await Future<void>.delayed(const Duration(milliseconds: 180));
     }
     final detail = lastError == null ? '' : '（${errorText(lastError)}）';
     if (!mixedReady) throw CoreException('代理端口 $mixedPort 未就绪$detail');

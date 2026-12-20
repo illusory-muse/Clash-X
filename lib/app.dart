@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'services/desktop_single_instance.dart';
@@ -13,7 +14,8 @@ import 'theme/cx_theme.dart';
 import 'ui/shells/desktop_shell.dart';
 import 'ui/shells/mobile_shell.dart';
 import 'ui/shells/web_shell.dart';
-import 'ui/views/control_view.dart' show AppScope;
+import 'ui/app_scope.dart';
+import 'ui/widgets/app_logo.dart';
 import 'ui/widgets/command_palette.dart';
 import 'ui/widgets/common.dart';
 
@@ -174,18 +176,30 @@ class _CxAppState extends State<CxApp> with WindowListener {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<bool>(
       valueListenable: _dark,
-      builder: (context, dark, _) {
-        return MaterialApp(
-          title: 'Clash-X',
-          debugShowCheckedModeBanner: false,
-          theme: buildCxTheme(dark: false),
-          darkTheme: buildCxTheme(dark: true),
-          themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-          home: _AppHome(controller: _controller),
-        );
-      },
+      child: _AppHome(controller: _controller),
+      builder: (context, dark, home) => CxMaterialApp(dark: dark, home: home!),
     );
   }
+}
+
+class CxMaterialApp extends StatelessWidget {
+  const CxMaterialApp({super.key, required this.dark, required this.home});
+
+  final bool dark;
+  final Widget home;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Clash-X',
+    locale: const Locale('zh', 'CN'),
+    supportedLocales: const [Locale('zh', 'CN')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    debugShowCheckedModeBanner: false,
+    theme: buildCxTheme(dark: false),
+    darkTheme: buildCxTheme(dark: true),
+    themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+    home: home,
+  );
 }
 
 class _AppHome extends StatelessWidget {
@@ -229,31 +243,7 @@ class _LoadingScreen extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: cx.accent,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: [
-                BoxShadow(
-                  color: cx.accentGlow,
-                  blurRadius: 20,
-                  spreadRadius: -4,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Text(
-              'X',
-              style: context.text(
-                size: 20,
-                weight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-          ),
+          const AppLogo(size: 44),
           const SizedBox(height: 14),
           Text(
             'Clash-X',
@@ -307,26 +297,22 @@ class _AdaptiveShellState extends State<_AdaptiveShell> {
     if (kIsWeb) {
       switch (c.supportsProfiles ? c.previewShell : null) {
         case 'mobile':
-          shell = MobileShell(controller: c);
+          shell = const MobileShell();
         case 'macos':
-          shell = DesktopShell(controller: c, style: DesktopStyle.macos);
+          shell = const DesktopShell(style: DesktopStyle.macos);
         case 'windows':
-          shell = DesktopShell(controller: c, style: DesktopStyle.windows);
+          shell = const DesktopShell(style: DesktopStyle.windows);
         case 'linux':
-          shell = DesktopShell(controller: c, style: DesktopStyle.linux);
+          shell = const DesktopShell(style: DesktopStyle.linux);
         default:
           shell = WebShell(
-            controller: c,
             onOpenCommandPalette: () => _openCommandPalette(context, c),
           );
       }
     } else if (defaultTargetPlatform == TargetPlatform.android) {
-      shell = MobileShell(controller: c);
+      shell = const MobileShell();
     } else {
-      shell = DesktopShell(
-        controller: c,
-        style: DesktopShell.styleForPlatform(),
-      );
+      shell = DesktopShell(style: DesktopShell.styleForPlatform());
     }
     return CallbackShortcuts(
       bindings: {

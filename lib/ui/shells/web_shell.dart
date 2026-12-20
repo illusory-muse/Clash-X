@@ -3,153 +3,127 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
-import '../views/control_view.dart' show AppScope;
+import '../app_scope.dart';
+import '../widgets/app_logo.dart';
 import '../widgets/common.dart';
 import 'wide_content.dart';
 
 class WebShell extends StatelessWidget {
-  const WebShell({
-    super.key,
-    required this.controller,
-    required this.onOpenCommandPalette,
-  });
+  const WebShell({super.key, required this.onOpenCommandPalette});
 
-  final AppController controller;
   final VoidCallback onOpenCommandPalette;
 
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     final connected = c.supportsProfiles;
+    final compact = MediaQuery.sizeOf(context).width < 720;
+    late final nav = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 4,
+      children: [
+        for (final (tab, label, icon) in wideNavigation)
+          _WebNavItem(
+            icon: icon,
+            label: label,
+            active: c.activeTab == tab,
+            onTap: () => c.setTab(tab),
+          ),
+      ],
+    );
     return Column(
       children: [
         GlassBlur(
           color: context.cx.glassTopbar,
           blur: 26,
           child: Container(
-            height: 48,
+            width: double.infinity,
             decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: context.cx.glassSubtle, width: 1),
-              ),
+              border: Border(bottom: BorderSide(color: context.cx.glassSubtle)),
             ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1120),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 24,
-                        height: 24,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [context.cx.accent, context.cx.accent2],
+            alignment: Alignment.center,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: SizedBox(
+                      height: 47,
+                      child: Row(
+                        children: [
+                          const AppLogo(size: 24),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Clash-X',
+                            style: context.text(weight: FontWeight.w600),
                           ),
-                        ),
-                        child: Text(
-                          'X',
-                          style: context.text(
-                            size: 11,
-                            weight: FontWeight.w700,
-                            color: Colors.white,
+                          if (connected && !compact) ...[
+                            const SizedBox(width: 18),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: nav,
+                              ),
+                            ),
+                          ] else
+                            const Spacer(),
+                          StatusOrb(on: connected, size: 7),
+                          const SizedBox(width: 10),
+                          SoftIconButton(
+                            icon: c.settings.darkMode
+                                ? LucideIcons.sun
+                                : LucideIcons.moon,
+                            size: 28,
+                            iconSize: 14,
+                            radius: 999,
+                            tooltip: c.settings.darkMode
+                                ? '切换为浅色外观'
+                                : '切换为深色外观',
+                            onTap: c.toggleTheme,
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Clash-X',
-                        style: context.text(size: 12, weight: FontWeight.w600),
-                      ),
-                      if (connected) ...[
-                        const SizedBox(width: 18),
-                        _WebNavItem(
-                          icon: cxIconControl,
-                          label: '控制',
-                          active: c.activeTab == 'control',
-                          onTap: () => c.setTab('control'),
-                        ),
-                        const SizedBox(width: 4),
-                        _WebNavItem(
-                          icon: cxIconProxies,
-                          label: '节点',
-                          active: c.activeTab == 'proxies',
-                          onTap: () => c.setTab('proxies'),
-                        ),
-                        const SizedBox(width: 4),
-                        _WebNavItem(
-                          icon: cxIconProfiles,
-                          label: '配置',
-                          active: c.activeTab == 'profiles',
-                          onTap: () => c.setTab('profiles'),
-                        ),
-                        const SizedBox(width: 4),
-                        _WebNavItem(
-                          icon: cxIconConnections,
-                          label: '连接',
-                          active: c.activeTab == 'connections',
-                          onTap: () => c.setTab('connections'),
-                        ),
-                        const SizedBox(width: 4),
-                        _WebNavItem(
-                          icon: cxIconLogs,
-                          label: '日志',
-                          active: c.activeTab == 'logs',
-                          onTap: () => c.setTab('logs'),
-                        ),
-                      ],
-                      const Spacer(),
-                      StatusOrb(on: connected, size: 7),
-                      const SizedBox(width: 10),
-                      SoftIconButton(
-                        icon: c.settings.darkMode
-                            ? LucideIcons.sun
-                            : LucideIcons.moon,
-                        size: 28,
-                        iconSize: 14,
-                        radius: 999,
-                        bg: context.cx.glassSubtle,
-                        tooltip: c.settings.darkMode ? '切换为浅色外观' : '切换为深色外观',
-                        onTap: c.toggleTheme,
-                      ),
-                      if (connected) ...[
-                        const SizedBox(width: 8),
-                        Tooltip(
-                          message: '打开命令面板',
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: GestureDetector(
-                              onTap: onOpenCommandPalette,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: context.cx.glassSubtle,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  'Ctrl K',
-                                  style: context.text(
-                                    size: 10,
-                                    color: context.cx.text3,
-                                    mono: true,
+                          if (connected) ...[
+                            const SizedBox(width: 8),
+                            Tooltip(
+                              message: '打开命令面板',
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: GestureDetector(
+                                  onTap: onOpenCommandPalette,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: context.cx.glassSubtle,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      'Ctrl K',
+                                      style: context.text(
+                                        size: 11,
+                                        color: context.cx.text3,
+                                        mono: true,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                      ],
-                    ],
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                  if (connected && compact)
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                      child: nav,
+                    ),
+                ],
               ),
             ),
           ),
@@ -213,6 +187,7 @@ class _WebNavItemState extends State<_WebNavItem> {
             borderRadius: BorderRadius.circular(10),
           ),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Icon(widget.icon, size: 14, color: fg),
               const SizedBox(width: 6),
@@ -295,8 +270,8 @@ class _WebGate extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             needsLogin
-                ? '请打开 clashx-core web 启动日志中的“登录链接”。\n打开后浏览器会自动完成登录，再返回这里即可使用。'
-                : (c.coreError ?? '请确认 clashx-core web 服务正在运行。'),
+                ? '请打开 clashx-web 启动日志中的“登录链接”。\n打开后浏览器会自动完成登录，再返回这里即可使用。'
+                : (c.coreError ?? '请确认 clashx-web 服务正在运行。'),
             textAlign: TextAlign.center,
             style: context.text(size: 12, color: cx.text2, height: 1.6),
           ),
@@ -326,7 +301,7 @@ class _WebGate extends StatelessWidget {
           Text(
             '登录链接由服务端日志输出，浏览器不需要填写后端地址或密钥',
             textAlign: TextAlign.center,
-            style: context.text(size: 10.5, color: cx.text3),
+            style: context.text(size: 11, color: cx.text3),
           ),
         ],
       );

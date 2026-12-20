@@ -62,7 +62,17 @@ void main() {
     final port = controller.mixedPort;
     await controller.addLocalProfile(
       name: 'Test',
-      content: 'port: $port\n$starterRawYaml',
+      content:
+          '''
+port: $port
+routing-mark: 0b0
+defaults: &defaults {type: http, server: 127.0.0.1, port: 8081}
+proxies:
+  - <<: *defaults
+    name: inherited-test
+    password: "a\\u007fb"
+$starterRawYaml
+''',
     );
     await waitFor(
       () => controller.proxyGroups.isNotEmpty,

@@ -1,7 +1,6 @@
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:yaml/yaml.dart';
 
 import '../../models/models.dart';
 import '../../services/mihomo_api.dart';
@@ -13,27 +12,26 @@ class ProxyStore {
   ProxyStore({
     required MihomoApi? Function() apiProvider,
     required String Function() modeProvider,
-    required String? Function() activeRawYamlProvider,
+    required Profile? Function() activeProfile,
     required VoidCallback onChanged,
     required void Function(String message) onToast,
     VoidCallback? onProxySelected,
   }) : _apiProvider = apiProvider,
        _modeProvider = modeProvider,
-       _activeRawYamlProvider = activeRawYamlProvider,
+       _activeProfile = activeProfile,
        _onChanged = onChanged,
        _onToast = onToast,
        _onProxySelected = onProxySelected;
 
   final MihomoApi? Function() _apiProvider;
   final String Function() _modeProvider;
-  final String? Function() _activeRawYamlProvider;
+  final Profile? Function() _activeProfile;
   final VoidCallback _onChanged;
   final void Function(String message) _onToast;
   final VoidCallback? _onProxySelected;
 
   int _leafNodeCount = 0;
-  String? _orderedYaml;
-  List<String> _groupOrder = const [];
+  OutboundTypes outboundTypes = const {};
   List<ProxyGroup> groups = [];
   String activeGroup = '';
   String search = '';
@@ -104,13 +102,13 @@ class ProxyStore {
   }
 
   void _apply(Map<String, dynamic> raw, Map<String, dynamic> providers) {
-    final yaml = _activeRawYamlProvider();
-    if (yaml != _orderedYaml) {
-      _orderedYaml = yaml;
-      _groupOrder = _profileGroupOrder(yaml);
-    }
-    final parsed = parseProxies(raw, providers, _groupOrder);
+    final parsed = parseProxies(
+      raw,
+      providers,
+      _activeProfile()?.groupOrder ?? const [],
+    );
     _leafNodeCount = parsed.leafNodeCount;
+    outboundTypes = parsed.outboundTypes;
     groups = parsed.groups;
     activeGroup = currentGroup?.name ?? '';
   }
@@ -118,24 +116,6 @@ class ProxyStore {
   void syncActiveGroupForMode() {
     if (_modeProvider() == 'global') activeGroup = 'GLOBAL';
     activeGroup = currentGroup?.name ?? '';
-  }
-
-  List<String> _profileGroupOrder(String? rawYaml) {
-    if (rawYaml == null) return [];
-    try {
-      final doc = loadYaml(rawYaml);
-      if (doc is Map) {
-        final list = doc['proxy-groups'];
-        if (list is List) {
-          return list
-              .whereType<Map>()
-              .map((e) => e['name']?.toString() ?? '')
-              .where((e) => e.isNotEmpty)
-              .toList();
-        }
-      }
-    } catch (_) {}
-    return [];
   }
 
   void selectGroup(String name) {
@@ -274,15 +254,15 @@ class ProxyStore {
     _selections = SerialExecutor();
     _selecting = false;
     _fetching = false;
+    outboundTypes = const {};
     _pendingLatency.clear();
     testingLatency = false;
   }
 
   void clearGroups() {
     groups = [];
+    outboundTypes = const {};
     _leafNodeCount = 0;
-    _orderedYaml = null;
-    _groupOrder = const [];
     _signature = '';
   }
 }

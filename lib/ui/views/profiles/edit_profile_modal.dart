@@ -62,9 +62,7 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
       afterClose: () {
         if (openYaml) {
           c.openEditor(profile.id, rawDraft: draft);
-        } else if (draft != null &&
-            c.editingProfileId == profile.id &&
-            !c.editingOverride) {
+        } else if (draft != null && c.editingProfileId == profile.id) {
           c.closeEditor();
         }
       },

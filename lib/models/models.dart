@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../utils/profile_yaml.dart' show profileSummary;
+
 class Profile {
   Profile({
     required this.id,
@@ -8,27 +10,17 @@ class Profile {
     required this.rawYaml,
     required this.updatedAt,
     this.url = '',
-    this.overrideYaml = defaultOverrideYaml,
   });
-
-  static const String defaultOverrideYaml = '''# 覆写配置（更新订阅时自动保留，不会被覆盖）
-# 支持用 key+ 覆写 / 合并列表或映射，覆写项排在前面且同名配置优先，例如：
-# rules+:
-#   - DOMAIN-SUFFIX,example.com,DIRECT
-#   - IP-CIDR,192.168.3.0/24,DIRECT,no-resolve
-# proxies+:
-#   - { name: MyNode, type: ss, server: example.com, port: 443, cipher: aes-128-gcm, password: pass }
-# proxy-groups+:
-#   - { name: MyGroup, type: select, proxies: [MyNode, DIRECT] }
-''';
 
   final String id;
   final String name;
   final String url;
   final String rawYaml;
-  final String overrideYaml;
   final DateTime updatedAt;
 
+  late final _summary = profileSummary(rawYaml);
+  int get nodeCount => _summary.nodeCount;
+  List<String> get groupOrder => _summary.groupOrder;
   bool get isSubscription => url.trim().isNotEmpty;
 
   Map<String, dynamic> toJson() => {
@@ -36,7 +28,6 @@ class Profile {
         'name': name,
         'url': url,
         'rawYaml': rawYaml,
-        'overrideYaml': overrideYaml,
         'updatedAt': updatedAt.toIso8601String(),
       };
 
@@ -45,7 +36,6 @@ class Profile {
         name: json['name'] as String? ?? '未命名',
         url: json['url'] as String? ?? '',
         rawYaml: json['rawYaml'] as String? ?? '',
-        overrideYaml: json['overrideYaml'] as String? ?? defaultOverrideYaml,
         updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
             DateTime.now(),
       );
@@ -229,6 +219,17 @@ class ProxyGroup {
   }
 }
 
+/// Outbound type indexed by (provider, node name); local nodes have no provider.
+typedef OutboundTypes = Map<(String, String), String>;
+
+enum ConnectionRoute {
+  proxy('代理'),
+  direct('直连');
+
+  const ConnectionRoute(this.label);
+  final String label;
+}
+
 class ConnectionItem {
   ConnectionItem({
     required this.id,
@@ -240,7 +241,7 @@ class ConnectionItem {
     required this.download,
     required this.upload,
     required this.start,
-    required this.isProxy,
+    required this.route,
   });
 
   final String id;
@@ -252,7 +253,13 @@ class ConnectionItem {
   final int download;
   final int upload;
   final DateTime? start;
-  final bool isProxy;
+  final ConnectionRoute route;
+
+  bool sameAs(ConnectionItem other) =>
+      id == other.id && host == other.host && network == other.network &&
+      process == other.process && chain == other.chain && rule == other.rule &&
+      download == other.download && upload == other.upload &&
+      start == other.start && route == other.route;
 }
 
 class LogEntry {
@@ -261,6 +268,10 @@ class LogEntry {
   final String time;
   final String level;
   final String message;
+
+  late final String _searchText = '$time\n$level\n$message'.toLowerCase();
+
+  bool matches(String query) => query.isEmpty || _searchText.contains(query);
 }
 
 class ExitIpInfo {

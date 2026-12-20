@@ -7,18 +7,21 @@ VERSION="$(awk '/github.com\/metacubex\/mihomo v/{print $2; exit}' "$CORE_DIR/go
 [[ "$VERSION" == v* ]] || { echo 'Missing Mihomo version' >&2; exit 1; }
 LDFLAGS="-s -w -X github.com/metacubex/mihomo/constant.Version=${VERSION}"
 
-# Neither a developer's module cache nor the release archive's vendor tree
-# should be modified by the Android-only socket policy change.
-prepare_android() {
-  local module=github.com/metacubex/mihomo source_dir
+prepare_module() {
   MK="$(mktemp -d)"
   trap 'rm -rf "$MK"' EXIT
   mkdir "$MK/core"
   cp -R "$CORE_DIR"/{go.mod,go.sum,cmd,internal} "$MK/core/"
+  if [[ -d "$CORE_DIR/vendor" ]]; then cp -R "$CORE_DIR/vendor" "$MK/core/"; fi
   CORE_DIR="$MK/core"
   cd "$CORE_DIR"
-  if [[ -d "$ROOT/core/vendor" ]]; then
-    cp -R "$ROOT/core/vendor" .
+}
+
+# Apply the Android-only socket policy in isolation, never in vendor or the module cache.
+prepare_android() {
+  local module=github.com/metacubex/mihomo source_dir
+  prepare_module
+  if [[ -d vendor ]]; then
     source_dir="$CORE_DIR/vendor/$module"
   else
     go mod download "$module"
@@ -62,6 +65,21 @@ case "${1:-}" in
     CGO_ENABLED=0 GOOS="$GOOS_TARGET" GOARCH="$GOARCH_TARGET" \
       go build -tags with_gvisor -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-core
     ;;
+  web)
+    WEB_DIR="${2:-$ROOT/build/web}"
+    OUT="${3:-$CORE_DIR/bin/clashx-web}"
+    if [[ "$OUT" != /* ]]; then OUT="$PWD/$OUT"; fi
+    WEB_DIR="$(cd "$WEB_DIR" && pwd)"
+    for asset in index.html flutter_bootstrap.js main.dart.js canvaskit/canvaskit.wasm assets/{LICENSE,THIRD_PARTY_NOTICES.md,NOTICES}; do
+      [[ -s "$WEB_DIR/$asset" ]] || { printf 'Missing Web asset: %s\n' "$asset" >&2; exit 1; }
+    done
+    mkdir -p "$(dirname "$OUT")"
+    prepare_module
+    cp -R "$WEB_DIR" cmd/clashx-web/web
+    python3 -I "$ROOT/scripts/embed_web_fonts.py" cmd/clashx-web/web/assets
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+      go build -tags 'with_gvisor cx_web' -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-web
+    ;;
   test-android)
     prepare_android
     go test -race -tags 'with_gvisor cmfa cx_android_dialer' ./internal/cxcore
@@ -88,7 +106,7 @@ case "${1:-}" in
     build_abi x86_64 amd64 x86_64-linux-android24-clang
     ;;
   *)
-    printf 'Usage: %s desktop [goos] [goarch] [output] | android [ndk-dir] | test-android\n' "$0" >&2
+    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] | android [ndk-dir] | test-android\n' "$0" >&2
     exit 1
     ;;
 esac

@@ -8,19 +8,19 @@ import '../../utils/format.dart';
 import '../widgets/action_fab.dart';
 import '../widgets/common.dart';
 import '../widgets/proxy_node_card.dart';
-import 'control_view.dart' show AppScope;
+import '../app_scope.dart';
 import 'profiles_view.dart' show showAddProfileModal;
 
 class ProxiesView extends StatelessWidget {
   const ProxiesView({
     super.key,
     required this.isMobile,
-    this.showMobileSearch = false,
     this.onCloseMobileSearch,
+    this.compactSearch = false,
   });
 
   final bool isMobile;
-  final bool showMobileSearch;
+  final bool compactSearch;
   final VoidCallback? onCloseMobileSearch;
 
   int _delayRank(ProxyEntry node) {
@@ -66,8 +66,10 @@ class ProxiesView extends StatelessWidget {
         ),
       );
     }
-    final group = c.currentGroup;
-    final nodes = _filteredNodes(c, group);
+    final groups = c.visibleProxyGroups;
+    final index = groups.indexWhere((g) => g.name == c.activeGroup);
+    final order = index == -1 ? 0 : index;
+    final group = groups.isEmpty ? null : groups[order];
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -75,79 +77,94 @@ class ProxiesView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(
-                margin,
-                isMobile ? 4 : 20,
-                margin,
-                isMobile ? 10 : 12,
-              ),
-              child: _toolbar(context, c),
+              padding: compactSearch
+                  ? EdgeInsets.symmetric(horizontal: margin, vertical: 2)
+                  : EdgeInsets.fromLTRB(
+                      margin,
+                      isMobile ? 4 : 20,
+                      margin,
+                      isMobile ? 10 : 12,
+                    ),
+              child: _toolbar(context, c, groups),
             ),
             Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = constraints.maxWidth - 2 * margin;
-                  final columns = isMobile || width < 430
-                      ? 1
-                      : width < 660
-                      ? 2
-                      : 3;
-                  return ListView.separated(
-                    key: ValueKey(group?.name),
-                    padding: EdgeInsets.fromLTRB(
-                      margin,
-                      2,
-                      margin,
-                      isMobile ? 96 : 80,
+              child: group == null
+                  ? _nodeList(c, group, margin)
+                  : CxPageSwitcher(
+                      pageKey: group.name,
+                      order: order,
+                      child: _nodeList(c, group, margin),
                     ),
-                    itemCount: nodes.isEmpty
-                        ? 1
-                        : (nodes.length + columns - 1) ~/ columns,
-                    separatorBuilder: (_, _) =>
-                        SizedBox(height: isMobile ? 8 : 12),
-                    itemBuilder: (context, row) {
-                      if (group == null || group.nodes.isEmpty) {
-                        return _ProxyNoNodesCard(
-                          controller: c,
-                          mobile: isMobile,
-                        );
-                      }
-                      if (nodes.isEmpty) {
-                        return _SearchEmptyProxyCard(controller: c);
-                      }
-                      if (columns == 1) return _nodeCard(c, group, nodes[row]);
-                      final start = row * columns;
-                      return Row(
-                        children: [
-                          for (var col = 0; col < columns; col++) ...[
-                            if (col > 0) const SizedBox(width: 12),
-                            Expanded(
-                              child: start + col < nodes.length
-                                  ? _nodeCard(c, group, nodes[start + col])
-                                  : const SizedBox.shrink(),
-                            ),
-                          ],
-                        ],
-                      );
-                    },
-                  );
-                },
-              ),
             ),
           ],
         ),
-        Positioned(
-          right: margin,
-          bottom: isMobile ? mobileFabBottom : 20,
-          child: ActionFab(
-            icon: LucideIcons.zap,
-            tooltip: c.testingLatency ? '测速中...' : '一键测速',
-            size: isMobile ? 48 : 44,
-            busy: c.testingLatency,
-            onTap: c.testLatency,
+        if (!compactSearch)
+          Positioned(
+            right: margin,
+            bottom: isMobile ? mobileFabBottom : 20,
+            child: ActionFab(
+              icon: LucideIcons.zap,
+              tooltip: c.testingLatency ? '测速中...' : '一键测速',
+              size: isMobile ? 48 : 44,
+              busy: c.testingLatency,
+              onTap: c.testLatency,
+            ),
           ),
-        ),
       ],
+    );
+  }
+
+  Widget _nodeList(AppController c, ProxyGroup? group, double margin) {
+    final nodes = _filteredNodes(c, group);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth - 2 * margin;
+        final columns = isMobile || width < 430
+            ? 1
+            : width < 660
+            ? 2
+            : 3;
+        return ListView.separated(
+          key: PageStorageKey((c.activeProfileId, group?.name)),
+          primary: false,
+          padding: EdgeInsets.fromLTRB(
+            margin,
+            2,
+            margin,
+            compactSearch
+                ? 2
+                : isMobile
+                ? 96
+                : 80,
+          ),
+          itemCount: nodes.isEmpty
+              ? 1
+              : (nodes.length + columns - 1) ~/ columns,
+          separatorBuilder: (_, _) => SizedBox(height: isMobile ? 8 : 12),
+          itemBuilder: (context, row) {
+            if (group == null || group.nodes.isEmpty) {
+              return _ProxyNoNodesCard(controller: c, mobile: isMobile);
+            }
+            if (nodes.isEmpty) {
+              return _SearchEmptyProxyCard(controller: c);
+            }
+            if (columns == 1) return _nodeCard(c, group, nodes[row]);
+            final start = row * columns;
+            return Row(
+              children: [
+                for (var col = 0; col < columns; col++) ...[
+                  if (col > 0) const SizedBox(width: 12),
+                  Expanded(
+                    child: start + col < nodes.length
+                        ? _nodeCard(c, group, nodes[start + col])
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
@@ -159,16 +176,22 @@ class ProxiesView extends StatelessWidget {
         selected: group.now == node.name,
         testing: c.isLatencyPending(node.name),
         canSelect: group.canSelect,
-        onTap: () => c.selectNode(node.name),
+        onTap: () {
+          if (c.activeGroup == group.name) c.selectNode(node.name);
+        },
       );
 
-  Widget _toolbar(BuildContext context, AppController c) {
+  Widget _toolbar(
+    BuildContext context,
+    AppController c,
+    List<ProxyGroup> visible,
+  ) {
     final cx = context.cx;
     final groups = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: EdgeInsets.only(bottom: isMobile ? 2 : 0),
       child: _GroupPills(
-        groups: c.visibleProxyGroups,
+        groups: visible,
         activeGroup: c.activeGroup,
         onSelect: c.selectGroup,
         accent: isMobile,
@@ -184,7 +207,8 @@ class ProxiesView extends StatelessWidget {
             height: 34,
             child: CxSearchField(
               value: c.proxySearch,
-              hint: '筛选节点...',
+              hint: '筛选节点',
+              clearable: false,
               onChanged: c.setProxySearch,
             ),
           ),
@@ -203,54 +227,12 @@ class ProxiesView extends StatelessWidget {
         ],
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (showMobileSearch) ...[
-          Row(
-            children: [
-              Expanded(
-                child: CxSearchField(
-                  value: c.proxySearch,
-                  hint: '搜索节点或协议...',
-                  onChanged: c.setProxySearch,
-                  suffix: c.proxySearch.isEmpty
-                      ? null
-                      : Padding(
-                          padding: const EdgeInsets.only(right: 4),
-                          child: SoftIconButton(
-                            icon: LucideIcons.x,
-                            size: 24,
-                            iconSize: 13,
-                            bg: Colors.transparent,
-                            onTap: () => c.setProxySearch(''),
-                          ),
-                        ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              HoverRegion(
-                onTap: onCloseMobileSearch,
-                builder: (context, hover) => Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 8,
-                  ),
-                  child: Text(
-                    '取消',
-                    style: context.text(
-                      size: 12,
-                      color: hover ? cx.text1 : cx.text2,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-        ],
-        groups,
-      ],
+    return MobileSearchToolbar(
+      tabs: groups,
+      value: c.proxySearch,
+      hint: '搜索节点或协议',
+      onChanged: c.searchInput(c.setProxySearch, mobile: true),
+      onCancel: onCloseMobileSearch,
     );
   }
 }
@@ -282,28 +264,14 @@ class _GroupPills extends StatelessWidget {
       );
     }
     return Row(
+      spacing: 8,
       children: [
-        for (var i = 0; i < groups.length; i++) ...[
-          if (i > 0) const SizedBox(width: 8),
+        for (final group in groups)
           CxChip(
-            label: groups[i].name,
-            selected: groups[i].name == activeGroup,
-            accentStyle: true,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            trailing: Text(
-              '${groups[i].nodes.length}',
-              style: context.text(
-                size: 10,
-                weight: FontWeight.w500,
-                color: groups[i].name == activeGroup
-                    ? Colors.white.withValues(alpha: 0.8)
-                    : cx.text3,
-                mono: true,
-              ),
-            ),
-            onTap: () => onSelect(groups[i].name),
+            label: group.name,
+            selected: group.name == activeGroup,
+            onTap: () => onSelect(group.name),
           ),
-        ],
       ],
     );
   }
@@ -399,15 +367,15 @@ class _ProxyNoNodesCard extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              PrimaryButton(
-                label: '更新订阅',
-                height: 30,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                onTap: active == null
-                    ? null
-                    : () => controller.updateProfile(active.id),
-              ),
-              const SizedBox(width: 8),
+              if (active != null && active.isSubscription) ...[
+                PrimaryButton(
+                  label: '更新订阅',
+                  height: 30,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  onTap: () => controller.updateProfile(active.id),
+                ),
+                const SizedBox(width: 8),
+              ],
               SoftButton(
                 label: '前往配置',
                 height: 30,

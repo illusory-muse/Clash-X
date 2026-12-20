@@ -6,25 +6,26 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httputil"
-	"path/filepath"
+	"net/url"
+	"path"
 	"strings"
 )
 
-const SessionCookieName = "clashx_session"
+const sessionCookieName = "clashx_session"
 
 const sessionLabel = "clashx-web-session-v1"
 
-type Options struct {
-	WebDir      string
+type options struct {
+	Files       fs.FS
 	CoreAddr    string
 	CoreSecret  string
 	LoginSecret string
 }
 
-// SessionValue derives the HttpOnly cookie value from the login secret.
-func SessionValue(loginSecret string) string {
+func sessionValue(loginSecret string) string {
 	mac := hmac.New(sha256.New, []byte(loginSecret))
 	_, _ = mac.Write([]byte(sessionLabel))
 	return hex.EncodeToString(mac.Sum(nil))
@@ -40,14 +41,14 @@ func writeJSONError(w http.ResponseWriter, status int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
 }
 
-// NewHandler serves the Flutter web build and reverse-proxies /api/* to the
+// newHandler serves the Flutter web build and reverse-proxies /api/* to the
 // loopback Mihomo controller, injecting the internal controller secret.
-func NewHandler(opts Options) http.Handler {
-	session := SessionValue(opts.LoginSecret)
+func newHandler(opts options) http.Handler {
+	session := sessionValue(opts.LoginSecret)
 	coreAddr := opts.CoreAddr
 
 	authorized := func(r *http.Request) bool {
-		if c, err := r.Cookie(SessionCookieName); err == nil && constEq(c.Value, session) {
+		if c, err := r.Cookie(sessionCookieName); err == nil && constEq(c.Value, session) {
 			return true
 		}
 		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
@@ -74,7 +75,8 @@ func NewHandler(opts Options) http.Handler {
 				stripped = "/"
 			}
 			out.URL.Path = stripped
-			out.URL.RawPath = ""
+			// A slash inside a node or provider name is not a path separator.
+			out.URL.RawPath = strings.TrimPrefix(in.URL.RawPath, "/api")
 			q := in.URL.Query()
 			q.Del("token")
 			q.Del("secret")
@@ -102,13 +104,13 @@ func NewHandler(opts Options) http.Handler {
 		proxy.ServeHTTP(w, r)
 	})
 
-	fileServer := http.FileServer(http.Dir(opts.WebDir))
+	fileServer := http.FileServerFS(opts.Files)
 	staticHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/") && r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
-		ext := strings.ToLower(filepath.Ext(r.URL.Path))
+		ext := strings.ToLower(path.Ext(r.URL.Path))
 		switch ext {
 		case ".wasm":
 			w.Header().Set("Content-Type", "application/wasm")
@@ -136,7 +138,7 @@ func NewHandler(opts Options) http.Handler {
 					return
 				}
 				cookie := &http.Cookie{
-					Name:     SessionCookieName,
+					Name:     sessionCookieName,
 					Value:    session,
 					Path:     "/",
 					MaxAge:   30 * 24 * 3600,
@@ -165,11 +167,10 @@ func NewHandler(opts Options) http.Handler {
 	return mux
 }
 
-// LoginURL builds the one-click login link printed by the web host.
-func LoginURL(baseURL, token string) string {
+func loginURL(baseURL, token string) string {
 	base := strings.TrimRight(baseURL, "/")
 	if base == "" {
 		base = "http://127.0.0.1:8080"
 	}
-	return base + "/?token=" + token
+	return base + "/?token=" + url.QueryEscape(token)
 }

@@ -4,7 +4,7 @@ Clash-X 的原创代码采用 GNU GPL 3.0（见 `LICENSE`）。各第三方组�
 
 ## 源码与构建
 
-[项目源码及构建说明](https://github.com/myflv/Clash-X) · [各版本下载与对应源码](https://github.com/myflv/Clash-X/releases)。请选取与二进制包版本相符的 `vX.Y.Z` 标签。`source` 压缩包附带 Go 模块依赖源码；应用的版本、依赖和构建流程分别见 `pubspec.yaml`、`pubspec.lock`、`core/go.mod`、`core/go.sum`、`scripts/` 和 `.github/workflows/`。发行签名私钥不属于源码，自行构建时请使用自己的密钥。
+[项目源码](https://github.com/myflv/Clash-X) · [构建说明](https://github.com/myflv/Clash-X/blob/main/docs/development/build.md) · [各版本下载与对应源码](https://github.com/myflv/Clash-X/releases)。请选取与二进制包版本相符的 `vX.Y.Z` 标签。`source` 压缩包附带 Go 模块依赖源码；应用的版本、依赖和构建流程分别见 `pubspec.yaml`、`pubspec.lock`、`core/go.mod`、`core/go.sum`、`scripts/` 和 `.github/workflows/`。发行签名私钥不属于源码，自行构建时请使用自己的密钥。
 
 ## 内核与数据
 
@@ -18,5 +18,6 @@ Clash-X 的原创代码采用 GNU GPL 3.0（见 `LICENSE`）。各第三方组�
 - [Flutter](https://github.com/flutter/flutter)、Dart 及应用插件的许可由 Flutter 汇总，在应用的 `flutter_assets/NOTICES.Z` 或 Web 的 `assets/NOTICES` 中随包提供。
 - [Inter](https://github.com/rsms/inter)，Copyright (c) 2016 The Inter Project Authors（SIL OFL 1.1，见 `licenses/Inter-OFL.txt`）。
 - [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)，Copyright 2020 The JetBrains Mono Project Authors（SIL OFL 1.1，见 `licenses/JetBrainsMono-OFL.txt`）。
+- Web 版随附未经修改的 Roboto Regular（Copyright 2011 Google Inc. All Rights Reserved.，来自 Flutter SDK `material_fonts`）和 Droid Sans Fallback Full（Digitized data copyright Google Corporation © 2006；Copyright © 2006–2010 Google Corp.；Droid is a trademark of Google Corp.，来自 `fonts-droid-fallback`）。两者均采用 Apache License 2.0，见 `licenses/Apache-2.0.txt`。
 - [Lucide](https://lucide.dev/) 及源自 Feather 的图标（ISC / MIT，见 `licenses/Lucide.txt`）；`lucide_icons_flutter` 封装见 Flutter 的许可清单。
 - [Material Design Icons](https://github.com/google/material-design-icons)，Google；随 Flutter SDK 分发的图标字体在打包时按使用情况裁剪，许可见 `licenses/MaterialIcons-CC-BY-4.0.txt`。

@@ -20,7 +20,6 @@ class ProfileEditorView extends StatefulWidget {
   final Profile profile;
   final ProfileEditSession session;
   final bool isMobile;
-  bool get isOverride => session.override;
 
   @override
   State<ProfileEditorView> createState() => _ProfileEditorViewState();
@@ -28,19 +27,9 @@ class ProfileEditorView extends StatefulWidget {
 
 class _ProfileEditorViewState extends State<ProfileEditorView> {
   late final _session = widget.session;
-  late final _savedText = widget.isOverride
-      ? widget.profile.overrideYaml
-      : widget.profile.rawYaml;
-  late final _text = TextEditingController(
-    text: _session.rawDraft ?? _savedText,
-  );
+  bool get _preview => _session.readOnly;
+  late final _text = TextEditingController(text: _session.initialText);
   bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _session.modified = _text.text != _savedText;
-  }
 
   @override
   void dispose() {
@@ -55,9 +44,8 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     try {
       await c.saveProfile(
         profileId: widget.profile.id,
-        expectedRawYaml: widget.isOverride ? null : _savedText,
-        rawYaml: widget.isOverride ? null : _text.text,
-        overrideYaml: widget.isOverride ? _text.text : null,
+        expectedRawYaml: _session.original,
+        rawYaml: _text.text,
       );
       if (!mounted || _session != c.editorSession) return;
       c.closeEditor();
@@ -73,125 +61,94 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = widget.controller;
-    final title = '${widget.isOverride ? '覆写' : '编辑'} · ${widget.profile.name}';
+    final title = '${_preview ? '预览' : '编辑'} · ${widget.profile.name}';
 
     final editorCard = GlassCard(
       padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                color: cx.codeBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-              child: TextField(
-                controller: _text,
-                onChanged: (text) => _session.modified = text != _savedText,
-                maxLines: null,
-                expands: true,
-                textAlignVertical: TextAlignVertical.top,
-                cursorColor: cx.accent2,
-                style: context.text(
-                  size: 12,
-                  color: cx.codeFg,
-                  mono: true,
-                  height: 1.65,
-                ),
-                decoration: const InputDecoration(
-                  border: InputBorder.none,
-                  contentPadding: EdgeInsets.all(14),
-                  isCollapsed: false,
-                ),
-              ),
-            ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: cx.codeBg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+        child: TextField(
+          controller: _text,
+          readOnly: _preview || _saving,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          onChanged: _preview ? null : _session.textChanged,
+          maxLines: null,
+          expands: true,
+          textAlignVertical: TextAlignVertical.top,
+          cursorColor: cx.accent2,
+          style: context.text(
+            size: 12,
+            color: cx.codeFg,
+            mono: true,
+            height: 1.65,
           ),
-        ],
+          decoration: const InputDecoration(
+            border: InputBorder.none,
+            contentPadding: EdgeInsets.all(14),
+            isCollapsed: false,
+          ),
+        ),
       ),
     );
 
-    if (widget.isMobile) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
+    final mobile = widget.isMobile;
+    return Padding(
+      padding: mobile
+          ? const EdgeInsets.fromLTRB(16, 4, 16, 16)
+          : const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: mobile ? 10 : 14,
+        children: [
+          Row(
+            spacing: mobile ? 8 : 10,
+            children: [
+              if (mobile)
                 SoftIconButton(
                   icon: LucideIcons.chevronLeft,
                   size: 32,
                   iconSize: 16,
                   radius: 999,
                   bg: cx.glassSubtle,
+                  tooltip: '返回',
                   onTap: c.closeEditor,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text(
-                      size: 16,
-                      weight: FontWeight.w700,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                PrimaryButton(
-                  label: _saving ? '保存中...' : '保存',
+                )
+              else
+                SoftButton(
+                  label: '返回',
+                  icon: LucideIcons.arrowLeft,
+                  onTap: c.closeEditor,
                   height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  onTap: _saving ? null : _save,
-                  enabled: !_saving,
+                  bg: cx.glassCard,
                 ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Expanded(child: editorCard),
-          ],
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              SoftButton(
-                label: '返回',
-                icon: LucideIcons.arrowLeft,
-                onTap: c.closeEditor,
-                height: 32,
-                bg: cx.glassCard,
-              ),
-              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: context.text(size: 14, weight: FontWeight.w600),
+                  style: context.text(
+                    size: mobile ? 16 : 14,
+                    weight: mobile ? FontWeight.w700 : FontWeight.w600,
+                    letterSpacing: mobile ? -0.2 : null,
+                  ),
                 ),
               ),
-              const SizedBox(width: 10),
-              PrimaryButton(
-                label: _saving ? '保存中...' : '保存',
-                icon: _saving ? null : LucideIcons.check,
-                height: 32,
-                onTap: _saving ? null : _save,
-                enabled: !_saving,
-              ),
+              if (!_preview)
+                PrimaryButton(
+                  label: _saving ? '保存中...' : '保存',
+                  icon: _saving || mobile ? null : LucideIcons.check,
+                  height: 32,
+                  onTap: _saving ? null : _save,
+                  enabled: !_saving,
+                ),
             ],
           ),
-          const SizedBox(height: 14),
           Expanded(child: editorCard),
         ],
       ),

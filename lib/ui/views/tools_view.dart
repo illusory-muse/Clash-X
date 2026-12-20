@@ -4,7 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../models/models.dart';
 import '../../theme/cx_theme.dart';
 import '../widgets/common.dart';
-import 'control_view.dart' show AppScope;
+import '../app_scope.dart';
 
 class MobileToolsView extends StatelessWidget {
   const MobileToolsView({super.key});
@@ -337,18 +337,6 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
               value: _search,
               hint: '搜索应用或包名...',
               onChanged: (v) => setState(() => _search = v),
-              suffix: _search.isEmpty
-                  ? null
-                  : Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: SoftIconButton(
-                        icon: LucideIcons.x,
-                        size: 24,
-                        iconSize: 13,
-                        bg: Colors.transparent,
-                        onTap: () => setState(() => _search = ''),
-                      ),
-                    ),
             ),
             const SizedBox(height: 12),
             if (c.appsLoading && c.installedApps.isEmpty)
@@ -493,7 +481,7 @@ class _AppRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: context.text(
-                      size: 10.5,
+                      size: 11,
                       color: cx.text3,
                       mono: true,
                     ),

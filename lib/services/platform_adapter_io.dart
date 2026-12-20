@@ -6,14 +6,18 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-import 'windows_proxy.dart';
+import 'windows/core_process.dart';
+import 'windows/system_proxy.dart';
 
 class _CoreProc {
-  _CoreProc({this.process, required this.elevated});
+  _CoreProc({this.process, this.windows, required this.elevated});
 
   final Process? process;
+  final WindowsCoreProcess? windows;
   final bool elevated;
-  int? exitCode;
+  int? _exitCode;
+  int? get exitCode => windows?.exitCode ?? _exitCode;
+  int? get pid => windows?.pid ?? process?.pid;
   bool exiting = false;
   final List<String> output = [];
 
@@ -179,12 +183,30 @@ class PlatformAdapter {
 
   static String _shQuote(String value) => "'${value.replaceAll("'", "'\\''")}'";
 
-  static String _psSingle(String value) => "'${value.replaceAll("'", "''")}'";
-
-  static String _psArg(String value) => '"${value.replaceAll('"', '\\"')}"';
-
   static String _appleScriptEscape(String value) =>
       value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+
+  static List<String> coreArguments({
+    required String homeDir,
+    required String configPath,
+    required String controller,
+    required String secret,
+    String seedHome = '',
+  }) => <String>[
+    '--home',
+    homeDir,
+    '--config',
+    configPath,
+    '--controller',
+    controller,
+    '--secret',
+    secret,
+    '--parent-pid',
+    '$pid',
+    '--log-file',
+    p.join(homeDir, 'core.log'),
+    if (seedHome.isNotEmpty) ...['--seed-home', seedHome],
+  ];
 
   static Future<void> launchCore({
     required String homeDir,
@@ -200,21 +222,13 @@ class PlatformAdapter {
       throw Exception('找不到内核程序 clashx-core，请先构建内核或重新安装 Clash-X');
     }
     await Directory(homeDir).create(recursive: true);
-    final args = <String>[
-      '--home',
-      homeDir,
-      '--config',
-      configPath,
-      '--controller',
-      controller,
-      '--secret',
-      secret,
-      '--parent-pid',
-      '$pid',
-      '--log-file',
-      p.join(homeDir, 'core.log'),
-      if (seedHome.isNotEmpty) ...['--seed-home', seedHome],
-    ];
+    final args = coreArguments(
+      homeDir: homeDir,
+      configPath: configPath,
+      controller: controller,
+      secret: secret,
+      seedHome: seedHome,
+    );
     final workDir = File(binary).parent.path;
     // Process.start / Process.run need a valid current directory. If the app
     // was launched from a folder that has since been replaced or removed (or
@@ -241,25 +255,13 @@ class PlatformAdapter {
     }
 
     if (Platform.isWindows) {
-      final argList = args.map(_psArg).join(',');
-      final script =
-          "\$ErrorActionPreference='Stop'; Start-Process -FilePath ${_psSingle(binary)} -ArgumentList @($argList) -Verb RunAs -WindowStyle Hidden";
-      final ProcessResult res;
-      try {
-        res = await Process.run('powershell.exe', [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          script,
-        ]);
-      } on ProcessException catch (e) {
-        throw Exception('无法请求管理员权限：${e.message}');
-      }
-      if (res.exitCode != 0) {
-        final msg = '${res.stderr}'.trim();
-        throw Exception(msg.isNotEmpty ? '管理员授权失败：$msg' : '管理员授权被取消');
-      }
-      _procs[controller] = _CoreProc(elevated: true);
+      final windows = await WindowsCoreProcess.start(
+        binary: binary,
+        directory: workDir,
+        args: args,
+        elevated: true,
+      );
+      _procs[controller] = _CoreProc(windows: windows, elevated: true);
       return;
     }
 
@@ -324,7 +326,7 @@ class PlatformAdapter {
     }
     unawaited(
       process.exitCode.then((code) {
-        entry.exitCode = code;
+        entry._exitCode = code;
         if (!entry.exiting && identical(_procs[controller], entry)) onExit();
       }),
     );
@@ -364,6 +366,7 @@ class PlatformAdapter {
     final entry = _procs[controller];
     if (entry == null) return;
     entry.exiting = true;
+    final windows = entry.windows;
     if (entry.exitCode == null) {
       await _requestShutdown(
         controller,
@@ -374,12 +377,15 @@ class PlatformAdapter {
       );
       final proc = entry.process;
       if (proc == null) {
-        // The elevated Windows/macOS process has no waitable child handle.
-        // Mihomo closes its controller after releasing its proxy listeners.
+        // macOS launches via AppleScript, which doesn't return a process handle.
         final port = Uri.parse('http://$controller').port;
         final elapsed = Stopwatch()..start();
         final timeout = Duration(milliseconds: fast ? 500 : 2000);
-        while (!await isPortFree(port)) {
+        while (identical(_procs[controller], entry)) {
+          final stopped = windows != null
+              ? windows.exited
+              : await isPortFree(port);
+          if (stopped) break;
           if (elapsed.elapsed >= timeout) {
             throw TimeoutException('等待提权内核退出超时');
           }
@@ -402,7 +408,10 @@ class PlatformAdapter {
         }
       }
     }
-    if (identical(_procs[controller], entry)) _procs.remove(controller);
+    if (identical(_procs[controller], entry)) {
+      _procs.remove(controller);
+      windows?.close();
+    }
   }
 
   static String? coreOutput(String controller) {
@@ -413,11 +422,12 @@ class PlatformAdapter {
 
   static int? coreExitCode(String controller) => _procs[controller]?.exitCode;
 
-  static int? corePid(String controller) => _procs[controller]?.process?.pid;
+  static int? corePid(String controller) => _procs[controller]?.pid;
 
   static void disposeAll() {
     for (final entry in _procs.values) {
       entry.exiting = true;
+      entry.windows?.close();
       final proc = entry.process;
       if (proc != null && !entry.elevated) {
         try {

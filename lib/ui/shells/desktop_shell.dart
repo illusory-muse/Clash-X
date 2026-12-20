@@ -7,20 +7,16 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
-import '../views/control_view.dart' show AppScope;
+import '../app_scope.dart';
+import '../widgets/app_logo.dart';
 import '../widgets/common.dart';
 import 'wide_content.dart';
 
 enum DesktopStyle { macos, windows, linux }
 
 class DesktopShell extends StatelessWidget {
-  const DesktopShell({
-    super.key,
-    required this.controller,
-    required this.style,
-  });
+  const DesktopShell({super.key, required this.style});
 
-  final AppController controller;
   final DesktopStyle style;
 
   static DesktopStyle styleForPlatform() {
@@ -78,51 +74,10 @@ class _Sidebar extends StatelessWidget {
       children: [
         if (style == DesktopStyle.macos)
           _MacTrafficLights()
-        else if (style == DesktopStyle.windows)
-          Padding(
-            padding: const EdgeInsets.only(top: 16, bottom: 12),
-            child: _DragArea(
-              child: Container(
-                width: 28,
-                height: 28,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: cx.accent,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  'X',
-                  style: context.text(
-                    size: 12,
-                    weight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-          )
         else
-          Padding(
-            padding: const EdgeInsets.only(top: 16, bottom: 12),
-            child: _DragArea(
-              child: Container(
-                width: 28,
-                height: 28,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: cx.accent,
-                  shape: BoxShape.circle,
-                ),
-                child: Text(
-                  'X',
-                  style: context.text(
-                    size: 12,
-                    weight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(top: 14, bottom: 16),
+            child: _DragArea(child: AppLogo(size: 28)),
           ),
         Expanded(
           child: SingleChildScrollView(
@@ -130,46 +85,16 @@ class _Sidebar extends StatelessWidget {
               horizontal: style == DesktopStyle.windows ? 6 : 8,
             ),
             child: Column(
+              spacing: 6,
               children: [
-                _RailItem(
-                  icon: cxIconControl,
-                  label: '控制',
-                  active: c.activeTab == 'control',
-                  style: style,
-                  onTap: () => c.setTab('control'),
-                ),
-                const SizedBox(height: 6),
-                _RailItem(
-                  icon: cxIconProxies,
-                  label: '节点',
-                  active: c.activeTab == 'proxies',
-                  style: style,
-                  onTap: () => c.setTab('proxies'),
-                ),
-                const SizedBox(height: 6),
-                _RailItem(
-                  icon: cxIconProfiles,
-                  label: '配置',
-                  active: c.activeTab == 'profiles',
-                  style: style,
-                  onTap: () => c.setTab('profiles'),
-                ),
-                const SizedBox(height: 6),
-                _RailItem(
-                  icon: cxIconConnections,
-                  label: '连接',
-                  active: c.activeTab == 'connections',
-                  style: style,
-                  onTap: () => c.setTab('connections'),
-                ),
-                const SizedBox(height: 6),
-                _RailItem(
-                  icon: cxIconLogs,
-                  label: '日志',
-                  active: c.activeTab == 'logs',
-                  style: style,
-                  onTap: () => c.setTab('logs'),
-                ),
+                for (final (tab, label, icon) in wideNavigation)
+                  _RailItem(
+                    icon: icon,
+                    label: label,
+                    active: c.activeTab == tab,
+                    style: style,
+                    onTap: () => c.setTab(tab),
+                  ),
               ],
             ),
           ),
@@ -195,7 +120,7 @@ class _Sidebar extends StatelessWidget {
               versionLabel.length > 9
                   ? versionLabel.substring(0, 9)
                   : versionLabel,
-              style: context.text(size: 10, color: cx.text3, mono: true),
+              style: context.text(size: 11, color: cx.text3, mono: true),
             ),
           ),
         ),
@@ -359,9 +284,7 @@ class _RailItemState extends State<_RailItem> {
     } else {
       bg = active
           ? cx.accentSoft
-          : (_hover
-              ? cx.glassSubtle
-              : cx.accentSoft.withValues(alpha: 0));
+          : (_hover ? cx.glassSubtle : cx.accentSoft.withValues(alpha: 0));
       fg = active ? cx.accent : (_hover ? cx.text1 : cx.text2);
     }
     return MouseRegion(
@@ -404,7 +327,7 @@ class _RailItemState extends State<_RailItem> {
                   Text(
                     widget.label,
                     style: context.text(
-                      size: 10,
+                      size: 11,
                       weight: active ? FontWeight.w600 : FontWeight.w500,
                       color: fg,
                     ),

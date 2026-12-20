@@ -1,4 +1,4 @@
-package main
+package webhost
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -17,7 +18,6 @@ import (
 	"time"
 
 	"clashx/core/internal/cxcore"
-	"clashx/core/internal/webhost"
 
 	"github.com/metacubex/mihomo/constant"
 )
@@ -48,9 +48,7 @@ rules:
 
 func randomToken(byteLen int) string {
 	buf := make([]byte, byteLen)
-	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("%x", time.Now().UnixNano())
-	}
+	rand.Read(buf)
 	return hex.EncodeToString(buf)
 }
 
@@ -61,57 +59,21 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func isWebDir(dir string) bool {
-	info, err := os.Stat(filepath.Join(dir, "index.html"))
-	return err == nil && !info.IsDir()
-}
-
-func resolveWebDir(explicit string) (string, error) {
-	if explicit != "" {
-		abs, err := filepath.Abs(explicit)
-		if err != nil {
-			return "", err
+// Run serves an embedded Flutter build and the local core until shutdown.
+func Run(args []string, files fs.FS) int {
+	flags := flag.NewFlagSet("clashx-web", flag.ContinueOnError)
+	listen := flags.String("listen", envOr("CLASHX_WEB_LISTEN", ":8080"), "Web listen address (env CLASHX_WEB_LISTEN)")
+	homeFlag := flags.String("home", envOr("CLASHX_HOME", ""), "data directory (env CLASHX_HOME)")
+	configFlag := flags.String("config", envOr("CLASHX_CONFIG", ""), "Mihomo config file (env CLASHX_CONFIG)")
+	publicURL := flags.String("public-url", envOr("CLASHX_PUBLIC_URL", ""), "public base URL used in the login link (env CLASHX_PUBLIC_URL)")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
 		}
-		if !isWebDir(abs) {
-			return "", fmt.Errorf("Web 资源目录无效（缺少 index.html）: %s", abs)
-		}
-		return abs, nil
+		return 2
 	}
-	var roots []string
-	if exe, err := os.Executable(); err == nil {
-		roots = append(roots, filepath.Dir(exe))
-	}
-	if wd, err := os.Getwd(); err == nil {
-		roots = append(roots, wd)
-	}
-	var candidates []string
-	for _, root := range roots {
-		candidates = append(candidates,
-			filepath.Join(root, "web"),
-			filepath.Join(root, "build", "web"),
-			filepath.Join(root, "resources", "web"),
-			filepath.Join(root, "..", "web"),
-			filepath.Join(root, "..", "share", "clashx", "web"),
-		)
-	}
-	for _, candidate := range candidates {
-		if isWebDir(candidate) {
-			if abs, err := filepath.Abs(candidate); err == nil {
-				return abs, nil
-			}
-		}
-	}
-	return "", errors.New("未找到 Web 静态资源目录（需要 web/index.html）。请从发布包目录运行，或使用 --web-dir / 环境变量 CLASHX_WEB_DIR 指定 Flutter Web 构建目录（build/web）")
-}
-
-func runWeb(args []string) int {
-	fs := flag.NewFlagSet("web", flag.ContinueOnError)
-	listen := fs.String("listen", envOr("CLASHX_WEB_LISTEN", ":8080"), "Web listen address (env CLASHX_WEB_LISTEN)")
-	homeFlag := fs.String("home", envOr("CLASHX_HOME", ""), "data directory (env CLASHX_HOME)")
-	configFlag := fs.String("config", envOr("CLASHX_CONFIG", ""), "Mihomo config file (env CLASHX_CONFIG)")
-	webDirFlag := fs.String("web-dir", envOr("CLASHX_WEB_DIR", ""), "Flutter web build directory (env CLASHX_WEB_DIR)")
-	publicURL := fs.String("public-url", envOr("CLASHX_PUBLIC_URL", ""), "public base URL used in the login link (env CLASHX_PUBLIC_URL)")
-	if err := fs.Parse(args); err != nil {
+	if flags.NArg() != 0 {
+		flags.Usage()
 		return 2
 	}
 
@@ -128,7 +90,7 @@ func runWeb(args []string) int {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: invalid home directory: %v\n", err)
 		return 2
 	}
-	if err := os.MkdirAll(absHome, 0o755); err != nil {
+	if err := os.MkdirAll(absHome, 0o700); err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot create home directory: %v\n", err)
 		return 2
 	}
@@ -137,7 +99,7 @@ func runWeb(args []string) int {
 	if configPath == "" {
 		configPath = filepath.Join(absHome, "config.yaml")
 		if _, statErr := os.Stat(configPath); os.IsNotExist(statErr) {
-			if writeErr := os.WriteFile(configPath, []byte(defaultWebConfig), 0o644); writeErr != nil {
+			if writeErr := os.WriteFile(configPath, []byte(defaultWebConfig), 0o600); writeErr != nil {
 				fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot write default config: %v\n", writeErr)
 				return 2
 			}
@@ -153,12 +115,6 @@ func runWeb(args []string) int {
 			fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot read config: %v\n", statErr)
 			return 2
 		}
-	}
-
-	webDir, err := resolveWebDir(*webDirFlag)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "INIT_ERROR: %v\n", err)
-		return 2
 	}
 
 	loginSecret := strings.TrimSpace(os.Getenv("CLASHX_SECRET"))
@@ -200,8 +156,8 @@ func runWeb(args []string) int {
 		cxcore.Shutdown()
 		return 2
 	}
-	handler := webhost.NewHandler(webhost.Options{
-		WebDir:      webDir,
+	handler := newHandler(options{
+		Files:       files,
 		CoreAddr:    coreAddr,
 		CoreSecret:  coreSecret,
 		LoginSecret: loginSecret,
@@ -211,11 +167,12 @@ func runWeb(args []string) int {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	go func() {
-		if serveErr := server.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			fmt.Fprintf(os.Stderr, "Web 服务错误: %v\n", serveErr)
-		}
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// Cancel upstream HTTP streams before Shutdown waits for their handlers.
+	server.BaseContext = func(net.Listener) context.Context { return ctx }
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(ln) }()
 
 	port := ln.Addr().(*net.TCPAddr).Port
 	baseURL := strings.TrimRight(*publicURL, "/")
@@ -230,7 +187,7 @@ func runWeb(args []string) int {
 				host = ips[0]
 			}
 		}
-		baseURL = fmt.Sprintf("http://%s:%d", host, port)
+		baseURL = "http://" + net.JoinHostPort(host, fmt.Sprint(port))
 	}
 
 	fmt.Println()
@@ -239,27 +196,30 @@ func runWeb(args []string) int {
 	fmt.Printf(" 监听地址   : %s\n", ln.Addr().String())
 	fmt.Printf(" 配置目录   : %s\n", absHome)
 	fmt.Printf(" 配置文件   : %s\n", configPath)
-	fmt.Printf(" Web 资源   : %s\n", webDir)
 	if generatedSecret {
 		fmt.Println(" 登录密钥   : 未设置环境变量 CLASHX_SECRET，已自动生成随机密钥（重启后会变化）")
 	} else {
 		fmt.Println(" 登录密钥   : 来自环境变量 CLASHX_SECRET")
 	}
-	fmt.Printf(" 登录链接 (Login URL): %s\n", webhost.LoginURL(baseURL, loginSecret))
+	fmt.Printf(" 登录链接 (Login URL): %s\n", loginURL(baseURL, loginSecret))
 	if *publicURL == "" {
-		fmt.Printf(" 本机链接   : %s\n", webhost.LoginURL(fmt.Sprintf("http://127.0.0.1:%d", port), loginSecret))
+		fmt.Printf(" 本机链接   : %s\n", loginURL(fmt.Sprintf("http://127.0.0.1:%d", port), loginSecret))
 	}
 	fmt.Println(" 打开登录链接会自动写入登录 Cookie，之后直接访问控制台即可")
 	fmt.Println("============================================================")
 
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	<-sigCh
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_ = server.Shutdown(ctx)
-	cancel()
-	cxcore.Shutdown()
-	time.Sleep(100 * time.Millisecond)
-	return 0
+	defer cxcore.Shutdown()
+	select {
+	case err := <-serveErr:
+		fmt.Fprintf(os.Stderr, "Web 服务错误: %v\n", err)
+		return 1
+	case <-ctx.Done():
+		deadline, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := server.Shutdown(deadline); err != nil {
+			fmt.Fprintf(os.Stderr, "Web 服务关闭失败: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 }

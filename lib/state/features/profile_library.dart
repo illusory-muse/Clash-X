@@ -8,7 +8,7 @@ import '../../utils/format.dart';
 import '../serial_executor.dart';
 
 /// Downloads may overlap. Changes to the library, the persisted selection and
-/// the running core are committed in order, using the latest local overrides.
+/// the running core are committed in order, without replacing newer edits.
 class ProfileLibrary {
   ProfileLibrary({
     required KeyValueStore storage,
@@ -77,8 +77,7 @@ class ProfileLibrary {
       applying =
           reapply ||
           selectionChanged ||
-          previousActive?.rawYaml != active?.rawYaml ||
-          previousActive?.overrideYaml != active?.overrideYaml;
+          previousActive?.rawYaml != active?.rawYaml;
       if (applying) await _applyActiveProfile();
     } catch (error) {
       profiles = previous;
@@ -119,7 +118,6 @@ class ProfileLibrary {
     String? name,
     String? url,
     String? rawYaml,
-    String? overrideYaml,
     String? expectedRawYaml,
   }) => _changes.run(() async {
     final old = find(profileId);
@@ -138,20 +136,12 @@ class ProfileLibrary {
         ? old.url
         : SubscriptionFetcher.validateUrl(url);
     if (rawYaml != null) {
-      final error = validateYamlFragment(rawYaml);
+      final error = validateProfileYaml(rawYaml);
       if (error != null) throw FormatException(error);
     }
-    if (overrideYaml != null) {
-      final error = validateYamlFragment(overrideYaml, allowEmpty: true);
-      if (error != null) throw FormatException('覆写配置：$error');
-    }
     final reapply =
-        sharedCore &&
-        profileId == activeProfileId &&
-        (rawYaml != null || overrideYaml != null);
-    final yamlUnchanged =
-        (rawYaml == null || rawYaml == old.rawYaml) &&
-        (overrideYaml == null || overrideYaml == old.overrideYaml);
+        sharedCore && profileId == activeProfileId && rawYaml != null;
+    final yamlUnchanged = rawYaml == null || rawYaml == old.rawYaml;
     if (nextName == old.name && nextUrl == old.url && yamlUnchanged) {
       if (reapply) await _applyActiveProfile();
       return;
@@ -162,7 +152,6 @@ class ProfileLibrary {
       name: nextName,
       url: nextUrl,
       rawYaml: rawYaml,
-      overrideYaml: overrideYaml,
     );
   });
 
@@ -172,14 +161,12 @@ class ProfileLibrary {
     String? name,
     String? url,
     String? rawYaml,
-    String? overrideYaml,
   }) {
     final updated = Profile(
       id: old.id,
       name: name ?? old.name,
       url: url ?? old.url,
       rawYaml: rawYaml ?? old.rawYaml,
-      overrideYaml: overrideYaml ?? old.overrideYaml,
       updatedAt: DateTime.now(),
     );
     return _commit(
@@ -199,7 +186,7 @@ class ProfileLibrary {
   }
 
   Future<void> addLocal({required String name, required String content}) async {
-    final error = validateYamlFragment(content);
+    final error = validateProfileYaml(content);
     if (error != null) throw FormatException(error);
     await _add(name.trim().isEmpty ? '本地配置' : name.trim(), content, '');
   }

@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
-import '../utils/format.dart';
 import '../domain/runtime_config.dart';
 
 class SubscriptionFetchException implements Exception {
@@ -69,20 +68,9 @@ class SubscriptionFetcher {
       final decoded = _tryBase64(body);
       if (decoded != null) body = decoded;
     }
-    final error = validateYamlFragment(body);
+    final error = validateProfileYaml(body);
     if (error != null) {
       throw SubscriptionFetchException('订阅内容不是有效的 Clash 配置：$error');
-    }
-    try {
-      final map = Map<String, dynamic>.from(
-        (await Future.value(tryParseYamlMap(body))) ?? {},
-      );
-      if (map.isEmpty) {
-        throw SubscriptionFetchException('订阅内容为空配置');
-      }
-    } catch (e) {
-      if (e is SubscriptionFetchException) rethrow;
-      throw SubscriptionFetchException('订阅内容解析失败：$e');
     }
     return body;
   }

@@ -60,7 +60,7 @@ void main() {
     store = ProxyStore(
       apiProvider: () => api,
       modeProvider: () => 'rule',
-      activeRawYamlProvider: () => null,
+      activeProfile: () => null,
       onChanged: () {},
       onToast: errors.add,
       onProxySelected: () => selections++,

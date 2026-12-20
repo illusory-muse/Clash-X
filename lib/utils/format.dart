@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:yaml/yaml.dart';
-
 String errorText(Object error) {
   if (error is FormatException) return error.message;
   final text = error.toString();
@@ -135,42 +133,3 @@ String protocolLabel(String type) {
       return type.isEmpty ? 'Proxy' : type;
   }
 }
-
-int countProxyNodes(String rawYaml) {
-  try {
-    final doc = loadYaml(rawYaml);
-    if (doc is Map) {
-      final proxies = doc['proxies'];
-      if (proxies is List) return proxies.length;
-      final providers = doc['proxy-providers'];
-      if (providers is Map) return providers.length;
-    }
-  } catch (_) {
-    // Invalid YAML is reported by the editor on save.
-  }
-  return 0;
-}
-
-Map<String, dynamic>? tryParseYamlMap(String source) {
-  final doc = loadYaml(source);
-  if (doc == null) return null;
-  if (doc is Map) return _deepConvertMap(doc);
-  throw const FormatException('YAML 根节点必须是映射（key: value）');
-}
-
-Map<String, dynamic> _deepConvertMap(Map<dynamic, dynamic> input) {
-  final out = <String, dynamic>{};
-  input.forEach((key, value) {
-    out[key.toString()] = _deepConvert(value);
-  });
-  return out;
-}
-
-dynamic _deepConvert(dynamic value) {
-  if (value is Map) return _deepConvertMap(value);
-  if (value is List) return value.map(_deepConvert).toList();
-  return value;
-}
-
-String capitalize(String s) =>
-    s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -62,7 +61,12 @@ class _SpeedChartPainter extends CustomPainter {
     }
     maxVal = (maxVal * 1.2).ceil();
 
-    void wave(List<int> data, Color color, double fillAlpha, double strokeWidth) {
+    void wave(
+      List<int> data,
+      Color color,
+      double fillAlpha,
+      double strokeWidth,
+    ) {
       if (data.length < 2) return;
       final stepX = w / (data.length - 1);
       final pts = <Offset>[];
@@ -123,33 +127,3 @@ class _SpeedChartPainter extends CustomPainter {
         oldDelegate.upColor != upColor;
   }
 }
-
-/// A tiny animated helper for numeric values that change over time.
-class AnimatedSpeedText extends StatelessWidget {
-  const AnimatedSpeedText({
-    super.key,
-    required this.value,
-    required this.style,
-    this.duration = const Duration(milliseconds: 300),
-  });
-
-  final String value;
-  final TextStyle style;
-  final Duration duration;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: duration,
-      layoutBuilder: (currentChild, previousChildren) => Stack(
-        alignment: Alignment.centerRight,
-        children: [...previousChildren, if (currentChild != null) currentChild],
-      ),
-      child: Text(value, key: ValueKey(value), style: style),
-    );
-  }
-}
-
-/// Utility used by the control view to schedule a delayed refresh.
-Future<void> delayed(Duration duration, void Function() action) =>
-    Future<void>.delayed(duration, action);

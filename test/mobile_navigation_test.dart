@@ -2,7 +2,7 @@ import 'package:clashx/models/models.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/shells/mobile_shell.dart';
-import 'package:clashx/ui/views/control_view.dart' show AppScope;
+import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/utils/format.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -36,7 +36,7 @@ void main() {
           controller: controller,
           child: Material(
             type: MaterialType.transparency,
-            child: MobileShell(controller: controller),
+            child: const MobileShell(),
           ),
         ),
       ),
@@ -70,6 +70,93 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  for (final tab in ['logs', 'connections', 'proxies']) {
+    testWidgets(
+      '$tab stays usable with a landscape keyboard, and discards late edits on exit',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(840, 400);
+        tester.view.padding = const FakeViewPadding(top: 24);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+        addTearDown(tester.view.resetPadding);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetViewInsets);
+        final c = AppController()
+          ..loaded = true
+          ..activeTab = tab;
+        addTearDown(c.dispose);
+        if (tab == 'proxies') {
+          c.profiles = [
+            Profile(
+              id: 'p',
+              name: 'Test',
+              rawYaml: starterRawYaml,
+              updatedAt: DateTime(2026),
+            ),
+          ];
+          c.activeGroup = 'Default';
+          c.proxyGroups = [
+            ProxyGroup(
+              name: 'Default',
+              type: 'Selector',
+              now: 'Example',
+              all: ['Example'],
+              nodes: [ProxyEntry(name: 'Example', type: 'Vless')],
+            ),
+          ];
+        }
+        c.logs.addSystem('log message');
+        c.connections.accept({
+          'connections': [
+            {
+              'id': '1',
+              'metadata': {'host': 'example.test', 'process': 'browser'},
+            },
+          ],
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildCxTheme(dark: false),
+            home: AppScope(controller: c, child: const MobileShell()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final tooltip = switch (tab) {
+          'logs' => '搜索日志',
+          'connections' => '搜索连接',
+          _ => '搜索节点',
+        };
+        await tester.tap(find.byTooltip(tooltip));
+        await tester.pumpAndSettle();
+        if (tab == 'proxies') {
+          expect(
+            tester.getSize(find.byType(ListView)).height,
+            greaterThanOrEqualTo(66),
+          );
+          expect(find.text('Example').hitTestable(), findsOneWidget);
+          expect(find.byTooltip('一键测速'), findsNothing);
+        } else {
+          expect(tester.getSize(find.byType(ListView)).height, greaterThan(20));
+        }
+        final field = find.byType(TextField);
+        await tester.enterText(field, 'e');
+        await tester.pumpAndSettle();
+        final input = tester.widget<TextField>(field).onChanged!;
+        c.setTab(tab == 'logs' ? 'connections' : 'logs');
+        await tester.pump();
+        input('late');
+        await tester.pumpAndSettle();
+        expect(c.mobileSearchOpen, isFalse);
+        expect(c.logs.search, isEmpty);
+        expect(c.connections.search, isEmpty);
+        expect(c.proxySearch, isEmpty);
+        expect(field, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('Empty profile list shows empty states', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     tester.view.physicalSize = const Size(390, 844);
@@ -88,7 +175,7 @@ void main() {
           controller: controller,
           child: Material(
             type: MaterialType.transparency,
-            child: MobileShell(controller: controller),
+            child: const MobileShell(),
           ),
         ),
       ),
@@ -138,7 +225,7 @@ void main() {
           controller: controller,
           child: Material(
             type: MaterialType.transparency,
-            child: MobileShell(controller: controller),
+            child: const MobileShell(),
           ),
         ),
       ),
@@ -179,7 +266,8 @@ void main() {
       ..profiles = [
         Profile(
           id: 'p_test',
-          name: 'Xin',
+          name: '示例订阅',
+          url: 'https://example.invalid/sub',
           rawYaml: starterRawYaml,
           updatedAt: DateTime(2026, 1, 1),
         ),
@@ -195,7 +283,7 @@ void main() {
           controller: controller,
           child: Material(
             type: MaterialType.transparency,
-            child: MobileShell(controller: controller),
+            child: const MobileShell(),
           ),
         ),
       ),
@@ -208,7 +296,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
 
     expect(find.text('编辑'), findsOneWidget);
-    expect(find.text('覆写'), findsOneWidget);
+    expect(find.text('预览'), findsOneWidget);
     expect(find.text('更新'), findsOneWidget);
     expect(find.text('更新订阅'), findsNothing);
     expect(find.text('删除'), findsOneWidget);
@@ -228,7 +316,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.editingProfileId, isNull);
     expect(find.text('编辑配置'), findsOneWidget);
-    expect(find.text('订阅地址'), findsNothing);
+    expect(find.text('订阅地址'), findsOneWidget);
     expect(find.text('配置文件'), findsOneWidget);
     expect(find.text('上传'), findsOneWidget);
     await tester.tap(find.text('编辑'));

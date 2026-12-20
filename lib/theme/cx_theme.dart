@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
 @immutable
@@ -66,8 +67,8 @@ class CxColors extends ThemeExtension<CxColors> {
     borderSoft: Color.fromRGBO(15, 23, 42, 0.075),
     borderStrong: Color.fromRGBO(15, 23, 42, 0.14),
     text1: Color(0xFF0F172A),
-    text2: Color(0xFF475569),
-    text3: Color(0xFF8391A5),
+    text2: Color(0xFF334155),
+    text3: Color(0xFF5B6678),
     accent: Color(0xFF007AFF),
     accent2: Color(0xFF38BDF8),
     accentSoft: Color.fromRGBO(0, 122, 255, 0.10),
@@ -93,8 +94,8 @@ class CxColors extends ThemeExtension<CxColors> {
     borderSoft: Color.fromRGBO(255, 255, 255, 0.08),
     borderStrong: Color.fromRGBO(255, 255, 255, 0.16),
     text1: Color(0xFFF8FAFC),
-    text2: Color(0xFF94A3B8),
-    text3: Color(0xFF64748B),
+    text2: Color(0xFFCBD5E1),
+    text3: Color(0xFF8B9BB0),
     accent: Color(0xFF0A84FF),
     accent2: Color(0xFF38BDF8),
     accentSoft: Color.fromRGBO(10, 132, 255, 0.18),
@@ -120,6 +121,57 @@ class CxColors extends ThemeExtension<CxColors> {
   }
 }
 
+class _CxFonts {
+  const _CxFonts(
+    this.sans,
+    this.fallback, {
+    this.mono = 'JetBrainsMono',
+    this.monoFallback = _mono,
+  });
+
+  final String sans;
+  final List<String> fallback;
+  final String mono;
+  final List<String> monoFallback;
+
+  static const _cjk = ['Noto Sans CJK SC', 'Noto Sans SC', 'sans-serif'];
+  static const _mono = ['Cascadia Mono', 'Consolas', 'monospace', ..._cjk];
+  static const _windows = ['Microsoft YaHei UI', 'Microsoft YaHei'];
+  static const _apple = ['PingFang SC', 'Hiragino Sans GB'];
+
+  static _CxFonts forPlatform(TargetPlatform platform) {
+    // CanvasKit can use bundled fonts, not the browser's CSS font stack.
+    if (kIsWeb) {
+      return const _CxFonts(
+        'Inter',
+        ['Droid Sans Fallback', ..._cjk],
+        monoFallback: ['Droid Sans Fallback', ..._mono],
+      );
+    }
+    return switch (platform) {
+      TargetPlatform.windows => const _CxFonts(
+        'Segoe UI',
+        [..._windows, 'Inter', ..._cjk],
+        monoFallback: [
+          'Cascadia Mono',
+          'Consolas',
+          ..._windows,
+          'monospace',
+          ..._cjk,
+        ],
+      ),
+      TargetPlatform.macOS || TargetPlatform.iOS => const _CxFonts(
+        'CupertinoSystemText',
+        [..._apple, 'Inter', ..._cjk],
+        mono: 'SF Mono',
+        monoFallback: ['JetBrainsMono', ..._apple, ..._mono],
+      ),
+      TargetPlatform.android => const _CxFonts('Roboto', _cjk),
+      _ => const _CxFonts('Inter', _cjk),
+    };
+  }
+}
+
 extension CxContext on BuildContext {
   CxColors get cx => Theme.of(this).extension<CxColors>() ?? CxColors.light;
 
@@ -131,16 +183,12 @@ extension CxContext on BuildContext {
     double? height,
     double? letterSpacing,
   }) {
+    final theme = Theme.of(this);
+    final fonts = _CxFonts.forPlatform(theme.platform);
     return TextStyle(
-      fontFamily: mono ? 'JetBrainsMono' : 'Inter',
-      fontFamilyFallback: const [
-        'PingFang SC',
-        'Hiragino Sans GB',
-        'Microsoft YaHei',
-        'Noto Sans CJK SC',
-        'Noto Sans SC',
-        'sans-serif',
-      ],
+      fontFamily: mono ? fonts.mono : fonts.sans,
+      fontFamilyFallback: mono ? fonts.monoFallback : fonts.fallback,
+      fontFeatures: mono ? const [FontFeature.tabularFigures()] : null,
       fontSize: size,
       fontWeight: weight,
       color: color ?? cx.text1,
@@ -153,6 +201,7 @@ extension CxContext on BuildContext {
 
 ThemeData buildCxTheme({required bool dark}) {
   final colors = dark ? CxColors.dark : CxColors.light;
+  final fonts = _CxFonts.forPlatform(defaultTargetPlatform);
   final base = ThemeData(
     useMaterial3: true,
     brightness: dark ? Brightness.dark : Brightness.light,
@@ -163,24 +212,18 @@ ThemeData buildCxTheme({required bool dark}) {
     focusColor: Colors.transparent,
     highlightColor: Colors.transparent,
     hoverColor: Colors.transparent,
-    fontFamily: 'Inter',
-    fontFamilyFallback: const [
-      'PingFang SC',
-      'Hiragino Sans GB',
-      'Microsoft YaHei',
-      'Noto Sans CJK SC',
-      'Noto Sans SC',
-      'sans-serif',
-    ],
-    colorScheme: ColorScheme.fromSeed(
-      seedColor: colors.accent,
-      brightness: dark ? Brightness.dark : Brightness.light,
-    ).copyWith(
-      primary: colors.accent,
-      surface: colors.glassCard,
-      onSurface: colors.text1,
-      outline: colors.borderSoft,
-    ),
+    fontFamily: fonts.sans,
+    fontFamilyFallback: fonts.fallback,
+    colorScheme:
+        ColorScheme.fromSeed(
+          seedColor: colors.accent,
+          brightness: dark ? Brightness.dark : Brightness.light,
+        ).copyWith(
+          primary: colors.accent,
+          surface: colors.glassCard,
+          onSurface: colors.text1,
+          outline: colors.borderSoft,
+        ),
   );
   return base.copyWith(
     extensions: [colors],
@@ -203,7 +246,8 @@ ThemeData buildCxTheme({required bool dark}) {
       textStyle: TextStyle(
         color: colors.glassCardHover,
         fontSize: 11,
-        fontFamily: 'Inter',
+        fontFamily: fonts.sans,
+        fontFamilyFallback: fonts.fallback,
       ),
       waitDuration: const Duration(milliseconds: 450),
     ),

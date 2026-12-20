@@ -1,0 +1,101 @@
+# 构建与测试
+
+[文档首页](../README.md) · [平台注意事项](platforms.md) · [发布流程](release.md)
+
+下面的命令从项目根目录执行。发布使用 Flutter **3.35.7**（Dart 3.9.2）、Go **1.26.x**（模块最低版本见 [`go.mod`](../../core/go.mod)）以及提交的锁文件。Go 依赖由 `go.mod` / `go.sum` 固定，发行附件 `*-source.tar.gz` 还包含 `core/vendor`；GitHub 自动生成的源码归档不含该目录。Flutter、Android 和系统构建依赖需要单独安装。
+
+```bash
+flutter doctor -v
+flutter pub get --enforce-lockfile
+```
+
+若锁文件与 Flutter 内置依赖不匹配，先核对 SDK，不要在发布构建中直接升级依赖。下列脚本使用 Bash。完整构建环境、打包路径和签名检查见 [`build.yml`](../../.github/workflows/build.yml)。
+
+## Linux 桌面与回归测试
+
+CI 使用 Ubuntu 22.04 x64。安装 Flutter 和 Go 后准备 GTK、托盘依赖和编译工具：
+
+```bash
+sudo apt-get update
+sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev patch
+bash scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
+flutter run -d linux --no-pub
+```
+
+启动时优先使用 `CLASHX_CORE_BIN`，其次检查应用同目录的内核，再查找源码树下的 `core/bin`。调试前退出旧版，避免只唤起单实例窗口。回归测试需要可用的 C 编译器和真实内核，否则部分集成测试将跳过。
+
+```bash
+(cd core && go vet ./... && go test -race ./...)
+bash scripts/build_core.sh test-android
+flutter analyze --no-pub
+CLASHX_CORE_BIN="$PWD/core/bin/clashx-core" flutter test --no-pub --concurrency=2
+flutter build linux --release --no-pub
+install -m 755 core/bin/clashx-core build/linux/x64/release/bundle/clashx-core
+```
+
+完整应用在 `build/linux/x64/release/bundle/`。保留 `data/` 和 `lib/`，不要只复制启动程序。
+
+## Windows x64
+
+使用 Windows 上的 Flutter、Go、Git Bash 和 Visual Studio 2022「使用 C++ 的桌面开发」工作负载（含 MSVC、Windows SDK、CMake）。Flutter 插件需要符号链接支持。以下命令在 Git Bash 执行：
+
+```bash
+flutter build windows --release --no-pub
+stage=build/windows/x64/runner/Release
+bash scripts/build_core.sh desktop windows amd64 "$stage/clashx-core.exe"
+CLASHX_CORE_BIN="$(cygpath -aw "$stage/clashx-core.exe")" flutter test --no-pub test/windows_core_process_test.dart
+```
+
+从 `Release` 目录运行 `clashx.exe`。原生测试检查中文和空格路径、启动、鉴权、退出与错误配置，不会批准 UAC 或修改系统代理。
+
+## macOS Intel / Apple Silicon
+
+使用 Xcode、CocoaPods 和对应架构的 Flutter 工具链。CI 分别在 `macos-15-intel`、`macos-15` 打包。在原生架构终端中执行：
+
+```bash
+flutter build macos --release --no-pub
+app=build/macos/Build/Products/Release/Clash-X.app
+case "$(uname -m)" in x86_64) arch=amd64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac
+bash scripts/build_core.sh desktop darwin "$arch" "$app/Contents/MacOS/clashx-core"
+lipo "$app/Contents/MacOS/Clash-X" -verify_arch "$(uname -m)"
+lipo "$app/Contents/MacOS/clashx-core" -verify_arch "$(uname -m)"
+cp -R LICENSE THIRD_PARTY_NOTICES.md licenses "$app/Contents/Resources/"
+codesign --force --sign - "$app/Contents/MacOS/clashx-core"
+codesign --force --deep --sign - "$app"
+codesign --verify --deep --strict "$app"
+```
+
+这是 ad-hoc 签名，不是 Apple Developer ID 签名或公证。在签名后再修改应用内容会破坏签名。
+
+## Android 7.0+（API 24）
+
+CI 使用 Ubuntu 24.04 x64、JDK 21、Android SDK 和 `patch`。Go 交叉编译与 Gradle 分别使用不同 NDK。先配置 `ANDROID_HOME`、接受 SDK 许可，再执行：
+
+```bash
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+  'ndk;27.1.12297006' 'ndk;27.0.12077973' 'build-tools;36.0.0'
+bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006"
+flutter build apk --release --split-per-abi --no-pub
+```
+
+[`build_core.sh`](../../scripts/build_core.sh) 在临时模块中应用 [Android 适配补丁](../../scripts/mihomo-android.patch)，不改写 Go 模块缓存或分发的 vendor。三份 `libclashx_core.so` 输出到 `android/app/src/main/jniLibs/`。修改 Go、JNI 或补丁后需要重新生成。
+
+`build/app/outputs/flutter-apk/` 下的发布 APK **未签名**。调试可用 `flutter run -d <设备ID> --no-pub`；测试设备不要和使用不同证书的正式安装共用包名及数据。需要分发时请使用自己的证书，见[发布流程](release.md)。
+
+## Web 单文件（Linux amd64）
+
+在干净的构建目录中生成页面，避免夹带无关文件。以下命令在 Linux x64 上构建并运行完整验证，使用 Python 3.11+：
+
+```bash
+flutter build web --release --no-pub --no-web-resources-cdn --pwa-strategy=none
+bash scripts/package_web.sh
+python3 -I scripts/verify_web.py dist/Clash-X-0.2.0-web-linux-amd64.tar.gz build/web
+```
+
+只需要可执行文件时，第二条命令可换成 `bash scripts/build_core.sh web build/web core/bin/clashx-web`。脚本将静态构建复制到临时 Go 模块，使用 Python 3 将 [`assets/fonts/web/`](../../assets/fonts/web/) 中的 Roboto 和 Droid Sans Fallback 写入这份副本的字体清单，再用 `with_gvisor cx_web` 和 `go:embed` 编译。这样中文界面不依赖字体 CDN，也不增加桌面和手机端的字体负担。桌面内核不包含 Web 资源，直接跑 `flutter run -d web-server` 也不会提供同源 API。
+
+验证脚本只用于自己的构建：从压缩包取出唯一的程序，在空工作目录和临时数据目录启动它，核对嵌入文件、登录、鉴权、API 和 WebSocket。实际部署见 [Web 指南](../guide/web.md)。
+
+## 图标和分发文件
+
+[`assets/icon/clash-x-logo.svg`](../../assets/icon/clash-x-logo.svg) 是图标源文件。安装 `rsvg-convert` 和 ImageMagick 的 `convert` 后执行 `python3 -I scripts/generate_icons.py`，检查各平台图标及托盘资源的差异。对外分发时保留 [LICENSE](../../LICENSE)、[第三方声明](../../THIRD_PARTY_NOTICES.md) 和 [`licenses/`](../../licenses/)；Android 和 Web 通过 Flutter assets 随包携带这些文件。

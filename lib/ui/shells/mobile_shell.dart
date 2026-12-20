@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 import '../views/connections_view.dart';
+import '../app_scope.dart';
 import '../views/control_view.dart';
 import '../views/logs_view.dart';
 import '../views/profiles/profile_editor_view.dart';
@@ -12,26 +13,8 @@ import '../views/proxies_view.dart';
 import '../views/tools_view.dart';
 import '../widgets/common.dart';
 
-class MobileShell extends StatefulWidget {
-  const MobileShell({super.key, required this.controller});
-
-  final AppController controller;
-
-  @override
-  State<MobileShell> createState() => _MobileShellState();
-}
-
-class _MobileShellState extends State<MobileShell> {
-  bool _proxySearchOpen = false;
-  bool _connSearchOpen = false;
-
-  void _switchTab(AppController c, String tab) {
-    setState(() {
-      _proxySearchOpen = false;
-      _connSearchOpen = false;
-    });
-    c.setTab(tab);
-  }
+class MobileShell extends StatelessWidget {
+  const MobileShell({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -46,8 +29,7 @@ class _MobileShellState extends State<MobileShell> {
         c.activeTab == 'connections' ||
         c.activeTab == 'logs' ||
         c.activeTab == 'perapp';
-    final hasSecondaryPage =
-        editing || toolSubpage || _proxySearchOpen || _connSearchOpen;
+    final hasSecondaryPage = editing || toolSubpage || c.mobileSearchOpen;
 
     return PopScope(
       canPop: !hasSecondaryPage,
@@ -57,14 +39,8 @@ class _MobileShellState extends State<MobileShell> {
           c.closeEditor();
           return;
         }
-        if (_connSearchOpen) {
-          setState(() => _connSearchOpen = false);
-          c.setConnSearch('');
-          return;
-        }
-        if (_proxySearchOpen) {
-          setState(() => _proxySearchOpen = false);
-          c.setProxySearch('');
+        if (c.mobileSearchOpen) {
+          c.toggleMobileSearch();
           return;
         }
         if (toolSubpage) c.setTab('tools');
@@ -97,8 +73,14 @@ class _MobileShellState extends State<MobileShell> {
     String currentTab,
     bool showNav,
   ) {
-    final header = _buildHeader(context, c);
-    final body = _buildBody(context, c);
+    final compactSearch =
+        !showNav &&
+        c.mobileSearchOpen &&
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final header = compactSearch
+        ? const SizedBox.shrink()
+        : _buildHeader(context, c);
+    final body = _buildBody(context, c, compactSearch);
     final navBottom = 12 + MediaQuery.paddingOf(context).bottom;
     return Stack(
       children: [
@@ -124,10 +106,7 @@ class _MobileShellState extends State<MobileShell> {
             left: 14,
             right: 14,
             bottom: navBottom,
-            child: _MobileBottomNav(
-              currentTab: currentTab,
-              onSelect: (tab) => _switchTab(c, tab),
-            ),
+            child: _MobileBottomNav(currentTab: currentTab, onSelect: c.setTab),
           ),
       ],
     );
@@ -183,58 +162,32 @@ class _MobileShellState extends State<MobileShell> {
               iconSize: 16,
               radius: 999,
               bg: cx.glassSubtle,
+              tooltip: '返回',
               onTap: () => c.setTab('tools'),
             ),
             const SizedBox(width: 8),
             Expanded(child: title(titleText, size: 16)),
-            if (tab == 'connections') ...[
+            if (tab == 'connections' || tab == 'logs') ...[
               SoftIconButton(
                 icon: LucideIcons.search,
                 size: 32,
-                iconSize: 15,
+                iconSize: 16,
                 radius: 999,
                 bg: cx.glassSubtle,
-                active: _connSearchOpen,
-                tooltip: '搜索',
-                onTap: () {
-                  setState(() {
-                    _connSearchOpen = !_connSearchOpen;
-                    if (!_connSearchOpen) c.setConnSearch('');
-                  });
-                },
+                active: c.mobileSearchOpen,
+                tooltip: tab == 'logs' ? '搜索日志' : '搜索连接',
+                onTap: c.toggleMobileSearch,
               ),
               const SizedBox(width: 6),
               SoftIconButton(
                 icon: LucideIcons.trash2,
                 size: 32,
-                iconSize: 15,
+                iconSize: 16,
                 radius: 999,
                 bg: cx.glassSubtle,
-                tooltip: '清空连接',
+                tooltip: tab == 'logs' ? '清空日志' : '清空连接',
                 danger: true,
-                onTap: c.clearConnections,
-              ),
-            ] else if (tab == 'logs') ...[
-              SoftIconButton(
-                icon: c.logPaused ? LucideIcons.play : LucideIcons.pause,
-                size: 32,
-                iconSize: 15,
-                radius: 999,
-                bg: cx.glassSubtle,
-                active: c.logPaused,
-                tooltip: c.logPaused ? '继续' : '暂停',
-                onTap: c.toggleLogPause,
-              ),
-              const SizedBox(width: 6),
-              SoftIconButton(
-                icon: LucideIcons.trash2,
-                size: 32,
-                iconSize: 15,
-                radius: 999,
-                bg: cx.glassSubtle,
-                tooltip: '清空日志',
-                danger: true,
-                onTap: c.clearLogs,
+                onTap: tab == 'logs' ? c.logs.clear : c.clearConnections,
               ),
             ],
           ],
@@ -257,14 +210,9 @@ class _MobileShellState extends State<MobileShell> {
                 iconSize: 15,
                 radius: 999,
                 bg: cx.glassSubtle,
-                active: _proxySearchOpen,
+                active: c.mobileSearchOpen,
                 tooltip: '搜索节点',
-                onTap: () {
-                  setState(() {
-                    _proxySearchOpen = !_proxySearchOpen;
-                    if (!_proxySearchOpen) c.setProxySearch('');
-                  });
-                },
+                onTap: c.toggleMobileSearch,
               ),
               const SizedBox(width: 6),
               SoftIconButton(
@@ -314,30 +262,26 @@ class _MobileShellState extends State<MobileShell> {
     );
   }
 
-  Widget _buildBody(BuildContext context, AppController c) {
+  Widget _buildBody(BuildContext context, AppController c, bool compactSearch) {
+    final closeSearch = c.mobileSearchOpen ? c.toggleMobileSearch : null;
     switch (c.activeTab) {
       case 'proxies':
         return ProxiesView(
           isMobile: true,
-          showMobileSearch: _proxySearchOpen,
-          onCloseMobileSearch: () => setState(() {
-            _proxySearchOpen = false;
-            c.setProxySearch('');
-          }),
+          onCloseMobileSearch: closeSearch,
+          compactSearch: compactSearch,
         );
       case 'profiles':
         return const ProfilesView(isMobile: true);
       case 'connections':
         return ConnectionsView(
           isMobile: true,
-          showMobileSearch: _connSearchOpen,
-          onCloseMobileSearch: () => setState(() {
-            _connSearchOpen = false;
-            c.setConnSearch('');
-          }),
+          onCloseMobileSearch: closeSearch,
         );
       case 'logs':
-        return const LogsView(isMobile: true);
+        return closeSearch == null
+            ? const LogsView(isMobile: true)
+            : LogsView(isMobile: true, onCloseMobileSearch: closeSearch);
       case 'perapp':
         return const MobilePerAppView();
       case 'tools':
@@ -440,7 +384,7 @@ class _NavItem extends StatelessWidget {
             Text(
               label,
               style: context.text(
-                size: 10,
+                size: 11,
                 weight: active ? FontWeight.w600 : FontWeight.w500,
                 color: active ? cx.accent : cx.text3,
               ),

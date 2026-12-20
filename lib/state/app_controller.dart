@@ -30,12 +30,25 @@ class ToastData {
 }
 
 class ProfileEditSession {
-  ProfileEditSession(this.id, this.override, this.rawDraft);
+  ProfileEditSession.edit(Profile profile, String? draft)
+    : id = profile.id,
+      original = profile.rawYaml,
+      initialText = draft ?? profile.rawYaml,
+      readOnly = false,
+      modified = draft != null && draft != profile.rawYaml;
+
+  ProfileEditSession.preview(this.id, this.initialText)
+    : original = null,
+      readOnly = true,
+      modified = false;
 
   final String id;
-  final bool override;
-  final String? rawDraft;
-  bool modified = false;
+  final String? original;
+  final String initialText;
+  final bool readOnly;
+  bool modified;
+
+  void textChanged(String text) => modified = text != original;
 }
 
 class AppController extends ChangeNotifier {
@@ -67,14 +80,14 @@ class AppController extends ChangeNotifier {
     _proxyStore = ProxyStore(
       apiProvider: () => _core.phase == CorePhase.running ? _api : null,
       modeProvider: () => settings.mode,
-      activeRawYamlProvider: () => activeProfileOrNull?.rawYaml,
+      activeProfile: () => activeProfileOrNull,
       onChanged: _publish,
       onToast: showToast,
       onProxySelected: () => _scheduleExitCheck(500),
     );
-    _connectionFeed = ConnectionFeed(
+    connections = ConnectionFeed(
       apiProvider: () => _api,
-      onChanged: _publish,
+      outboundTypes: () => _proxyStore.outboundTypes,
       onToast: showToast,
     );
     _profiles = ProfileLibrary(
@@ -108,6 +121,41 @@ class AppController extends ChangeNotifier {
 
   // Navigation / UI state
   String activeTab = 'control';
+  ValueChanged<String>? _mobileSearch;
+  bool get mobileSearchOpen => _mobileSearch != null;
+
+  ValueChanged<String> searchInput(
+    ValueChanged<String> desktop, {
+    required bool mobile,
+  }) {
+    if (!mobile) return desktop;
+    final session = _mobileSearch;
+    return (text) {
+      if (identical(session, _mobileSearch)) session?.call(text);
+    };
+  }
+
+  void toggleMobileSearch() {
+    if (mobileSearchOpen) {
+      _closeMobileSearch();
+    } else {
+      final update = switch (activeTab) {
+        'proxies' => setProxySearch,
+        'connections' => connections.setSearch,
+        'logs' => logs.setSearch,
+        _ => throw StateError('No search on $activeTab'),
+      };
+      _mobileSearch = (text) => update(text);
+    }
+    _publish();
+  }
+
+  void _closeMobileSearch() {
+    final update = _mobileSearch;
+    _mobileSearch = null;
+    update?.call('');
+  }
+
   ProfileEditSession? _editor;
   ProfileEditSession? get editorSession => _editor;
   bool get editorHasChanges => _editor?.modified ?? false;
@@ -117,8 +165,6 @@ class AppController extends ChangeNotifier {
   }
 
   String? get editingProfileId => _editor?.id;
-  bool get editingOverride => _editor?.override ?? false;
-  String? get editingRawDraft => _editor?.rawDraft;
   final ValueNotifier<ToastData?> toastNotifier = ValueNotifier(null);
   int _toastSeq = 0;
 
@@ -147,8 +193,8 @@ class AppController extends ChangeNotifier {
   // Feature state
   late final ExitIpMonitor _exitMonitor;
   late final ProxyStore _proxyStore;
-  late final ConnectionFeed _connectionFeed;
-  final LogStore _logStore = LogStore();
+  late final ConnectionFeed connections;
+  final logs = LogStore();
   final MihomoStreamClient _streams;
 
   List<ProxyGroup> get proxyGroups => _proxyStore.groups;
@@ -161,14 +207,6 @@ class AppController extends ChangeNotifier {
   bool isLatencyPending(String nodeName) =>
       _proxyStore.isLatencyPending(nodeName);
 
-  List<ConnectionItem> get connections => _connectionFeed.items;
-  String get connFilter => _connectionFeed.filter;
-  String get connSearch => _connectionFeed.search;
-
-  List<LogEntry> get logs => _logStore.entries;
-  String get logFilter => _logStore.filter;
-  bool get logPaused => _logStore.paused;
-
   // Per-app proxy
   List<InstalledApp> installedApps = [];
   bool appsLoading = false;
@@ -178,7 +216,6 @@ class AppController extends ChangeNotifier {
   Timer? _connTimer;
   Timer? _proxyTimer;
   Timer? _perAppApplyTimer;
-  Timer? _logNotifyTimer;
   bool _disposed = false;
   bool get _closed => _disposed || _core.closed;
   int _sessionId = 0;
@@ -324,10 +361,10 @@ class AppController extends ChangeNotifier {
       _api = api;
       mixedPort = settings.mixedPort;
       startedAt = DateTime.now();
-      _logStore.addSystem(
+      logs.addSystem(
         'Mihomo 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})',
       );
-      _logStore.addSystem('已加载配置：${activeProfileOrNull?.name ?? '无配置文件'}');
+      logs.addSystem('已加载配置：${activeProfileOrNull?.name ?? '无配置文件'}');
       _startStreams();
       _startTimers();
       unawaited(_refreshSession());
@@ -372,8 +409,12 @@ class AppController extends ChangeNotifier {
       settings.mode = mode;
       _proxyStore.syncActiveGroupForMode();
     }
-    final port = configs['mixed-port'];
-    if (port is int && port > 0) mixedPort = port;
+    _syncMixedPort(configs['mixed-port']);
+  }
+
+  void _syncMixedPort(Object? value) {
+    // On Web, zero means the shared server deliberately disabled this listener.
+    if (value is int && (value > 0 || isWeb && value == 0)) mixedPort = value;
   }
 
   Future<void> fetchConfigs({bool silent = false}) async {
@@ -413,8 +454,7 @@ class AppController extends ChangeNotifier {
         final lans =
             (info['lanIps'] as List?)?.whereType<String>().toList() ?? [];
         if (lans.isNotEmpty) lanIp = lans.first;
-        final mp = info['mixedPort'];
-        if (mp is num && mp.toInt() > 0) mixedPort = mp.toInt();
+        _syncMixedPort(info['mixedPort']);
       } else if (!isWeb) {
         final ips = await PlatformAdapter.lanIPv4s();
         if (session != _sessionId || _closed) return;
@@ -435,18 +475,8 @@ class AppController extends ChangeNotifier {
       onTraffic: (event) {
         if (_traffic.accept(event)) _publish();
       },
-      onLog: (event) {
-        if (_logStore.accept(event)) _scheduleLogNotify();
-      },
+      onLog: logs.accept,
     );
-  }
-
-  void _scheduleLogNotify() {
-    if (activeTab != 'logs' || _logNotifyTimer != null) return;
-    _logNotifyTimer = Timer(const Duration(milliseconds: 80), () {
-      _logNotifyTimer = null;
-      _publish();
-    });
   }
 
   void _startTimers() {
@@ -455,7 +485,7 @@ class AppController extends ChangeNotifier {
       if (running) unawaited(fetchConnections(silent: true));
     });
     _proxyTimer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (running && (activeTab == 'proxies' || activeTab == 'control')) {
+      if (running && _needsProxyMetadata(activeTab)) {
         unawaited(fetchProxies(silent: true));
       }
     });
@@ -476,9 +506,7 @@ class AppController extends ChangeNotifier {
     _streams.stop();
     _stopTimers();
     _proxyStore.invalidate();
-    _connectionFeed.reset();
-    _logNotifyTimer?.cancel();
-    _logNotifyTimer = null;
+    connections.reset();
   }
 
   Future<void> setMode(String mode) async {
@@ -538,37 +566,11 @@ class AppController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> fetchConnections({bool silent = false}) =>
-      _connectionFeed.fetch(silent: silent);
+      connections.fetch(silent: silent);
 
-  Future<void> closeConnection(ConnectionItem item) =>
-      _connectionFeed.close(item);
+  Future<void> closeConnection(ConnectionItem item) => connections.close(item);
 
-  Future<void> clearConnections() => _connectionFeed.clear();
-
-  void setConnFilter(String filter) => _connectionFeed.setFilter(filter);
-
-  void setConnSearch(String value) => _connectionFeed.setSearch(value);
-
-  // ---------------------------------------------------------------------------
-  // Logs
-  // ---------------------------------------------------------------------------
-
-  void setLogFilter(String filter) {
-    _logStore.filter = filter;
-    _publish();
-  }
-
-  void toggleLogPause() {
-    _logStore.paused = !_logStore.paused;
-    _publish();
-  }
-
-  void clearLogs() {
-    _logNotifyTimer?.cancel();
-    _logNotifyTimer = null;
-    _logStore.clear();
-    _publish();
-  }
+  Future<void> clearConnections() => connections.clear();
 
   // ---------------------------------------------------------------------------
   // Profiles
@@ -576,8 +578,8 @@ class AppController extends ChangeNotifier {
 
   Future<void> selectProfile(String id) => _profiles.select(id);
 
-  String _runtimeYamlForActive() => buildRuntimeConfig(
-    profile: activeProfileOrNull,
+  String _runtimeYaml(Profile? profile) => buildRuntimeConfig(
+    profile: profile,
     settings: settings,
     mixedPort: isWeb ? mixedPort : null,
     isAndroid: isAndroid,
@@ -585,8 +587,19 @@ class AppController extends ChangeNotifier {
 
   Future<void> applyActiveProfile() async {
     _configRevision++;
+    final session = _sessionId;
+    final previousTypes = _proxyStore.outboundTypes;
     _proxyStore.invalidate();
-    await _core.applyConfig(_runtimeYamlForActive);
+    try {
+      await _core.applyConfig(() => _runtimeYaml(activeProfileOrNull));
+    } catch (_) {
+      // A rejected reload leaves the old outbounds live. Web deliberately
+      // does not reapply a local snapshot to the shared server on failure.
+      if (session == _sessionId && running) {
+        _proxyStore.outboundTypes = previousTypes;
+      }
+      rethrow;
+    }
     if (_closed || !running || isAndroid) return;
     await Future.wait([fetchConfigs(silent: true), fetchProxies(silent: true)]);
     _scheduleExitCheck(400);
@@ -597,14 +610,12 @@ class AppController extends ChangeNotifier {
     String? name,
     String? url,
     String? rawYaml,
-    String? overrideYaml,
     String? expectedRawYaml,
   }) => _profiles.save(
     profileId: profileId,
     name: name,
     url: url,
     rawYaml: rawYaml,
-    overrideYaml: overrideYaml,
     expectedRawYaml: expectedRawYaml,
   );
 
@@ -625,14 +636,34 @@ class AppController extends ChangeNotifier {
     await _profiles.delete(id);
   }
 
-  void openEditor(String profileId, {bool override = false, String? rawDraft}) {
-    assert(!override || rawDraft == null);
+  void openEditor(String profileId, {String? rawDraft}) {
+    final profile = _profiles.find(profileId);
+    if (profile == null) return;
+    _showEditor(ProfileEditSession.edit(profile, rawDraft));
+  }
+
+  void previewProfile(String profileId) {
+    if (!supportsProfiles) return;
+    final profile = _profiles.find(profileId);
+    if (profile == null) return;
+    final String yaml;
+    try {
+      yaml = _runtimeYaml(profile);
+    } catch (error) {
+      showToast('预览失败：${errorText(error)}');
+      return;
+    }
+    _showEditor(ProfileEditSession.preview(profileId, yaml));
+  }
+
+  void _showEditor(ProfileEditSession session) {
     if (!supportsProfiles) return;
     if (editorHasChanges) {
       showToast('编辑器有未保存的修改，请先保存或返回');
       return;
     }
-    _editor = ProfileEditSession(profileId, override, rawDraft);
+    _editor = session;
+    _closeMobileSearch();
     activeTab = 'profiles';
     _publish();
   }
@@ -713,12 +744,16 @@ class AppController extends ChangeNotifier {
   // UI helpers
   // ---------------------------------------------------------------------------
 
+  bool _needsProxyMetadata(String tab) =>
+      tab == 'proxies' || tab == 'control' || tab == 'connections';
+
   void setTab(String tab) {
     if (activeTab == tab) return;
+    _closeMobileSearch();
     activeTab = tab;
     if (tab != 'profiles') _editor = null;
     _publish();
-    if (tab == 'proxies' || tab == 'control') {
+    if (_needsProxyMetadata(tab)) {
       unawaited(fetchProxies(silent: true));
     }
     if (tab == 'connections') unawaited(fetchConnections(silent: true));
@@ -744,6 +779,8 @@ class AppController extends ChangeNotifier {
     _stopSession();
     _core.dispose();
     _exitMonitor.dispose();
+    connections.dispose();
+    logs.dispose();
     toastNotifier.dispose();
     super.dispose();
   }

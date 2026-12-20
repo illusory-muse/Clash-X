@@ -5,10 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestLoginCookieAndProxy(t *testing.T) {
@@ -27,12 +26,8 @@ func TestLoginCookieAndProxy(t *testing.T) {
 	}))
 	defer core.Close()
 
-	webDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<html>clashx</html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	handler := NewHandler(Options{
-		WebDir:      webDir,
+	handler := newHandler(options{
+		Files:       fstest.MapFS{},
 		CoreAddr:    core.Listener.Addr().String(),
 		CoreSecret:  "core-secret",
 		LoginSecret: "login-secret",
@@ -72,10 +67,10 @@ func TestLoginCookieAndProxy(t *testing.T) {
 		t.Fatalf("unexpected redirect location %q", loc)
 	}
 	cookies := resp.Cookies()
-	if len(cookies) != 1 || cookies[0].Name != SessionCookieName || !cookies[0].HttpOnly {
+	if len(cookies) != 1 || cookies[0].Name != sessionCookieName || !cookies[0].HttpOnly {
 		t.Fatalf("unexpected cookies: %+v", cookies)
 	}
-	if cookies[0].Value != SessionValue("login-secret") {
+	if cookies[0].Value != sessionValue("login-secret") {
 		t.Fatalf("unexpected cookie value")
 	}
 	_ = resp.Body.Close()
@@ -112,6 +107,28 @@ func TestLoginCookieAndProxy(t *testing.T) {
 	}
 }
 
+func TestProxyPreservesEncodedNameSegments(t *testing.T) {
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, r.URL.EscapedPath())
+	}))
+	defer core.Close()
+	handler := newHandler(options{
+		Files:       fstest.MapFS{},
+		CoreAddr:    core.Listener.Addr().String(),
+		CoreSecret:  "core",
+		LoginSecret: "login",
+	})
+	for _, path := range []string{"/proxies/HK%2FUS/delay", "/providers/proxies/Office%2FHome/Node%201%2F2/healthcheck"} {
+		req := httptest.NewRequest(http.MethodGet, "/api"+path, nil)
+		req.Header.Set("Authorization", "Bearer login")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusOK || response.Body.String() != path {
+			t.Errorf("path %q: got %d, %q", path, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestInvalidTokenAndShutdownBlocked(t *testing.T) {
 	coreHits := 0
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,8 +136,8 @@ func TestInvalidTokenAndShutdownBlocked(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer core.Close()
-	handler := NewHandler(Options{
-		WebDir:      t.TempDir(),
+	handler := newHandler(options{
+		Files:       fstest.MapFS{},
 		CoreAddr:    core.Listener.Addr().String(),
 		CoreSecret:  "core",
 		LoginSecret: "secret",
@@ -153,18 +170,11 @@ func TestInvalidTokenAndShutdownBlocked(t *testing.T) {
 }
 
 func TestStaticFilesAndContentTypes(t *testing.T) {
-	webDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<html>clashx-app</html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(webDir, "canvaskit"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(webDir, "canvaskit", "canvaskit.wasm"), []byte("wasm"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(NewHandler(Options{
-		WebDir:      webDir,
+	server := httptest.NewServer(newHandler(options{
+		Files: fstest.MapFS{
+			"index.html":               {Data: []byte("<html>clashx-app</html>")},
+			"canvaskit/canvaskit.wasm": {Data: []byte("wasm")},
+		},
 		CoreAddr:    "127.0.0.1:1",
 		CoreSecret:  "core",
 		LoginSecret: "login",
@@ -188,7 +198,7 @@ func TestStaticFilesAndContentTypes(t *testing.T) {
 	if got := resp.Header.Get("Content-Type"); got != "application/wasm" {
 		t.Fatalf("unexpected wasm content type %q", got)
 	}
-	if got := LoginURL("http://192.168.1.2:8080/", "abc"); got != "http://192.168.1.2:8080/?token=abc" {
+	if got := loginURL("https://example.test/", "a+b &c#d"); got != "https://example.test/?token=a%2Bb+%26c%23d" {
 		t.Fatalf("unexpected login url %q", got)
 	}
 }

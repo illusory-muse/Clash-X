@@ -13,7 +13,7 @@ import 'package:clashx/state/core/core_lifecycle.dart';
 import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/state/core/desktop_proxy.dart';
 import 'package:clashx/state/features/settings_store.dart';
-import 'package:clashx/utils/format.dart';
+import 'package:clashx/utils/profile_yaml.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,14 +65,17 @@ class _Api extends MihomoApi {
   @override
   Future<Map<String, dynamic>> getCxInfo() async => {};
 
+  final proxies = <String, dynamic>{};
+  final connections = <String, dynamic>{};
+
   @override
-  Future<Map<String, dynamic>> getProxies() async => {};
+  Future<Map<String, dynamic>> getProxies() async => proxies;
 
   @override
   Future<Map<String, dynamic>> getProviderProxies() async => {};
 
   @override
-  Future<Map<String, dynamic>> getConnections() async => {};
+  Future<Map<String, dynamic>> getConnections() async => connections;
 
   @override
   Future<ExitIpInfo> checkExitIp({bool direct = false}) async =>
@@ -122,7 +125,8 @@ class _Session extends CoreSession {
 class _Launcher implements CoreLauncher {
   _Launcher(this.sessions);
   final List<CoreSession> sessions;
-  int attempts = 0;
+  final elevations = <bool>[];
+  int get attempts => elevations.length;
 
   @override
   Future<CoreSession> prepare({
@@ -130,7 +134,10 @@ class _Launcher implements CoreLauncher {
     required AppSettings settings,
     required Profile? profile,
     required bool elevated,
-  }) async => sessions[attempts++];
+  }) async {
+    elevations.add(elevated);
+    return sessions[attempts - 1];
+  }
 }
 
 class _Harness {
@@ -284,6 +291,38 @@ void main() {
       await h.core.start();
       await h.core.stop();
       expect(next.stops, 1);
+    },
+  );
+
+  testWidgets(
+    'failed elevated startup falls back once and TUN can be retried',
+    (tester) async {
+      final elevated = _Session()..starting = Completer<void>();
+      final fallback = _Session();
+      final h = _Harness(CoreTarget.desktop, [
+        _Session(),
+        elevated,
+        fallback,
+        _Session(),
+      ]);
+      await h.core.start();
+      final toggle = h.core.setTun(true);
+      await tester.pump();
+      elevated.starting!.completeError(CoreStopped('内核已退出（退出码 64）'));
+      await toggle;
+      expect(elevated.stops, 1);
+      expect(h.launcher.elevations, [false, true, false]);
+      expect(h.core.api, same(fallback.api));
+      expect(h.core.running, isTrue);
+      expect(h.store.value.tunEnabled, isFalse);
+      expect(h.store.value.proxyEnabled, isFalse);
+      expect(h.errors.single, contains('退出码 64'));
+      expect(h.writes, isEmpty);
+      await h.core.setTun(true);
+      expect(h.launcher.elevations, [false, true, false, true]);
+      expect(h.store.value.tunEnabled, isTrue);
+      expect(h.core.running, isTrue);
+      await h.core.shutdown();
     },
   );
 
@@ -558,6 +597,67 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Web preview and reload keep a disabled mixed listener disabled',
+    (tester) async {
+      final api = _Api();
+      api.configs = () async => {'mixed-port': 0};
+      final payloads = <String>[];
+      api.put = (yaml) async => payloads.add(yaml);
+      final c = AppController(
+        target: CoreTarget.web,
+        launcher: _Launcher([WebCoreSession(api)]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+      );
+      addTearDown(c.dispose);
+      await c.connectWeb();
+      await tester.pump();
+      await c.addLocalProfile(name: 'test', content: 'rules: []');
+      expect(tryParseYamlMap(payloads.single)!['mixed-port'], 0);
+      c.previewProfile(c.activeProfileId);
+      expect(tryParseYamlMap(c.editorSession!.initialText)!['mixed-port'], 0);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets('Connections refreshes named outbounds on entry and while open', (
+    tester,
+  ) async {
+    final api = _Api();
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([WebCoreSession(api)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    await c.connectWeb();
+    await tester.pump();
+    api.proxies['Office'] = {'type': 'Direct'};
+    api.connections['connections'] = [
+      {
+        'id': '1',
+        'chains': ['Office'],
+      },
+    ];
+    c.setTab('connections');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(c.connections.visible.single.route, ConnectionRoute.direct);
+    api.proxies['Other'] = {'type': 'Reject'};
+    api.connections['connections'] = [
+      {
+        'id': '2',
+        'chains': ['Other'],
+      },
+    ];
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 2));
+    expect(c.connections.visible, isEmpty);
+    await c.shutdown();
+  });
+
   testWidgets('Web rejection writes once, never synthesizes a rollback', (
     tester,
   ) async {
@@ -574,7 +674,9 @@ void main() {
       streams: _Streams(),
     );
     addTearDown(c.dispose);
+    api.proxies['Office'] = {'type': 'Direct'};
     await c.connectWeb();
+    await tester.pump();
     await expectLater(
       c.addLocalProfile(name: 'bad', content: 'rules: ["MATCH,MissingProxy"]'),
       throwsA(isA<ApiException>()),
@@ -582,6 +684,14 @@ void main() {
     expect(payloads.single, contains('MissingProxy'));
     expect(c.profiles, isEmpty);
     expect(c.running, isTrue);
+    api.connections['connections'] = [
+      {
+        'id': 'after-rejection',
+        'chains': ['Office'],
+      },
+    ];
+    await c.fetchConnections();
+    expect(c.connections.visible.single.route, ConnectionRoute.direct);
     await c.shutdown();
   });
 

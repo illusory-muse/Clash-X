@@ -68,8 +68,9 @@ ProxyEntry parseProxyEntry(
 }
 
 class ParsedProxies {
-  ParsedProxies(this.entries, this.groups);
+  ParsedProxies(this.entries, this.groups, this.outboundTypes);
 
+  final OutboundTypes outboundTypes;
   final Map<String, ProxyEntry> entries;
   final List<ProxyGroup> groups;
 
@@ -97,17 +98,20 @@ ParsedProxies parseProxies(
   List<String> preferredGroupOrder,
 ) {
   final entries = <String, ProxyEntry>{};
+  final types = <(String, String), String>{};
   raw.forEach((name, value) {
     if (value is! Map) return;
-    entries[name] = parseProxyEntry(name, Map<String, dynamic>.from(value));
+    final entry = parseProxyEntry(name, Map<String, dynamic>.from(value));
+    entries[name] = entry;
+    types[('', name)] = entry.type;
   });
 
-  providers.forEach((_, value) {
+  providers.forEach((key, value) {
     if (value is! Map) return;
     final p = Map<String, dynamic>.from(value);
     final vehicle = p['vehicleType']?.toString() ?? '';
     if (vehicle == 'Compatible') return;
-    final providerName = p['name']?.toString() ?? '';
+    final providerName = p['name']?.toString() ?? key;
     final list = p['proxies'];
     if (providerName.isEmpty || list is! List) return;
     for (final item in list) {
@@ -117,7 +121,21 @@ ParsedProxies parseProxies(
       if (nodeName.isEmpty) continue;
       final entry = parseProxyEntry(nodeName, m, providerName: providerName);
       if (entry.isGroup) continue;
-      entries[nodeName] = entry;
+      types[(providerName, nodeName)] = entry.type;
+      // Some adapters (notably Reject) omit their provider in connection
+      // chains. Index the reported identity without displacing a local node.
+      if (m['provider-name'] == '') {
+        types.putIfAbsent(('', nodeName), () => entry.type);
+      }
+      final previous = entries[nodeName];
+      if (previous == null) {
+        entries[nodeName] = entry;
+      } else if (previous.hasProvider &&
+          previous.providerName != providerName) {
+        // Group membership exposes bare names. Never send a health check to
+        // an arbitrary provider when the member cannot be disambiguated.
+        entries[nodeName] = ProxyEntry(name: nodeName, type: 'Unknown');
+      }
     }
   });
 
@@ -155,5 +173,5 @@ ParsedProxies parseProxies(
       ),
     );
   }
-  return ParsedProxies(entries, groups);
+  return ParsedProxies(entries, groups, types);
 }

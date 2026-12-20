@@ -5,6 +5,7 @@ import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 import '../views/profiles_view.dart'
     show showAddProfileModal, showEditProfileModal;
+import 'navigation.dart';
 
 class _PaletteCommand {
   _PaletteCommand(this.label, this.tag, this.run);
@@ -85,22 +86,20 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
           () => showEditProfileModal(host, c, c.activeProfile),
         ),
         _PaletteCommand(
-          '覆写配置',
+          '预览配置',
           '配置',
-          () => c.openEditor(c.activeProfile.id, override: true),
+          () => c.previewProfile(c.activeProfile.id),
         ),
-        _PaletteCommand(
-          '更新当前订阅',
-          '配置',
-          () => c.updateProfile(c.activeProfile.id),
-        ),
+        if (c.activeProfile.isSubscription)
+          _PaletteCommand(
+            '更新当前订阅',
+            '配置',
+            () => c.updateProfile(c.activeProfile.id),
+          ),
       ],
       _PaletteCommand('添加订阅...', '配置', () => showAddProfileModal(host, c)),
-      _PaletteCommand('前往 控制', '导航', () => c.setTab('control')),
-      _PaletteCommand('前往 节点', '导航', () => c.setTab('proxies')),
-      _PaletteCommand('前往 配置', '导航', () => c.setTab('profiles')),
-      _PaletteCommand('前往 连接', '导航', () => c.setTab('connections')),
-      _PaletteCommand('前往 日志', '导航', () => c.setTab('logs')),
+      for (final (tab, label, _) in wideNavigation)
+        _PaletteCommand('前往 $label', '导航', () => c.setTab(tab)),
       _PaletteCommand('切换 浅色 / 深色外观', '外观', c.toggleTheme),
     ]);
     return list;
@@ -173,7 +172,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                   ),
                   child: Text(
                     'ESC',
-                    style: context.text(size: 10, color: cx.text3, mono: true),
+                    style: context.text(size: 11, color: cx.text3, mono: true),
                   ),
                 ),
               ),
@@ -253,7 +252,7 @@ class _PaletteRowState extends State<_PaletteRow> {
                 ),
                 child: Text(
                   widget.command.tag,
-                  style: context.text(size: 10, color: cx.text3),
+                  style: context.text(size: 11, color: cx.text3),
                 ),
               ),
             ],

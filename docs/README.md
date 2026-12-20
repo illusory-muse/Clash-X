@@ -1,0 +1,21 @@
+# Clash-X 文档
+
+[返回项目首页](../README.md) · [下载发行包](https://github.com/myflv/Clash-X/releases)
+
+## 使用指南
+
+- [配置与更新](guide/profiles.md)：订阅和本地文件的区别、预览、编辑与生效范围。
+- [Web 部署](guide/web.md)：运行独立可执行文件、登录、持久化与反向代理。
+- [常见问题](guide/faq.md)：升级、校验下载、平台权限、联网与排障。
+
+## 开发与维护
+
+- [架构与源码导航](development/architecture.md)：界面、状态、平台适配和内核的职责边界。
+- [构建与测试](development/build.md)：各平台工具链、构建命令、图标与自动化验证。
+- [平台注意事项](development/platforms.md)：进程与监听器、VPN 描述符、JNI 和 Web 会话。
+- [发布流程](development/release.md)：候选构建、本地签名、校验与公开发布。
+
+## 发行记录
+
+- [v0.2.0](releases/v0.2.0.md) · [界面示例](screenshots/v0.2.0/)
+- [v0.1.0](releases/v0.1.0.md) · [历史界面](screenshots/v0.1.0/)

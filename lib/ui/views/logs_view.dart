@@ -1,403 +1,411 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:flutter/rendering.dart'
+    show
+        SelectedContent,
+        SelectionEvent,
+        SelectionResult,
+        SelectAllSelectionEvent;
 
 import '../../models/models.dart';
-import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 import '../widgets/common.dart';
-import 'control_view.dart' show AppScope;
+import '../widgets/feed_toolbar.dart';
+import '../app_scope.dart';
 
-class LogsView extends StatefulWidget {
-  const LogsView({super.key, required this.isMobile});
+class LogsView extends StatelessWidget {
+  const LogsView({super.key, required this.isMobile, this.onCloseMobileSearch});
 
   final bool isMobile;
+  final VoidCallback? onCloseMobileSearch;
+
+  static const _filters = [
+    SegItem(value: 'all', label: '全部'),
+    SegItem(value: 'INFO', label: '信息'),
+    SegItem(value: 'WARN', label: '警告'),
+    SegItem(value: 'ERROR', label: '错误'),
+  ];
 
   @override
-  State<LogsView> createState() => _LogsViewState();
-}
-
-class _FollowingScrollController extends ScrollController {
-  @override
-  ScrollPosition createScrollPosition(
-    ScrollPhysics physics,
-    ScrollContext context,
-    ScrollPosition? oldPosition,
-  ) {
-    return _FollowingScrollPosition(
-      physics: physics,
-      context: context,
-      initialPixels: initialScrollOffset,
-      keepScrollOffset: keepScrollOffset,
-      oldPosition: oldPosition,
-      debugLabel: debugLabel,
+  Widget build(BuildContext context) {
+    final c = AppScope.read(context);
+    final cx = context.cx;
+    final logs = c.logs;
+    final body = ListenableBuilder(
+      listenable: logs,
+      builder: (context, _) {
+        final entries = logs.visible;
+        return entries.isEmpty
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(
+                    logs.query.isEmpty
+                        ? '暂无日志输出'
+                        : '未找到匹配「${logs.search.trim()}」的日志',
+                    textAlign: TextAlign.center,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text(
+                      mono: !isMobile,
+                      color: isMobile
+                          ? cx.text3
+                          : cx.codeFg.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ),
+              )
+            : _LogList(
+                key: ValueKey((logs.filter, logs.query)),
+                entries: entries,
+                mobile: isMobile,
+              );
+      },
+    );
+    return Padding(
+      padding: isMobile
+          ? const EdgeInsets.fromLTRB(16, 4, 16, 8)
+          : const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: isMobile ? 12 : 14,
+        children: [
+          ListenableBuilder(
+            listenable: logs.criteria,
+            builder: (context, _) => FeedToolbar(
+              isMobile: isMobile,
+              filters: _filters,
+              filter: logs.filter,
+              onFilter: logs.setFilter,
+              search: logs.search,
+              hint: isMobile ? '搜索日志关键字或域名' : '搜索日志',
+              onSearch: c.searchInput(logs.setSearch, mobile: isMobile),
+              onClear: logs.clear,
+              onCloseMobileSearch: onCloseMobileSearch,
+            ),
+          ),
+          Expanded(
+            child: isMobile
+                ? GlassCard(
+                    padding: EdgeInsets.zero,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(15),
+                      child: body,
+                    ),
+                  )
+                : Container(
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: cx.codeBg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: body,
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }
 
-class _FollowingScrollPosition extends ScrollPositionWithSingleContext {
-  _FollowingScrollPosition({
-    required super.physics,
-    required super.context,
-    super.initialPixels,
-    super.keepScrollOffset,
-    super.oldPosition,
-    super.debugLabel,
-  });
+class _LogList extends StatefulWidget {
+  const _LogList({super.key, required this.entries, required this.mobile});
+
+  final List<LogEntry> entries;
+  final bool mobile;
 
   @override
-  bool applyContentDimensions(
-    double minScrollExtent,
-    double maxScrollExtent,
-  ) {
-    final firstLayout = !hasContentDimensions;
-    final result = super.applyContentDimensions(
-      minScrollExtent,
-      maxScrollExtent,
-    );
-    if (firstLayout && result && maxScrollExtent != pixels) {
-      correctPixels(maxScrollExtent);
-      return false;
-    }
-    return result;
-  }
-
-  @override
-  bool correctForNewDimensions(
-    ScrollMetrics oldPosition,
-    ScrollMetrics newPosition,
-  ) {
-    final wasAtBottom = oldPosition.maxScrollExtent - pixels <= 48;
-    if (wasAtBottom && newPosition.maxScrollExtent != pixels) {
-      correctPixels(newPosition.maxScrollExtent);
-      return false;
-    }
-    return super.correctForNewDimensions(oldPosition, newPosition);
-  }
+  State<_LogList> createState() => _LogListState();
 }
 
-class _LogsViewState extends State<LogsView> {
-  final ScrollController _scroll = _FollowingScrollController();
+class _LogListState extends State<_LogList> {
+  final _scroll = ScrollController(keepScrollOffset: false);
+  static const _followDistance = 48.0;
+  LogEntry? _readingFrom;
+  late Map<LogEntry, int> _indices = _indexEntries();
 
-  List<LogEntry> _filtered(List<LogEntry> logs, String filter) {
-    if (filter == 'all') return List<LogEntry>.from(logs);
-    if (filter == 'WARN') {
-      return logs.where((l) => l.level == 'WARN' || l.level == 'ERROR').toList();
+  Map<LogEntry, int> _indexEntries() {
+    final indices = Map<LogEntry, int>.identity();
+    final entries = widget.entries;
+    for (var i = 0; i < entries.length; i++) {
+      indices[entries[i]] = i;
     }
-    return logs.where((l) => l.level == filter).toList();
+    return indices;
+  }
+
+  late final _selection = _LogSelection(() => widget.entries);
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_trackReadingPosition);
+  }
+
+  void _trackReadingPosition() {
+    if (_scroll.offset > _followDistance) {
+      _readingFrom ??= widget.entries.last;
+    } else if (_readingFrom != null) {
+      setState(() => _readingFrom = null);
+    }
+  }
+
+  @override
+  void didUpdateWidget(_LogList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.entries, widget.entries)) return;
+    _indices = _indexEntries();
+    if (_scroll.offset <= _followDistance) {
+      _readingFrom = null;
+      // jumpTo cancels any drag in progress, even a slow one just starting.
+      if (_scroll.offset > 0 && !_scroll.position.isScrollingNotifier.value) {
+        _scroll.jumpTo(0);
+      }
+    } else if (_readingFrom == null || !_indices.containsKey(_readingFrom)) {
+      _readingFrom = widget.entries.last;
+    }
   }
 
   @override
   void dispose() {
     _scroll.dispose();
+    _selection.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = AppScope.of(context);
-    final filtered = _filtered(c.logs, c.logFilter);
-    return widget.isMobile
-        ? _buildMobile(context, c, filtered)
-        : _buildDesktop(context, c, filtered);
-  }
-
-  Widget _buildDesktop(BuildContext context, AppController c, List<LogEntry> filtered) {
-    final cx = context.cx;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              PillTabs<String>(
-                value: c.logFilter,
-                onChanged: c.setLogFilter,
-                items: const [
-                  SegItem(value: 'all', label: '全部'),
-                  SegItem(value: 'MATCH', label: '分流'),
-                  SegItem(value: 'INFO', label: '信息'),
-                  SegItem(value: 'WARN', label: '警告'),
-                ],
-              ),
-              const Spacer(),
-              SoftButton(
-                label: c.logPaused ? '继续' : '暂停',
-                icon: c.logPaused ? LucideIcons.play : LucideIcons.pause,
-                active: c.logPaused,
-                onTap: c.toggleLogPause,
-              ),
-              const SizedBox(width: 8),
-              SoftButton(
-                label: '清空',
-                icon: LucideIcons.trash2,
-                onTap: c.clearLogs,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                color: cx.codeBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-              child: filtered.isEmpty
-                  ? Center(
-                      child: Text(
-                        '暂无日志输出',
-                        style: context.text(
-                          size: 12,
-                          color: cx.codeFg.withValues(alpha: 0.5),
-                          mono: true,
-                        ),
-                      ),
-                    )
-                  : Scrollbar(
-                      controller: _scroll,
-                      thumbVisibility: true,
-                      child: _LogList(
-                        key: ValueKey('desktop-logs-${c.logFilter}'),
-                        controller: _scroll,
-                        filtered: filtered,
-                        builder: (entry, index) =>
-                            _DesktopLogRow(entry: entry),
-                        padding: const EdgeInsets.all(16),
-                      ),
-                    ),
-            ),
-          ),
-        ],
+    final entries = widget.entries;
+    late final indices = _indices;
+    final last = _readingFrom == null
+        ? entries.length - 1
+        : indices[_readingFrom]!;
+    final mobile = widget.mobile;
+    // Index zero is already at the live end. Loose, bounded height keeps a
+    // short feed at the top without laying out the entire history on entry.
+    final list = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (event) {
+        if (_readingFrom != null && event.metrics.pixels <= _followDistance) {
+          setState(() => _readingFrom = null);
+        }
+        return false;
+      },
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ListView.builder(
+          controller: _scroll,
+          reverse: true,
+          shrinkWrap: true,
+          padding: mobile ? EdgeInsets.zero : const EdgeInsets.all(16),
+          cacheExtent: 120,
+          itemCount: last + 1,
+          findChildIndexCallback: (key) {
+            final index = indices[(key as ObjectKey).value];
+            return index == null || index > last ? null : last - index;
+          },
+          itemBuilder: (context, index) {
+            final entry = entries[last - index];
+            return KeyedSubtree(
+              key: ObjectKey(entry),
+              child: mobile
+                  ? _MobileLogRow(entry: entry, first: index == last)
+                  : _DesktopLogRow(entry: entry),
+            );
+          },
+        ),
       ),
     );
-  }
-
-  Widget _buildMobile(BuildContext context, AppController c, List<LogEntry> filtered) {
-    final cx = context.cx;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.only(bottom: 2),
-            child: Row(
-              children: [
-                for (final f in const [
-                  ('all', '全部'),
-                  ('MATCH', '分流'),
-                  ('INFO', '信息'),
-                  ('WARN', '警告'),
-                ]) ...[
-                  if (f.$1 != 'all') const SizedBox(width: 8),
-                  CxChip(
-                    label: f.$2,
-                    selected: c.logFilter == f.$1,
-                    accentStyle: true,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    onTap: () => c.setLogFilter(f.$1),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: GlassCard(
-              padding: EdgeInsets.zero,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(15),
-                child: filtered.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(32),
-                          child: Text(
-                            '暂无日志输出',
-                            style: context.text(size: 12, color: cx.text3),
-                          ),
-                        ),
-                      )
-                    : _LogList(
-                        key: ValueKey('mobile-logs-${c.logFilter}'),
-                        controller: _scroll,
-                        filtered: filtered,
-                        padding: EdgeInsets.zero,
-                        rowBuilder: (entry, index, isFirst) => DecoratedBox(
-                          decoration: BoxDecoration(
-                            border: isFirst
-                                ? null
-                                : Border(
-                                    top: BorderSide(
-                                      color: cx.borderSoft,
-                                      width: 1,
-                                    ),
-                                  ),
-                          ),
-                          child: _MobileLogRow(entry: entry),
-                        ),
-                      ),
-              ),
-            ),
-          ),
-        ],
+    if (mobile) return list;
+    return Scrollbar(
+      controller: _scroll,
+      thumbVisibility: true,
+      child: SelectionArea(
+        child: SelectionContainer(delegate: _selection, child: list),
       ),
     );
   }
 }
 
-class _LogList extends StatelessWidget {
-  const _LogList({
-    super.key,
-    required this.controller,
-    required this.filtered,
-    this.padding = EdgeInsets.zero,
-    this.builder,
-    this.rowBuilder,
-  });
+// Lazy rows outside the viewport have no Selectable. Select All must still
+// copy the complete filtered snapshot, not just the currently mounted rows.
+class _LogSelection extends StaticSelectionContainerDelegate {
+  _LogSelection(this.entries);
+  final List<LogEntry> Function() entries;
+  SelectedContent? _all;
 
-  final ScrollController controller;
-  final List<LogEntry> filtered;
-  final EdgeInsetsGeometry padding;
-  final Widget Function(LogEntry entry, int index)? builder;
-  final Widget Function(LogEntry entry, int index, bool isFirst)? rowBuilder;
-
-  Map<LogEntry, int> _indexEntries() {
-    final indices = Map<LogEntry, int>.identity();
-    for (var i = 0; i < filtered.length; i++) {
-      indices[filtered[i]] = i;
-    }
-    return indices;
+  @override
+  SelectionResult dispatchSelectionEvent(SelectionEvent event) {
+    _all = event is SelectAllSelectionEvent
+        ? SelectedContent(
+            plainText: entries()
+                .map((e) => '${e.time} ${e.level} ${e.message}')
+                .join('\n'),
+          )
+        : null;
+    return super.dispatchSelectionEvent(event);
   }
 
   @override
-  Widget build(BuildContext context) {
-    late final indexByEntry = _indexEntries();
-    return ListView.builder(
-      controller: controller,
-      cacheExtent: 700,
-      padding: padding,
-      itemCount: filtered.length,
-      findChildIndexCallback: (key) => indexByEntry[(key as ObjectKey).value],
-      itemBuilder: (context, index) {
-        final entry = filtered[index];
-        final row = rowBuilder != null
-            ? rowBuilder!(entry, index, index == 0)
-            : builder!(entry, index);
-        return KeyedSubtree(key: ObjectKey(entry), child: row);
-      },
+  SelectedContent? getSelectedContent() {
+    if (_all != null) return _all;
+    // Scrollable concatenates its mounted rows. Drop only the final synthetic
+    // separator, not whitespace or line breaks in the selected message itself.
+    final text = super.getSelectedContent()?.plainText;
+    if (text == null) return null;
+    return SelectedContent(
+      plainText: text.endsWith('\n')
+          ? text.substring(0, text.length - 1)
+          : text,
     );
   }
 }
 
-class _DesktopLogRow extends StatelessWidget {
-  const _DesktopLogRow({required this.entry});
+Color _logColor(CxColors palette, String level) => switch (level) {
+  'ERROR' => palette.bad,
+  'WARN' => palette.warn,
+  _ => palette.good,
+};
 
+class _LogRowSelection extends StaticSelectionContainerDelegate {
+  @override
+  SelectedContent? getSelectedContent() {
+    final fields = [
+      for (final child in selectables)
+        if (child.getSelectedContent() case final part?
+            when part.plainText.isNotEmpty)
+          part.plainText,
+    ];
+    if (fields.isEmpty) return null;
+    return SelectedContent(plainText: '${fields.join(' ')}\n');
+  }
+}
+
+class _DesktopLogRow extends StatefulWidget {
+  const _DesktopLogRow({required this.entry});
   final LogEntry entry;
 
   @override
+  State<_DesktopLogRow> createState() => _DesktopLogRowState();
+}
+
+class _DesktopLogRowState extends State<_DesktopLogRow> {
+  final _selection = _LogRowSelection();
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final entry = widget.entry;
     final cx = context.cx;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 62,
-            child: Text(
+    final style = context.text(
+      size: 11.5,
+      mono: true,
+      color: cx.codeFg,
+      height: 1.65,
+    );
+    return SelectionContainer(
+      delegate: _selection,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 10,
+          children: [
+            Text(
               entry.time,
-              style: context.text(
-                size: 11.5,
-                mono: true,
-                color: cx.codeFg.withValues(alpha: 0.45),
-                height: 1.65,
+              style: style.copyWith(color: cx.codeFg.withValues(alpha: 0.55)),
+            ),
+            SizedBox(
+              width: 48 * MediaQuery.textScalerOf(context).scale(11.5) / 11.5,
+              child: Text(
+                entry.level,
+                style: style.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: _logColor(CxColors.dark, entry.level),
+                ),
               ),
             ),
-          ),
-          SizedBox(
-            width: 52,
-            child: Text(
-              entry.level,
-              style: context.text(
-                size: 11.5,
-                mono: true,
-                weight: FontWeight.w600,
-                color: _logColor(cx, entry.level),
-                height: 1.65,
-              ),
-            ),
-          ),
-          Expanded(
-            child: SelectableText(
-              entry.message,
-              style: context.text(
-                size: 11.5,
-                mono: true,
-                color: cx.codeFg,
-                height: 1.65,
-              ),
-            ),
-          ),
-        ],
+            Expanded(child: Text(entry.message, style: style)),
+          ],
+        ),
       ),
     );
   }
 }
 
 class _MobileLogRow extends StatelessWidget {
-  const _MobileLogRow({required this.entry});
+  const _MobileLogRow({required this.entry, required this.first});
 
   final LogEntry entry;
+  final bool first;
 
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final color = _logColor(cx, entry.level);
-    return Padding(
+    final dot = _logColor(CxColors.light, entry.level);
+    final text = switch (entry.level) {
+      'ERROR' => const Color(0xFFDC2626),
+      'WARN' => const Color(0xFFD97706),
+      _ => const Color(0xFF059669),
+    };
+    return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        border: first ? null : Border(top: BorderSide(color: cx.borderSoft)),
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
         children: [
           Container(
             width: 6,
             height: 6,
-            margin: const EdgeInsets.only(top: 5),
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            margin: const EdgeInsets.only(top: 6),
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
           ),
-          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
               children: [
                 Text(
                   entry.message,
-                  style: context.text(size: 11.5, height: 1.4, color: cx.text1),
+                  style: context.text(size: 11.5, height: 1.4),
                 ),
-                const SizedBox(height: 4),
                 Row(
+                  spacing: 6,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1,
+                      ),
                       decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.13),
+                        color: dot.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
                         entry.level,
                         style: context.text(
-                          size: 10,
+                          size: 11,
                           weight: FontWeight.w600,
-                          color: color,
+                          color: cx.isDark ? _logColor(cx, entry.level) : text,
                           mono: true,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 6),
                     Text(
                       entry.time,
-                      style: context.text(size: 10, color: cx.text3, mono: true),
+                      style: context.text(
+                        size: 11,
+                        color: cx.text3,
+                        mono: true,
+                      ),
                     ),
                   ],
                 ),
@@ -407,19 +415,5 @@ class _MobileLogRow extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-Color _logColor(CxColors cx, String level) {
-  switch (level) {
-    case 'WARN':
-      return cx.isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
-    case 'ERROR':
-      return cx.isDark ? const Color(0xFFF87171) : const Color(0xFFEF4444);
-    case 'MATCH':
-      return cx.isDark ? const Color(0xFF38BDF8) : const Color(0xFF0EA5E9);
-    case 'INFO':
-    default:
-      return cx.isDark ? const Color(0xFF34D399) : const Color(0xFF10B981);
   }
 }

@@ -9,20 +9,16 @@ import android.content.Intent
 import android.os.Build
 import java.util.Locale
 
-/** Owns the VPN foreground notification and its visible/hidden transitions. */
+/** One foreground notification per VPN session. */
 class VpnNotificationController(private val service: Service) {
-    private var shown = false
-    private var lastText = ""
+    private val manager = service.getSystemService(NotificationManager::class.java)
+    private var builder: Notification.Builder? = null
+    private var lastText: String? = null
 
     fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = service.getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Clash-X VPN",
-                NotificationManager.IMPORTANCE_LOW,
-            )
-            channel.description = "保持 Clash-X 内核运行，显示 VPN 状态与实时网速"
+            val channel = NotificationChannel(CHANNEL_ID, "Clash-X VPN", NotificationManager.IMPORTANCE_LOW)
+            channel.description = "VPN 运行期间显示实时上传和下载速度"
             channel.setShowBadge(false)
             manager.createNotificationChannel(channel)
         }
@@ -30,88 +26,79 @@ class VpnNotificationController(private val service: Service) {
 
     @Synchronized
     fun startConnecting() {
-        if (shown) return
-        service.startForeground(
-            NOTIFICATION_ID,
-            buildNotification("Clash-X 正在连接 VPN…", "正在启用 VPN 接管…"),
+        if (builder != null) return
+        val launch = PendingIntent.getActivity(
+            service, 0, Intent(service, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        shown = true
-        lastText = ""
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(service, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(service).setPriority(Notification.PRIORITY_LOW)
+        }
+        val initial = speedText(0, 0)
+        // Android 13+ may grant permission after startForeground has already returned.
+        lastText = if (manager.areNotificationsEnabled()) initial else null
+        notification
+            .setContentTitle("Clash-X")
+            .setContentText(initial)
+            .setSmallIcon(R.drawable.ic_stat_clashx)
+            .setContentIntent(launch)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            // Hiding the clock alone doesn't keep speed updates from changing the ranking time.
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            notification.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        service.startForeground(NOTIFICATION_ID, notification.build())
+        builder = notification
     }
 
     @Synchronized
-    fun update(vpnOn: Boolean, statusText: String? = null) {
-        if (!vpnOn) {
-            hide()
-            return
-        }
-        if (!shown) return
-        val text = statusText ?: "正在获取网速…"
-        if (text == lastText) return
-        lastText = text
+    fun updateSpeed(up: Long, down: Long) {
+        val notification = builder ?: return
         try {
-            service.getSystemService(NotificationManager::class.java)
-                .notify(NOTIFICATION_ID, buildNotification("Clash-X 已连接", text))
-        } catch (_: Throwable) {
+            if (!manager.areNotificationsEnabled()) {
+                // Android removes blocked notifications; repost even an unchanged idle rate.
+                lastText = null
+                return
+            }
+            val text = speedText(up, down)
+            if (text == lastText) return
+            manager.notify(NOTIFICATION_ID, notification.setContentText(text).build())
+            lastText = text
+        } catch (_: RuntimeException) {
+            // A transient notification-service failure must not cancel the sampling task.
+            lastText = null
         }
     }
 
     @Synchronized
     fun hide() {
-        lastText = ""
-        if (!shown) return
-        shown = false
+        if (builder == null) return
+        builder = null
         try {
             service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
-        } catch (_: Throwable) {
+        } catch (_: RuntimeException) {
+            // Command completion and native teardown must still run.
         }
-        try {
-            service.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun buildNotification(title: String, statusText: String): Notification {
-        val launch = Intent(service, MainActivity::class.java)
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
-        }
-        val pending = PendingIntent.getActivity(service, 0, launch, flags)
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(service, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(service)
-        }
-        builder
-            .setContentTitle(title)
-            .setContentText(statusText)
-            .setSmallIcon(R.drawable.ic_stat_clashx)
-            .setContentIntent(pending)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        }
-        return builder.build()
     }
 
     companion object {
         private const val CHANNEL_ID = "clashx_vpn"
         private const val NOTIFICATION_ID = 1001
 
-        fun formatSpeed(bytesPerSecond: Long): String {
-            val value = bytesPerSecond.coerceAtLeast(0L).toDouble()
-            return when {
-                value >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB/s", value / (1024 * 1024))
-                value >= 1024 -> String.format(Locale.US, "%.1f KB/s", value / 1024)
-                else -> "${value.toLong()} B/s"
-            }
+        internal fun speedText(up: Long, down: Long) = "${formatSpeed(up)} ↑  ${formatSpeed(down)} ↓"
+
+        private fun formatSpeed(rate: Long): String = when {
+            rate >= 1024 * 1024 -> String.format(Locale.US, "%.1fMB/s", rate / 1048576.0)
+            rate >= 1024 -> String.format(Locale.US, "%.1fKB/s", rate / 1024.0)
+            else -> "${rate.coerceAtLeast(0L)}B/s"
         }
     }
 }

@@ -222,7 +222,7 @@ class CoreLifecycle {
         _needsLogin = error.statusCode == 401;
         if (_needsLogin) _error = '需要登录：请打开启动日志中的登录链接';
         if (error.statusCode == 404) {
-          _error = '未找到 Clash-X Web 后端，请使用 clashx-core web 启动服务';
+          _error = '未找到 Clash-X Web 后端，请启动 clashx-web 服务';
         }
       }
     } else {
