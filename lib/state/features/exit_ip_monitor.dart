@@ -73,6 +73,7 @@ class ExitIpMonitor {
       }
       if (epoch != _epoch) return;
       if (lastError != null) {
+        info = null;
         error = errorText(lastError);
       }
     } finally {
@@ -113,6 +114,7 @@ class ExitIpMonitor {
         _pending = true;
         return;
       }
+      info = null;
       error = errorText(e);
       if (!silent) _onToast(error!);
     } finally {
@@ -150,13 +152,12 @@ class ExitIpMonitor {
     _pending = false;
     checking = false;
     _epoch++;
+    info = null;
+    error = null;
   }
 
   void clear() {
     invalidate();
-    info = null;
-    error = null;
-    checking = false;
   }
 
   void dispose() {

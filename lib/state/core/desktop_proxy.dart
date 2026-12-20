@@ -21,8 +21,12 @@ class DesktopProxy {
   final SystemProxyWriter _write;
   AppSettings get _settings => _readSettings();
   Future<void>? _applying;
+  bool _osProxyDirty = false;
+
+  bool get mayBeActive => _osProxyDirty || _settings.systemProxyEnabled;
 
   Future<void> _apply(bool enable, {bool fast = false}) async {
+    if (enable) _osProxyDirty = true;
     final operation = _write(
       enable: enable,
       host: '127.0.0.1',
@@ -32,8 +36,17 @@ class DesktopProxy {
     _applying = operation;
     try {
       await operation;
+      if (!enable) _osProxyDirty = false;
     } finally {
       _applying = null;
+    }
+  }
+
+  Future<void> _rollback() async {
+    try {
+      await _apply(false);
+    } catch (_) {
+      // Keep the dirty flag set so shutdown retries restoring the OS state.
     }
   }
 
@@ -42,6 +55,7 @@ class DesktopProxy {
     try {
       await _apply(true);
     } catch (error) {
+      await _rollback();
       _settings.systemProxyEnabled = false;
       _settings.proxyEnabled = _settings.tunEnabled;
       throw CoreException('系统代理开启失败：$error');
@@ -57,9 +71,9 @@ class DesktopProxy {
   /// Exit restores the OS without forgetting the next startup preference.
   Future<void> restoreOnExit({required bool fast}) async {
     final pending = _applying;
-    if (pending == null && !_settings.systemProxyEnabled) return;
-    // On Windows registry writes are synchronous. Never wait for a pending
-    // WinINet broadcast before issuing the final disable.
+    if (pending == null && !mayBeActive) return;
+    // Never wait for a pending WinINet broadcast before issuing the final
+    // disable; a failed earlier enable still gets cleaned because of the flag.
     if (pending != null && !fast) {
       try {
         await pending;
@@ -72,7 +86,16 @@ class DesktopProxy {
 
   Future<void> setSystemProxy(bool enabled) async {
     if (_settings.systemProxyEnabled == enabled) return;
-    await _apply(enabled);
+    if (enabled) {
+      try {
+        await _apply(true);
+      } catch (_) {
+        await _rollback();
+        rethrow;
+      }
+    } else {
+      await _apply(false);
+    }
     _settings.systemProxyEnabled = enabled;
     _settings.resumeSystemProxyEnabled = enabled;
     _settings.proxyEnabled = enabled || _settings.tunEnabled;

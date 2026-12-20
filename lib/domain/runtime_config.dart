@@ -16,6 +16,23 @@ Map<String, dynamic> _defaultTunDns() => {
   ],
 };
 
+/// Address Mihomo will actually bind for the mixed listener.
+String runtimeBindHost(Profile? profile) {
+  Map<String, dynamic>? config;
+  try {
+    config = profile == null ? null : tryParseYamlMap(profile.rawYaml);
+  } on FormatException {
+    return '127.0.0.1';
+  }
+  if (config?['allow-lan'] != true) return '127.0.0.1';
+  final raw = config?['bind-address'];
+  if (raw == 'localhost') return '127.0.0.1';
+  if (raw is! String || raw.trim().isEmpty || raw.trim() == '*') {
+    return '0.0.0.0';
+  }
+  return raw.trim();
+}
+
 /// Generates the YAML submitted to the core without mutating the source profile.
 String buildRuntimeConfig({
   required Profile? profile,

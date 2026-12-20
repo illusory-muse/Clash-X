@@ -1,9 +1,16 @@
 package cxcore
 
 import (
+	"bytes"
+	"crypto/rand"
 	_ "embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -14,31 +21,109 @@ var embeddedGeoSite []byte
 //go:embed geodata/geoip.metadb
 var embeddedGeoIP []byte
 
+func openDataRoot(dir string) (*os.Root, error) {
+	if dir == "" {
+		return nil, errors.New("empty data directory")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return nil, fmt.Errorf("数据目录不是普通目录: %s", dir)
+	}
+	return os.OpenRoot(dir)
+}
+
+func openExistingRoot(dir string) (*os.Root, error) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return nil, fmt.Errorf("数据目录不是普通目录: %s", dir)
+	}
+	return os.OpenRoot(dir)
+}
+
+func openRootTemp(root *os.Root, dir string, perm fs.FileMode) (string, *os.File, error) {
+	dir = filepath.ToSlash(dir)
+	for range 8 {
+		var nonce [8]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return "", nil, err
+		}
+		name := path.Join(dir, ".cx-"+hex.EncodeToString(nonce[:])+".tmp")
+		file, err := root.OpenFile(filepath.FromSlash(name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		return name, file, err
+	}
+	return "", nil, errors.New("cannot allocate a temporary file")
+}
+
+func writeRootFileAtomic(root *os.Root, name string, reader io.Reader, perm fs.FileMode) error {
+	name = filepath.ToSlash(name)
+	tmp, out, err := openRootTemp(root, path.Dir(name), perm)
+	if err != nil {
+		return err
+	}
+	copyErr := func() error {
+		if _, err := io.Copy(out, reader); err != nil {
+			return err
+		}
+		return out.Close()
+	}()
+	if copyErr != nil {
+		_ = out.Close()
+		_ = root.Remove(filepath.FromSlash(tmp))
+		return copyErr
+	}
+	if err := root.Rename(filepath.FromSlash(tmp), filepath.FromSlash(name)); err != nil {
+		_ = root.Remove(filepath.FromSlash(tmp))
+		return err
+	}
+	return nil
+}
+
+func writeRootIfMissing(root *os.Root, name string, data []byte) error {
+	native := filepath.FromSlash(name)
+	info, err := root.Lstat(native)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("拒绝写入非普通文件: %s", name)
+		}
+		if info.Size() > 0 {
+			return nil
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return writeRootFileAtomic(root, name, bytes.NewReader(data), 0o644)
+}
+
 // EnsureGeodata seeds the Mihomo home directory with the bundled rule
 // databases. Without this, the first start (and every elevated TUN start with
 // a fresh home) blocks on downloading GeoSite.dat/geoip.metadb from GitHub.
+// Access is confined to the target directory so elevated helpers never follow
+// links onto files outside it.
 func EnsureGeodata(homeDir string) error {
 	if homeDir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(homeDir, 0o755); err != nil {
+	root, err := openDataRoot(homeDir)
+	if err != nil {
 		return err
 	}
-	if err := writeIfMissing(filepath.Join(homeDir, "GeoSite.dat"), embeddedGeoSite); err != nil {
+	defer root.Close()
+	if err := writeRootIfMissing(root, "GeoSite.dat", embeddedGeoSite); err != nil {
 		return err
 	}
-	return writeIfMissing(filepath.Join(homeDir, "geoip.metadb"), embeddedGeoIP)
-}
-
-func writeIfMissing(path string, data []byte) error {
-	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
-		return nil
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeRootIfMissing(root, "geoip.metadb", embeddedGeoIP)
 }
 
 // SeedHome copies existing cache / provider / geodata files from source into
@@ -56,26 +141,59 @@ func SeedHome(target, source string) error {
 	if absTarget == absSource {
 		return nil
 	}
-	if err := os.MkdirAll(absTarget, 0o755); err != nil {
+	src, err := openExistingRoot(absSource)
+	if err != nil {
 		return err
 	}
-	return copyMissing(absSource, absTarget, 0)
+	defer src.Close()
+	dst, err := openDataRoot(absTarget)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	return copyMissing(src, dst, ".", 0)
 }
 
-func copyMissing(srcDir, dstDir string, depth int) error {
+func ensureRootDir(root *os.Root, rel string) error {
+	if rel == "" || rel == "." {
+		return nil
+	}
+	native := filepath.FromSlash(rel)
+	info, err := root.Lstat(native)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("拒绝进入非普通目录: %s", rel)
+		}
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return root.Mkdir(native, 0o755)
+}
+
+func copyMissing(src, dst *os.Root, rel string, depth int) error {
 	if depth > 3 {
 		return nil
 	}
-	entries, err := os.ReadDir(srcDir)
+	entries, err := fs.ReadDir(src.FS(), rel)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
 		name := entry.Name()
+		child := name
+		if rel != "." {
+			child = path.Join(rel, name)
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
 		if entry.IsDir() {
-			if err := copyMissing(filepath.Join(srcDir, name), filepath.Join(dstDir, name), depth+1); err != nil {
+			if err := ensureRootDir(dst, child); err != nil {
 				continue
 			}
+			_ = copyMissing(src, dst, child, depth+1)
 			continue
 		}
 		if !entry.Type().IsRegular() {
@@ -85,39 +203,25 @@ func copyMissing(srcDir, dstDir string, depth int) error {
 		if lower == "runtime.yaml" || lower == "core.log" || strings.HasSuffix(lower, ".tmp") {
 			continue
 		}
-		dstPath := filepath.Join(dstDir, name)
-		if info, statErr := os.Stat(dstPath); statErr == nil && info.Size() > 0 {
+		if info, statErr := dst.Lstat(filepath.FromSlash(child)); statErr == nil {
+			if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > 0 {
+				continue
+			}
+		}
+		in, err := src.Open(filepath.FromSlash(child))
+		if err != nil {
 			continue
 		}
-		if err := copyFile(filepath.Join(srcDir, name), dstPath); err != nil {
+		info, statErr := in.Stat()
+		if statErr != nil || !info.Mode().IsRegular() {
+			_ = in.Close()
 			continue
 		}
+		// A source file could be replaced between ReadDir and Open; Root keeps
+		// both the source and destination inside their respective directories.
+		copyErr := writeRootFileAtomic(dst, child, in, 0o644)
+		_ = in.Close()
+		_ = copyErr
 	}
 	return nil
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	tmp := dst + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, dst)
 }

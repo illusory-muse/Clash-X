@@ -15,7 +15,6 @@ import (
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
-	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 )
 
@@ -160,13 +159,4 @@ func handleMode(w http.ResponseWriter, r *http.Request) {
 func writeJSONError(w http.ResponseWriter, r *http.Request, status int, message string) {
 	render.Status(r, status)
 	render.JSON(w, r, render.M{"message": message})
-}
-
-func jsonBytes(v any) []byte {
-	data, err := json.Marshal(v)
-	if err != nil {
-		log.Warnln("[ClashX] marshal response failed: %v", err)
-		return []byte("{}")
-	}
-	return data
 }

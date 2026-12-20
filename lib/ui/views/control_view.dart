@@ -77,6 +77,13 @@ class ControlView extends StatelessWidget {
 
   Widget _buildMobile(BuildContext context) {
     final c = controller;
+    // Short three-button/nav layouts have less usable height than the 760dp
+    // design canvas; tighten vertical chrome while keeping fonts readable.
+    final availableHeight =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.paddingOf(context).bottom;
+    final compact = availableHeight < 728;
+    final gap = compact ? 10.0 : 12.0;
     return Stack(
       children: [
         Positioned.fill(
@@ -87,30 +94,34 @@ class ControlView extends StatelessWidget {
               children: [
                 if (!c.running && c.coreError != null && !c.connecting) ...[
                   _ErrorBanner(controller: c, compact: true),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                 ],
-                const _MobileHeroChart(),
-                const SizedBox(height: 12),
+                _MobileHeroChart(height: compact ? 104 : 108),
+                SizedBox(height: gap),
                 _CardRow(
-                  minHeight: 270,
-                  spacing: 12,
+                  minHeight: compact ? 235 : 251,
+                  spacing: gap,
                   stackWhenNarrow: false,
                   children: [
                     Column(
-                      spacing: 12,
+                      spacing: gap,
                       children: [
                         const Expanded(child: _ModeCard(mobileBento: true)),
                         ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 84),
+                          constraints: BoxConstraints(
+                            minHeight: compact ? 84 : 91,
+                          ),
                           child: const _LanIpCard(mobile: true),
                         ),
                       ],
                     ),
                     Column(
-                      spacing: 12,
+                      spacing: gap,
                       children: [
                         ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 86),
+                          constraints: BoxConstraints(
+                            minHeight: compact ? 84 : 91,
+                          ),
                           child: const _ExitIpCard(),
                         ),
                         const Expanded(child: _MobileTrafficCard()),
@@ -118,7 +129,7 @@ class ControlView extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                SizedBox(height: gap),
                 const _ProfileStrip(isMobile: true),
               ],
             ),

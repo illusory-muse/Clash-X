@@ -364,7 +364,9 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
                     child: ListView.builder(
                       shrinkWrap: true,
                       primary: false,
-                      padding: EdgeInsets.zero,
+                      padding: EdgeInsets.only(
+                        bottom: mobileKeyboardInset(context),
+                      ),
                       physics: const ClampingScrollPhysics(),
                       itemCount: filtered.length,
                       itemBuilder: (context, i) => _AppRow(

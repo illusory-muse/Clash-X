@@ -110,14 +110,20 @@ class DesktopSingleInstance {
   }
 
   static Future<void> dispose() async {
-    try {
-      await _server?.close();
-    } catch (_) {}
+    // Delete synchronously before the first await: desktop exit tears the
+    // process down immediately after calling dispose().
+    final portFile = _portFile;
+    _portFile = null;
+    if (portFile != null) {
+      try {
+        if (portFile.existsSync()) portFile.deleteSync();
+      } catch (_) {}
+    }
+    final server = _server;
     _server = null;
     try {
-      await _portFile?.delete();
+      await server?.close();
     } catch (_) {}
-    _portFile = null;
     try {
       await _lock?.unlock();
     } catch (_) {}

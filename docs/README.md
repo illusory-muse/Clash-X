@@ -17,5 +17,5 @@
 
 ## 发行记录
 
-- [v0.2.0](releases/v0.2.0.md) · [界面示例](screenshots/v0.2.0/)
+- [v0.2.1](releases/v0.2.1.md) · [v0.2.0](releases/v0.2.0.md) · [界面示例](screenshots/v0.2.0/)
 - [v0.1.0](releases/v0.1.0.md) · [历史界面](screenshots/v0.1.0/)

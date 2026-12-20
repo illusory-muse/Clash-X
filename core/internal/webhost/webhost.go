@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -41,16 +42,71 @@ func writeJSONError(w http.ResponseWriter, status int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
 }
 
+func restrictedWebPath(value string) bool {
+	clean := path.Clean("/" + strings.TrimPrefix(value, "/"))
+	for _, prefix := range []string{
+		"/api/cx/shutdown",
+		"/api/restart",
+		"/api/upgrade",
+		"/api/configs/geo",
+	} {
+		if clean == prefix || strings.HasPrefix(clean, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return "https"
+	}
+	return "http"
+}
+
+func originHost(host, scheme string) string {
+	h, port, err := net.SplitHostPort(host)
+	if err != nil {
+		return strings.ToLower(host)
+	}
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		host = h
+	}
+	return strings.ToLower(host)
+}
+
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || !strings.EqualFold(u.Scheme, requestScheme(r)) {
+		return false
+	}
+	want := originHost(u.Host, u.Scheme)
+	if want == originHost(r.Host, u.Scheme) {
+		return true
+	}
+	for _, value := range strings.Split(r.Header.Get("X-Forwarded-Host"), ",") {
+		if want == originHost(strings.TrimSpace(value), u.Scheme) {
+			return true
+		}
+	}
+	return false
+}
+
 // newHandler serves the Flutter web build and reverse-proxies /api/* to the
 // loopback Mihomo controller, injecting the internal controller secret.
 func newHandler(opts options) http.Handler {
 	session := sessionValue(opts.LoginSecret)
 	coreAddr := opts.CoreAddr
 
-	authorized := func(r *http.Request) bool {
-		if c, err := r.Cookie(sessionCookieName); err == nil && constEq(c.Value, session) {
-			return true
-		}
+	cookieAuthorized := func(r *http.Request) bool {
+		c, err := r.Cookie(sessionCookieName)
+		return err == nil && constEq(c.Value, session)
+	}
+	tokenAuthorized := func(r *http.Request) bool {
 		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 			if constEq(strings.TrimPrefix(h, "Bearer "), opts.LoginSecret) {
 				return true
@@ -92,12 +148,21 @@ func newHandler(opts options) http.Handler {
 	}
 
 	apiHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r) {
+		cookieAuth := cookieAuthorized(r)
+		tokenAuth := tokenAuthorized(r)
+		if !cookieAuth && !tokenAuth {
 			writeJSONError(w, http.StatusUnauthorized, "未登录或登录已过期，请使用启动日志中的登录链接访问")
 			return
 		}
-		trimmed := strings.TrimSuffix(r.URL.Path, "/")
-		if trimmed == "/api/cx/shutdown" {
+		if cookieAuth && !tokenAuth {
+			unsafeMethod := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+			upgrade := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+			if (unsafeMethod || upgrade) && !sameOrigin(r) {
+				writeJSONError(w, http.StatusForbidden, "已拒绝跨站请求")
+				return
+			}
+		}
+		if restrictedWebPath(r.URL.Path) || restrictedWebPath(r.URL.EscapedPath()) {
 			writeJSONError(w, http.StatusForbidden, "该接口不可通过 Web 控制台调用")
 			return
 		}

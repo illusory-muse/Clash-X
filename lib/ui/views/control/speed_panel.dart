@@ -221,7 +221,9 @@ class _SpeedBlock extends StatelessWidget {
 }
 
 class _MobileHeroChart extends StatelessWidget {
-  const _MobileHeroChart();
+  const _MobileHeroChart({this.height = 108});
+
+  final double height;
 
   @override
   Widget build(BuildContext context) {
@@ -263,7 +265,7 @@ class _MobileHeroChart extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           SizedBox(
-            height: 108,
+            height: height,
             child: SpeedChart(
               downHistory: c.downHistory,
               upHistory: c.upHistory,

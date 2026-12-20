@@ -34,7 +34,9 @@ Future<AppController> _pumpLogs(
   addTearDown(controller.dispose);
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildCxTheme(dark: false),
+      theme: buildCxTheme(dark: false).copyWith(
+        platform: mobile ? TargetPlatform.android : TargetPlatform.linux,
+      ),
       home: AppScope(
         controller: controller,
         child: Material(child: LogsView(isMobile: mobile)),

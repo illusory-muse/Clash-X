@@ -68,7 +68,11 @@ class ConnectionsView extends StatelessWidget {
                             ),
                           )
                         : ListView.separated(
-                            padding: EdgeInsets.zero,
+                            padding: EdgeInsets.only(
+                              bottom: isMobile
+                                  ? mobileKeyboardInset(context)
+                                  : 0,
+                            ),
                             itemCount: list.length,
                             separatorBuilder: (_, __) => Divider(
                               height: 1,

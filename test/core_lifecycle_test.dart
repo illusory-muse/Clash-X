@@ -159,6 +159,7 @@ class _Harness {
             fast = false,
           }) async {
             writes.add((enabled: enable, fast: fast));
+            if (!enable && failRestore) throw StateError('proxy restore failed');
             if (!enable) await proxyRestore?.future;
           },
     );
@@ -174,6 +175,7 @@ class _Harness {
   final errors = <String>[];
   final writes = <({bool enabled, bool fast})>[];
   Completer<void>? proxyRestore;
+  bool failRestore = false;
 }
 
 void main() {
@@ -434,6 +436,78 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     },
   );
+
+  testWidgets(
+    'failed shutdown proxy restore keeps the core alive for a safe retry',
+    (tester) async {
+      final session = _Session();
+      final h = _Harness(CoreTarget.desktop, [session]);
+      await h.core.start();
+      await h.core.setSystemProxy(true);
+      h.failRestore = true;
+      await expectLater(h.core.shutdown(), throwsA(isA<StateError>()));
+      expect(session.stops, 0);
+      expect(h.core.running, isTrue);
+      expect(h.core.phase, CorePhase.running);
+      expect(h.store.value.proxyEnabled, isTrue);
+      expect(h.core.systemProxyMayBeActive, isTrue);
+      h.failRestore = false;
+      await h.core.shutdown();
+      expect(session.stops, 1);
+      expect(h.writes.last.enabled, isFalse);
+      expect(h.core.running, isFalse);
+    },
+  );
+
+  testWidgets(
+    'failed proxy disable aborts stop instead of stranding the OS proxy',
+    (tester) async {
+      final session = _Session();
+      final h = _Harness(CoreTarget.desktop, [session]);
+      await h.core.start();
+      await h.core.setSystemProxy(true);
+      h.failRestore = true;
+      await h.core.stop();
+      expect(session.stops, 0);
+      expect(h.core.running, isTrue);
+      expect(h.store.value.proxyEnabled, isTrue);
+      expect(h.errors.last, contains('proxy restore failed'));
+      h.failRestore = false;
+      await h.core.stop();
+      expect(session.stops, 1);
+      expect(h.core.running, isFalse);
+      expect(h.store.value.proxyEnabled, isFalse);
+    },
+  );
+
+  test('partial proxy enable is rolled back and tracked for exit', () async {
+    final settings = AppSettings();
+    final writes = <bool>[];
+    var failDisable = true;
+    final proxy = DesktopProxy(
+      () => settings,
+      write:
+          ({
+            required enable,
+            required host,
+            required port,
+            fast = false,
+          }) async {
+            writes.add(enable);
+            if (enable || failDisable) throw StateError('partial write');
+          },
+    );
+    await expectLater(
+      proxy.setSystemProxy(true),
+      throwsA(isA<StateError>()),
+    );
+    expect(writes, [true, false]);
+    expect(proxy.mayBeActive, isTrue);
+    failDisable = false;
+    await proxy.restoreOnExit(fast: true);
+    expect(writes.last, isFalse);
+    expect(proxy.mayBeActive, isFalse);
+  });
 
   testWidgets('fast quit still waits for macOS proxy restoration', (
     tester,
@@ -1029,6 +1103,35 @@ void main() {
       expect(vpn, isTrue);
       expect(api.closes, 1);
     });
+
+    testWidgets(
+      'detaching mid native VPN switch still persists the applied state',
+      (tester) async {
+        final storage = MemoryStore();
+        final settings = AppSettings();
+        final native = session(_Api(), settings);
+        final c = AppController(
+          target: CoreTarget.android,
+          launcher: _Launcher([native]),
+          storage: storage,
+          streams: _Streams(),
+        )..settings = settings;
+        await c.reconnect();
+        expect(c.proxyMasterOn, isFalse);
+        establishing = Completer();
+        final switching = c.togglePower();
+        await tester.pump();
+        expect(calls.last, 'setVpnEnabled');
+        c.dispose();
+        establishing!.complete();
+        await switching;
+        await tester.pump();
+        final saved =
+            jsonDecode(storage.values['cx_settings_v1']!) as Map<String, dynamic>;
+        expect(saved['proxyEnabled'], isTrue);
+        expect(settings.proxyEnabled, isTrue);
+      },
+    );
 
     testWidgets(
       'VPN rejection leaves the recovered local core running through health checks',

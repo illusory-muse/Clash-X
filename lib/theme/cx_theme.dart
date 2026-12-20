@@ -172,6 +172,10 @@ class _CxFonts {
   }
 }
 
+/// Mobile screens use a slightly larger body scale than the desktop canvas;
+/// sizes snap to whole logical pixels so text stays crisp across densities.
+const double mobileFontScale = 1.1;
+
 extension CxContext on BuildContext {
   CxColors get cx => Theme.of(this).extension<CxColors>() ?? CxColors.light;
 
@@ -185,11 +189,13 @@ extension CxContext on BuildContext {
   }) {
     final theme = Theme.of(this);
     final fonts = _CxFonts.forPlatform(theme.platform);
+    final mobile = !kIsWeb && theme.platform == TargetPlatform.android;
+    final fontSize = mobile ? (size * mobileFontScale).roundToDouble() : size;
     return TextStyle(
       fontFamily: mono ? fonts.mono : fonts.sans,
       fontFamilyFallback: mono ? fonts.monoFallback : fonts.fallback,
       fontFeatures: mono ? const [FontFeature.tabularFigures()] : null,
-      fontSize: size,
+      fontSize: fontSize,
       fontWeight: weight,
       color: color ?? cx.text1,
       height: height,

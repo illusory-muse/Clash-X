@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 	_ "unsafe" // go:linkname
 
@@ -71,6 +72,9 @@ var currentController *controller
 
 // Start starts the managed desktop or hosted core with its own controller.
 func Start(data []byte, addr, secret string) error {
+	if strings.TrimSpace(secret) == "" {
+		return errors.New("控制 API 密钥不能为空")
+	}
 	cfg, err := config.Parse(data)
 	if err != nil {
 		return err
@@ -86,19 +90,21 @@ func startCore(cfg *config.Config, mobile bool) error {
 	if currentController != nil {
 		return errors.New("内核已在运行")
 	}
+	if err := checkMixedUDP(cfg.General); err != nil {
+		return err
+	}
 	c := cfg.Controller
 	ln, err := net.Listen("tcp", c.ExternalController)
 	if err != nil {
 		return fmt.Errorf("控制端口监听失败: %w", err)
 	}
 	executor.ApplyConfig(cfg, true)
-	if mobile {
-		if err := checkMobileListeners(cfg); err != nil {
-			_ = ln.Close()
-			stopListeners()
-			return err
-		}
+	if err := checkListeners(cfg, mobile); err != nil {
+		_ = ln.Close()
+		stopListeners()
+		return err
 	}
+	recordExitProxy(cfg.General, cfg.Users)
 	RegisterRoutes()
 	router := controllerRouter(false, c.Secret, "", route.Cors{
 		AllowOrigins: c.Cors.AllowOrigins, AllowPrivateNetwork: c.Cors.AllowPrivateNetwork,
@@ -106,7 +112,7 @@ func startCore(cfg *config.Config, mobile bool) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	ctrl := &controller{
 		server: &http.Server{
-			Handler:           withStreamLifetime(ctx, router),
+			Handler:           withStreamLifetime(ctx, withCoreRequestGuard(router)),
 			ReadHeaderTimeout: 10 * time.Second,
 		},
 		cancel: cancel,

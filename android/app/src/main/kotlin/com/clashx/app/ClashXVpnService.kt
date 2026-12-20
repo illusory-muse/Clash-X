@@ -43,7 +43,8 @@ class ClashXVpnService : VpnService() {
                 notifications.startConnecting()
             } catch (e: RuntimeException) {
                 CoreCommandResult.complete(receiver, "无法启动 VPN 前台服务：${e.message}")
-                if (!CoreRuntime.current.running) stopSelf(startId)
+                // A failed startForeground must clear this FGS launch timeout.
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
         }
@@ -183,6 +184,9 @@ class ClashXVpnService : VpnService() {
         val snapshot = CoreRuntime(running = true, started = true, vpnActive = useVpn)
         CoreRuntime.current = snapshot
         if (useVpn) {
+            // Re-assert foreground after native success: an earlier queued OFF
+            // command may have hidden the notification while this ON waited.
+            notifications.startConnecting()
             traffic = VpnTrafficMonitor(controller, secret) { up, down ->
                 if (!stopping && CoreRuntime.current === snapshot) notifications.updateSpeed(up, down)
             }.also { it.start() }

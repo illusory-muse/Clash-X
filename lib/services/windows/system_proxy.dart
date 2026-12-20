@@ -1,7 +1,5 @@
-import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
@@ -45,13 +43,12 @@ Future<void> setWindowsProxy(
     write('ProxyEnable', REG_DWORD, flag, sizeOf<Uint32>());
   });
 
-  final refresh = Isolate.run(_notifyWinInet).catchError((Object error) {
+  // Notify synchronously so the WinINet refresh cannot be cut off by a fast
+  // process exit (which used to leave browsers using the old proxy).
+  try {
+    _notifyWinInet();
+  } catch (error) {
     debugPrint('刷新系统代理失败：$error');
-  });
-  if (fast) {
-    await refresh.timeout(const Duration(milliseconds: 150), onTimeout: () {});
-  } else {
-    unawaited(refresh);
   }
 }
 

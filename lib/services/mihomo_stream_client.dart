@@ -38,6 +38,7 @@ class _LiveChannel {
   bool _closed = false;
 
   void connect() {
+    if (_closed) return;
     try {
       final socket = WebSocketChannel.connect(uri);
       _socket = socket;

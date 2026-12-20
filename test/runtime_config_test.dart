@@ -316,6 +316,47 @@ rules:
     expect(yaml, contains('enable: false'));
   });
 
+  test('mixed-port probe follows the effective listener bind address', () {
+    Profile? profileWith(String yaml) => Profile(
+      id: 'p_bind',
+      name: 'Bind',
+      rawYaml: yaml,
+      updatedAt: DateTime(2026, 1, 1),
+    );
+    expect(runtimeBindHost(null), '127.0.0.1');
+    expect(runtimeBindHost(profileWith('rules: ["MATCH,DIRECT"]')), '127.0.0.1');
+    expect(
+      runtimeBindHost(
+        profileWith('allow-lan: true\nbind-address: 192.168.1.10\nrules: []'),
+      ),
+      '192.168.1.10',
+    );
+    expect(
+      runtimeBindHost(profileWith('allow-lan: true\nrules: []')),
+      '0.0.0.0',
+    );
+    expect(
+      runtimeBindHost(profileWith("allow-lan: true\nbind-address: '*'\nrules: []")),
+      '0.0.0.0',
+    );
+    expect(
+      runtimeBindHost(
+        profileWith('allow-lan: true\nbind-address: localhost\nrules: []'),
+      ),
+      '127.0.0.1',
+    );
+    expect(
+      runtimeBindHost(
+        profileWith("allow-lan: false\nbind-address: '192.168.1.10'\nrules: []"),
+      ),
+      '127.0.0.1',
+    );
+    expect(
+      runtimeBindHost(profileWith("allow-lan: true\nbind-address: '::'\nrules: []")),
+      '::',
+    );
+  });
+
   test('settings keep master proxy state and migrate old settings', () {
     final migrated = AppSettings.fromJson({
       'tunEnabled': true,

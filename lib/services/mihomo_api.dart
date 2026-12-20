@@ -168,8 +168,9 @@ class MihomoApi {
         return Map<String, dynamic>.from(data['providers'] as Map);
       }
       return {};
-    } catch (_) {
-      return {};
+    } catch (e) {
+      if (e is DioException && e.response?.statusCode == 404) return {};
+      _fail(e, '获取提供者节点失败');
     }
   }
 

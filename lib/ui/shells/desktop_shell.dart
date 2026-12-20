@@ -14,6 +14,18 @@ import 'wide_content.dart';
 
 enum DesktopStyle { macos, windows, linux }
 
+void _closeWindow() {
+  if (!kIsWeb) unawaited(windowManager.close());
+}
+
+void _minimizeWindow() {
+  if (!kIsWeb) unawaited(windowManager.minimize());
+}
+
+void _startWindowDrag() {
+  if (!kIsWeb) unawaited(windowManager.startDragging());
+}
+
 class DesktopShell extends StatelessWidget {
   const DesktopShell({super.key, required this.style});
 
@@ -143,14 +155,14 @@ class _MacTrafficLights extends StatelessWidget {
               color: const Color(0xFFFF5F57),
               icon: LucideIcons.x,
               tooltip: '关闭',
-              onTap: () => windowManager.close(),
+              onTap: _closeWindow,
             ),
             const SizedBox(width: 7),
             _TrafficDot(
               color: const Color(0xFFFEBC2E),
               icon: LucideIcons.minus,
               tooltip: '最小化',
-              onTap: () => windowManager.minimize(),
+              onTap: _minimizeWindow,
             ),
             const SizedBox(width: 7),
             _TrafficDot(
@@ -232,7 +244,7 @@ class _DragArea extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onPanStart: (_) => windowManager.startDragging(),
+      onPanStart: (_) => _startWindowDrag(),
       onDoubleTap: doubleTapMaximize ? _toggleMaximize : null,
       child: child,
     );
@@ -240,6 +252,7 @@ class _DragArea extends StatelessWidget {
 }
 
 Future<void> _toggleMaximize() async {
+  if (kIsWeb) return;
   if (await windowManager.isMaximized()) {
     await windowManager.unmaximize();
   } else {
@@ -383,7 +396,7 @@ class _ContentArea extends StatelessWidget {
                 _WinCaptionButton(
                   icon: LucideIcons.minus,
                   size: 12,
-                  onTap: () => windowManager.minimize(),
+                  onTap: _minimizeWindow,
                 ),
                 _WinCaptionButton(
                   icon: LucideIcons.square,
@@ -394,7 +407,7 @@ class _ContentArea extends StatelessWidget {
                   icon: LucideIcons.x,
                   size: 12,
                   close: true,
-                  onTap: () => windowManager.close(),
+                  onTap: _closeWindow,
                 ),
               ],
             ),
@@ -422,7 +435,7 @@ class _ContentArea extends StatelessWidget {
                     _LinuxCaptionButton(
                       icon: LucideIcons.minus,
                       size: 10,
-                      onTap: () => windowManager.minimize(),
+                      onTap: _minimizeWindow,
                     ),
                     const SizedBox(width: 6),
                     _LinuxCaptionButton(
@@ -435,7 +448,7 @@ class _ContentArea extends StatelessWidget {
                       icon: LucideIcons.x,
                       size: 10,
                       close: true,
-                      onTap: () => windowManager.close(),
+                      onTap: _closeWindow,
                     ),
                   ],
                 ),

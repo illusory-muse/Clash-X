@@ -139,13 +139,19 @@ class _CxAppState extends State<CxApp> with WindowListener {
     _windowSizeTimer?.cancel();
     unawaited(_persistWindowSize());
     try {
-      await _tray?.destroy().timeout(const Duration(milliseconds: 250));
-    } catch (_) {}
-    try {
       await _controller.shutdown(fast: true);
     } catch (error) {
+      if (_controller.systemProxyMayBeActive) {
+        _quitting = false;
+        await _showWindow();
+        _controller.showToast('无法还原系统代理，已取消退出：$error');
+        return;
+      }
       debugPrint('Desktop cleanup failed: $error');
     }
+    try {
+      await _tray?.destroy().timeout(const Duration(milliseconds: 250));
+    } catch (_) {}
     try {
       await windowManager
           .setPreventClose(false)

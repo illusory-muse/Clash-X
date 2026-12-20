@@ -197,7 +197,9 @@ class _LogListState extends State<_LogList> {
           controller: _scroll,
           reverse: true,
           shrinkWrap: true,
-          padding: mobile ? EdgeInsets.zero : const EdgeInsets.all(16),
+          padding: mobile
+              ? EdgeInsets.only(bottom: mobileKeyboardInset(context))
+              : const EdgeInsets.all(16),
           cacheExtent: 120,
           itemCount: last + 1,
           findChildIndexCallback: (key) {

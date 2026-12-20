@@ -131,11 +131,12 @@ class ProxiesView extends StatelessWidget {
             margin,
             2,
             margin,
-            compactSearch
-                ? 2
-                : isMobile
-                ? 96
-                : 80,
+            (compactSearch
+                    ? 2
+                    : isMobile
+                    ? 96
+                    : 80) +
+                (isMobile ? mobileKeyboardInset(context) : 0),
           ),
           itemCount: nodes.isEmpty
               ? 1

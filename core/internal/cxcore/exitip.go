@@ -7,14 +7,88 @@ import (
 	"io"
 	"net"
 	stdhttp "net/http"
+	"net/url"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/chi/render"
 	"github.com/metacubex/http"
+	"github.com/metacubex/mihomo/component/auth"
+	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
 	"golang.org/x/net/proxy"
 )
+
+type exitProxySnapshot struct {
+	bindAddress string
+	allowLan    bool
+	mixedPort   int
+	socksPort   int
+	httpPort    int
+	users       []auth.AuthUser
+}
+
+var exitProxy atomic.Pointer[exitProxySnapshot]
+
+func recordExitProxy(g *config.General, users []auth.AuthUser) {
+	if g == nil {
+		exitProxy.Store(nil)
+		return
+	}
+	var saved []auth.AuthUser
+	if len(users) > 0 {
+		saved = append([]auth.AuthUser(nil), users...)
+	}
+	exitProxy.Store(&exitProxySnapshot{
+		bindAddress: g.BindAddress,
+		allowLan:    g.AllowLan,
+		mixedPort:   g.MixedPort,
+		socksPort:   g.SocksPort,
+		httpPort:    g.Port,
+		users:       saved,
+	})
+}
+
+func updateExitProxyFromExecutor(users []auth.AuthUser, replaceUsers bool) {
+	if !replaceUsers {
+		users = nil
+		if old := exitProxy.Load(); old != nil {
+			users = old.users
+		}
+	}
+	recordExitProxy(executor.GetGeneral(), users)
+}
+
+func exitProxyDialAddress(s *exitProxySnapshot) (network, address string, httpMode bool, authInfo *proxy.Auth, err error) {
+	port := 0
+	switch {
+	case s.mixedPort > 0:
+		network, port = "tcp", s.mixedPort
+	case s.socksPort > 0:
+		network, port = "tcp", s.socksPort
+	case s.httpPort > 0:
+		network, port, httpMode = "tcp", s.httpPort, true
+	default:
+		return "", "", false, nil, fmt.Errorf("内核未开启本地代理端口，无法探测出口")
+	}
+	host := s.bindAddress
+	if !s.allowLan || host == "" || host == "localhost" {
+		host = "127.0.0.1"
+	} else {
+		switch host {
+		case "*", "0.0.0.0":
+			host = "127.0.0.1"
+		case "::":
+			host = "::1"
+		}
+	}
+	if len(s.users) > 0 {
+		authInfo = &proxy.Auth{User: s.users[0].User, Password: s.users[0].Pass}
+	}
+	return network, net.JoinHostPort(host, strconv.Itoa(port)), httpMode, authInfo, nil
+}
 
 type exitIPResponse struct {
 	IP          string `json:"ip"`
@@ -26,8 +100,8 @@ type exitIPResponse struct {
 }
 
 type geoProvider struct {
-	name string
-	url  string
+	name  string
+	url   string
 	parse func(body []byte) (*exitIPResponse, error)
 }
 
@@ -112,37 +186,41 @@ func detectExitIP(ctx context.Context, direct bool) (*exitIPResponse, error) {
 	transport := &stdhttp.Transport{
 		DisableKeepAlives: true,
 		ForceAttemptHTTP2: false,
+		DialContext:       (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
 	}
-	if direct {
-		// Master proxy switch is off: probe the real local/direct egress
-		// instead of routing through the core's mixed proxy port.
-		d := &net.Dialer{Timeout: 4 * time.Second}
-		transport.DialContext = d.DialContext
-	} else {
-		general := executor.GetGeneral()
-		port := 0
-		if general != nil {
-			port = general.MixedPort
-			if port == 0 {
-				port = general.Port
-			}
-			if port == 0 {
-				port = general.SocksPort
+	if !direct {
+		snapshot := exitProxy.Load()
+		if snapshot == nil {
+			snapshot = &exitProxySnapshot{}
+			if general := executor.GetGeneral(); general != nil {
+				snapshot.bindAddress = general.BindAddress
+				snapshot.allowLan = general.AllowLan
+				snapshot.mixedPort = general.MixedPort
+				snapshot.socksPort = general.SocksPort
+				snapshot.httpPort = general.Port
 			}
 		}
-		if port == 0 {
-			return nil, fmt.Errorf("内核未开启本地代理端口，无法探测出口")
-		}
-
-		dialer, err := proxy.SOCKS5("tcp", fmt.Sprintf("127.0.0.1:%d", port), nil, proxy.Direct)
+		network, address, httpMode, authInfo, err := exitProxyDialAddress(snapshot)
 		if err != nil {
-			return nil, fmt.Errorf("初始化代理拨号失败: %w", err)
+			return nil, err
 		}
-		ctxDialer, ok := dialer.(proxy.ContextDialer)
-		if !ok {
-			return nil, fmt.Errorf("代理拨号器不支持上下文")
+		if httpMode {
+			proxyURL := &url.URL{Scheme: "http", Host: address}
+			if authInfo != nil {
+				proxyURL.User = url.UserPassword(authInfo.User, authInfo.Password)
+			}
+			transport.Proxy = stdhttp.ProxyURL(proxyURL)
+		} else {
+			dialer, err := proxy.SOCKS5(network, address, authInfo, &net.Dialer{Timeout: 4 * time.Second})
+			if err != nil {
+				return nil, fmt.Errorf("初始化代理拨号失败: %w", err)
+			}
+			contextDialer, ok := dialer.(proxy.ContextDialer)
+			if !ok {
+				return nil, fmt.Errorf("代理拨号器不支持上下文")
+			}
+			transport.DialContext = contextDialer.DialContext
 		}
-		transport.DialContext = ctxDialer.DialContext
 	}
 	client := &stdhttp.Client{Transport: transport, Timeout: 5 * time.Second}
 

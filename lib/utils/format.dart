@@ -30,13 +30,6 @@ rules:
   - MATCH,DIRECT
 ''';
 
-String formatUptime(int seconds) {
-  final h = (seconds ~/ 3600).toString().padLeft(2, '0');
-  final m = ((seconds % 3600) ~/ 60).toString().padLeft(2, '0');
-  final s = (seconds % 60).toString().padLeft(2, '0');
-  return '$h:$m:$s';
-}
-
 ValueUnit formatSpeed(int bytesPerSecond) {
   if (bytesPerSecond <= 0) return const ValueUnit('0.0', 'KB/s');
   final kbps = bytesPerSecond / 1024;

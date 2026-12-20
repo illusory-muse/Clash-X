@@ -28,7 +28,8 @@ def payload(path: Path) -> dict[str, str]:
 
 
 def verify(unsigned: Path, signed: Path) -> None:
-    tools = Path(os.environ['ANDROID_HOME']) / 'build-tools' / '36.0.0'
+    tools = Path(os.environ.get('ANDROID_BUILD_TOOLS') or
+                 (Path(os.environ['ANDROID_HOME']) / 'build-tools' / '36.0.0'))
     version, build = re.search(r'^version: (\d+\.\d+\.\d+)\+(\d+)$',
                                (ROOT / 'pubspec.yaml').read_text(), re.M).groups()
     for abi, offset in ABI_OFFSETS.items():

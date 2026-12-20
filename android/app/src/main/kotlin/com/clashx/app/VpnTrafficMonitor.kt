@@ -17,23 +17,32 @@ internal class VpnTrafficMonitor(
 ) : AutoCloseable {
     private val endpoint = URL("http://$controller/traffic")
     private val executor = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var closed = false
+    @Volatile private var connection: HttpURLConnection? = null
 
     fun start() {
         executor.scheduleWithFixedDelay(::stream, 0, 1, TimeUnit.SECONDS)
     }
 
     private fun stream() {
-        var connection: HttpURLConnection? = null
+        if (closed) return
+        var active: HttpURLConnection? = null
         try {
-            connection = endpoint.openConnection(Proxy.NO_PROXY) as HttpURLConnection
-            connection.connectTimeout = 1000
-            connection.readTimeout = 4000
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Authorization", "Bearer $secret")
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return
-            connection.inputStream.bufferedReader().use { reader ->
-                while (!executor.isShutdown) {
-                    val sample = JSONObject(reader.readLine() ?: break)
+            active = (endpoint.openConnection(Proxy.NO_PROXY) as HttpURLConnection).also {
+                it.connectTimeout = 1000
+                it.readTimeout = 4000
+                it.instanceFollowRedirects = false
+                it.setRequestProperty("Authorization", "Bearer $secret")
+                connection = it
+            }
+            if (closed) return
+            if (active.responseCode != HttpURLConnection.HTTP_OK) return
+            active.inputStream.bufferedReader().use { reader ->
+                while (!closed && !executor.isShutdown) {
+                    val line = reader.readLine() ?: break
+                    if (closed) break
+                    val sample = JSONObject(line)
+                    if (closed) break
                     onSample(sample.getLong("up"), sample.getLong("down"))
                 }
             }
@@ -42,11 +51,14 @@ internal class VpnTrafficMonitor(
         } catch (_: JSONException) {
             // A partial sample is not a speed measurement.
         } finally {
-            connection?.disconnect()
+            if (connection === active) connection = null
+            active?.disconnect()
         }
     }
 
     override fun close() {
+        closed = true
+        connection?.disconnect()
         executor.shutdownNow()
     }
 }

@@ -55,6 +55,8 @@ class CoreLifecycle {
   bool get running => _status != null && !closed;
   bool get busy => phase != CorePhase.idle && phase != CorePhase.running;
   bool get vpnActive => running && _status!.vpnActive;
+  bool get systemProxyMayBeActive =>
+      target == CoreTarget.desktop && _desktop.mayBeActive;
   String? get error => _error;
   bool get needsLogin => _needsLogin;
   String get version => _status?.version ?? '';
@@ -248,18 +250,26 @@ class CoreLifecycle {
   Future<void> stop({bool disableSystemProxy = true}) => _serialize(() async {
     _supervisor.cancel();
     _transition(CorePhase.stopping);
-    try {
-      if (target == CoreTarget.desktop &&
-          disableSystemProxy &&
-          _settings.systemProxyEnabled) {
+    if (target == CoreTarget.desktop &&
+        disableSystemProxy &&
+        _desktop.mayBeActive) {
+      try {
         await _desktop.disableForStop();
         await _savePreference();
-      } else if (target == CoreTarget.android) {
-        _settings.proxyEnabled = false;
-        await _savePreference();
+      } catch (error) {
+        if (closed) return;
+        _error = errorText(error);
+        _onError(_error!);
+        if (running && _session != null) {
+          _ready();
+        } else {
+          _transition(CorePhase.idle);
+        }
+        return;
       }
-    } catch (error) {
-      if (!closed) _onError(errorText(error));
+    } else if (target == CoreTarget.android) {
+      _settings.proxyEnabled = false;
+      await _savePreference();
     }
     try {
       await _closeSession();
@@ -373,7 +383,11 @@ class CoreLifecycle {
     _transition(CorePhase.reconfiguring);
     try {
       final status = await session.switchVpn(enabled);
-      if (closed) return;
+      if (closed) {
+        _settings.proxyEnabled = status.vpnActive;
+        await _savePreference();
+        return;
+      }
       _status = status;
       _settings.proxyEnabled = enabled;
       await _savePreference();
@@ -459,32 +473,38 @@ class CoreLifecycle {
     _status = null;
   }
 
-  Future<void> shutdown({bool fast = false}) =>
-      _shutdown ??= _shutdownNow(fast);
+  Future<void> shutdown({bool fast = false}) {
+    final pending = _shutdown;
+    if (pending != null) return pending;
+    final future = _shutdownNow(fast);
+    _shutdown = future;
+    return future;
+  }
 
   Future<void> _shutdownNow(bool fast) async {
     _phase = CorePhase.closed;
     _supervisor.cancel();
     final policy = ShutdownPolicy(fast: fast, platform: defaultTargetPlatform);
-    try {
-      final session = _session;
-      Future<void> stopCore() async {
-        await session?.close(fast: policy.fast).timeout(policy.coreTimeout);
-      }
-
-      if (target == CoreTarget.desktop) {
-        final restore = _desktop
+    final session = _session;
+    if (target == CoreTarget.desktop) {
+      try {
+        // The proxy must be restored while the core is still reachable.
+        await _desktop
             .restoreOnExit(fast: policy.fast)
             .timeout(policy.proxyTimeout);
-        if (defaultTargetPlatform == TargetPlatform.macOS) {
-          // Keep the proxy reachable while macOS waits for authorization.
-          await restore.whenComplete(stopCore).timeout(policy.totalTimeout);
+      } catch (_) {
+        _shutdown = null;
+        if (_status != null && session != null && !session.closed) {
+          _ready();
         } else {
-          await Future.wait([restore, stopCore()]).timeout(policy.totalTimeout);
+          _phase = CorePhase.idle;
+          _onChanged();
         }
-      } else {
-        await stopCore();
+        rethrow;
       }
+    }
+    try {
+      await session?.close(fast: policy.fast).timeout(policy.coreTimeout);
     } finally {
       _session = null;
       _status = null;

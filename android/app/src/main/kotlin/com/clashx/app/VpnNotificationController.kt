@@ -26,7 +26,13 @@ class VpnNotificationController(private val service: Service) {
 
     @Synchronized
     fun startConnecting() {
-        if (builder != null) return
+        val existing = builder
+        if (existing != null) {
+            // startForegroundService() requires a startForeground() call for
+            // every ACTION_VPN_ON, including rule reloads while already active.
+            service.startForeground(NOTIFICATION_ID, existing.build())
+            return
+        }
         val launch = PendingIntent.getActivity(
             service, 0, Intent(service, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

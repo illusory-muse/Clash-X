@@ -6,15 +6,15 @@
 
 ## 共用控制器
 
-Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调用方。[`controller.go`](../../core/internal/cxcore/controller.go) 同步绑定监听器，用 `go:linkname` 复用指定版本的认证路由。它依赖上游非公开签名。升级前核对 `hub/route/server.go` 的 `router`、认证和路由注册顺序，重跑 Go 竞态、移动补丁、桌面进程重启和 Web 登录测试。
+Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调用方。[`controller.go`](../../core/internal/cxcore/controller.go) 同步绑定监听器，用 `go:linkname` 复用指定版本的认证路由。它依赖上游非公开签名。升级前核对 `hub/route/server.go` 的 `router`、认证和路由注册顺序，重跑 Go 竞态、移动补丁、桌面进程重启和 Web 登录测试。跨站请求校验依赖 Web 代理层，不依赖上游路由默认值。
 
-仅关闭 HTTP Server 不会回收已升级的 WebSocket。重启前先取消旧会话的流，结束监听并等待端口释放。常见回归是第二次启动端口占用、旧连接仍推送数据，或旧请求覆盖了新会话。用临时数据目录和空闲端口测试，不要对正在使用的代理发关机请求。
+仅关闭 HTTP Server 不会回收已升级的 WebSocket。重启前先取消旧会话的流，结束监听并等待端口释放。常见回归是第二次启动端口占用、旧连接仍推送数据，或旧请求覆盖了新会话。用临时数据目录和空闲端口测试，不要对正在使用的代理发关机请求。普通控制器请求与配置热重载在核心生命周期读锁内执行，停止使用写锁；WebSocket 遥测只读、不占锁。Mihomo v1.19.35 的 `dns.ReCreateServer` 管理全局指针缺少同步，因此 DNS 清理的功能测试放在非 `-race` 套件；升级 Mihomo 时优先检查该项。提权辅助进程的日志、规则数据与缓存复制全部限制在 home 根目录内，不跟随指向外部的符号链接；混合端口预检同时覆盖 TCP/UDP，并沿用 `allow-lan` 与 `bind-address`。
 
 ## Windows、macOS 与 Linux
 
 - **进程与端口**：普通启动使用独立进程，`--parent-pid` 约束进程寿命。桌面默认混合端口被占用时可改用空闲端口。验证时同时检查控制 API、混合监听端口和进程是否存活，不能把子进程创建成功等同于 TUN 可用。启动诊断在应用数据目录下的 `core/core.log`；Linux / macOS 提权目录为 `core-elevated`。
 - **Windows**：提权通过 [`ShellExecuteExW`](../../lib/services/windows/core_process.dart)，路径和参数分开，保留进程句柄。不要通过 PowerShell 拼接参数列表，含空格、引号或结尾反斜线的路径会被错误拆分。自动测试使用不提权的同一原生路径，实际 UAC 确认、取消和 TUN 路由需要在专用测试桌面另验。
-- **退出**：窗口隐藏和退出是两条路径。退出先处理系统代理，再停止子进程。Windows 写注册表后异步通知 WinINet，退出时不要阻塞等待单实例文件锁。macOS 的 `networksetup` 可能需要授权，取消授权或超时后应确认系统代理已清理。
+- **退出**：窗口隐藏和退出是两条路径。退出先在核心仍可连接时还原系统代理，再停止子进程；还原失败时保留核心与窗口供重试，不能强制退出留下指向死端口的代理。Windows 写注册表后同步通知 WinINet，消除后台 isolate 在强制退出时被截断的风险；不要阻塞等待单实例文件锁。macOS 的 `networksetup` 在任一网络服务失败时停止并回滚；取消授权或超时后应确认系统代理已清理。停止或退出失败时不要把未完成的系统代理状态只记在内存里。
 - **平台差异**：Linux 系统代理使用 GNOME `gsettings`，提权依赖 `pkexec` 和可用的授权代理。WSLg 出现渲染问题时可单次使用 `LIBGL_ALWAYS_SOFTWARE=1 flutter run -d linux` 判断是否和 GPU 路径有关。macOS 包含主程序和子进程，两个 Mach-O 都要验证架构，最后再签整个 `.app`。
 
 ## Android
@@ -23,10 +23,10 @@ Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调�
 - **服务与文件描述符**：命令串行执行，`ResultReceiver` 返回实际结果。系统授权后，`detachFd()` 将描述符交给原生代码，仅本次启动有效。正常停止由 TUN 实现释放；失败时区分尚未移交和可能已被关闭的描述符，防止重复关闭复用的套接字。不要把 fd 写入 YAML。
 - **路由和解析**：`VpnService.Builder` 使用 `198.18.0.1/30`，DNS 为 `198.18.0.2`，对应 `fake-ip-range: 198.18.0.1/16`。本地模式提前准备 DNS，原生层在 VPN 启动时接入描述符。`protect` 避免出站回环，`systemDns` 不应返回当前 VPN 的 DNS。修改 `resolveUid`、`resolvePackage` 等 JNI 回调时同步检查 R8 保留规则。查询连接 UID 需要 Android 10+。
 - **热重载**：嵌入模式切换出站使用 `POST /cx/mode`。替换原文时通过服务重载，保留已有的 VPN 状态。若 VPN 初始化失败，回退到本地内核；不要用上次保存的偏好伪造连接成功。
-- **前台通知**：同一 VPN 会话固定通知 ID 和 `when`，只在速率文本改变时更新。`setShowWhen(false)` 只隐藏时钟，`setOnlyAlertOnce(true)` 只控制提醒，均不能锁定系统排序。网速来自回环 `/traffic` 流，不需要为通知每秒读取全部连接。复测时同时运行另一个低重要性下载通知，检查实际速率变化、排序时间、首次允许通知、关闭 VPN 和系统撤销授权后的行为。不同系统的通知分区由系统控制。
+- **前台通知**：同一 VPN 会话固定通知 ID 和 `when`，只在速率文本改变时更新。每次 `startForegroundService(ACTION_VPN_ON)` 都必须调用 `startForeground`，包括 VPN 已开启时的规则重载，并在原生命令完成后重新确认前台状态；启动失败必须 `stopSelf` 清除超时。`setShowWhen(false)` 只隐藏时钟，`setOnlyAlertOnce(true)` 只控制提醒，均不能锁定系统排序。网速来自回环 `/traffic` 流，不需要为通知每秒读取全部连接；关闭监控时主动断开阻塞连接。Android 14 的 `specialUse` 子类型使用 `<property>` 声明。复测时同时运行另一个低重要性下载通知，检查实际速率变化、排序时间、首次允许通知、关闭 VPN 和系统撤销授权后的行为。不同系统的通知分区由系统控制。
 
 ## Web
 
 `clashx-web` 只提供编译时嵌入的 Flutter 文件，工作目录和数据目录不是静态资源目录。只嵌入干净的构建产物，不要在其中放置 `.env`、密钥、用户配置或调试日志。
 
-外部登录密钥与内核密钥分离。登录链接交换 HttpOnly Cookie，服务清除查询参数后重定向。反向代理需要支持 WebSocket 并正确标明 HTTPS；不要保留带查询参数的访问日志。登录不是浏览器本地配置的加密机制。实际应用配置会影响所有访问同一服务的人，不能自动把过期的浏览器副本写回。详见 [Web 部署](../guide/web.md)。
+外部登录密钥与内核密钥分离。登录链接交换 HttpOnly Cookie，服务清除查询参数后重定向。Cookie 会话的写请求与 WebSocket 升级校验 `Origin`（兼容反向代理的 `X-Forwarded-Host/Proto`），并拒绝 `/api/restart`、`/api/upgrade`、`/api/cx/shutdown` 与 `/api/configs/geo`；Bearer 或 token 客户端不依赖浏览器 Origin。反向代理需要支持 WebSocket 并正确标明 HTTPS；不要保留带查询参数的访问日志。登录不是浏览器本地配置的加密机制。实际应用配置会影响所有访问同一服务的人，不能自动把过期的浏览器副本写回。详见 [Web 部署](../guide/web.md)。

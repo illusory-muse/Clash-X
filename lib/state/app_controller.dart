@@ -175,7 +175,6 @@ class AppController extends ChangeNotifier {
   bool get connecting => _core.busy;
   String? get coreError => _core.error;
   String get coreVersion => _core.version;
-  DateTime? startedAt;
   int mixedPort = 7890;
   String lanIp = '—';
   ExitIpInfo? get exitIpInfo => _exitMonitor.info;
@@ -236,6 +235,7 @@ class AppController extends ChangeNotifier {
       : (settings.proxyEnabled && settings.tunEnabled);
   bool get systemProxyActive =>
       settings.proxyEnabled && settings.systemProxyEnabled;
+  bool get systemProxyMayBeActive => _core.systemProxyMayBeActive;
   bool get masterBusy => _core.busy;
 
   /// When the master proxy switch is off the system's real egress is direct,
@@ -335,10 +335,6 @@ class AppController extends ChangeNotifier {
     _publish();
   }
 
-  Future<void> stopAndroid() async {
-    if (isAndroid) await _core.stop();
-  }
-
   Future<void> connectWeb() async {
     if (isWeb) await _core.start();
   }
@@ -360,7 +356,6 @@ class AppController extends ChangeNotifier {
     if (_core.phase == CorePhase.running && api != null && _api == null) {
       _api = api;
       mixedPort = settings.mixedPort;
-      startedAt = DateTime.now();
       logs.addSystem(
         'Mihomo 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})',
       );
@@ -389,7 +384,6 @@ class AppController extends ChangeNotifier {
     _traffic = TrafficStore();
     if (!keepProxies) _proxyStore.clearGroups();
     _exitMonitor.clear();
-    startedAt = null;
   }
 
   Future<void> togglePower() => toggleMasterProxy();
@@ -707,9 +701,7 @@ class AppController extends ChangeNotifier {
     }
     settings.perAppProxy = true;
     settings.perAppMode = mode;
-    if (previous != 'all' &&
-        previous != mode &&
-        settings.perAppSelected.isNotEmpty) {
+    if (settings.perAppSelected.isNotEmpty) {
       settings.perAppSelected = [];
       showToast('已切换为${mode == 'whitelist' ? '白名单' : '黑名单'}，已清空已选应用');
     }
@@ -766,10 +758,10 @@ class AppController extends ChangeNotifier {
     _publish();
   }
 
-  Future<void> shutdown({bool fast = false}) {
+  Future<void> shutdown({bool fast = false}) async {
     _perAppApplyTimer?.cancel();
+    await _core.shutdown(fast: fast);
     _stopSession();
-    return _core.shutdown(fast: fast);
   }
 
   @override

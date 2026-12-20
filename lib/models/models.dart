@@ -164,8 +164,6 @@ class ProxyEntry {
   bool get hasProvider => providerName.isNotEmpty;
 
   bool get isGroup => groupTypes.contains(type);
-
-  bool get isSelector => type == 'Selector';
 }
 
 const Set<String> groupTypes = {

@@ -38,11 +38,14 @@ class CoreLauncher {
 
     // A recreated Android activity may still have a service on our mixed port.
     final existing = android ? await AndroidVpnBridge.getState() : null;
-    final usePreferredPort =
-        existing?.running == true ||
-        await PlatformAdapter.isPortFree(settings.mixedPort);
-    final mixedPort = usePreferredPort ? settings.mixedPort : await _freePort();
-    final port = await _freePort(excluding: mixedPort);
+    final mixedPort = existing?.running == true
+        ? settings.mixedPort
+        : await PlatformAdapter.pickFreePort(
+            preferred: settings.mixedPort,
+            udp: true,
+            host: runtimeBindHost(profile),
+          );
+    final port = await PlatformAdapter.pickFreePort(excluding: mixedPort);
     final yaml = buildRuntimeConfig(
       profile: profile,
       settings: settings,
@@ -73,13 +76,5 @@ class CoreLauncher {
       seedHome: separate ? regularHome : '',
       elevated: elevated,
     );
-  }
-
-  Future<int> _freePort({int? excluding}) async {
-    for (var attempt = 0; attempt < 4; attempt++) {
-      final port = await PlatformAdapter.pickFreePort();
-      if (port > 0 && port != excluding) return port;
-    }
-    throw CoreException('无法分配本地端口');
   }
 }

@@ -47,7 +47,10 @@ class MobileShell extends StatelessWidget {
       },
       child: Scaffold(
         backgroundColor: cx.glassContent,
-        resizeToAvoidBottomInset: true,
+        // Full-height pages keep FABs and bottom bars anchored while the
+        // keyboard overlays them. Focused editors and lists add the inset
+        // where their content must stay reachable.
+        resizeToAvoidBottomInset: false,
         body: SafeArea(
           bottom: false,
           child: CxPageSwitcher(
@@ -311,7 +314,7 @@ class _MobileBottomNav extends StatelessWidget {
     final cx = context.cx;
     return Container(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: cx.isDark ? 0.45 : 0.12),
@@ -324,11 +327,11 @@ class _MobileBottomNav extends StatelessWidget {
       child: GlassBlur(
         color: cx.glassTopbar,
         blur: 26,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         child: Container(
           padding: const EdgeInsets.all(6),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: cx.borderSoft),
           ),
           child: Row(
@@ -371,7 +374,7 @@ class _NavItem extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(vertical: 7),
+        padding: const EdgeInsets.symmetric(vertical: 6),
         decoration: BoxDecoration(
           color: active ? cx.accentSoft : cx.accentSoft.withValues(alpha: 0),
           borderRadius: BorderRadius.circular(12),
@@ -380,7 +383,7 @@ class _NavItem extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 16, color: active ? cx.accent : cx.text3),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             Text(
               label,
               style: context.text(

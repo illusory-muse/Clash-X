@@ -55,23 +55,19 @@ class PlatformAdapter {
       candidates.add(p.join(exeDir.path, '..', 'share', 'clashx', exeName));
     }
 
-    Directory? cursor;
+    void addAncestors(Directory? start) {
+      var cursor = start;
+      for (var i = 0; i < 7 && cursor != null; i++) {
+        candidates.add(p.join(cursor.path, 'core', 'bin', exeName));
+        final parent = cursor.parent.path;
+        cursor = parent == cursor.path ? null : Directory(parent);
+      }
+    }
+
     try {
-      cursor = Directory.current;
-    } catch (_) {
-      cursor = null;
-    }
-    for (var i = 0; i < 7 && cursor != null; i++) {
-      candidates.add(p.join(cursor.path, 'core', 'bin', exeName));
-      final parent = cursor.parent.path;
-      cursor = parent == cursor.path ? null : Directory(parent);
-    }
-    cursor = exeDir;
-    for (var i = 0; i < 7 && cursor != null; i++) {
-      candidates.add(p.join(cursor.path, 'core', 'bin', exeName));
-      final parent = cursor.parent.path;
-      cursor = parent == cursor.path ? null : Directory(parent);
-    }
+      addAncestors(Directory.current);
+    } catch (_) {}
+    addAncestors(exeDir);
 
     for (final path in candidates) {
       final file = File(path);
@@ -126,28 +122,51 @@ class PlatformAdapter {
     return out;
   }
 
-  static Future<bool> isPortFree(int port) async {
-    if (port <= 0 || port > 65535) return false;
+  static Future<int?> _probePort(
+    int port, {
+    required bool udp,
+    String host = '127.0.0.1',
+  }) async {
+    ServerSocket? tcp;
     try {
-      final socket = await ServerSocket.bind(
-        InternetAddress.loopbackIPv4,
-        port,
-      );
-      await socket.close();
-      return true;
-    } catch (_) {
-      return false;
+      tcp = await ServerSocket.bind(host, port);
+      if (udp) {
+        final datagram = await RawDatagramSocket.bind(
+          host,
+          tcp.port,
+          reuseAddress: false,
+        );
+        datagram.close();
+      }
+      return tcp.port;
+    } on SocketException {
+      return null;
+    } finally {
+      await tcp?.close();
     }
   }
 
-  static Future<int> pickFreePort() async {
-    for (var i = 0; i < 8; i++) {
-      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-      final port = socket.port;
-      await socket.close();
-      if (port > 0) return port;
+  static Future<bool> isPortFree(int port) async =>
+      port > 0 && port <= 65535 && await _probePort(port, udp: false) != null;
+
+  static Future<int> pickFreePort({
+    bool udp = false,
+    int? preferred,
+    int? excluding,
+    String host = '127.0.0.1',
+  }) async {
+    if (preferred != null &&
+        preferred > 0 &&
+        preferred <= 65535 &&
+        preferred != excluding &&
+        await _probePort(preferred, udp: udp, host: host) != null) {
+      return preferred;
     }
-    return 0;
+    for (var i = 0; i < 8; i++) {
+      final port = await _probePort(0, udp: udp, host: host);
+      if (port != null && port != excluding) return port;
+    }
+    throw const SocketException('无法分配本地端口');
   }
 
   static Future<String> appDataDir() async {
@@ -512,7 +531,7 @@ class PlatformAdapter {
       }
     }
     final script =
-        'do shell script "${_appleScriptEscape(commands.join('; '))}" with administrator privileges';
+        'do shell script "set -e; ${_appleScriptEscape(commands.join('; '))}" with administrator privileges';
     final ProcessResult res;
     try {
       res = await Process.run('osascript', ['-e', script]);

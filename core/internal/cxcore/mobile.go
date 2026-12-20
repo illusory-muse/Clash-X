@@ -5,7 +5,6 @@ import (
 
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/listener"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -37,16 +36,6 @@ func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	raw.Tun.Stack = constant.TunMixed
 	raw.Tun.DNSHijack = []string{"any:53"}
 	return config.ParseRawConfig(raw)
-}
-
-func checkMobileListeners(cfg *config.Config) error {
-	if cfg.General.Tun.Enable && !listener.GetTunConf().Enable {
-		return fmt.Errorf("VPN 启动失败：Mihomo 未能启动 TUN 监听")
-	}
-	if port := cfg.General.MixedPort; port > 0 && listener.GetPorts().MixedPort != port {
-		return fmt.Errorf("代理端口 %d 未就绪", port)
-	}
-	return nil
 }
 
 // ApplyMobileConfig checks the listener after the synchronous apply. Mihomo

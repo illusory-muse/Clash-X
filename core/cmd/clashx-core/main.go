@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,7 +21,24 @@ func setupLogFile(path string) *os.File {
 	if path == "" {
 		return nil
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "LOG_WARN: cannot resolve log file: %v\n", err)
+		return nil
+	}
+	root, err := os.OpenRoot(filepath.Dir(abs))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "LOG_WARN: cannot open log directory: %v\n", err)
+		return nil
+	}
+	defer root.Close()
+	name := filepath.Base(abs)
+	if info, statErr := root.Lstat(name); statErr == nil &&
+		(info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {
+		fmt.Fprintln(os.Stderr, "LOG_WARN: log path is not a regular file")
+		return nil
+	}
+	file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "LOG_WARN: cannot open log file: %v\n", err)
 		return nil
@@ -34,6 +52,17 @@ func failInit(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "INIT_ERROR: %s\n", message)
 	logrus.Errorf("INIT_ERROR: %s", message)
 	os.Exit(2)
+}
+
+func watchParent(pid int) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		if !processAlive(pid) {
+			cxcore.Shutdown()
+			return
+		}
+	}
 }
 
 func main() {
@@ -50,6 +79,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: clashx-core --home <dir> --config <file> --controller <addr> --secret <secret>")
 		os.Exit(64)
 	}
+	if strings.TrimSpace(*secret) == "" {
+		fmt.Fprintln(os.Stderr, "INIT_ERROR: --secret must not be empty")
+		os.Exit(2)
+	}
 	absHome, err := filepath.Abs(*home)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: invalid home directory: %v\n", err)
@@ -62,6 +95,10 @@ func main() {
 	}
 	if err := os.MkdirAll(absHome, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot create home directory: %v\n", err)
+		os.Exit(2)
+	}
+	if info, err := os.Lstat(absHome); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		fmt.Fprintln(os.Stderr, "INIT_ERROR: home directory must be a regular directory")
 		os.Exit(2)
 	}
 	if file := setupLogFile(*logFile); file != nil {

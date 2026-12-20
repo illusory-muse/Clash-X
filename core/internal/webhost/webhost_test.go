@@ -169,6 +169,103 @@ func TestInvalidTokenAndShutdownBlocked(t *testing.T) {
 	}
 }
 
+func TestBlockedPrivateAPIsAndCrossSiteRequests(t *testing.T) {
+	coreHits := 0
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		coreHits++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer core.Close()
+	server := httptest.NewServer(newHandler(options{
+		Files:       fstest.MapFS{},
+		CoreAddr:    core.Listener.Addr().String(),
+		CoreSecret:  "core",
+		LoginSecret: "login",
+	}))
+	defer server.Close()
+	session := &http.Cookie{Name: sessionCookieName, Value: sessionValue("login")}
+
+	blocked := []string{"/api/restart", "/api/restart/", "/api/upgrade", "/api/upgrade/ui", "/api/cx/shutdown"}
+	for _, path := range blocked {
+		req, _ := http.NewRequest(http.MethodPost, server.URL+path, strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer login")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s: expected 403, got %d", path, resp.StatusCode)
+		}
+	}
+	if coreHits != 0 {
+		t.Fatalf("blocked endpoints reached the core %d times", coreHits)
+	}
+
+	post := func(origin string, useCookie bool) int {
+		req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/cx/mode", strings.NewReader(`{"mode":"direct"}`))
+		req.Header.Set("Content-Type", "application/json")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if useCookie {
+			req.AddCookie(session)
+		} else {
+			req.Header.Set("Authorization", "Bearer login")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := post("https://evil.example", true); code != http.StatusForbidden {
+		t.Fatalf("cross-site cookie POST: %d", code)
+	}
+	if code := post("", true); code != http.StatusForbidden {
+		t.Fatalf("cookie POST without Origin: %d", code)
+	}
+	if code := post(server.URL, true); code != http.StatusNoContent {
+		t.Fatalf("same-origin cookie POST: %d", code)
+	}
+	if code := post("", false); code != http.StatusNoContent {
+		t.Fatalf("bearer POST without Origin: %d", code)
+	}
+	if coreHits != 2 {
+		t.Fatalf("expected only the two authorized requests, got %d", coreHits)
+	}
+
+	ws := func(origin string, cookie bool) int {
+		req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/traffic", nil)
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Connection", "Upgrade")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if cookie {
+			req.AddCookie(session)
+		} else {
+			req.Header.Set("Authorization", "Bearer login")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := ws("https://evil.example", true); code != http.StatusForbidden {
+		t.Fatalf("cross-site websocket upgrade: %d", code)
+	}
+	if code := ws("", true); code != http.StatusForbidden {
+		t.Fatalf("cookie websocket upgrade without Origin: %d", code)
+	}
+	if code := ws("", false); code != http.StatusNoContent {
+		t.Fatalf("bearer websocket probe: %d", code)
+	}
+}
+
 func TestStaticFilesAndContentTypes(t *testing.T) {
 	server := httptest.NewServer(newHandler(options{
 		Files: fstest.MapFS{

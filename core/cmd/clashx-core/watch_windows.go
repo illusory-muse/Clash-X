@@ -2,13 +2,7 @@
 
 package main
 
-import (
-	"time"
-
-	"clashx/core/internal/cxcore"
-
-	"golang.org/x/sys/windows"
-)
+import "golang.org/x/sys/windows"
 
 func processAlive(pid int) bool {
 	if pid <= 0 {
@@ -24,15 +18,4 @@ func processAlive(pid int) bool {
 		return false
 	}
 	return code == 259 // STILL_ACTIVE
-}
-
-func watchParent(pid int) {
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for range ticker.C {
-		if !processAlive(pid) {
-			cxcore.Shutdown()
-			return
-		}
-	}
 }

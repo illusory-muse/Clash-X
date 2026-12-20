@@ -98,60 +98,69 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     );
 
     final mobile = widget.isMobile;
-    return Padding(
-      padding: mobile
-          ? const EdgeInsets.fromLTRB(16, 4, 16, 16)
-          : const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: mobile ? 10 : 14,
-        children: [
-          Row(
-            spacing: mobile ? 8 : 10,
-            children: [
-              if (mobile)
-                SoftIconButton(
-                  icon: LucideIcons.chevronLeft,
-                  size: 32,
-                  iconSize: 16,
-                  radius: 999,
-                  bg: cx.glassSubtle,
-                  tooltip: '返回',
-                  onTap: c.closeEditor,
-                )
-              else
-                SoftButton(
-                  label: '返回',
-                  icon: LucideIcons.arrowLeft,
-                  onTap: c.closeEditor,
-                  height: 32,
-                  bg: cx.glassCard,
-                ),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text(
-                    size: mobile ? 16 : 14,
-                    weight: mobile ? FontWeight.w700 : FontWeight.w600,
-                    letterSpacing: mobile ? -0.2 : null,
-                  ),
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: mobile ? 10 : 14,
+      children: [
+        Row(
+          spacing: mobile ? 8 : 10,
+          children: [
+            if (mobile)
+              SoftIconButton(
+                icon: LucideIcons.chevronLeft,
+                size: 32,
+                iconSize: 16,
+                radius: 999,
+                bg: cx.glassSubtle,
+                tooltip: '返回',
+                onTap: c.closeEditor,
+              )
+            else
+              SoftButton(
+                label: '返回',
+                icon: LucideIcons.arrowLeft,
+                onTap: c.closeEditor,
+                height: 32,
+                bg: cx.glassCard,
+              ),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.text(
+                  size: mobile ? 16 : 14,
+                  weight: mobile ? FontWeight.w700 : FontWeight.w600,
+                  letterSpacing: mobile ? -0.2 : null,
                 ),
               ),
-              if (!_preview)
-                PrimaryButton(
-                  label: _saving ? '保存中...' : '保存',
-                  icon: _saving || mobile ? null : LucideIcons.check,
-                  height: 32,
-                  onTap: _saving ? null : _save,
-                  enabled: !_saving,
-                ),
-            ],
-          ),
-          Expanded(child: editorCard),
-        ],
+            ),
+            if (!_preview)
+              PrimaryButton(
+                label: _saving ? '保存中...' : '保存',
+                icon: _saving || mobile ? null : LucideIcons.check,
+                height: 32,
+                onTap: _saving ? null : _save,
+                enabled: !_saving,
+              ),
+          ],
+        ),
+        Expanded(child: editorCard),
+      ],
+    );
+    if (!mobile) {
+      return Padding(padding: const EdgeInsets.all(20), child: content);
+    }
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      padding: EdgeInsets.fromLTRB(
+        16,
+        4,
+        16,
+        16 + MediaQuery.viewInsetsOf(context).bottom,
       ),
+      child: content,
     );
   }
 }

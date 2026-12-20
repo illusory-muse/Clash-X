@@ -7,7 +7,12 @@ class PlatformAdapter {
 
   static Future<List<String>> lanIPv4s() async => [];
 
-  static Future<int> pickFreePort() async => 0;
+  static Future<int> pickFreePort({
+    bool udp = false,
+    int? preferred,
+    int? excluding,
+    String host = '127.0.0.1',
+  }) => throw UnsupportedError('Web 端不分配本地端口');
 
   static Future<bool> isPortFree(int port) async => true;
 

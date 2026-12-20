@@ -56,7 +56,9 @@ Future<void> _mount(WidgetTester tester, {required bool mobile}) async {
   addTearDown(controller.dispose);
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildCxTheme(dark: false),
+      theme: buildCxTheme(dark: false).copyWith(
+        platform: mobile ? TargetPlatform.android : TargetPlatform.linux,
+      ),
       home: AppScope(
         controller: controller,
         child: Material(
@@ -182,8 +184,11 @@ void main() {
       );
       final rect = tester.getRect(first);
       final next = tester.getRect(second);
-      expect(rect.height, closeTo(mobile ? 64 : 91, 1));
-      expect(tester.widget<Text>(find.text('VLESS')).style!.fontSize, 11);
+      expect(rect.height, closeTo(mobile ? 67 : 91, 1));
+      expect(
+        tester.widget<Text>(find.text('VLESS')).style!.fontSize,
+        mobile ? 12 : 11,
+      );
       expect(next.height, rect.height);
       final bars = tester.getRect(find.byType(SignalBars).first);
       final latency = tester.getRect(find.text('20 ms'));
@@ -192,7 +197,10 @@ void main() {
         expect(rect.width, 358);
         expect(next.top - rect.bottom, 8);
         expect(bars.left - latency.right, closeTo(10, 0.1));
-        expect(tester.widget<Text>(find.text('香港线路 0')).style!.fontSize, 13);
+        expect(
+          tester.widget<Text>(find.text('香港线路 0')).style!.fontSize,
+          14,
+        );
       } else {
         expect(rect.top, next.top);
         expect(next.left - rect.right, closeTo(12, 0.1));

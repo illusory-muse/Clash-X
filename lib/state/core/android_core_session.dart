@@ -23,6 +23,7 @@ class AndroidCoreSession extends CoreSession {
   final AppSettings settings;
   String? _appliedMode;
   List<String> _appliedPackages = const [];
+  String _version = '';
 
   bool get rulesCurrent =>
       _appliedMode == settings.effectivePerAppMode &&
@@ -51,6 +52,7 @@ class AndroidCoreSession extends CoreSession {
     if (!state.running) throw CoreStopped(state.error ?? '内核服务已停止');
     if (!state.started) throw CoreException('内核服务正在启动');
     final status = await super.checkHealth();
+    _version = status.version;
     return CoreStatus(status.version, vpnActive: state.vpnActive);
   }
 
@@ -83,6 +85,9 @@ class AndroidCoreSession extends CoreSession {
     }
     if (closed) throw CoreStopped('内核服务已停止');
     await _setVpn(enable);
+    // The native command completed even if the Activity detached while it ran.
+    // Report that result so persisted intent can follow the service state.
+    if (closed) return CoreStatus(_version, vpnActive: enable);
     return _waitReady(enable);
   }
 

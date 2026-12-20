@@ -17,6 +17,11 @@ const wideNavigation = [
   ('logs', '日志', cxIconLogs),
 ];
 
-/// Bottom offset for mobile FABs inside the body area, which already ends
-/// above the floating bottom navigation bar.
-const double mobileFabBottom = 12;
+/// Bottom offset for mobile FABs inside the body area, which already reserves
+/// the floating navigation bar and its spacing.
+const double mobileFabBottom = 0;
+
+/// The keyboard overlays full-height mobile pages instead of resizing FABs
+/// upward. Scrollable content uses this inset at its live end.
+double mobileKeyboardInset(BuildContext context) =>
+    MediaQuery.viewInsetsOf(context).bottom;

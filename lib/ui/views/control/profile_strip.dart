@@ -13,7 +13,7 @@ class _ProfileStrip extends StatelessWidget {
     if (p == null) {
       return GlassCard(
         padding: isMobile
-            ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
+            ? const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
             : const EdgeInsets.all(14),
         child: Row(
           children: [
@@ -64,7 +64,7 @@ class _ProfileStrip extends StatelessWidget {
 
     return GlassCard(
       padding: isMobile
-          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
+          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
           : const EdgeInsets.all(14),
       child: Row(
         children: [

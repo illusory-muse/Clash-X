@@ -345,13 +345,19 @@ class _MobileTrafficCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.baseline,
                 textBaseline: TextBaseline.alphabetic,
                 children: [
-                  Text(
-                    totalUnit.value,
-                    style: context.text(
-                      size: 18,
-                      weight: FontWeight.w700,
-                      mono: true,
-                      letterSpacing: -0.4,
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        totalUnit.value,
+                        style: context.text(
+                          size: 18,
+                          weight: FontWeight.w700,
+                          mono: true,
+                          letterSpacing: -0.4,
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 5),

@@ -1,0 +1,103 @@
+import 'dart:io';
+
+import 'package:clashx/models/models.dart';
+import 'package:clashx/services/mihomo_api.dart';
+import 'package:clashx/state/app_controller.dart';
+import 'package:clashx/state/core/core_session.dart';
+import 'package:clashx/state/features/exit_ip_monitor.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/memory_store.dart';
+
+class _ExitApi extends MihomoApi {
+  _ExitApi() : super(baseUrl: 'http://127.0.0.1:1', secret: '');
+
+  Object? error;
+  ExitIpInfo? result;
+
+  @override
+  Future<ExitIpInfo> checkExitIp({bool direct = false}) async {
+    if (error != null) throw error!;
+    return result!;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('returning from all to a restricted per-app mode clears old apps', () async {
+    final c = AppController(target: CoreTarget.android, storage: MemoryStore())
+      ..settings = AppSettings(
+        perAppProxy: true,
+        perAppMode: 'whitelist',
+        perAppSelected: ['com.example.one'],
+      );
+    addTearDown(c.dispose);
+    await c.setPerAppMode('all');
+    expect(c.settings.perAppSelected, ['com.example.one']);
+    await c.setPerAppMode('blacklist');
+    expect(c.settings.perAppSelected, isEmpty);
+    expect(c.settings.perAppMode, 'blacklist');
+    expect(c.settings.perAppProxy, isTrue);
+  });
+
+  test('exit IP is cleared on failure and session invalidation', () async {
+    final api = _ExitApi()
+      ..result = ExitIpInfo(ip: '203.0.113.8', region: 'JP · Japan');
+    final monitor = ExitIpMonitor(
+      apiProvider: () => api,
+      canProbe: () => true,
+      probeDirect: () => false,
+      onChanged: () {},
+      onToast: (_) {},
+    );
+    addTearDown(monitor.dispose);
+    await monitor.check();
+    expect(monitor.info?.ip, '203.0.113.8');
+    api.error = ExitIpException('出口检测超时');
+    await monitor.check(silent: true);
+    expect(monitor.info, isNull);
+    expect(monitor.error, '出口检测超时');
+    api.error = null;
+    await monitor.check();
+    expect(monitor.info?.ip, '203.0.113.8');
+    monitor.invalidate();
+    expect(monitor.info, isNull);
+    expect(monitor.error, isNull);
+    expect(monitor.checking, isFalse);
+    api.close();
+  });
+
+  test('provider endpoint failure is not silently treated as no providers', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var status = HttpStatus.notFound;
+    final sub = server.listen((request) async {
+      request.response.statusCode = status;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        status == HttpStatus.ok ? '{"providers":{"p":{"name":"p"}}}' : '{"message":"bad"}',
+      );
+      await request.response.close();
+    });
+    final old = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() async {
+      HttpOverrides.global = old;
+      await sub.cancel();
+      await server.close(force: true);
+    });
+    final api = MihomoApi(
+      baseUrl: 'http://127.0.0.1:${server.port}',
+      secret: 'test',
+    );
+    addTearDown(api.close);
+    expect(await api.getProviderProxies(), isEmpty);
+    status = HttpStatus.internalServerError;
+    await expectLater(
+      api.getProviderProxies(),
+      throwsA(isA<ApiException>()),
+    );
+    status = HttpStatus.ok;
+    expect((await api.getProviderProxies()).keys, ['p']);
+  });
+}
