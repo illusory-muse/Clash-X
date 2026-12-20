@@ -1,11 +1,11 @@
 {
-    "name": "clashx",
-    "short_name": "clashx",
+    "name": "Clash-X",
+    "short_name": "Clash-X",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Clash-X · Mihomo Web 控制台",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -1,10 +1,12 @@
 # Clash-X
 
-Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端，界面按 `clash_x_mihomo_ui.html` 的设计稿实现：Apple HIG 毛玻璃风格、亮/暗双主题、桌面（macOS / Windows / Linux）与 Android 各自的原生化布局，以及由 `clashx-core web` 同源托管的 Web 控制台（启动即打印带密钥的登录链接，无需在界面里配置任何后端地址）。
+Clash-X 是基于 Flutter 和 [Mihomo v1.19.35](https://github.com/MetaCubeX/mihomo/tree/v1.19.35) 的跨平台代理客户端。支持 Android、Windows、Linux 和 macOS（Intel / Apple Silicon），也可以在 Linux 服务器上启动自带 Web 控制台的内核。
 
-- 支持平台：**Android / Windows / Linux / macOS（Intel x86_64 + Apple Silicon arm64）/ Web**
-- 代理内核：直接引用 [`MetaCubeX/mihomo`](https://github.com/MetaCubeX/mihomo) `v1.19.35`（Go module），不是调用官方二进制
-- 完全独立实现，未复制 FlClash 代码
+**[下载 v0.1.0 预发布版](https://github.com/myflv/Clash-X/releases/tag/v0.1.0)** · [安装和更新说明](docs/releases/v0.1.0.md) · [GPL-3.0](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+
+Android 手机通常选择 `arm64-v8a`，Windows x64 解压后打开 `clashx.exe`，不要单独运行内核或移走 `data` 目录。客户端不提供订阅或节点，首次使用请导入自己的配置。
+
+> 预发布版用于先行体验。Android 官方发布包使用独立的长期签名，无法覆盖早期使用调试签名的测试包。请先备份订阅地址、原始 YAML 和覆写内容；卸载会清除应用数据。
 
 ![控制台](docs/screenshots/control-light.jpg)
 
@@ -17,13 +19,13 @@ Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端�
 | ![添加订阅](docs/screenshots/add-profile.jpg) | ![命令面板](docs/screenshots/command-palette.jpg) |
 | **Web 托管模式（无需配置后端）** | **未登录时的引导页** |
 | ![Web 托管模式](docs/screenshots/web-hosted.jpg) | ![登录引导](docs/screenshots/web-login-gate.jpg) |
-| **Android 布局** | **macOS 桌面布局** |
-| ![Android](docs/screenshots/mobile-home.jpg) | ![macOS](docs/screenshots/macos-desktop.jpg) |
+| **Android · 节点** | **Android · 编辑配置** |
+| <img src="docs/screenshots/nodes-mobile-dark.png" alt="Android 节点列表" width="265"> | <img src="docs/screenshots/android-subscription-light.png" alt="Android 编辑配置" width="265"> |
 
 ## 功能
 
 - **控制台**：实时上下行速度曲线、出口 IP 检测、TUN / 系统代理开关、出站模式（规则 / 全局 / 直连）、当前配置、本次流量、活跃连接数、内网 IP；右下角电源键是**代理总开关**（桌面端守护内核，Android 端切换 VPN）
-- **节点**：按代理组分页、搜索、按延迟排序、手动切换节点、一键批量测速（结果逐个刷新）。Android 采用独立的单列卡片，搜索框和分组栏固定，列表按需加载
+- **节点**：按代理组分页、搜索、按延迟排序、手动切换节点、一键批量测速（结果逐个刷新）。桌面端和 Web 使用多列卡片，Android 采用独立的单列卡片；搜索框和分组栏固定，列表按需加载
 - **配置**：订阅链接 / 本地 YAML 导入、在线更新（单个 / 全部）、切换生效配置、删除、**编辑原始配置** 与 **覆写配置（`rules+` 等，更新订阅自动保留）**、保存后校验并热重载
 - **连接**：实时连接列表，全部 / 代理 / 直连过滤，按域名、进程、节点搜索，单条断开与一键清空
 - **日志**：实时日志流，全部 / 分流 / 信息 / 警告过滤，暂停 / 继续、清空
@@ -51,12 +53,12 @@ Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端�
 
 - `lib/`：Flutter 界面和业务逻辑；所有平台共用一份代码。
 - `core/`：Go 模块，引用 `github.com/metacubex/mihomo`。
-  - `core/cmd/clashx-core`：桌面端内核进程（Linux / Windows / macOS），额外提供 `/cx/info`、`/cx/exit-ip`、`/cx/shutdown` 三个接口。
+  - `core/cmd/clashx-core`：桌面端内核进程（Linux / Windows / macOS），通过 `cxcore` 注册 `/cx/info`、`/cx/exit-ip`、`/cx/shutdown` 和 `/cx/mode`。
   - `core/cmd/clashx-mobile`：Android 动态库 `libclashx_core.so`，通过 JNI 被 Kotlin 的 `VpnService` 调用，负责 `VpnService.protect(fd)` 防回环、TUN fd 注入。
   - `core/internal/cxcore`：桌面和移动端共享的扩展接口与停止/重启逻辑。
 - `android/`：Kotlin `ClashXVpnService`、`NativeCore` JNI 声明与 `MainActivity` 通道。
 - `scripts/build_core.sh`：一键编译各平台内核。
-- `.github/workflows/build.yml`：GitHub Actions 自动编译所有平台并发布 Release。
+- `.github/workflows/`：构建各平台候选包；本地签名后由单独的发布任务校验并公开预发布版。
 
 ### 各平台运行方式
 
@@ -99,7 +101,7 @@ test/                    分层约束、生命周期、配置、节点和界面�
 
 ## 本地调试
 
-需要先安装 Flutter **3.35.7**、Go **1.24+**、Node 不需要。Linux 桌面还需要 `clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev`。
+需要先安装 Flutter **3.35.7**、Go **1.24+**、Node 不需要。Linux 桌面还需要 `clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev`（含托盘依赖）。
 
 ```bash
 cd Clash-X
@@ -126,28 +128,27 @@ Web 端由 `clashx-core web` 同源托管，核心、静态资源和反向代理
 
 ```bash
 # 1. 构建 Flutter Web 静态资源
-flutter build web --release
+flutter build web --release --no-web-resources-cdn
 
 # 2. 编译内核（含 web 子命令）
 ./scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
 
-# 3. 启动 Web 服务（环境变量 CLASHX_SECRET 就是登录密钥）
-CLASHX_SECRET=mysecret ./core/bin/clashx-core web \
-  --listen 0.0.0.0:8080 --web-dir build/web
+# 3. 启动 Web 服务（不设置 CLASHX_SECRET 时，每次启动生成随机密钥）
+./core/bin/clashx-core web --listen 127.0.0.1:8080 --web-dir build/web
 # 或者直接用打包脚本生成可分发的压缩包
-./scripts/package_web.sh 1.0.0
+./scripts/package_web.sh
 ```
 
 启动后终端会打印类似内容：
 
 ```text
  Clash-X Web 控制台已启动
- 监听地址   : [::]:8080
- 登录链接 (Login URL): http://192.168.3.12:8080/?token=mysecret
- 本机链接   : http://127.0.0.1:8080/?token=mysecret
+ 监听地址   : 127.0.0.1:8080
+ 登录链接 (Login URL): http://127.0.0.1:8080/?token=<随机密钥>
+ 本机链接   : http://127.0.0.1:8080/?token=<随机密钥>
 ```
 
-在浏览器打开 **登录链接**：服务端校验 `token` 后写入 `HttpOnly` 登录 Cookie 并 302 跳转到干净的 `/`。之后直接访问 `http://<主机>:8080/` 即可。未登录时页面只显示「需要登录」引导页，不提供任何后端配置入口。
+在浏览器打开 **登录链接**：服务端校验 `token` 后写入 `HttpOnly` 登录 Cookie 并 302 跳转到干净的 `/`。之后直接访问 `http://127.0.0.1:8080/` 即可。未登录时页面只显示「需要登录」引导页，不提供任何后端配置入口。登录链接等同于密钥，请勿公开日志。浏览器中的配置是本地保存的，登录页不是本地存储加密机制。
 
 常用环境变量 / 参数：
 
@@ -167,8 +168,13 @@ CLASHX_SECRET=mysecret ./core/bin/clashx-core web \
 ### 测试与静态检查
 
 ```bash
-cd core && go test ./... && go test -tags 'with_gvisor cmfa' ./internal/cxcore
-cd .. && flutter analyze && flutter test
+(cd core && go vet ./... && go test ./...)
+# Linux：以实际 Android 拨号适配和 CMFA 标签执行竞态检测（需要 patch、C 编译器）
+./scripts/build_core.sh test-android
+# Linux 示例：先构建真实内核，否则 core_restart_test.dart 会跳过
+./scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
+flutter analyze
+flutter test
 ```
 
 ## Windows 本地构建 / 测试
@@ -181,8 +187,8 @@ Windows 构建需要：
 4. 开启 Windows「开发者模式」（设置 → 系统 → 开发者选项），Flutter 插件需要创建符号链接
 
 ```powershell
-# 在 PowerShell 中
-cd D:\Work\Clash-X-win
+# 在 PowerShell 中进入仓库根目录
+cd .\Clash-X
 flutter pub get
 flutter build windows --release
 # 编译 Windows 内核并放到 exe 同目录
@@ -195,29 +201,34 @@ cd core; go build -tags with_gvisor -trimpath `
 ```
 
 - 如果默认的 `7890` 代理端口已被其它程序占用（例如同时装了 FlClash），Clash-X 启动时会自动改用随机空闲端口并提示，控制台里的系统代理地址和出口检测会同步使用新端口。
-- 退出窗口时会先关闭系统代理、通知内核 `/cx/shutdown`，再销毁窗口，不会残留 `clashx-core.exe`。
+- 托盘可用时关闭窗口只会隐藏，代理继续运行。请从托盘选择「退出 Clash-X」以关闭代理并停止内核。测试新版前请先退出旧版，否则单实例机制只会唤起已有窗口。
 
 ## Android 编译
 
-Android 使用 NDK 交叉编译 Go c-shared 库：
+Android 使用 NDK 交叉编译 Go c-shared 库。请使用仓库脚本（需要 `patch` 命令），它在临时目录中对指定版本的 Mihomo 应用 `scripts/mihomo-android.patch`，不改写 Go 模块缓存。这个小补丁只在 VPN 连接期间启用保护回调，断开后保留原生网卡绑定、路由标记和 TCP Fast Open 策略。
 
 ```bash
 # 1. 编译三种 ABI 的内核库到 android/app/src/main/jniLibs/
 ./scripts/build_core.sh android /path/to/android-ndk   # 不传路径会自动查找 $ANDROID_HOME/ndk
 
-# 2. 构建 APK
+# 2. 构建未签名的 APK
 flutter build apk --release --split-per-abi
-# 产物：build/app/outputs/flutter-apk/app-*-release.apk
+
+# 3. 自行分发时，用自己的证书签名，输出目录必须不存在
+CLASHX_SIGNING_DIR=/path/to/private-directory \
+  ./scripts/sign_android.sh build/app/outputs/flutter-apk build/signed-apks
 ```
+
+签名脚本使用 Android SDK Build Tools 36.0.0，默认从 `ANDROID_HOME` 定位。`CLASHX_SIGNING_DIR` 指向仓库外的私有目录，内有 PKCS#12 格式的 `release.p12`（别名 `release`）及仅当前用户可读的 `release.pass`。**私钥和口令不能提交、上传或写入日志**。调试可以直接用 `flutter run`；自己签名的包不能覆盖官方发布包。
 
 - 最低 Android 版本：Android 7.0（API 24）
 - 包名：`com.clashx.app`
 - Android 端由 `ClashXVpnService` 创建 TUN 并把 fd 交给 Go 内核；`VpnService.protect` 通过 JNI 回调，避免流量回环。
 - 分应用代理在 Android「工具 → 分应用代理」里设置，切换后自动重启 VPN 使其生效。
 
-## 通过 GitHub 自动构建与发布（Windows / macOS 推荐）
+## 通过 GitHub Actions 构建与发布
 
-仓库已经配置好 `.github/workflows/build.yml`，会产出：
+`Build release candidate` 只读仓库并构建候选包，不持有 Android 密钥。正式签名在本地完成；`Publish prerelease` 验证签名、构建来源与所有附件摘要后才公开草稿。发布附件包括：
 
 | 平台 | 产物 |
 | --- | --- |
@@ -227,24 +238,19 @@ flutter build apk --release --split-per-abi
 | macOS Intel | `Clash-X-<版本>-macos-x64.zip` / `.dmg` |
 | macOS Apple Silicon | `Clash-X-<版本>-macos-arm64.zip` / `.dmg` |
 | Web | `Clash-X-<版本>-web-linux-amd64.tar.gz`（内含 Linux amd64 `clashx-core`、`web/` 静态资源、`start.sh`；解压后 `CLASHX_SECRET=密钥 ./start.sh`，按日志里的登录链接打开） |
+| 源码与校验 | `Clash-X-<版本>-source.tar.gz`（含 `core/vendor` 和 Android 适配补丁）、`SHA256SUMS.txt` |
 
-使用步骤：
+维护者在 `pubspec.yaml` 更新版本和递增的构建号，并添加 `docs/releases/v<版本>.md`。从 GitHub Actions 手动运行 `Build release candidate`，全部成功后将同一提交快进合并至 `main`，推送对应的 `v<版本>` 标签。
 
-```bash
-# 当前仓库已经关联远端：
-#   git@github.com-myflv:myflv/Clash-X.git（SSH 别名指向 myflv 账号）
-git push -u origin main
+下载该次运行的 `artifact-android`，先核对来源和提交，再用 `scripts/sign_android.sh` 本地签名，并以 `python3 -I scripts/verify_android.py <未签名目录> <已签名目录>` 校验。为标签创建勾选 **Pre-release** 的草稿，仅上传三份已签名的 APK。最后在 `main` 运行 `Publish prerelease`，传入构建编号 `build_run` 和草稿的数字 ID `draft_id`。它会比对签名和原始载荷、补齐各平台附件、计算 SHA-256，核对 GitHub 端摘要后才发布。仅推送标签不会自动公开文件。
 
-# 发版：打一个 v 开头的标签并推送，Actions 会自动构建并创建 Release
-git tag v1.0.0
-git push origin v1.0.0
-```
-
-也可以在 GitHub 仓库的 **Actions → build → Run workflow** 手动触发（只上传构建产物，不创建 Release）。
-
-> 说明：当前 APK 使用 Flutter 模板的 debug 签名配置发布，可直接侧载安装；正式上架或长期分发时，请在 `android/app/build.gradle.kts` 配置自己的 keystore。macOS 产物为 ad-hoc 签名（未公证），首次打开需右键「打开」或在终端执行 `xattr -dr com.apple.quarantine /Applications/Clash-X.app`。
+macOS 产物采用 ad-hoc 签名，未经 Apple 公证；Windows 产物未使用 Authenticode 签名。安装前请核实来源和文件摘要。
 
 ## 配置与「覆写配置」规则
+
+「更多 → 编辑」可修改名称和订阅地址，本地配置不显示地址。修改地址后，下次点「更新」才会从新地址下载。只修改这些信息不会重启内核。
+
+弹窗的「配置文件」一栏显示文件大小和更新时间。点「编辑」会保存名称和地址，再进入原始 YAML 编辑器；点「上传」可选择 `.yaml`、`.yml` 或 `.txt` 文件替换原文。选中的文件在保存前仅为草稿，取消不会覆盖原文。「更多 → 覆写」仍直接进入覆写编辑器。
 
 - 每个配置由 **原始配置** 与 **覆写配置** 组成；覆写配置非空时始终在生成运行时 YAML 前合并（不再提供开关，更新订阅也始终保留覆写内容），所有覆写项 **排在前面**，与原配置冲突时 **覆写优先**：
   - `rules+`：覆写规则放在原始规则之前（优先匹配）；与原始规则完全相同的条目只保留覆写中的一份
@@ -252,45 +258,18 @@ git push origin v1.0.0
   - 其他以 `+` 结尾的列表：同样覆写项靠前、重复项去重并以覆写为准
   - 以 `+` 结尾的映射（如 `proxy-providers+`）：递归合并，覆写中的键排在前面并覆盖同名键
   - 普通键（如 `dns`、`tun` 的子项）：递归合并，覆写键排在前面，相同子键以覆写为准；普通列表直接整体替换为覆写列表
-- 运行时配置由客户端设置 `mixed-port`（默认 7890）、`mode`、`log-level` 与 `tun`。Android 的磁盘配置始终禁用 TUN，文件描述符只用于当次原生启动。
-- 保存时校验 YAML，只有当前配置发生变化才通知内核。桌面和 Web 使用 `PUT /configs?force=true`；Android 在服务中重载原生内核。切换、保存、删除或更新当前配置失败时，客户端尝试恢复原配置和选择，恢复失败也会报告。
+- 运行时配置由客户端设置 `mixed-port`（默认 7890）、`mode`、`log-level` 与 `tun`。和混合端口冲突的 `port`、`socks-port`、`redir-port`、`tproxy-port` 仅在运行时移除，原文件不变。Android 使用临时文件写入后替换运行时配置，文件描述符只用于当次原生启动。
+- 桌面和 Web 使用 `PUT /configs?force=true`；Android 在服务中重载原生内核。仅修改名称或地址不触发重载。应用失败会恢复本地记录；Web 不会把浏览器缓存当成服务器原配置回写。为适应共享服务，Web 上主动选择、更新或保存当前 YAML 时，即使文本未变，也会重新下发配置。
+- 内核控制器使用 Mihomo 的认证路由，由 Clash-X 同步管理监听端口，启动失败时释放端口再回退。升级 Mihomo 时需核对 `core/internal/cxcore/controller.go` 中的路由函数签名，并运行控制器重启及 Web 登录、WebSocket 测试。
 - 同一配置不会并发更新。下载期间修改的覆写会保留；如果原始配置也被手动编辑，客户端会拒绝用旧请求的响应覆盖新内容。
 
-## 稳定性细节（已修复的常见问题）
+## 运行与排障
 
-- **核心启动慢 / 首次启动卡在 Geo 规则**：`GeoSite.dat` 与 `geoip.metadb` 已直接内嵌进内核二进制（`core/internal/cxcore/geodata/`），首次启动会释放到内核目录，不再联网下载 Geo 数据。冷启动通常几百毫秒完成。
-- **TUN 提权后缺少缓存**：Linux / macOS 提权内核使用独立的 `core-elevated` 目录，启动时通过 `--seed-home` 从普通内核目录复制已有缓存与 Geo 文件；Windows 提权沿用同一用户目录。每次启动的核心日志写入 `core/core.log`（`--log-file`），排查问题先看它。
-- **订阅节点数量不对 / 分组测速超时**：Mihomo 1.19 的 `/proxies` 不包含 proxy-provider 动态节点，界面现在同时读取 `/providers/proxies` 并合并节点；节点卡片记录所属 provider，测速改走 `/providers/proxies/{provider}/{proxy}/healthcheck`。首页节点数按全部叶子节点去重统计。
-- **停止内核后无法再启动**：启动内核前显式切到有效工作目录，并处理原工作目录被删除/失效（`PathNotFoundException`）的情况。
-- **本地端口被占用**：启动前检测 `mixed-port`，被占用时自动挑选空闲端口、持久化设置并弹出提示。
-- **Windows 窗口不能拖动调整大小**：Windows 保留系统边框与标题栏行为（仅自绘标题按钮），窗口可自由缩放；Linux / macOS 仍为无边框自绘。
-- **Tab 点击出现黑色阴影**：统一去掉 Material 默认的 splash / focus / hover 高亮，选中与悬停阴影对齐 HTML 设计稿的浅色轻阴影。
-- **桌面端单实例与托盘**：使用本机临时目录文件锁 + 回环端口唤醒，第二实例启动时只通知已有窗口显示并立即退出，不再出现多个 Clash-X；点击窗口关闭按钮隐藏到系统托盘（保留内核/代理运行），托盘左键显示主窗口、右键菜单支持「显示主窗口 / 退出 Clash-X」，从托盘退出时才执行清理并真正结束进程。
-- **桌面端测速逐节点刷新**：一键测速不再等全部节点完成才一次性渲染，每个节点的延迟返回后立刻更新到列表，测速 FAB 仍在全部完成后恢复。
-- **Android 深色/浅色背景对齐设计稿**：移动端 Scaffold 使用设计稿 `glass-content` 底色叠在 Mesh 背景之上，深色模式不再直接透出大面积发光渐变背景。
-- **Android 配置页添加按钮**：按新版设计稿移到右下角蓝色 `+` 悬浮按钮（FAB），标题栏不再放添加按钮。
-- **Android 底部导航遮挡内容 / FAB 位置**：底部导航栏区域改为从滚动视口扣除，所有页面内容在底栏上方裁切滚动；首页电源、节点测速、配置添加三个 FAB 统一固定在内容区右下角、底栏上方。
-- **Android 返回键直接退出**：接入 `PopScope`：配置编辑页返回配置列表、工具二级页（活跃连接 / 内核日志 / 分应用代理）返回工具页，搜索框打开时先关闭搜索；底层页面才交给系统处理。
-- **Android VPN 通知**：**只在 VPN 开启时显示常驻通知**，每秒从内核 `/connections` 读取并显示上下行网速与活跃连接数；VPN 关闭时立即移除前台通知并降级为普通后台服务（内核在 App 前台使用期间继续运行但通知栏不显示任何常驻通知）。Android 13+ 只在开启 VPN 时请求通知权限，并使用自绘 X 状态栏小图标。
-- **内核常驻与自动守护（桌面 / Android）**：桌面端进程退出通过 `exitCode` 监听（提权模式由健康检查兜底），异常退出按 0.8s / 1.6s / 3.2s … 指数退避自动重启，期间保留上次节点快照；正常停止会先标记预期退出，不会触发守护重启。Android 由服务持有本地内核，VPN 开关切换时在同一服务内重启原生内核（有 fd 走 TUN，无 fd 走本地代理/API），不会丢失核心生命周期；VPN 开启时服务为前台服务并显示通知，VPN 关闭时移除通知、改回普通后台服务。
-- **代理总开关**：桌面端以 `proxyEnabled` 作为总闸，`tunEnabled` / `systemProxyEnabled` 为子开关；关闭总开关会记住上次选择并关闭 TUN / 系统代理（Android 关闭 VPN），重新打开时恢复上次接管方式；桌面首次打开且无历史时默认启用系统代理；单独打开 TUN 或系统代理会自动点亮总开关。
-- **TUN 开关显示已关闭 / 出口检测首次失败**：Mihomo REST API 比 TUN 网卡就绪早约 0.5 秒，之前界面过早读取 `/configs` 把 `tunEnabled` 写回 false，同时立即发起出口探测导致瞬时失败。启动提权内核后会等待 `tun.enable == true` 并留出路由稳定时间；首次出口检测失败会自动退避重试多次；TUN 超时未启用会停掉提权内核并回退普通模式。
-- **Windows 侧边栏悬停阴影过深**：`glassSubtle.withValues(alpha: 0.6)` 会把原本 4.5% 透明度改成 60% 深色。修正为直接使用 `glassSubtle`，与 HTML 悬停样式一致。
-- **空状态与 0 配置**：允许删除最后一个配置，不再自动生成占位的 Starter。无配置时内核使用内置空配置继续运行，控制台显示「暂无配置」条、节点页显示「暂无节点」空状态卡片、配置页显示「还没有配置文件」；有配置但当前分组无节点 / 搜索无结果也会显示设计稿中的对应空状态与操作按钮；添加/删除/切换配置对运行中的内核热重载。
-- **GLOBAL 分组**：`GLOBAL` 只在全局模式下显示，并排在分组标签第一位、切换全局模式时自动选中；规则 / 直连模式隐藏 `GLOBAL`，切回时自动回到首个普通分组。模式切换失败会同时回滚模式与当前分组。
-- **DIRECT 测速**：`DIRECT`（Direct 类型）现在参与一键测速，通过 Mihomo `/proxies/DIRECT/delay` 实测直连延迟；仅跳过分组以及 REJECT / REJECT-DROP / PASS / Compatible / Dummy / Unknown 等不可测项。
-- **分应用代理列表**：顶部「全部应用 / 白名单 / 黑名单」分段、说明文字与搜索框固定不动，只有应用列表在剩余高度内滚动；列表改为按需构建的 `ListView.builder` 并由圆角裁切，长列表底部圆角保持完整。
-- **移动端配置「更多」菜单**：由底部弹层改为锚定在卡片 `⋮` 按钮右下方的浮层下拉菜单（192px 宽、圆角 16、编辑配置 / 覆写配置 / 更新配置 / 红色删除），点击空白处收起，与设计稿一致。
-- **本次流量进度条**：没有流量时不再因为子项为空而缩成一个灰色小竖条；横条占满宽度并显示为灰色轨道，有流量后按上下行比例显示两种蓝色。
-- **分应用代理应用图标**：Android 端从 `PackageManager` 读取真实应用图标（压缩为 96×96 PNG 经通道传给 Flutter），显示真实图标；读取失败时才回退到首字母色块。
-- **页面滑动切换（仅 Android 移动端）**：按导航顺序方向做整页横向滑页（240ms easeOutCubic，新页从边缘滑入、旧页同步滑出，两页不重叠、不做透明度混合，因此没有残影）；桌面 Windows / Linux / macOS 和 Web 保持各自的直接切换样式，不做滑页。
-- **分段 Tab / 胶囊 Tab 阴影**：移除 `AppleSegmented` 与 `PillTabs` 选中项的 `BoxShadow`，并把 `AppleSegmented`（分应用代理「全部应用 / 白名单 / 黑名单」等）改为无动画、无 hover 底色的静态选中块，点击瞬间只有白色选中背景变化，不再出现阴影或过渡灰影。
-- **出口检测与总开关一致**：`/cx/exit-ip` 支持 `?direct=1` 直连探测。总开关打开时经内核本地代理端口检测代理出口 IP；总开关关闭时绕过核心直连探测真实本机出口 IP，切换开关后自动重新检测。
-- **节点测速加载动画**：点击一键测速后，右下角测速 FAB 从闪电图标切换为白色旋转 loading 圈（与首页电源按钮处理中状态一致），测速结束恢复闪电图标。
-- **首页电源 / 总开关按钮视觉（设计稿 v3）**：关闭状态用高亮蓝色悬浮按钮（白色播放图标 + 蓝色光晕）引导一键开启；开启状态改为低调的灰色半透明按钮（`glassSubtle` + 细边框 + 浅阴影、灰色电源图标），与新版设计稿一致；桌面与 Android 共用同一按钮组件。
-- **配置「覆写配置」**：原「追加配置」统一更名为「覆写配置」（菜单、编辑页标题、命令面板、默认模板与文档）。合并逻辑改为所有覆写列表项排在原配置前面；同名节点 / 分组 / Provider 以及完全相同的规则去重，只保留覆写版本；映射递归合并时覆写键在前且同名键覆写优先。
-- **配置更多菜单圆角**：去掉移动端下拉菜单外层浅色边框（它会叠在红色删除行底部形成白边瑕疵），改由外层裁剪保证底部圆角干净。
-- **Windows 关闭窗口卡住**：`onWindowClose` 以前直接 `await shutdown(); await destroy()`，任何清理步骤抛异常或外部命令（如刷新系统代理的 PowerShell / reg）卡住都会导致窗口永远关不掉。现在清理流程每步都有超时（系统代理 3s、停止内核 3s，`_mustRun` 6s、PowerShell 刷新 3s），`disposeAll` 杀死进程加异常保护；`onWindowClose` 增加 `_closing` 防重入并用 `try/finally` 确保一定执行 `windowManager.destroy()`，最后兜底 `exit(0)`，最坏 7 秒内必定退出（正常路径仍是毫秒级）。
+### 桌面端
+
+- 端口冲突时先选择备用端口，确认内核启动后才保存。内核启动日志位于应用数据目录的 `core/core.log`；Linux / macOS 提权模式使用 `core-elevated`，并从普通目录复制已有缓存与 Geo 文件。`GeoSite.dat` 与 `geoip.metadb` 由内核内嵌提供。
+- 普通进程通过退出回调和健康检查监控；没有进程句柄的提权实例通过健康检查监控。重试间隔从 0.8 秒开始倍增，最长 12.8 秒。旧会话停止完成前不会启动替代实例，异常重启时保留节点快照。
+- 通过托盘退出时，Windows 先写注册表，异步刷新 WinINet；macOS 会为 `networksetup` 授权预留时间，在尝试关闭系统代理后再停止内核。若取消授权或清理超时，请检查系统网络设置中的代理状态。
 
 ### Android
 
@@ -299,6 +278,11 @@ git push origin v1.0.0
 - `VpnService.Builder` 使用 `198.18.0.1/30` 与 DNS `198.18.0.2`，对应 `fake-ip-range: 198.18.0.1/16`。本地模式也准备 DNS 配置。`detachFd()` 将 TUN 描述符交给原生内核；正常停止由 sing-tun 关闭，启动失败时由原生层处理尚未接管的描述符。
 - `cmfa` 嵌入模式下不能依赖 `PATCH/PUT /configs`，切换模式使用 `POST /cx/mode`。`protect`、`resolveUid`、`resolvePackage` 和 `systemDns` 通过 JNI 调用，修改类名或混淆规则时应重新检查 Release 产物。Android 10 及以上支持通过系统 API 查询连接所属 UID。
 
+### 节点与出口检测
+
+- 合并 `/proxies` 和 `/providers/proxies`，排除内置策略后统计叶子节点。Provider 节点使用专属 `healthcheck` 接口；`DIRECT` 可测速，分组、拒绝和占位策略不参与测速。同一节点出现在多个分组时共享本轮测速结果。
+- `GLOBAL` 仅在全局模式显示并排在首位。切换节点会重新检测出口；本地接管关闭时通过 `/cx/exit-ip?direct=1` 直连探测。Web 只显示服务器侧的出口。
+
 ## 已知限制
 
 - **Web**：页面内直接按 URL 拉取第三方订阅仍受浏览器 CORS 限制（本地上传 YAML、切换节点、编辑配置、连接/日志等全部可用）；Web 端不能设置服务器本机系统代理，TUN 开关会调用服务端内核的 `PATCH /configs`，权限不足时会提示失败。暴露到公网时请在前面加 HTTPS 反向代理并设置 `CLASHX_PUBLIC_URL`。
@@ -306,11 +290,11 @@ git push origin v1.0.0
 - **macOS**：安装包由 GitHub Actions 构建（ad-hoc 签名，首次打开需右键「打开」）；本机没有 macOS 环境做运行时测试。
 - **Linux 系统代理**：使用 GNOME `gsettings`，KDE 等桌面环境暂不自动配置。
 - **Linux 原生窗口在 WSLg 下**：需要软件渲染（`LIBGL_ALWAYS_SOFTWARE=1`）；真实桌面环境使用 GPU 渲染即可。
-- 暂未实现：开机自启、托盘菜单、规则集可视化编辑、订阅流量统计展示（标签页/流量统计字段后续可扩展）。
+- 暂未实现：开机自启、规则集可视化编辑、订阅流量统计展示（标签页/流量统计字段后续可扩展）。
 
 ## 开发约定
 
 - 不是把 FlClash 源码改个名字：界面、状态管理、内核桥接、配置合并均独立实现。
 - 修改界面后请运行 `flutter analyze` 与 `flutter test`。
 - 修改 `core/` 后请运行 `go vet ./... && go test ./...`（包含 web 登录 / 反向代理测试）。
-- 发布 Web 包：`flutter build web --release && ./scripts/package_web.sh`。
+- 发布 Web 包：`flutter build web --release --no-web-resources-cdn && ./scripts/package_web.sh`。

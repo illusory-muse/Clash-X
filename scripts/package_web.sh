@@ -21,6 +21,7 @@ else
 fi
 chmod +x "$STAGE/clashx-core"
 cp -a "$WEB_DIR"/. "$STAGE/web/"
+cp -R "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$ROOT/licenses" "$STAGE/"
 
 cat > "$STAGE/start.sh" <<'START'
 #!/usr/bin/env bash

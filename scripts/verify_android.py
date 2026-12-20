@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Check signed release APKs against the unsigned artifacts from a trusted CI run."""
+
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+FINGERPRINT = 'b9c2980509474b1918209496e8818789fbe21f82f9f021aef9a76d54a42765f5'
+ABI_OFFSETS = {'arm64-v8a': 2000, 'armeabi-v7a': 1000, 'x86_64': 4000}
+
+
+def payload(path: Path) -> dict[str, str]:
+    result = {}
+    with ZipFile(path) as apk:
+        for item in apk.infolist():
+            if re.fullmatch(r'META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|EC|DSA))', item.filename):
+                continue
+            if item.filename in result:
+                raise ValueError(f'Duplicate APK entry: {item.filename}')
+            with apk.open(item) as stream:
+                result[item.filename] = hashlib.file_digest(stream, 'sha256').hexdigest()
+    return result
+
+
+def verify(unsigned: Path, signed: Path) -> None:
+    tools = Path(os.environ['ANDROID_HOME']) / 'build-tools' / '36.0.0'
+    version, build = re.search(r'^version: (\d+\.\d+\.\d+)\+(\d+)$',
+                               (ROOT / 'pubspec.yaml').read_text(), re.M).groups()
+    for abi, offset in ABI_OFFSETS.items():
+        apk = signed / f'Clash-X-{version}-android-{abi}.apk'
+        certs = subprocess.check_output([tools / 'apksigner', 'verify', '--min-sdk-version',
+                                       '24', '--print-certs', apk], text=True)
+        if re.findall(r'Signer #\d+ certificate SHA-256 digest: (\w+)', certs) != [FINGERPRINT]:
+            raise ValueError(f'{abi}: unexpected signing certificate')
+        subprocess.run([tools / 'zipalign', '-c', '-P', '16', '4', apk], check=True)
+        info = subprocess.check_output([tools / 'aapt', 'dump', 'badging', apk], text=True)
+        expected = f"package: name='com.clashx.app' versionCode='{int(build) + offset}' versionName='{version}'"
+        if not info.startswith(expected) or f"native-code: '{abi}'" not in info.splitlines():
+            raise ValueError(f'{abi}: unexpected package, version or ABI')
+        contents = payload(apk)
+        if f'lib/{abi}/libclashx_core.so' not in contents or 'assets/flutter_assets/LICENSE' not in contents:
+            raise ValueError(f'{abi}: missing core or license')
+        if contents != payload(unsigned / f'app-{abi}-release.apk'):
+            raise ValueError(f'{abi}: signed payload differs from build')
+        print(f'{apk.name}: certificate, version, ABI, alignment and payload verified')
+
+
+if __name__ == '__main__':
+    verify(Path(sys.argv[1]), Path(sys.argv[2]))

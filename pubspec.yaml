@@ -1,7 +1,7 @@
 name: clashx
 description: "Clash-X — a cross-platform Mihomo proxy client."
 publish_to: 'none'
-version: 1.0.0+1
+version: 0.1.0+2020
 
 environment:
   sdk: ^3.9.2
@@ -34,6 +34,9 @@ flutter:
   assets:
     - assets/icon/tray_icon.png
     - assets/icon/tray_icon.ico
+    - LICENSE
+    - THIRD_PARTY_NOTICES.md
+    - licenses/
   fonts:
     - family: Inter
       fonts:

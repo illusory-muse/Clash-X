@@ -1,0 +1,101 @@
+name: Publish prerelease
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful Build release candidate run for this commit
+        required: true
+        type: string
+      draft_id:
+        description: Draft release ID containing only the three locally signed APKs
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency: publish-prerelease
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.build_run }}
+      DRAFT_ID: ${{ inputs.draft_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Match source, build, tag and private draft
+        shell: bash
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$DRAFT_ID" =~ ^[0-9]+$ ]]
+          version=$(awk '/^version:/{print $2}' pubspec.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          tag="v${version%+*}"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "PREFIX=Clash-X-${version%+*}" >> "$GITHUB_ENV"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e '
+            .path == ".github/workflows/build.yml" and .head_sha == env.GITHUB_SHA and
+            .head_repository.full_name == env.GH_REPO and .event == "workflow_dispatch" and
+            .conclusion == "success"'
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/draft.json"
+          jq -e --arg tag "$tag" '.draft and .prerelease and .tag_name == $tag and ([.assets[] | select(.name | endswith(".apk"))] | length == 3)' "$RUNNER_TEMP/draft.json"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+          pattern: artifact-*
+          path: artifacts
+      - name: Verify Android signatures and compare payloads to this build
+        shell: bash
+        run: |
+          mkdir signed dist
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            file="$PREFIX-android-$abi.apk"
+            id=$(jq -er --arg file "$file" '.assets[] | select(.name == $file) | .id' "$RUNNER_TEMP/draft.json")
+            gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' > "signed/$file"
+          done
+          python3 -I scripts/verify_android.py artifacts/artifact-android signed
+      - name: Assemble and verify the candidate
+        shell: bash
+        run: |
+          cp "artifacts/artifact-linux/$PREFIX-linux-amd64.tar.gz" "artifacts/artifact-linux/$PREFIX-source.tar.gz" dist/
+          cp "artifacts/artifact-web/$PREFIX-web-linux-amd64.tar.gz" dist/
+          cp "artifacts/artifact-windows/$PREFIX-windows-amd64.zip" dist/
+          for arch in x64 arm64; do
+            cp "artifacts/artifact-macos-$arch/$PREFIX-macos-$arch".{zip,dmg} dist/
+          done
+          for archive in dist/*.zip; do unzip -tq "$archive"; done
+          for archive in dist/*.tar.gz; do tar -tzf "$archive" > /dev/null; done
+          (cd dist && sha256sum *; cd ../signed && sha256sum *) | LC_ALL=C sort -k2 > SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 11
+      - name: Upload to draft and publish only after verifying all digests
+        shell: bash
+        run: |
+          gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/before.json"
+          jq -e '.draft and .prerelease and .tag_name == env.TAG' "$RUNNER_TEMP/before.json"
+          for file in dist/* SHA256SUMS.txt; do
+            name=$(basename "$file")
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            existing=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest' "$RUNNER_TEMP/before.json")
+            if [[ -z "$existing" ]]; then
+              gh release upload "$TAG" "$file"
+            else
+              test "$existing" = "$digest"
+            fi
+          done
+          sha256sum SHA256SUMS.txt > "$RUNNER_TEMP/expected"
+          cat SHA256SUMS.txt >> "$RUNNER_TEMP/expected"
+          gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/complete.json"
+          jq -e '.draft and .prerelease and .tag_name == env.TAG and (.assets | length == 12)' "$RUNNER_TEMP/complete.json"
+          jq -r '.assets[] | [(.digest | sub("^sha256:"; "")), .name] | join("  ")' "$RUNNER_TEMP/complete.json" | sort > "$RUNNER_TEMP/actual"
+          sort "$RUNNER_TEMP/expected" | diff - "$RUNNER_TEMP/actual"
+          gh release edit "$TAG" --draft=false --prerelease --latest=false --verify-tag --notes-file "docs/releases/$TAG.md"
