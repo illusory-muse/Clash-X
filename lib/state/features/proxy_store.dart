@@ -6,46 +6,49 @@ import 'package:yaml/yaml.dart';
 import '../../models/models.dart';
 import '../../services/mihomo_api.dart';
 import '../../domain/proxy_parser.dart';
+import '../../utils/format.dart';
+import '../serial_executor.dart';
 
 class ProxyStore {
   ProxyStore({
     required MihomoApi? Function() apiProvider,
-    required bool Function() runningProvider,
     required String Function() modeProvider,
     required String? Function() activeRawYamlProvider,
     required VoidCallback onChanged,
     required void Function(String message) onToast,
-    required String Function(Object error) describeError,
     VoidCallback? onProxySelected,
   }) : _apiProvider = apiProvider,
-       _runningProvider = runningProvider,
        _modeProvider = modeProvider,
        _activeRawYamlProvider = activeRawYamlProvider,
        _onChanged = onChanged,
        _onToast = onToast,
-       _describeError = describeError,
        _onProxySelected = onProxySelected;
 
   final MihomoApi? Function() _apiProvider;
-  final bool Function() _runningProvider;
   final String Function() _modeProvider;
   final String? Function() _activeRawYamlProvider;
   final VoidCallback _onChanged;
   final void Function(String message) _onToast;
-  final String Function(Object error) _describeError;
   final VoidCallback? _onProxySelected;
 
-  Map<String, ProxyEntry> _raw = {};
+  int _leafNodeCount = 0;
+  String? _orderedYaml;
+  List<String> _groupOrder = const [];
   List<ProxyGroup> groups = [];
   String activeGroup = '';
   String search = '';
   bool sortLatency = false;
   bool testingLatency = false;
   final Set<String> _pendingLatency = {};
+  int _epoch = 0;
+  int _revision = 0;
   bool _fetching = false;
   String _signature = '';
 
-  int get leafNodeCount => countLeafNodes(_raw);
+  SerialExecutor _selections = SerialExecutor();
+  bool _selecting = false;
+
+  int get leafNodeCount => _leafNodeCount;
 
   bool isLatencyPending(String nodeName) => _pendingLatency.contains(nodeName);
 
@@ -71,72 +74,53 @@ class ProxyStore {
 
   Future<void> fetch({bool silent = false}) async {
     final api = _apiProvider();
-    if (api == null || _fetching) return;
+    if (api == null || _fetching || _selecting || testingLatency) return;
+    final epoch = _epoch;
+    final revision = _revision;
     _fetching = true;
     try {
       final results = await Future.wait([
         api.getProxies(),
         api.getProviderProxies(),
       ]);
-      apply(
-        Map<String, dynamic>.from(results[0]),
-        Map<String, dynamic>.from(results[1]),
-      );
+      if (epoch != _epoch || revision != _revision) return;
+      final previousCount = _leafNodeCount;
+      _apply(results[0], results[1]);
       final signature = groups
           .map(
             (g) =>
                 '${g.name}:${g.type}:${g.now}:${g.nodes.map((n) => '${n.name}/${n.type}/${n.providerName}/${n.delay}/${n.alive}').join(',')}',
           )
           .join('|');
-      if (signature != _signature) {
+      if (_leafNodeCount != previousCount || signature != _signature) {
         _signature = signature;
         _onChanged();
       }
     } catch (e) {
-      if (!silent) _onToast(_describeError(e));
+      if (epoch == _epoch && !silent) _onToast(errorText(e));
     } finally {
-      _fetching = false;
+      if (epoch == _epoch) _fetching = false;
     }
   }
 
-  void apply(
-    Map<String, dynamic> raw, [
-    Map<String, dynamic> providers = const {},
-  ]) {
-    final parsed = parseProxies(raw, providers, _profileGroupOrder());
-    _raw = parsed.entries;
+  void _apply(Map<String, dynamic> raw, Map<String, dynamic> providers) {
+    final yaml = _activeRawYamlProvider();
+    if (yaml != _orderedYaml) {
+      _orderedYaml = yaml;
+      _groupOrder = _profileGroupOrder(yaml);
+    }
+    final parsed = parseProxies(raw, providers, _groupOrder);
+    _leafNodeCount = parsed.leafNodeCount;
     groups = parsed.groups;
-    final visible = visibleGroups;
-    if (visible.isEmpty) {
-      activeGroup = '';
-      return;
-    }
-    if (!visible.any((g) => g.name == activeGroup)) {
-      final hasGlobal = visible.any((g) => g.name == 'GLOBAL');
-      activeGroup = _modeProvider() == 'global' && hasGlobal
-          ? 'GLOBAL'
-          : visible.first.name;
-    }
+    activeGroup = currentGroup?.name ?? '';
   }
 
   void syncActiveGroupForMode() {
-    final visible = visibleGroups;
-    if (visible.isEmpty) {
-      activeGroup = '';
-      return;
-    }
-    if (_modeProvider() == 'global' &&
-        visible.any((g) => g.name == 'GLOBAL')) {
-      activeGroup = 'GLOBAL';
-      return;
-    }
-    if (!visible.any((g) => g.name == activeGroup)) {
-      activeGroup = visible.first.name;
-    }
+    if (_modeProvider() == 'global') activeGroup = 'GLOBAL';
+    activeGroup = currentGroup?.name ?? '';
   }
 
-  List<String> _profileGroupOrder() {
-    final rawYaml = _activeRawYamlProvider();
+  List<String> _profileGroupOrder(String? rawYaml) {
     if (rawYaml == null) return [];
     try {
       final doc = loadYaml(rawYaml);
@@ -173,7 +157,7 @@ class ProxyStore {
   Future<void> selectNode(String nodeName) async {
     final api = _apiProvider();
     final group = currentGroup;
-    if (!_runningProvider() || api == null || group == null) {
+    if (api == null || group == null) {
       _onToast('内核未运行');
       return;
     }
@@ -181,48 +165,39 @@ class ProxyStore {
       _onToast('「${group.name}」是${group.displayType}分组，无法手动切换');
       return;
     }
-    final previous = group.now;
-    if (previous == nodeName) return;
-    groups = groups
-        .map(
-          (g) => g.name == group.name
-              ? ProxyGroup(
-                  name: g.name,
-                  type: g.type,
-                  now: nodeName,
-                  all: g.all,
-                  nodes: g.nodes,
-                )
-              : g,
-        )
-        .toList();
+    final epoch = _epoch;
+    await _selections.run(() async {
+      if (epoch != _epoch) return;
+      final index = groups.indexWhere((g) => g.name == group.name);
+      if (index < 0) return;
+      final previous = groups[index].now;
+      if (previous == nodeName) return;
+      _revision++;
+      _selecting = true;
+      _signature = '';
+      _setSelection(index, nodeName);
+      try {
+        await api.selectProxy(group.name, nodeName);
+        if (epoch == _epoch) _onProxySelected?.call();
+      } catch (e) {
+        if (epoch != _epoch) return;
+        _setSelection(index, previous);
+        _onToast(errorText(e));
+      } finally {
+        if (epoch == _epoch) _selecting = false;
+      }
+    });
+  }
+
+  void _setSelection(int index, String name) {
+    groups = List.of(groups)..[index] = groups[index].withSelection(name);
     _onChanged();
-    try {
-      await api.selectProxy(group.name, nodeName);
-      _onProxySelected?.call();
-    } catch (e) {
-      groups = groups
-          .map(
-            (g) => g.name == group.name
-                ? ProxyGroup(
-                    name: g.name,
-                    type: g.type,
-                    now: previous,
-                    all: g.all,
-                    nodes: g.nodes,
-                  )
-                : g,
-          )
-          .toList();
-      _onChanged();
-      _onToast(_describeError(e));
-    }
   }
 
   Future<void> testLatency() async {
     final api = _apiProvider();
     final group = currentGroup;
-    if (!_runningProvider() || api == null) {
+    if (api == null) {
       _onToast('请先启动内核');
       return;
     }
@@ -231,49 +206,33 @@ class ProxyStore {
       _onToast('当前没有可测试的分组');
       return;
     }
-    final targets = group.nodes.where(isLatencyTestable).toList();
-    if (targets.isEmpty) {
+    final byName = {
+      for (final node in group.nodes.where(isLatencyTestable)) node.name: node,
+    };
+    if (byName.isEmpty) {
       _onToast('当前分组没有可测速的节点');
       return;
     }
-    _pendingLatency
-      ..clear()
-      ..addAll(targets.map((n) => n.name));
+    final targets = byName.values.toList();
+    final epoch = _epoch;
+    _revision++;
+    _signature = '';
+    _pendingLatency.addAll(byName.keys);
     testingLatency = true;
+    // Index once per batch. A node can occur in several groups, including GLOBAL.
+    final slots = <String, List<(List<ProxyEntry>, int)>>{};
+    for (final g in groups) {
+      for (final (index, node) in g.nodes.indexed) {
+        if (byName.containsKey(node.name)) {
+          (slots[node.name] ??= []).add((g.nodes, index));
+        }
+      }
+    }
     _onChanged();
-    final groupName = group.name;
     var cursor = 0;
 
-    void applyDelay(String nodeName, int delay) {
-      groups = groups.map((g) {
-        if (g.name != groupName) return g;
-        final nodes = g.nodes.map((n) {
-          if (n.name != nodeName) return n;
-          return ProxyEntry(
-            name: n.name,
-            type: n.type,
-            now: n.now,
-            all: n.all,
-            delay: delay,
-            alive: delay > 0,
-            history: [...n.history, delay],
-            providerName: n.providerName,
-          );
-        }).toList();
-        return ProxyGroup(
-          name: g.name,
-          type: g.type,
-          now: g.now,
-          all: g.all,
-          nodes: nodes,
-        );
-      }).toList();
-      _pendingLatency.remove(nodeName);
-      _onChanged();
-    }
-
     Future<void> worker() async {
-      while (true) {
+      while (epoch == _epoch) {
         final idx = cursor++;
         if (idx >= targets.length) break;
         final node = targets[idx];
@@ -287,7 +246,13 @@ class ProxyStore {
         } catch (_) {
           delay = 0;
         }
-        applyDelay(node.name, delay);
+        if (epoch != _epoch) return;
+        final result = node.withDelay(delay);
+        for (final (nodes, index) in slots[node.name]!) {
+          nodes[index] = result;
+        }
+        _pendingLatency.remove(node.name);
+        _onChanged();
       }
     }
 
@@ -295,15 +260,29 @@ class ProxyStore {
       final workers = List.generate(min(6, targets.length), (_) => worker());
       await Future.wait(workers);
     } finally {
-      _pendingLatency.clear();
-      testingLatency = false;
-      _onChanged();
+      if (epoch == _epoch) {
+        _pendingLatency.clear();
+        testingLatency = false;
+        _onChanged();
+      }
     }
+  }
+
+  void invalidate() {
+    _epoch++;
+    _signature = '';
+    _selections = SerialExecutor();
+    _selecting = false;
+    _fetching = false;
+    _pendingLatency.clear();
+    testingLatency = false;
   }
 
   void clearGroups() {
     groups = [];
-    _raw = {};
+    _leafNodeCount = 0;
+    _orderedYaml = null;
+    _groupOrder = const [];
     _signature = '';
   }
 }

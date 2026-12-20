@@ -13,10 +13,26 @@ class LogStore {
     _trim();
   }
 
-  void addSystem(String message) {
-    entries.add(LogEntry(time: nowClock(), level: 'INFO', message: message));
-    _trim();
+  bool accept(Map<String, dynamic> event) {
+    if (paused) return false;
+    final payload = event['payload'];
+    if (payload is! String || payload.isEmpty) return false;
+    final type = event['type']?.toString().toLowerCase() ?? 'info';
+    final level = switch (type) {
+      'warning' || 'warn' => 'WARN',
+      'error' || 'err' => 'ERROR',
+      _
+          when payload.contains(' match ') ||
+              (payload.contains('-->') && payload.contains(' using ')) =>
+        'MATCH',
+      _ => 'INFO',
+    };
+    add(LogEntry(time: nowClock(), level: level, message: payload));
+    return true;
   }
+
+  void addSystem(String message) =>
+      add(LogEntry(time: nowClock(), level: 'INFO', message: message));
 
   void clear() => entries.clear();
 

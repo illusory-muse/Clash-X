@@ -1,28 +1,21 @@
 package com.clashx.app
 
-object CoreRuntime {
-    @Volatile
-    var running: Boolean = false
+/** Publish a whole native state at once; a VPN transition error belongs to its caller. */
+internal data class CoreRuntime(
+    val running: Boolean = false,
+    val started: Boolean = false,
+    val vpnActive: Boolean = false,
+    val error: String? = null,
+) {
+    fun toMap(): Map<String, Any?> = mapOf(
+        "running" to running,
+        "started" to started,
+        "vpnActive" to vpnActive,
+        "error" to error,
+    )
 
-    @Volatile
-    var startResult: Boolean = false
-
-    @Volatile
-    var vpnFd: Int = 0
-
-    @Volatile
-    var vpnActive: Boolean = false
-
-    @Volatile
-    var lastError: String? = null
-
-    @Volatile
-    var controller: String = ""
-
-    @Volatile
-    var secret: String = ""
-
-    /** Incremented after every successful native core (re)start. */
-    @Volatile
-    var generation: Long = 0L
+    companion object {
+        @Volatile
+        var current = CoreRuntime()
+    }
 }

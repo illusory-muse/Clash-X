@@ -21,17 +21,19 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "prepareVpn" -> prepareVpn(result)
-                    "startCore" -> startCore(call.arguments as? Map<*, *>, result)
-                    "setVpnEnabled" -> setVpnEnabled(call.arguments, result)
-                    "startVpn" -> startCore(call.arguments as? Map<*, *>, result)
-                    "stopVpn" -> {
-                        val intent = Intent(this, ClashXVpnService::class.java).apply {
-                            action = ClashXVpnService.ACTION_STOP
+                    "startCore" -> dispatch(ClashXVpnService.ACTION_START_CORE, call.arguments, result)
+                    "setVpnEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled")
+                        if (enabled == null) {
+                            result.error("bad_args", "缺少 VPN 开关参数", null)
+                        } else {
+                            if (enabled) requestNotificationPermissionIfNeeded()
+                            val action = if (enabled) ClashXVpnService.ACTION_VPN_ON else ClashXVpnService.ACTION_VPN_OFF
+                            dispatch(action, call.arguments, result)
                         }
-                        startService(intent)
-                        result.success(true)
                     }
-                    "getVpnState" -> result.success(getVpnState())
+                    "stopVpn" -> dispatch(ClashXVpnService.ACTION_STOP, null, result)
+                    "getVpnState" -> result.success(CoreRuntime.current.toMap())
                     "getInstalledApps" -> loadInstalledAppsAsync(result)
                     else -> result.notImplemented()
                 }
@@ -68,86 +70,45 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun serviceIntent(action: String, args: Map<*, *>?): Intent {
-        val intent = Intent(this, ClashXVpnService::class.java).apply {
-            this.action = action
-            if (args != null) {
-                if (args.containsKey("homeDir")) putExtra(ClashXVpnService.EXTRA_HOME, args["homeDir"] as? String ?: "")
-                if (args.containsKey("configPath")) putExtra(ClashXVpnService.EXTRA_CONFIG, args["configPath"] as? String ?: "")
-                if (args.containsKey("controller")) putExtra(ClashXVpnService.EXTRA_CONTROLLER, args["controller"] as? String ?: "")
-                if (args.containsKey("secret")) putExtra(ClashXVpnService.EXTRA_SECRET, args["secret"] as? String ?: "")
-                if (args.containsKey("perAppMode")) putExtra(ClashXVpnService.EXTRA_PER_APP_MODE, args["perAppMode"] as? String ?: "all")
-                if (args.containsKey("packages")) {
-                    val packages = (args["packages"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    putStringArrayListExtra(ClashXVpnService.EXTRA_PACKAGES, ArrayList(packages))
+    private fun dispatch(action: String, arguments: Any?, result: MethodChannel.Result) {
+        val args = arguments as? Map<*, *>
+        val intent = Intent(this, ClashXVpnService::class.java).setAction(action)
+        intent.putExtra(CoreCommandResult.EXTRA, CoreCommandResult(result))
+        if (action == ClashXVpnService.ACTION_START_CORE) {
+            val keys = listOf(
+                ClashXVpnService.EXTRA_HOME, ClashXVpnService.EXTRA_CONFIG,
+                ClashXVpnService.EXTRA_CONTROLLER, ClashXVpnService.EXTRA_SECRET,
+            )
+            for (key in keys) {
+                val value = args?.get(key) as? String
+                if (value.isNullOrEmpty()) {
+                    result.error("bad_args", "缺少内核启动参数: $key", null)
+                    return
                 }
+                intent.putExtra(key, value)
             }
         }
-        return intent
-    }
-
-    private fun dispatchForegroundService(intent: Intent) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
-        }
-    }
-
-    private fun startCore(args: Map<*, *>?, result: MethodChannel.Result) {
-        if (args == null) {
-            result.error("bad_args", "缺少启动参数", null)
-            return
-        }
-        try {
-            // Local-only core daemon: ordinary background service, no
-            // foreground notification. Notification is only shown for VPN.
-            startService(serviceIntent(ClashXVpnService.ACTION_START_CORE, args))
-            result.success(true)
-        } catch (e: Exception) {
-            result.error("core_start_failed", e.message ?: "无法启动内核服务", null)
-        }
-    }
-
-    private fun setVpnEnabled(args: Any?, result: MethodChannel.Result) {
-        val map = args as? Map<*, *>
-        val enabled = map?.get("enabled") as? Boolean ?: false
-        if (enabled) requestNotificationPermissionIfNeeded()
-        try {
-            val action = if (enabled) ClashXVpnService.ACTION_VPN_ON else ClashXVpnService.ACTION_VPN_OFF
-            val intent = Intent(this, ClashXVpnService::class.java).apply {
-                this.action = action
-                if (map != null) {
-                    if (map.containsKey("perAppMode")) {
-                        putExtra(ClashXVpnService.EXTRA_PER_APP_MODE, map["perAppMode"] as? String ?: "all")
-                    }
-                    if (map.containsKey("packages")) {
-                        val pkgs = (map["packages"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                        putStringArrayListExtra(ClashXVpnService.EXTRA_PACKAGES, ArrayList(pkgs))
-                    }
-                }
+        if (action == ClashXVpnService.ACTION_VPN_ON) {
+            val mode = args?.get("perAppMode") as? String
+            val packages = args?.get("packages") as? List<*>
+            if (mode !in listOf("all", "whitelist", "blacklist") || packages == null || packages.any { it !is String }) {
+                result.error("bad_args", "无效的分应用代理参数", null)
+                return
             }
-            if (enabled) {
-                dispatchForegroundService(intent)
+            intent.putExtra(ClashXVpnService.EXTRA_PER_APP_MODE, mode)
+            intent.putStringArrayListExtra(ClashXVpnService.EXTRA_PACKAGES, ArrayList(packages.filterIsInstance<String>()))
+        }
+        try {
+            val component = if (action == ClashXVpnService.ACTION_VPN_ON && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
             } else {
-                // VPN-off keeps the service alive as a normal background service
-                // and removes its notification.
                 startService(intent)
             }
-            result.success(true)
+            if (component == null) result.error("core_unavailable", "无法找到内核服务", null)
         } catch (e: Exception) {
-            result.error("vpn_toggle_failed", e.message ?: "无法切换 VPN 状态", null)
+            result.error("core_dispatch_failed", e.message ?: "无法启动内核服务", null)
         }
     }
-
-    private fun getVpnState(): Map<String, Any?> = mapOf(
-        "running" to CoreRuntime.running,
-        "started" to CoreRuntime.startResult,
-        "fd" to CoreRuntime.vpnFd,
-        "vpnActive" to CoreRuntime.vpnActive,
-        "error" to CoreRuntime.lastError,
-        "generation" to CoreRuntime.generation,
-    )
 
     private fun loadInstalledAppsAsync(result: MethodChannel.Result) {
         Thread {
@@ -187,6 +148,12 @@ class MainActivity : FlutterActivity() {
         }
         apps.sortBy { (it["name"] as? String)?.lowercase() ?: "" }
         return apps
+    }
+
+    override fun onDestroy() {
+        pendingVpnResult?.success(false)
+        pendingVpnResult = null
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

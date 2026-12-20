@@ -7,6 +7,7 @@ import '../../../models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../theme/cx_theme.dart';
 import '../../../utils/format.dart';
+import '../../widgets/action_fab.dart';
 import '../../widgets/common.dart';
 import '../control_view.dart' show AppScope;
 
@@ -25,9 +26,9 @@ class ProfilesView extends StatelessWidget {
     return isMobile ? _buildMobile(context, c) : _buildDesktop(context, c);
   }
 
-  int _nodesFor(Profile p, AppController? c, bool active) {
+  int _nodesFor(Profile p, AppController c, bool active) {
     final raw = countProxyNodes(p.rawYaml);
-    final live = active && c != null ? c.leafNodeCount : 0;
+    final live = active ? c.leafNodeCount : 0;
     return math.max(raw, live);
   }
 
@@ -99,63 +100,50 @@ class ProfilesView extends StatelessWidget {
   }
 
   Widget _buildMobile(BuildContext context, AppController c) {
-    if (c.profiles.isEmpty) {
-      return Stack(
-        children: [
-          Positioned.fill(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: Center(
-                child: SizedBox(
-                  width: double.infinity,
-                  child: _ProfilesEmptyCard(isMobile: true, controller: c),
-                ),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (c.profiles.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Center(
+              child: SizedBox(
+                width: double.infinity,
+                child: _ProfilesEmptyCard(isMobile: true, controller: c),
               ),
             ),
-          ),
-          Positioned(
-            right: 16,
-            bottom: mobileFabBottom,
-            child: _AddProfileFab(onTap: () => showAddProfileModal(context, c)),
-          ),
-        ],
-      );
-    }
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: SingleChildScrollView(
+          )
+        else
+          ListView.separated(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < c.profiles.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 12),
-                  MobileProfileCard(
-                    profile: c.profiles[i],
-                    active: c.profiles[i].id == c.activeProfileId,
-                    updating: c.updatingProfiles.contains(c.profiles[i].id),
-                    nodes: _nodesFor(
-                      c.profiles[i],
-                      c,
-                      c.profiles[i].id == c.activeProfileId,
-                    ),
-                    onSelect: () => c.selectProfile(c.profiles[i].id),
-                    onEditRaw: () => c.openEditor(c.profiles[i].id),
-                    onEditOverride: () =>
-                        c.openEditor(c.profiles[i].id, override: true),
-                    onUpdate: () => c.updateProfile(c.profiles[i].id),
-                    onDelete: () => c.deleteProfile(c.profiles[i].id),
-                  ),
-                ],
-              ],
-            ),
+            itemCount: c.profiles.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              final profile = c.profiles[index];
+              final id = profile.id;
+              final active = id == c.activeProfileId;
+              return MobileProfileCard(
+                key: ValueKey(id),
+                profile: profile,
+                active: active,
+                updating: c.updatingProfiles.contains(id),
+                nodes: _nodesFor(profile, c, active),
+                onSelect: () => c.selectProfile(id),
+                onEditRaw: () => c.openEditor(id),
+                onEditOverride: () => c.openEditor(id, override: true),
+                onUpdate: () => c.updateProfile(id),
+                onDelete: () => c.deleteProfile(id),
+              );
+            },
           ),
-        ),
         Positioned(
           right: 16,
           bottom: mobileFabBottom,
-          child: _AddProfileFab(onTap: () => showAddProfileModal(context, c)),
+          child: ActionFab(
+            icon: LucideIcons.plus,
+            tooltip: '添加配置',
+            onTap: () => showAddProfileModal(context, c),
+          ),
         ),
       ],
     );
@@ -212,62 +200,3 @@ class _ProfilesEmptyCard extends StatelessWidget {
     );
   }
 }
-
-class _AddProfileFab extends StatefulWidget {
-  const _AddProfileFab({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  State<_AddProfileFab> createState() => _AddProfileFabState();
-}
-
-class _AddProfileFabState extends State<_AddProfileFab> {
-  bool _hover = false;
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    return Tooltip(
-      message: '添加配置',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTap: widget.onTap,
-          child: AnimatedScale(
-            scale: _pressed ? 0.95 : (_hover ? 1.05 : 1.0),
-            duration: const Duration(milliseconds: 150),
-            child: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: cx.accent,
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: cx.accent.withValues(alpha: 0.36),
-                    blurRadius: 16,
-                    spreadRadius: -4,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: const Icon(
-                LucideIcons.plus,
-                size: 20,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-

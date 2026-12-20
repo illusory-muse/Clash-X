@@ -1,12 +1,7 @@
 import 'dart:typed_data';
 
-import 'platform_types.dart';
-
 class PlatformAdapter {
   static String? dataDirOverride;
-  static void Function(String controller)? onCoreExit;
-
-  static bool get supportsLocalCore => false;
 
   static bool get elevatedUsesSameHome => false;
 
@@ -39,12 +34,13 @@ class PlatformAdapter {
     throw Exception('当前平台不支持设置系统代理');
   }
 
-  static Future<LocalCoreLaunch> launchCore({
+  static Future<void> launchCore({
     required String homeDir,
     required String configPath,
     required String controller,
     required String secret,
     required bool elevated,
+    required void Function() onExit,
     String seedHome = '',
   }) async {
     throw Exception('当前平台不支持内置内核');
@@ -53,7 +49,6 @@ class PlatformAdapter {
   static Future<void> stopCore({
     required String controller,
     required String secret,
-    required bool elevated,
     bool fast = false,
   }) async {}
 

@@ -7,8 +7,6 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-import 'platform_types.dart';
-
 class _CoreProc {
   _CoreProc({this.process, required this.elevated});
 
@@ -17,7 +15,6 @@ class _CoreProc {
   int? exitCode;
   bool exiting = false;
   final List<String> output = [];
-  void Function()? onExit;
 
   void addLine(String line) {
     if (line.trim().isEmpty) return;
@@ -29,15 +26,8 @@ class _CoreProc {
 class PlatformAdapter {
   static final Map<String, _CoreProc> _procs = {};
 
-  /// Called when a supervised core process exits without stopCore() removing
-  /// it first. The controller uses this to auto-restart crashed cores.
-  static void Function(String controller)? onCoreExit;
-
   @visibleForTesting
   static String? dataDirOverride;
-
-  static bool get supportsLocalCore =>
-      Platform.isLinux || Platform.isMacOS || Platform.isWindows;
 
   static bool get elevatedUsesSameHome => Platform.isWindows;
 
@@ -198,12 +188,13 @@ class PlatformAdapter {
   static String _appleScriptEscape(String value) =>
       value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 
-  static Future<LocalCoreLaunch> launchCore({
+  static Future<void> launchCore({
     required String homeDir,
     required String configPath,
     required String controller,
     required String secret,
     required bool elevated,
+    required void Function() onExit,
     String seedHome = '',
   }) async {
     final binary = await findCoreBinary();
@@ -247,25 +238,8 @@ class PlatformAdapter {
       } on ProcessException catch (e) {
         throw Exception('启动内核失败：${e.message}');
       }
-      final entry = _CoreProc(process: proc, elevated: false);
-      _procs[controller] = entry;
-      proc.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen(entry.addLine, onError: (_) {});
-      proc.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen(entry.addLine, onError: (_) {});
-      unawaited(
-        proc.exitCode.then((code) {
-          entry.exitCode = code;
-          if (!entry.exiting && identical(_procs[controller], entry)) {
-            onCoreExit?.call(controller);
-          }
-        }),
-      );
-      return LocalCoreLaunch(pid: proc.pid, elevated: false);
+      _trackProcess(controller, proc, false, onExit);
+      return;
     }
 
     if (Platform.isWindows) {
@@ -288,7 +262,7 @@ class PlatformAdapter {
         throw Exception(msg.isNotEmpty ? '管理员授权失败：$msg' : '管理员授权被取消');
       }
       _procs[controller] = _CoreProc(elevated: true);
-      return const LocalCoreLaunch(elevated: true);
+      return;
     }
 
     if (Platform.isMacOS) {
@@ -308,7 +282,7 @@ class PlatformAdapter {
         throw Exception(msg.isNotEmpty ? '管理员授权失败：$msg' : '管理员授权被取消');
       }
       _procs[controller] = _CoreProc(elevated: true);
-      return const LocalCoreLaunch(elevated: true);
+      return;
     }
 
     if (Platform.isLinux) {
@@ -323,38 +297,40 @@ class PlatformAdapter {
       } on ProcessException catch (e) {
         throw Exception('无法请求管理员权限（需要 pkexec）：${e.message}');
       }
-      final entry = _CoreProc(process: proc, elevated: true);
-      _procs[controller] = entry;
-      proc.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen(entry.addLine, onError: (_) {});
-      proc.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen(entry.addLine, onError: (_) {});
-      var exited = false;
-      int? code;
-      unawaited(
-        proc.exitCode.then((value) {
-          exited = true;
-          code = value;
-          entry.exitCode = value;
-          if (!entry.exiting && identical(_procs[controller], entry)) {
-            onCoreExit?.call(controller);
-          }
-        }),
-      );
+      final entry = _trackProcess(controller, proc, true, onExit);
       await Future<void>.delayed(const Duration(milliseconds: 800));
-      if (exited && code != 0) {
+      if (entry.exitCode != null && entry.exitCode != 0) {
         _procs.remove(controller);
         final msg = entry.output.join(' ').trim();
         throw Exception(msg.isNotEmpty ? '管理员授权失败：$msg' : '管理员授权被取消或失败');
       }
-      return LocalCoreLaunch(pid: proc.pid, elevated: true);
+      return;
     }
 
     throw Exception('当前平台不支持管理员模式启动内核');
+  }
+
+  static _CoreProc _trackProcess(
+    String controller,
+    Process process,
+    bool elevated,
+    void Function() onExit,
+  ) {
+    final entry = _CoreProc(process: process, elevated: elevated);
+    _procs[controller] = entry;
+    for (final output in [process.stdout, process.stderr]) {
+      output
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .listen(entry.addLine, onError: (_) {});
+    }
+    unawaited(
+      process.exitCode.then((code) {
+        entry.exitCode = code;
+        if (!entry.exiting && identical(_procs[controller], entry)) onExit();
+      }),
+    );
+    return entry;
   }
 
   static Future<void> _requestShutdown(
@@ -385,40 +361,50 @@ class PlatformAdapter {
   static Future<void> stopCore({
     required String controller,
     required String secret,
-    required bool elevated,
     bool fast = false,
   }) async {
-    _procs[controller]?.exiting = true;
-    await _requestShutdown(
-      controller,
-      secret,
-      timeout: fast
-          ? const Duration(milliseconds: 350)
-          : const Duration(seconds: 2),
-    );
-    final entry = _procs.remove(controller);
+    final entry = _procs[controller];
     if (entry == null) return;
-    final proc = entry.process;
-    if (proc == null) {
-      await Future<void>.delayed(
-        Duration(milliseconds: fast ? 450 : 350),
+    entry.exiting = true;
+    if (entry.exitCode == null) {
+      await _requestShutdown(
+        controller,
+        secret,
+        timeout: fast
+            ? const Duration(milliseconds: 350)
+            : const Duration(seconds: 2),
       );
-      return;
-    }
-    try {
-      await proc.exitCode.timeout(
-        Duration(milliseconds: fast ? 650 : 1800),
-      );
-    } catch (_) {
-      if (!entry.elevated) {
-        proc.kill(ProcessSignal.sigterm);
+      final proc = entry.process;
+      if (proc == null) {
+        // The elevated Windows/macOS process has no waitable child handle.
+        // Mihomo closes its controller after releasing its proxy listeners.
+        final port = Uri.parse('http://$controller').port;
+        final elapsed = Stopwatch()..start();
+        final timeout = Duration(milliseconds: fast ? 500 : 2000);
+        while (!await isPortFree(port)) {
+          if (elapsed.elapsed >= timeout) {
+            throw TimeoutException('等待提权内核退出超时');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      } else {
         try {
-          await proc.exitCode.timeout(const Duration(milliseconds: 400));
-        } catch (_) {
-          proc.kill();
+          await proc.exitCode.timeout(
+            Duration(milliseconds: fast ? 650 : 1800),
+          );
+        } on TimeoutException {
+          if (entry.elevated) rethrow;
+          proc.kill(ProcessSignal.sigterm);
+          try {
+            await proc.exitCode.timeout(const Duration(milliseconds: 400));
+          } on TimeoutException {
+            proc.kill(ProcessSignal.sigkill);
+            await proc.exitCode.timeout(const Duration(milliseconds: 400));
+          }
         }
       }
     }
+    if (identical(_procs[controller], entry)) _procs.remove(controller);
   }
 
   static String? coreOutput(String controller) {

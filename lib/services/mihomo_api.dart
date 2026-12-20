@@ -31,6 +31,8 @@ class MihomoApi {
   final String secret;
   late final Dio _dio;
 
+  void close() => _dio.close(force: true);
+
   static String _normalizeBase(String value) {
     var url = value.trim();
     while (url.endsWith('/')) {
@@ -79,9 +81,11 @@ class MihomoApi {
       final res = await _dio.get('/version',
           options: Options(receiveTimeout: const Duration(seconds: 3)));
       final data = res.data;
-      if (data is Map) return data['version']?.toString() ?? '';
-      return '';
-    } catch (e) {
+      if (data case {'version': String version} when version.isNotEmpty) {
+        return version;
+      }
+      throw ApiException('内核版本响应格式不正确');
+    } on DioException catch (e) {
       _fail(e, '无法获取内核版本');
     }
   }

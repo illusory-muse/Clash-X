@@ -263,13 +263,23 @@ class _LogList extends StatelessWidget {
   final Widget Function(LogEntry entry, int index)? builder;
   final Widget Function(LogEntry entry, int index, bool isFirst)? rowBuilder;
 
+  Map<LogEntry, int> _indexEntries() {
+    final indices = Map<LogEntry, int>.identity();
+    for (var i = 0; i < filtered.length; i++) {
+      indices[filtered[i]] = i;
+    }
+    return indices;
+  }
+
   @override
   Widget build(BuildContext context) {
+    late final indexByEntry = _indexEntries();
     return ListView.builder(
       controller: controller,
       cacheExtent: 700,
       padding: padding,
       itemCount: filtered.length,
+      findChildIndexCallback: (key) => indexByEntry[(key as ObjectKey).value],
       itemBuilder: (context, index) {
         final entry = filtered[index];
         final row = rowBuilder != null

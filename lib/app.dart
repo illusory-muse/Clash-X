@@ -43,10 +43,13 @@ class _CxAppState extends State<CxApp> with WindowListener {
   void initState() {
     super.initState();
     _controller.addListener(_syncTheme);
-    unawaited(_controller.initialize().then((_) async {
-      _syncTheme();
-      await _restoreWindowSize();
-    }));
+    unawaited(
+      _controller.initialize().then((_) async {
+        if (!mounted || _quitting) return;
+        _syncTheme();
+        await _restoreWindowSize();
+      }),
+    );
     if (_isDesktopNative) {
       _windowHookInstalled = true;
       unawaited(windowManager.setPreventClose(true));

@@ -22,8 +22,8 @@ Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端�
 
 ## 功能
 
-- **控制台**：实时上下行速度曲线、出口 IP 检测、TUN / 系统代理开关、出站模式（规则 / 全局 / 直连）、当前配置、本次流量、活跃连接数、内网 IP；右下角电源键是**代理总开关**（内核随 App 常驻并自动守护重启）
-- **节点**：按代理组分页、搜索、按延迟排序、手动切换节点、一键批量测速（真实调用内核延迟测试）、信号条与延迟着色
+- **控制台**：实时上下行速度曲线、出口 IP 检测、TUN / 系统代理开关、出站模式（规则 / 全局 / 直连）、当前配置、本次流量、活跃连接数、内网 IP；右下角电源键是**代理总开关**（桌面端守护内核，Android 端切换 VPN）
+- **节点**：按代理组分页、搜索、按延迟排序、手动切换节点、一键批量测速（结果逐个刷新）。Android 采用独立的单列卡片，搜索框和分组栏固定，列表按需加载
 - **配置**：订阅链接 / 本地 YAML 导入、在线更新（单个 / 全部）、切换生效配置、删除、**编辑原始配置** 与 **覆写配置（`rules+` 等，更新订阅自动保留）**、保存后校验并热重载
 - **连接**：实时连接列表，全部 / 代理 / 直连过滤，按域名、进程、节点搜索，单条断开与一键清空
 - **日志**：实时日志流，全部 / 分流 / 信息 / 警告过滤，暂停 / 继续、清空
@@ -32,7 +32,7 @@ Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端�
 - **命令面板**：`Ctrl+K` / `⌘K` 快速切换 TUN、系统代理、模式、主题、页面与配置编辑
 - **Web 控制台（托管模式）**：`clashx-core web` 把内核、Flutter Web 界面和反向代理打包在同一个服务里；启动日志直接输出带密钥的登录链接，浏览器点开即可登录（HttpOnly Cookie），界面里**不需要填写后端地址或密钥**；所有 `/api/*` REST 与 WebSocket 请求都由服务端同源反向代理到内部 Mihomo 控制器
 
-## 架构（给不懂 Go / Flutter 的你）
+## 架构
 
 ```
 ┌──────────────────────────── Flutter UI (lib/) ────────────────────────────┐
@@ -63,10 +63,12 @@ Clash-X 是一个基于 **Flutter + Mihomo 内核** 的跨平台代理客户端�
 | 平台 | 内核形态 | 说明 |
 | --- | --- | --- |
 | Linux / Windows / macOS | 随应用分发的 `clashx-core` 子进程 | Flutter 通过 `127.0.0.1:<随机端口>` + 随机密钥连接它 |
-| Android | 前台服务守护 `libclashx_core.so` + `VpnService` | 打开 App 自动启动本地内核（无 VPN 也能看节点/测速）；点亮总开关时申请 VPN 权限并把内核切换为 TUN 模式
+| Android | `VpnService` 内嵌 `libclashx_core.so` | 打开 App 启动本地内核，无 VPN 也可查看节点和测速；启用 VPN 时才进入前台服务模式 |
 | Web | `clashx-core web` 同源托管 | 服务端启动内核并打印登录链接；浏览器只访问本服务，`/api/*` 由服务端反向代理，无需配置后端地址 |
 
-> 内核是常驻守护进程：启动 App 即自动启动（即使还没有配置也会生成内置空配置 `MATCH,DIRECT`）；主进程意外退出会被自动重启，节点列表不会清空。右下角电源键只控制代理总开关：桌面端开关 TUN / 系统代理的接管，Android 端开关 VPN；关闭总开关后内核继续运行，仍可查看节点、切换节点、测速和看日志。开启 **TUN** 时会后台请求管理员权限（Windows UAC / macOS 管理员密码 / Linux pkexec）；取消授权会自动回退为系统代理/普通模式。
+桌面和 Android 没有导入配置时使用 `MATCH,DIRECT` 空配置。**总开关控制流量接管，不负责退出应用**。关闭接管后仍可查看节点、测速和看日志。桌面端开启 TUN 需要系统授权（Windows UAC / macOS 管理员密码 / Linux pkexec），授权失败后回退到非 TUN 模式。
+
+`AppController` 向界面提供状态和操作，`CoreLifecycle` 管理启动、重配置、停止和退出。每次连接由独立的 `CoreSession` 持有 API 客户端和对应平台的资源。`CoreSupervisor` 只接受当前会话的健康检查结果，只有桌面端会自动重启进程；浏览器断开不会关闭共享的 Web 后端。
 
 ## 目录结构
 
@@ -80,8 +82,11 @@ core/                    Go 内核封装（mihomo 依赖）
 lib/
   main.dart / app.dart   入口、主题、命令面板快捷键、窗口行为
   models/                数据模型
-  state/app_controller.dart  全部状态与业务逻辑
-  services/              Mihomo API、运行时配置生成、平台适配、订阅抓取
+  domain/                运行时配置、节点和连接解析、重试策略
+  state/app_controller.dart  面向 UI 的状态和操作入口
+  state/core/            各平台会话、生命周期、健康检查与系统代理
+  state/features/        配置库、节点、连接、日志、流量、出口检测、设置
+  services/              Mihomo API / WebSocket、平台适配、订阅抓取和存储
   theme/                 配色与毛玻璃组件
   ui/shells/             桌面 / 移动 / Web 三套外壳
   ui/views/              控制、节点、配置、连接、日志、工具、分应用
@@ -89,7 +94,7 @@ lib/
 assets/fonts/            内置 Inter / JetBrains Mono 字体
 scripts/build_core.sh    编译内核脚本
 scripts/package_web.sh   打包 Web 托管服务端（clashx-core + web 静态资源 + start.sh）
-test/widget_test.dart    配置生成单元测试
+test/                    分层约束、生命周期、配置、节点和界面回归测试
 ```
 
 ## 本地调试
@@ -162,7 +167,7 @@ CLASHX_SECRET=mysecret ./core/bin/clashx-core web \
 ### 测试与静态检查
 
 ```bash
-cd core && go test ./...          # 内核封装的单元测试（含同进程停止/重启）
+cd core && go test ./... && go test -tags 'with_gvisor cmfa' ./internal/cxcore
 cd .. && flutter analyze && flutter test
 ```
 
@@ -247,9 +252,9 @@ git push origin v1.0.0
   - 其他以 `+` 结尾的列表：同样覆写项靠前、重复项去重并以覆写为准
   - 以 `+` 结尾的映射（如 `proxy-providers+`）：递归合并，覆写中的键排在前面并覆盖同名键
   - 普通键（如 `dns`、`tun` 的子项）：递归合并，覆写键排在前面，相同子键以覆写为准；普通列表直接整体替换为覆写列表
-- Clash-X 在最终运行时配置里强制写入自己的运行参数：`mixed-port`（默认 7890）、`mode`（界面选择）、`log-level: info`、`tun`（桌面由 TUN 开关控制；Android 注入 VPN fd）。
-- 保存原始配置 / 覆写配置时会先做 YAML 校验，再通过 `PUT /configs?force=true` 热重载；内核解析失败会回滚并提示具体错误。
-- 编辑订阅的原始配置不会自动覆盖「覆写配置」，更新订阅时覆写配置始终保留。编辑覆写配置页不再显示「更新订阅后保留这里的配置」开关与底部提示。
+- 运行时配置由客户端设置 `mixed-port`（默认 7890）、`mode`、`log-level` 与 `tun`。Android 的磁盘配置始终禁用 TUN，文件描述符只用于当次原生启动。
+- 保存时校验 YAML，只有当前配置发生变化才通知内核。桌面和 Web 使用 `PUT /configs?force=true`；Android 在服务中重载原生内核。切换、保存、删除或更新当前配置失败时，客户端尝试恢复原配置和选择，恢复失败也会报告。
+- 同一配置不会并发更新。下载期间修改的覆写会保留；如果原始配置也被手动编辑，客户端会拒绝用旧请求的响应覆盖新内容。
 
 ## 稳定性细节（已修复的常见问题）
 
@@ -268,7 +273,7 @@ git push origin v1.0.0
 - **Android 返回键直接退出**：接入 `PopScope`：配置编辑页返回配置列表、工具二级页（活跃连接 / 内核日志 / 分应用代理）返回工具页，搜索框打开时先关闭搜索；底层页面才交给系统处理。
 - **Android VPN 通知**：**只在 VPN 开启时显示常驻通知**，每秒从内核 `/connections` 读取并显示上下行网速与活跃连接数；VPN 关闭时立即移除前台通知并降级为普通后台服务（内核在 App 前台使用期间继续运行但通知栏不显示任何常驻通知）。Android 13+ 只在开启 VPN 时请求通知权限，并使用自绘 X 状态栏小图标。
 - **内核常驻与自动守护（桌面 / Android）**：桌面端进程退出通过 `exitCode` 监听（提权模式由健康检查兜底），异常退出按 0.8s / 1.6s / 3.2s … 指数退避自动重启，期间保留上次节点快照；正常停止会先标记预期退出，不会触发守护重启。Android 由服务持有本地内核，VPN 开关切换时在同一服务内重启原生内核（有 fd 走 TUN，无 fd 走本地代理/API），不会丢失核心生命周期；VPN 开启时服务为前台服务并显示通知，VPN 关闭时移除通知、改回普通后台服务。
-- **代理总开关**：`proxyEnabled` 作为总闸，`tunEnabled` / `systemProxyEnabled` 为子开关；关闭总开关会记住上次选择并关闭 TUN / 系统代理（Android 关闭 VPN），重新打开时恢复上次接管方式；桌面首次打开且无历史时默认启用系统代理；单独打开 TUN 或系统代理会自动点亮总开关。
+- **代理总开关**：桌面端以 `proxyEnabled` 作为总闸，`tunEnabled` / `systemProxyEnabled` 为子开关；关闭总开关会记住上次选择并关闭 TUN / 系统代理（Android 关闭 VPN），重新打开时恢复上次接管方式；桌面首次打开且无历史时默认启用系统代理；单独打开 TUN 或系统代理会自动点亮总开关。
 - **TUN 开关显示已关闭 / 出口检测首次失败**：Mihomo REST API 比 TUN 网卡就绪早约 0.5 秒，之前界面过早读取 `/configs` 把 `tunEnabled` 写回 false，同时立即发起出口探测导致瞬时失败。启动提权内核后会等待 `tun.enable == true` 并留出路由稳定时间；首次出口检测失败会自动退避重试多次；TUN 超时未启用会停掉提权内核并回退普通模式。
 - **Windows 侧边栏悬停阴影过深**：`glassSubtle.withValues(alpha: 0.6)` 会把原本 4.5% 透明度改成 60% 深色。修正为直接使用 `glassSubtle`，与 HTML 悬停样式一致。
 - **空状态与 0 配置**：允许删除最后一个配置，不再自动生成占位的 Starter。无配置时内核使用内置空配置继续运行，控制台显示「暂无配置」条、节点页显示「暂无节点」空状态卡片、配置页显示「还没有配置文件」；有配置但当前分组无节点 / 搜索无结果也会显示设计稿中的对应空状态与操作按钮；添加/删除/切换配置对运行中的内核热重载。
@@ -286,15 +291,13 @@ git push origin v1.0.0
 - **配置「覆写配置」**：原「追加配置」统一更名为「覆写配置」（菜单、编辑页标题、命令面板、默认模板与文档）。合并逻辑改为所有覆写列表项排在原配置前面；同名节点 / 分组 / Provider 以及完全相同的规则去重，只保留覆写版本；映射递归合并时覆写键在前且同名键覆写优先。
 - **配置更多菜单圆角**：去掉移动端下拉菜单外层浅色边框（它会叠在红色删除行底部形成白边瑕疵），改由外层裁剪保证底部圆角干净。
 - **Windows 关闭窗口卡住**：`onWindowClose` 以前直接 `await shutdown(); await destroy()`，任何清理步骤抛异常或外部命令（如刷新系统代理的 PowerShell / reg）卡住都会导致窗口永远关不掉。现在清理流程每步都有超时（系统代理 3s、停止内核 3s，`_mustRun` 6s、PowerShell 刷新 3s），`disposeAll` 杀死进程加异常保护；`onWindowClose` 增加 `_closing` 防重入并用 `try/finally` 确保一定执行 `windowManager.destroy()`，最后兜底 `exit(0)`，最坏 7 秒内必定退出（正常路径仍是毫秒级）。
-- **Android 开启 VPN 后仍然断网（mihomo `cmfa` 构建标签缺失）**：真机日志显示 `Start TUN listening error: build android rules: read packages list: open /data/system/packages.xml: permission denied`。mihomo 的 `listener/sing_tun/server_android.go` 带 `//go:build android && !cmfa`，未加 `cmfa` 时会尝试读取受 SELinux 保护的 `/data/system/packages.xml` 来构建 Android 进程规则，读取失败导致 sing-tun 根本没有创建 TUN 监听器——VpnService 已建立 `tun0` 接管路由，但没人读写这个 fd，于是整机断网、节点测速回环超时。`scripts/build_core.sh android` 现在使用 `-tags "with_gvisor cmfa"`，改走 `server_notandroid.go` 的空 buildAndroidRules，TUN 监听正常启动。
-- **CMFA 构建的 Android 进程/包名与系统 DNS 补齐**：`cmfa` 模式下 mihomo 跳过原生 `/proc` 进程查找，改调 `process.DefaultPackageNameResolver`；之前未注册该解析器，导致 PROCESS-NAME 规则与连接列表里的进程名为空。现在 Go 侧注册 JNI 解析器：Kotlin `ClashXVpnService.resolveUid` 用 `ConnectivityManager.getConnectionOwnerUid`、`resolvePackage` 用 `PackageManager.getPackagesForUid`，并回退读取 `metadata.RawDstAddr` 以保留 fake-IP 连接被 `preHandleMetadata` 清空前的原始目标地址；同时把底层非 VPN 网络的 DNS 通过 `dns.UpdateSystemDNS` 注入 mihomo（带 `:53` 端口），`nameserver: system` 也能工作。
-- **CMFA/embed 模式禁用 `PATCH/PUT /configs`**：mihomo `hub/route/configs.go` 在 embed 模式（`cmfa` 默认开启）下不注册配置更新路由。Android 上切换运行模式改走自研 `POST /cx/mode`（直接 `tunnel.SetMode`）并同步改写 `runtime.yaml`；应用配置（保存/切换/更新订阅）改为重写 `runtime.yaml` 后在服务内重启原生内核（VPN 开启时关闭并重新建立 TUN），并用内核启动代次 `generation` 等待新实例真正就绪，失败时回滚旧 YAML 与 VPN 状态。
-- **Android 空状态卡片宽度 / 本次流量卡片底部空白**：移动端配置页、节点页空状态卡片外层补 `SizedBox(width: double.infinity)`，与设计稿 `w-full` 一致；`本次流量` 卡片改为 `spaceBetween` 三组布局（标题 / 数值+横条 / 下载上传图例），在固定高度内撑满，不再在底部留空白。
-- **Android 开启 VPN 后仍然断网（TUN 网段与内核网段不一致）**：Kotlin `VpnService.Builder` 之前配置 `172.19.0.1/30` + DNS `172.19.0.2`，但 mihomo 根据 `dns.fake-ip-range` 推导出的 sing-tun `inet4-address` 是 `198.18.0.1/30`。TUN 子网不匹配会导致 sing-tun 丢弃入站包 / DNS 回包无法送达，表现仍是 VPN 已建立但整机无网、测速失败。现在对齐为 `198.18.0.1/30` + DNS `198.18.0.2`（与 mihomo 默认及 FlClash 当前做法一致），Android 运行时强制 `enhanced-mode: fake-ip` 与 `fake-ip-range: 198.18.0.1/16` 保证推导稳定。
-- **Android 开启 VPN 后仍然断网（fd 落在标准流 / 多次 dup）**：Android 应用进程启动时标准流 fd 0/1/2 可能是关闭的，`ParcelFileDescriptor.dup()` 会分配到 0/1/2，而 mihomo/sing-tun 以 `fd <= 0` 作为“无 TUN”哨兵，导致真正 VPN fd 被当成本地模式（无 TUN 监听、无 protect 钩子，但系统 VPN 已接管路由）。服务现在启动时先用 `/dev/null` 占住标准流槽位，VPN fd 必须 `> 2` 才使用；并回归到标准 VpnService 交接方式：`builder.establish().detachFd()` 直接把原始 TUN fd 交给原生内核，由 sing-tun 全权持有并在停止时关闭；Go 仅在启动失败路径兜底关闭，不再额外多次 `dup`，也不再自行重复关闭。
-- **Android 开启 VPN 后整机断网、测速全超时（fd 0 被误当 TUN）**：原生内核本地模式启动时 `ownedTunFd` 被错误写成 `0`（应表示“无 TUN”的哨兵是 `-1`）。随后开启 VPN 调用 `NativeCore.stop()` 时执行了 `syscall.Close(0)`，把进程的标准输入 fd 0 关掉；接着 `ParcelFileDescriptor.dup()` 分配到了 fd 0，Go 侧用 `fd > 0` 判断 VPN/TUN 模式，于是把真正的 VPN fd 当成“本地模式”：既没有启用 TUN 监听，也没有安装 `VpnService.protect` 防回环钩子，但 Android 系统的 VPN 接口已经建立并接管全部路由，导致整机数据包被黑洞、延迟测试流量回环超时。现在本地模式固定存 `-1`，停止时只关闭 `> 0` 的 fd，并在成功启动时明确区分本地模式与 VPN fd。
-- **Android 开启 VPN 后无法上网（DNS）**：本地常驻内核使用 `tun.enable: false` 的运行时配置；之前只有 `androidFd > 0` 才注入默认 DNS，而服务切换 VPN 时只由 Go 侧补丁开启 TUN / fd，不会补 DNS。结果 TUN 的 `dns-hijack: any:53` 把 DNS 请求交给未启用的 DNS 模块，手机表现为连上 VPN 但无法解析域名、无法上网。现在 Android 运行时配置无论本地还是 VPN 模式都会始终写入并启用 `dns`（以默认 fake-ip 配置兜底，保留配置里的 nameserver 等字段并强制 `enable: true`）。
-- **Android 关闭 VPN 后残留导致断网**：之前 `Builder.establish()` 返回的 `ParcelFileDescriptor` 被直接 `detachFd()`，服务持有的 PFD 已失效，`close()` 是空操作；当原生内核停止/启动失败或切换本地内核时，若原生 fd 未被关闭，Android VPN 接口会残留并吞掉流量导致手机断网。现在保留原始 PFD 所有权，用 `ParcelFileDescriptor.dup()` 复制一份 fd 交给原生内核；停止时先 `NativeCore.stop()`，再关闭原始 PFD，Go 侧停止/启动失败路径也会显式 `syscall.Close` 原生 fd，双保险确保 VPN 接口一定被取消。
+
+### Android
+
+- 编译必须使用 `with_gvisor cmfa`。不带 `cmfa` 时，Mihomo 会尝试读取受系统保护的 `/data/system/packages.xml`，导致 TUN 监听器启动失败。原生启动后还要检查监听器状态，不能仅以配置解析成功作为 VPN 已连接的依据。
+- `ClashXVpnService` 串行处理命令，通过 `ResultReceiver` 通知 Flutter 实际执行结果。按钮显示服务的实际状态，不用保存的偏好推断。VPN 启动失败会尝试退回本地模式；仅 VPN 接管时保留前台通知。非 VPN 模式下，Android 可能回收后台服务。
+- `VpnService.Builder` 使用 `198.18.0.1/30` 与 DNS `198.18.0.2`，对应 `fake-ip-range: 198.18.0.1/16`。本地模式也准备 DNS 配置。`detachFd()` 将 TUN 描述符交给原生内核；正常停止由 sing-tun 关闭，启动失败时由原生层处理尚未接管的描述符。
+- `cmfa` 嵌入模式下不能依赖 `PATCH/PUT /configs`，切换模式使用 `POST /cx/mode`。`protect`、`resolveUid`、`resolvePackage` 和 `systemDns` 通过 JNI 调用，修改类名或混淆规则时应重新检查 Release 产物。Android 10 及以上支持通过系统 API 查询连接所属 UID。
 
 ## 已知限制
 

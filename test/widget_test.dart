@@ -44,7 +44,6 @@ dns:
       profile: null,
       settings: AppSettings(),
       isAndroid: true,
-      androidFd: 0,
     );
     final map = tryParseYamlMap(yaml)!;
     final tun = map['tun'] as Map;
@@ -75,7 +74,6 @@ rules:
       profile: profile,
       settings: AppSettings(),
       isAndroid: true,
-      androidFd: 0,
     );
     final dns = (tryParseYamlMap(yaml)!['dns'] as Map);
     expect(dns['enable'], isTrue);
@@ -146,21 +144,20 @@ dns:
     expect(dns['fallback'], ['8.8.8.8']);
   });
 
-  test('android runtime injects tun fd', () {
+  test('Android runtime never persists a previous or imported TUN descriptor', () {
     final profile = Profile(
       id: 'p2',
       name: 'Starter',
-      rawYaml: starterRawYaml,
+      rawYaml: 'tun: {enable: true, file-descriptor: 42}\nrules: ["MATCH,DIRECT"]',
       updatedAt: DateTime(2026, 1, 1),
     );
     final yaml = buildRuntimeConfig(
       profile: profile,
       settings: AppSettings(),
       isAndroid: true,
-      androidFd: 42,
     );
-    expect(yaml, contains('file-descriptor: 42'));
-    expect(yaml, contains('enable: true'));
+    expect(tryParseYamlMap(yaml)!['tun'], {'enable': false});
+    expect(yaml, isNot(contains('file-descriptor')));
   });
 
   test('empty runtime config starts core without a profile', () {

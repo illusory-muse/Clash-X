@@ -1,0 +1,474 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../../models/models.dart';
+import '../../services/mihomo_api.dart';
+import '../../services/platform_adapter.dart';
+import '../../utils/format.dart';
+import '../features/settings_store.dart';
+import '../serial_executor.dart';
+import 'android_core_session.dart';
+import 'core_launcher.dart';
+import 'core_session.dart';
+import 'core_supervisor.dart';
+import 'desktop_proxy.dart';
+
+enum CorePhase { idle, starting, running, reconfiguring, stopping, closed }
+
+/// Single owner of native sessions. All normal lifecycle changes run in order;
+/// shutdown immediately invalidates outstanding work, including startup.
+class CoreLifecycle {
+  CoreLifecycle({
+    required this.target,
+    required SettingsStore settings,
+    required Profile? Function() profile,
+    required VoidCallback onChanged,
+    required void Function(String message) onError,
+    CoreLauncher launcher = const CoreLauncher(),
+    SystemProxyWriter writeProxy = PlatformAdapter.setSystemProxy,
+  }) : _store = settings,
+       _profile = profile,
+       _onChanged = onChanged,
+       _onError = onError,
+       _launcher = launcher,
+       _desktop = DesktopProxy(() => settings.value, write: writeProxy);
+
+  final CoreTarget target;
+  final SettingsStore _store;
+  final Profile? Function() _profile;
+  final VoidCallback _onChanged;
+  final void Function(String message) _onError;
+  final CoreLauncher _launcher;
+  final DesktopProxy _desktop;
+  final _supervisor = CoreSupervisor();
+  final _operations = SerialExecutor();
+  Future<void>? _shutdown;
+  CoreSession? _session;
+  CoreStatus? _status;
+  CorePhase _phase = CorePhase.idle;
+  String? _error;
+  bool _needsLogin = false;
+
+  CorePhase get phase => _phase;
+  bool get closed => phase == CorePhase.closed;
+  bool get running => _status != null && !closed;
+  bool get busy => phase != CorePhase.idle && phase != CorePhase.running;
+  bool get vpnActive => running && _status!.vpnActive;
+  String? get error => _error;
+  bool get needsLogin => _needsLogin;
+  String get version => _status?.version ?? '';
+  int? get pid => _session?.pid;
+  MihomoApi? get api => running ? _session!.api : null;
+  AppSettings get _settings => _store.value;
+
+  Future<void> _serialize(Future<void> Function() action) =>
+      _operations.run(() async {
+        if (!closed) await action();
+      });
+
+  Future<void> _savePreference() async {
+    try {
+      await _store.save();
+    } catch (error) {
+      if (!closed) _onError('保存设置失败：${errorText(error)}');
+    }
+  }
+
+  void _transition(CorePhase phase) {
+    _phase = phase;
+    _onChanged();
+  }
+
+  Future<void> start({bool silent = false}) => _serialize(() => _start(silent));
+
+  Future<void> _start(bool silent, {bool? vpn}) async {
+    if (running || closed) return;
+    _supervisor.cancel();
+    _error = null;
+    _needsLogin = false;
+    try {
+      if (_session != null) await _closeSession();
+      if (closed) return;
+      _transition(CorePhase.starting);
+      await _openWithFallback(silent: silent);
+    } catch (error) {
+      if (!closed) _failed(error);
+      return;
+    }
+    if (closed) return;
+    if (target == CoreTarget.android && (vpn ?? _settings.proxyEnabled)) {
+      await _switchVpn(true);
+      return;
+    }
+    if (target == CoreTarget.desktop) {
+      try {
+        await _desktop.restoreAfterStart();
+      } catch (error) {
+        if (closed) return;
+        await _savePreference();
+        if (!closed) _onError(errorText(error));
+      }
+    }
+    if (!closed) _ready();
+  }
+
+  Future<void> _openWithFallback({required bool silent}) async {
+    final elevated =
+        target == CoreTarget.desktop &&
+        _settings.proxyEnabled &&
+        _settings.tunEnabled;
+    try {
+      await _open(elevated);
+    } catch (error) {
+      if (!elevated || closed || _session != null) rethrow;
+      _settings.tunEnabled = false;
+      _settings.proxyEnabled = _settings.systemProxyEnabled;
+      await _savePreference();
+      if (closed) return;
+      _transition(CorePhase.starting);
+      await _open(false);
+      if (!silent && !closed) {
+        _onError('${errorText(error)}，已以普通模式启动（未启用 TUN）');
+      }
+    }
+  }
+
+  Future<void> _open(bool elevated) async {
+    final preferred = _settings.mixedPort;
+    final session = await _launcher.prepare(
+      target: target,
+      settings: _settings,
+      profile: _profile(),
+      elevated: elevated,
+    );
+    if (closed) {
+      session.detach();
+      return;
+    }
+    _session = session;
+    try {
+      final status = await session.start(() {
+        _reportLoss(session, CoreStopped('内核意外退出，正在自动重启…'));
+      });
+      if (closed) return;
+      final port = session.mixedPort;
+      if (port != null && port != preferred) {
+        _settings.mixedPort = port;
+        await _savePreference();
+        if (closed) return;
+        _onError('本地端口 $preferred 已被占用，已自动改用 $port');
+      }
+      _status = status;
+    } catch (_) {
+      if (!closed) await _closeSession();
+      rethrow;
+    }
+  }
+
+  void _ready() {
+    final session = _session!;
+    _supervisor.watch(
+      session,
+      onLost: (error) =>
+          _reportLoss(session, error, watch: _supervisor.generation),
+      onHealthy: (status) {
+        if (status.vpnActive == vpnActive) return;
+        _status = status;
+        _onChanged();
+      },
+    );
+    _transition(CorePhase.running);
+  }
+
+  void _reportLoss(CoreSession source, Object error, {int? watch}) {
+    unawaited(
+      _serialize(() async {
+        if (!identical(_session, source) || !running) return;
+        if (watch != null && watch != _supervisor.generation) return;
+        await _disconnect(error);
+      }),
+    );
+  }
+
+  Future<void> _disconnect(Object error) async {
+    try {
+      await _closeSession();
+    } catch (stopError) {
+      if (!closed) _failed(stopError);
+      return;
+    }
+    if (!closed) _failed(error);
+  }
+
+  void _failed(Object error) {
+    _error = errorText(error);
+    if (target == CoreTarget.web) {
+      if (error is ApiException) {
+        _needsLogin = error.statusCode == 401;
+        if (_needsLogin) _error = '需要登录：请打开启动日志中的登录链接';
+        if (error.statusCode == 404) {
+          _error = '未找到 Clash-X Web 后端，请使用 clashx-core web 启动服务';
+        }
+      }
+    } else {
+      _onError(_error!);
+      if (target == CoreTarget.desktop) {
+        _supervisor.retry(() => unawaited(start(silent: true)));
+      }
+    }
+    _transition(CorePhase.idle);
+  }
+
+  Future<void> _closeSession() async {
+    if (closed) return;
+    _supervisor.cancel();
+    _status = null;
+    final session = _session;
+    if (session == null) return;
+    _transition(CorePhase.stopping);
+    await session.close();
+    _session = null;
+  }
+
+  Future<void> stop({bool disableSystemProxy = true}) => _serialize(() async {
+    _supervisor.cancel();
+    _transition(CorePhase.stopping);
+    try {
+      if (target == CoreTarget.desktop &&
+          disableSystemProxy &&
+          _settings.systemProxyEnabled) {
+        await _desktop.disableForStop();
+        await _savePreference();
+      } else if (target == CoreTarget.android) {
+        _settings.proxyEnabled = false;
+        await _savePreference();
+      }
+    } catch (error) {
+      if (!closed) _onError(errorText(error));
+    }
+    try {
+      await _closeSession();
+      _error = null;
+    } catch (error) {
+      _error = errorText(error);
+      if (!closed) _onError(_error!);
+    } finally {
+      if (!closed) _transition(CorePhase.idle);
+    }
+  });
+
+  Future<void> toggleMaster() => _serialize(() async {
+    switch (target) {
+      case CoreTarget.android:
+        if (running) {
+          await _switchVpn(!vpnActive);
+        } else {
+          await _start(false, vpn: true);
+        }
+      case CoreTarget.desktop:
+        await _changeDesktop(
+          () => _desktop.setMaster(!_settings.proxyEnabled, running: running),
+        );
+      case CoreTarget.web:
+        return;
+    }
+  });
+
+  Future<void> setSystemProxy(bool enabled) => _serialize(() async {
+    if (target != CoreTarget.desktop) {
+      _onError('当前环境不支持设置系统代理');
+      return;
+    }
+    if (enabled && !running) {
+      _onError('内核未运行，请先启动内核');
+      return;
+    }
+    await _changeDesktop(() => _desktop.setSystemProxy(enabled));
+  });
+
+  Future<void> setTun(bool enabled) => _serialize(() async {
+    if (target == CoreTarget.web) {
+      final api = _session?.api;
+      if (api == null) return;
+      _transition(CorePhase.reconfiguring);
+      try {
+        await api.patchConfigs({
+          'tun': {'enable': enabled},
+        });
+        final configs = await api.getConfigs();
+        if (closed) return;
+        final tun = configs['tun'];
+        _settings.tunEnabled = tun is Map && tun['enable'] == true;
+        if (_settings.tunEnabled != enabled) {
+          _onError(enabled ? 'TUN 开启失败（后端可能缺少管理员权限）' : 'TUN 关闭失败');
+        }
+        await _savePreference();
+      } catch (error) {
+        if (!closed) _onError('切换 TUN 失败：${errorText(error)}');
+      } finally {
+        if (!closed) _transition(CorePhase.running);
+      }
+    } else if (target == CoreTarget.desktop &&
+        _settings.tunEnabled != enabled) {
+      await _changeDesktop(() => _desktop.setTun(enabled));
+    }
+  });
+
+  Future<void> _changeDesktop(Future<void> Function() update) async {
+    final wasTun = _settings.tunEnabled;
+    _transition(CorePhase.reconfiguring);
+    try {
+      await update();
+      if (closed) return;
+      await _savePreference();
+      if (closed) return;
+      if (wasTun != _settings.tunEnabled) {
+        await _closeSession();
+        await _start(false);
+      } else if (!running && _settings.proxyEnabled) {
+        await _start(false);
+      }
+    } catch (error) {
+      if (closed) return;
+      if (_phase == CorePhase.stopping) {
+        _failed(error);
+      } else {
+        _onError(errorText(error));
+      }
+    } finally {
+      if (!closed && busy) {
+        _transition(running ? CorePhase.running : CorePhase.idle);
+      }
+    }
+  }
+
+  Future<void> refreshPerAppRules() => _serialize(() async {
+    if (vpnActive) await _switchVpn(true);
+  });
+
+  Future<void> _switchVpn(bool enabled) async {
+    final session = _session! as AndroidCoreSession;
+    _supervisor.cancel();
+    _transition(CorePhase.reconfiguring);
+    try {
+      final status = await session.switchVpn(enabled);
+      if (closed) return;
+      _status = status;
+      _settings.proxyEnabled = enabled;
+      await _savePreference();
+    } catch (error) {
+      if (closed) return;
+      if (!enabled) {
+        _settings.proxyEnabled = false;
+        await _savePreference();
+        if (closed) return;
+      }
+      await _recoverAndroid(session, error);
+      if (!closed && running) _onError(errorText(error));
+      return;
+    }
+    if (!closed) _ready();
+  }
+
+  Future<void> _recoverAndroid(AndroidCoreSession session, Object error) async {
+    try {
+      final status = await session.waitForRecovery();
+      if (closed) return;
+      _status = status;
+    } catch (_) {
+      if (closed) return;
+      await _disconnect(error);
+      return;
+    }
+    _ready();
+  }
+
+  Future<void> applyConfig(String Function() yaml) => _serialize(() async {
+    final payload = yaml();
+    if (!running) return;
+    final session = _session!;
+    _supervisor.cancel();
+    _transition(CorePhase.reconfiguring);
+    try {
+      await session.applyConfig(payload);
+    } catch (error) {
+      if (!closed && session is AndroidCoreSession) {
+        await _recoverAndroid(session, error);
+      }
+      rethrow;
+    } finally {
+      if (!closed && phase == CorePhase.reconfiguring) _ready();
+    }
+  });
+
+  Future<void> setMode(String mode, String Function() yaml) =>
+      _serialize(() async {
+        final old = _settings.mode;
+        _settings.mode = mode;
+        _onChanged();
+        try {
+          if (running) await _session!.setMode(mode, yaml);
+        } catch (error) {
+          _settings.mode = old;
+          if (!closed) {
+            _onChanged();
+            _onError(errorText(error));
+          }
+          return;
+        }
+        await _savePreference();
+      });
+
+  void dispose() {
+    if (closed) return;
+    _supervisor.cancel();
+    final session = _session;
+    _phase = CorePhase.closed;
+    // An Android Activity can detach while the VPN permission dialog is open.
+    if (target == CoreTarget.android && _status != null) {
+      session!.detach();
+    } else if (session != null) {
+      unawaited(
+        session.close().catchError((Object e) {
+          debugPrint('Core disposal failed: $e');
+        }),
+      );
+    }
+    _session = null;
+    _status = null;
+  }
+
+  Future<void> shutdown({bool fast = false}) =>
+      _shutdown ??= _shutdownNow(fast);
+
+  Future<void> _shutdownNow(bool fast) async {
+    _phase = CorePhase.closed;
+    _supervisor.cancel();
+    final policy = ShutdownPolicy(fast: fast, platform: defaultTargetPlatform);
+    try {
+      final session = _session;
+      Future<void> stopCore() async {
+        await session?.close(fast: policy.fast).timeout(policy.coreTimeout);
+      }
+
+      if (target == CoreTarget.desktop) {
+        final restore = _desktop
+            .restoreOnExit(fast: policy.fast)
+            .timeout(policy.proxyTimeout);
+        if (defaultTargetPlatform == TargetPlatform.macOS) {
+          // Keep the proxy reachable while macOS waits for authorization.
+          await restore.whenComplete(stopCore).timeout(policy.totalTimeout);
+        } else {
+          await Future.wait([restore, stopCore()]).timeout(policy.totalTimeout);
+        }
+      } else {
+        await stopCore();
+      }
+    } finally {
+      _session = null;
+      _status = null;
+      if (target == CoreTarget.desktop) PlatformAdapter.disposeAll();
+    }
+  }
+}

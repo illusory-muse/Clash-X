@@ -541,7 +541,7 @@ class _PillButton<T> extends StatelessWidget {
 }
 
 /// Pill chips used for group selectors and filter chips.
-class CxChip extends StatefulWidget {
+class CxChip extends StatelessWidget {
   const CxChip({
     super.key,
     required this.label,
@@ -568,41 +568,29 @@ class CxChip extends StatefulWidget {
   final EdgeInsetsGeometry padding;
 
   @override
-  State<CxChip> createState() => _CxChipState();
-}
-
-class _CxChipState extends State<CxChip> {
-  @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final selected = widget.selected;
     final selectedBg =
-        widget.selectedColor ??
-        (widget.accentStyle ? cx.accent : cx.glassCardHover);
-    final selectedBorder = widget.selectedColor ?? cx.accent;
+        selectedColor ?? (accentStyle ? cx.accent : cx.glassCardHover);
+    final selectedBorder = selectedColor ?? cx.accent;
     final bg = selected
         ? selectedBg
-        : (widget.unselectedColor ??
-              (widget.accentStyle
-                  ? cx.glassCard
-                  : selectedBg.withValues(alpha: 0)));
+        : (unselectedColor ??
+              (accentStyle ? cx.glassCard : selectedBg.withValues(alpha: 0)));
     final fg = selected
-        ? (widget.selectedTextColor ??
-              (widget.accentStyle ? Colors.white : cx.text1))
+        ? (selectedTextColor ?? (accentStyle ? Colors.white : cx.text1))
         : cx.text2;
     final borderColor = selected
         ? selectedBorder
-        : (widget.accentStyle
-              ? cx.borderSoft
-              : selectedBorder.withValues(alpha: 0));
+        : (accentStyle ? cx.borderSoft : selectedBorder.withValues(alpha: 0));
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
+        onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: widget.padding,
+          padding: padding,
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(999),
@@ -611,22 +599,16 @@ class _CxChipState extends State<CxChip> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (widget.leading != null) ...[
-                widget.leading!,
-                const SizedBox(width: 6),
-              ],
+              if (leading != null) ...[leading!, const SizedBox(width: 6)],
               Text(
-                widget.label,
+                label,
                 style: context.text(
                   size: 12,
                   weight: selected ? FontWeight.w600 : FontWeight.w500,
                   color: fg,
                 ),
               ),
-              if (widget.trailing != null) ...[
-                const SizedBox(width: 4),
-                widget.trailing!,
-              ],
+              if (trailing != null) ...[const SizedBox(width: 4), trailing!],
             ],
           ),
         ),
@@ -644,7 +626,7 @@ class SignalBars extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final ms = delay;
+    final ms = testing ? null : delay;
     int level = 0;
     Color color = cx.text3;
     if (ms != null && ms > 0) {
@@ -663,7 +645,7 @@ class SignalBars extends StatelessWidget {
             if (i > 0) const SizedBox(width: 2),
             Container(
               width: 3,
-              height: const [5.0, 8.0, 12.0][i],
+              height: const [5.0, 8.0, 11.0][i],
               decoration: BoxDecoration(
                 color: i < level ? color : cx.borderStrong,
                 borderRadius: BorderRadius.circular(999),

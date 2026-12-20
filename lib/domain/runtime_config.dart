@@ -151,7 +151,7 @@ String buildRuntimeConfig({
   required Profile? profile,
   required AppSettings settings,
   required bool isAndroid,
-  int androidFd = 0,
+  int? mixedPort,
 }) {
   Map<String, dynamic> merged;
   if (profile == null) {
@@ -185,17 +185,15 @@ String buildRuntimeConfig({
   }
 
   merged['mode'] = settings.mode;
-  merged['mixed-port'] = settings.mixedPort;
+  merged['mixed-port'] = mixedPort ?? settings.mixedPort;
   merged['log-level'] = 'info';
   merged.putIfAbsent('allow-lan', () => false);
   merged.putIfAbsent('ipv6', () => false);
   merged.putIfAbsent('unified-delay', () => true);
 
   if (isAndroid) {
-    // VPN mode is started later by the Android service patching the same
-    // runtime.yaml (enable=true + file-descriptor). DNS must already be
-    // enabled here even in local-only mode, otherwise TUN's dns-hijack sends
-    // every lookup into a disabled DNS module and the phone loses internet.
+    // Local mode and VPN reuse this file. Prepare DNS before the native
+    // session enables TUN, or its DNS hijack has no resolver to forward to.
     final dns = _defaultTunDns();
     final existingDns = merged['dns'];
     if (existingDns is Map) {
@@ -207,19 +205,8 @@ String buildRuntimeConfig({
     dns['enhanced-mode'] = 'fake-ip';
     dns['fake-ip-range'] = '198.18.0.1/16';
     merged['dns'] = dns;
-    final vpnOn = androidFd > 0;
-    if (vpnOn) {
-      merged['tun'] = {
-        'enable': true,
-        'stack': 'mixed',
-        'auto-route': false,
-        'auto-detect-interface': false,
-        'dns-hijack': ['any:53'],
-        'file-descriptor': androidFd,
-      };
-    } else {
-      merged['tun'] = {'enable': false};
-    }
+    // A TUN descriptor belongs to one native start, not the saved YAML.
+    merged['tun'] = {'enable': false};
   } else if (settings.tunEnabled) {
     merged['tun'] = {
       'enable': true,

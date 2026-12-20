@@ -301,7 +301,7 @@ class _MobileProfileMenuButtonState extends State<_MobileProfileMenuButton> {
                   ),
                   _MobileMenuRow(
                     icon: LucideIcons.refreshCw,
-                    label: widget.updating ? '正在更新...' : '更新订阅',
+                    label: widget.updating ? '正在更新...' : '更新',
                     divider: true,
                     onTap: widget.updating
                         ? null

@@ -1,49 +1,25 @@
 package com.clashx.app
 
-import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
-import android.os.IBinder
-import android.os.ParcelFileDescriptor
-import android.os.SystemClock
+import android.os.ResultReceiver
 import com.clashx.core.NativeCore
-import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.io.FileInputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.URL
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
 
-/**
- * Owns the always-on Mihomo core daemon.
- *
- * The core starts together with the app in local-only mode (no VPN). The
- * master switch toggles VPN takeover inside this same foreground service:
- * the native core is restarted either with a TUN fd (VPN on) or without one
- * (VPN off), while the service and its notification stay alive.
- */
+/** The same service runs a local core or a foreground VPN, never both. */
 class ClashXVpnService : VpnService() {
-    private var tunPfd: ParcelFileDescriptor? = null
-    private val lock = Any()
-    private val operations = Executors.newSingleThreadExecutor()
-
     @Volatile
     private var stopping = false
 
-    @Volatile
-    private var statsExecutor: ScheduledExecutorService? = null
-
+    private var traffic: VpnTrafficMonitor? = null
     private lateinit var notifications: VpnNotificationController
-
-    private var lastDownTotal = 0L
-    private var lastUpTotal = 0L
-    private var lastStatsAt = 0L
 
     private var homeDir = ""
     private var configPath = ""
@@ -51,161 +27,95 @@ class ClashXVpnService : VpnService() {
     private var secret = ""
     private var perAppMode = "all"
     private var packages: ArrayList<String> = arrayListOf()
-    private val stdioKeepAlive = ArrayList<FileInputStream>()
-    private var stdioEnsured = false
 
     override fun onCreate() {
         super.onCreate()
-        ensureStdioOpen()
         notifications = VpnNotificationController(this)
         notifications.createChannel()
     }
 
-    /**
-     * Android app processes may start with fd 0/1/2 closed. mihomo/sing-tun
-     * uses fd 0 as the "no tun" sentinel, so occupy stdio slots before
-     * duplicating a VPN descriptor; otherwise ParcelFileDescriptor.dup() can
-     * return fd 0 or 1 and the VPN would be silently disabled.
-     */
-    private fun ensureStdioOpen() {
-        if (stdioEnsured) return
-        stdioEnsured = true
-        for (i in 0..2) {
-            try {
-                stdioKeepAlive.add(FileInputStream("/dev/null"))
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: return START_NOT_STICKY
-        if (action == ACTION_STOP) {
-            stopping = true
-            hideNotification()
-            operations.execute {
-                stopStatsUpdates()
-                synchronized(lock) {
-                    stopNativeLocked()
-                    CoreRuntime.running = false
-                    CoreRuntime.startResult = false
-                    CoreRuntime.vpnActive = false
-                    CoreRuntime.vpnFd = 0
-                }
-                stopSelf()
-            }
-            return START_NOT_STICKY
-        }
-
-        if (intent.hasExtra(EXTRA_HOME)) homeDir = intent.getStringExtra(EXTRA_HOME) ?: ""
-        if (intent.hasExtra(EXTRA_CONFIG)) configPath = intent.getStringExtra(EXTRA_CONFIG) ?: ""
-        if (intent.hasExtra(EXTRA_CONTROLLER)) controller = intent.getStringExtra(EXTRA_CONTROLLER) ?: ""
-        if (intent.hasExtra(EXTRA_SECRET)) secret = intent.getStringExtra(EXTRA_SECRET) ?: ""
-        if (intent.hasExtra(EXTRA_PER_APP_MODE)) {
-            perAppMode = intent.getStringExtra(EXTRA_PER_APP_MODE) ?: "all"
-        }
-        if (intent.hasExtra(EXTRA_PACKAGES)) {
-            packages = intent.getStringArrayListExtra(EXTRA_PACKAGES) ?: arrayListOf()
-        }
-
-        synchronized(lock) {
-            if (stopping) return START_NOT_STICKY
-        }
-
-        when (action) {
-            ACTION_START_CORE -> operations.execute { handleStartCore() }
-            ACTION_VPN_ON -> {
-                // Foreground + persistent notification only while VPN is active.
+        @Suppress("DEPRECATION")
+        val receiver = intent.getParcelableExtra<ResultReceiver>(CoreCommandResult.EXTRA)
+        if (action == ACTION_VPN_ON) {
+            try {
                 notifications.startConnecting()
-                operations.execute { handleSwitchVpn(true) }
+            } catch (e: RuntimeException) {
+                CoreCommandResult.complete(receiver, "无法启动 VPN 前台服务：${e.message}")
+                if (!CoreRuntime.current.running) stopSelf(startId)
+                return START_NOT_STICKY
             }
-            ACTION_VPN_OFF -> operations.execute { handleSwitchVpn(false) }
+        }
+        operations.execute {
+            val error = try {
+                if (stopping) "内核服务已停止" else executeCommand(action, intent)
+            } catch (failure: LinkageError) {
+                val message = "加载原生内核失败：${failure.message}"
+                CoreRuntime.current = CoreRuntime(error = message)
+                message
+            }
+            if (!stopping && !CoreRuntime.current.running) {
+                notifications.hide()
+                stopSelf(startId)
+            }
+            CoreCommandResult.complete(receiver, error)
         }
         return START_NOT_STICKY
     }
 
-    private fun handleStartCore() {
-        // Always restart with the latest controller/secret/runtime config: the
-        // UI process may have been recreated while this foreground service kept
-        // the previous native core alive.
-        CoreRuntime.controller = controller
-        CoreRuntime.secret = secret
-        try {
-            synchronized(lock) {
-                startNativeLocked(useVpn = false)
+    private fun executeCommand(action: String, intent: Intent): String? {
+        when (action) {
+            ACTION_STOP -> {
+                stopNative()
+                CoreRuntime.current = CoreRuntime()
+                return null
             }
-            CoreRuntime.lastError = null
-        } catch (t: Throwable) {
-            CoreRuntime.lastError = t.message ?: t.toString()
-            synchronized(lock) {
-                stopNativeLocked()
+            ACTION_START_CORE -> {
+                homeDir = intent.getStringExtra(EXTRA_HOME).orEmpty()
+                configPath = intent.getStringExtra(EXTRA_CONFIG).orEmpty()
+                controller = intent.getStringExtra(EXTRA_CONTROLLER).orEmpty()
+                secret = intent.getStringExtra(EXTRA_SECRET).orEmpty()
             }
-            CoreRuntime.running = false
-            CoreRuntime.startResult = false
-            stopSelf()
-            return
+            ACTION_VPN_ON -> {
+                perAppMode = intent.getStringExtra(EXTRA_PER_APP_MODE) ?: "all"
+                packages = intent.getStringArrayListExtra(EXTRA_PACKAGES) ?: arrayListOf()
+            }
+            ACTION_VPN_OFF -> Unit
+            else -> return "未知内核操作"
         }
-        updateNotification()
+        return restart(action == ACTION_VPN_ON)
     }
 
-    private fun handleSwitchVpn(useVpn: Boolean) {
-        if (CoreRuntime.vpnActive == useVpn && CoreRuntime.startResult) return
-        CoreRuntime.controller = controller
-        CoreRuntime.secret = secret
-        CoreRuntime.lastError = null
-        val failure = try {
-            synchronized(lock) {
-                startNativeLocked(useVpn = useVpn)
-            }
-            null
-        } catch (t: Throwable) {
-            t
-        }
-        if (failure == null) {
-            CoreRuntime.lastError = null
-            updateNotification()
-            return
-        }
-        val message = failure.message ?: failure.toString()
-        // If enabling VPN failed, roll back to the local-only core so nodes and
-        // latency testing stay available.
-        if (useVpn) {
-            try {
-                synchronized(lock) {
-                    startNativeLocked(useVpn = false)
+    private fun restart(useVpn: Boolean): String? {
+        CoreRuntime.current = CoreRuntime(running = true)
+        try {
+            startNative(useVpn)
+            return null
+        } catch (failure: Exception) {
+            var message = failure.message ?: failure.toString()
+            if (useVpn) {
+                try {
+                    // Report the VPN error to this command only. The replacement
+                    // local core must remain healthy on subsequent status polls.
+                    startNative(false)
+                    return message
+                } catch (rollback: Exception) {
+                    message += "；恢复本地内核失败：${rollback.message}"
                 }
-                CoreRuntime.lastError = message
-                updateNotification()
-            } catch (t2: Throwable) {
-                CoreRuntime.lastError = message
-                CoreRuntime.running = false
-                CoreRuntime.startResult = false
-                stopSelf()
             }
-        } else {
-            CoreRuntime.lastError = message
-            CoreRuntime.running = false
-            CoreRuntime.startResult = false
-            stopSelf()
+            stopNative()
+            CoreRuntime.current = CoreRuntime(error = message)
+            return message
+        } finally {
+            if (!stopping) notifications.update(CoreRuntime.current.vpnActive)
         }
     }
 
-    private fun stopNativeLocked() {
-        stopStatsUpdates()
-        try {
-            NativeCore.stop()
-        } catch (_: Throwable) {
-        }
-        try {
-            tunPfd?.close()
-        } catch (_: Throwable) {
-        }
-        tunPfd = null
-        CoreRuntime.vpnFd = 0
-        CoreRuntime.vpnActive = false
-        CoreRuntime.startResult = false
+    private fun stopNative() {
+        traffic?.close()
+        traffic = null
+        NativeCore.stop()
     }
 
     /** Called from Go via JNI while the VPN TUN is active (CMFA resolver). */
@@ -258,67 +168,9 @@ class ClashXVpnService : VpnService() {
         }
     }
 
-    private fun startNativeLocked(useVpn: Boolean) {
-        stopNativeLocked()
-        CoreRuntime.running = true
-        CoreRuntime.startResult = false
-        CoreRuntime.lastError = null
-        var fd = 0
-        if (useVpn) {
-            ensureStdioOpen()
-            val builder = Builder()
-                .setSession("Clash-X")
-                .setMtu(9000)
-                // Must match mihomo/sing-tun's derived inet4-address
-                // (dns.fake-ip-range 198.18.0.1/16 -> 198.18.0.1/30) and the
-                // DNS server address inside that subnet. A mismatched TUN
-                // subnet makes the stack drop packets / DNS replies.
-                .addAddress("198.18.0.1", 30)
-                .addRoute("0.0.0.0", 0)
-                .addDnsServer("198.18.0.2")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                builder.setMetered(false)
-            }
-            try {
-                builder.setBlocking(false)
-            } catch (_: Throwable) {
-            }
-            if (perAppMode == "whitelist") {
-                try {
-                    builder.addAllowedApplication(packageName)
-                } catch (_: Exception) {
-                }
-                for (pkg in packages) {
-                    try {
-                        builder.addAllowedApplication(pkg)
-                    } catch (_: Exception) {
-                    }
-                }
-            } else if (perAppMode == "blacklist") {
-                for (pkg in packages) {
-                    if (pkg == packageName) continue
-                    try {
-                        builder.addDisallowedApplication(pkg)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-            val pfd = builder.establish() ?: throw IllegalStateException("系统拒绝了 VPN 连接")
-            // Standard VpnService handoff: detach the TUN fd and pass ownership
-            // to the native core. The core/sing-tun closes it on stop or on any
-            // start failure, which tears down the system VPN interface.
-            fd = pfd.detachFd()
-            tunPfd = null
-            if (fd <= 2) {
-                try {
-                    ParcelFileDescriptor.adoptFd(fd).close()
-                } catch (_: Throwable) {
-                }
-                throw IllegalStateException("VPN 文件描述符分配异常: fd=$fd")
-            }
-        }
-        CoreRuntime.vpnFd = fd
-        CoreRuntime.vpnActive = useVpn
+    private fun startNative(useVpn: Boolean) {
+        stopNative()
+        val fd = if (useVpn) establishTunnel() else 0
         val error = NativeCore.start(
             homeDir,
             configPath,
@@ -327,120 +179,80 @@ class ClashXVpnService : VpnService() {
             controller,
             secret,
         )
-        if (!error.isNullOrEmpty()) {
-            try {
-                tunPfd?.close()
-            } catch (_: Throwable) {
-            }
-            tunPfd = null
-            CoreRuntime.vpnFd = 0
-            CoreRuntime.vpnActive = false
-            throw IllegalStateException(error)
+        if (!error.isNullOrEmpty()) throw IllegalStateException(error)
+        val snapshot = CoreRuntime(running = true, started = true, vpnActive = useVpn)
+        CoreRuntime.current = snapshot
+        if (useVpn) {
+            traffic = VpnTrafficMonitor(controller, secret) { text ->
+                if (!stopping && CoreRuntime.current === snapshot) notifications.update(true, text)
+            }.also { it.start() }
         }
-        CoreRuntime.startResult = true
-        CoreRuntime.generation += 1L
-        startStatsUpdates()
     }
 
-    private fun startStatsUpdates() {
-        statsExecutor?.shutdownNow()
-        lastStatsAt = 0L
-        lastDownTotal = 0L
-        lastUpTotal = 0L
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        statsExecutor = executor
-        executor.scheduleWithFixedDelay(
-            { pollTrafficAndRefresh() },
-            0L,
-            1000L,
-            TimeUnit.MILLISECONDS,
-        )
-    }
-
-    private fun pollTrafficAndRefresh() {
-        if (stopping || !CoreRuntime.running || !CoreRuntime.startResult) return
-        if (!CoreRuntime.vpnActive) return
-        val ctrl = CoreRuntime.controller
-        if (ctrl.isEmpty()) return
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (URL("http://$ctrl/connections").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 800
-                readTimeout = 800
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/json")
-                if (CoreRuntime.secret.isNotEmpty()) {
-                    setRequestProperty("Authorization", "Bearer ${CoreRuntime.secret}")
+    private fun establishTunnel(): Int {
+        val builder = Builder()
+            .setSession("Clash-X")
+            .setMtu(9000)
+            // Must match mihomo/sing-tun's derived inet4-address
+            // (dns.fake-ip-range 198.18.0.1/16 -> 198.18.0.1/30) and the
+            // DNS server address inside that subnet. A mismatched TUN
+            // subnet makes the stack drop packets / DNS replies.
+            .addAddress("198.18.0.1", 30)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer("198.18.0.2")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
+        builder.setBlocking(false)
+        if (perAppMode == "whitelist") builder.addAllowedApplication(packageName)
+        if (perAppMode != "all") {
+            for (pkg in packages) {
+                if (pkg == packageName) continue
+                try {
+                    if (perAppMode == "whitelist") {
+                        builder.addAllowedApplication(pkg)
+                    } else {
+                        builder.addDisallowedApplication(pkg)
+                    }
+                } catch (_: PackageManager.NameNotFoundException) {
+                    // The selected app may have been uninstalled since the last launch.
                 }
             }
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val downTotal = json.optLong("downloadTotal", 0L)
-            val upTotal = json.optLong("uploadTotal", 0L)
-            val active = json.optJSONArray("connections")?.length() ?: 0
-            val now = SystemClock.elapsedRealtime()
-            var downSpeed = 0L
-            var upSpeed = 0L
-            if (lastStatsAt > 0L) {
-                val seconds = ((now - lastStatsAt).coerceAtLeast(1L)) / 1000.0
-                downSpeed = ((downTotal - lastDownTotal).coerceAtLeast(0L) / seconds).toLong()
-                upSpeed = ((upTotal - lastUpTotal).coerceAtLeast(0L) / seconds).toLong()
-            }
-            lastDownTotal = downTotal
-            lastUpTotal = upTotal
-            lastStatsAt = now
-            val text = "↓ ${VpnNotificationController.formatSpeed(downSpeed)}  ↑ ${VpnNotificationController.formatSpeed(upSpeed)} · $active 个连接"
-            updateNotification(text)
-        } catch (_: Throwable) {
-            // The core API may still be warming up; the next tick retries.
-        } finally {
-            connection?.disconnect()
         }
-    }
-
-    private fun hideNotification() {
-        notifications.hide()
-    }
-
-    private fun updateNotification(statusText: String? = null) {
-        if (stopping) return
-        val vpnOn = CoreRuntime.vpnActive && CoreRuntime.running && CoreRuntime.startResult
-        notifications.update(vpnOn, statusText)
-    }
-
-    private fun stopStatsUpdates() {
-        try {
-            statsExecutor?.shutdownNow()
-        } catch (_: Throwable) {
+        val tunnel = builder.establish() ?: throw IllegalStateException("系统拒绝了 VPN 连接")
+        return tunnel.use {
+            check(it.fd > 2) { "VPN 文件描述符分配异常: fd=${it.fd}" }
+            it.detachFd()
         }
-        statsExecutor = null
     }
 
     override fun onRevoke() {
-        operations.execute { handleSwitchVpn(false) }
+        operations.execute {
+            if (!stopping && CoreRuntime.current.vpnActive) restart(false)
+        }
     }
 
     override fun onDestroy() {
         stopping = true
-        try {
-            operations.shutdownNow()
-        } catch (_: Throwable) {
+        notifications.hide()
+        // Native startup may still be parsing providers. Queue teardown ahead
+        // of the next service's commands without blocking Android's main thread.
+        operations.execute {
+            if (CoreRuntime.current.running) {
+                stopNative()
+                CoreRuntime.current = CoreRuntime()
+            }
         }
-        stopStatsUpdates()
-        synchronized(lock) {
-            stopNativeLocked()
-        }
-        CoreRuntime.running = false
-        CoreRuntime.startResult = false
-        CoreRuntime.vpnActive = false
-        CoreRuntime.vpnFd = 0
-        hideNotification()
         super.onDestroy()
     }
 
     companion object {
-        const val ACTION_START = "com.clashx.app.action.START_CORE"
+        private val operations = Executors.newSingleThreadExecutor()
+
+        // Keep descriptors 0/1/2 occupied for the lifetime of this process.
+        // sing-tun uses 0 as the sentinel for a missing VPN descriptor.
+        private val stdioKeepAlive = List(3) { FileInputStream("/dev/null") }
+
         const val ACTION_START_CORE = "com.clashx.app.action.START_CORE"
         const val ACTION_VPN_ON = "com.clashx.app.action.VPN_ON"
         const val ACTION_VPN_OFF = "com.clashx.app.action.VPN_OFF"

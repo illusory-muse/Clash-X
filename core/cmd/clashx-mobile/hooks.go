@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -22,25 +23,52 @@ import (
 	"github.com/metacubex/mihomo/dns"
 )
 
-func installProtectHook() error {
-	stateMu.Lock()
-	defer stateMu.Unlock()
-	if protectHooks {
+var (
+	vpnMu       sync.RWMutex
+	vpnAttached bool
+)
+
+// Mihomo's dialer may invoke its global callback after a restart. Keep the
+// functions stable and pin the JNI reference only for the duration of each call.
+func init() {
+	dialer.DefaultSocketHook = protectSocket
+	process.DefaultPackageNameResolver = resolvePackageName
+}
+
+func attachVPN(env, vpn unsafe.Pointer) error {
+	vpnMu.Lock()
+	defer vpnMu.Unlock()
+	if rc := C.cx_jni_attach(env, vpn); rc != 0 {
+		return fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc))
+	}
+	vpnAttached = true
+	updateSystemDNS()
+	return nil
+}
+
+func detachVPN(env unsafe.Pointer) {
+	vpnMu.Lock()
+	defer vpnMu.Unlock()
+	vpnAttached = false
+	C.cx_jni_release(env)
+	dns.UpdateSystemDNS(nil)
+}
+
+func protectSocket(_, _ string, conn syscall.RawConn) error {
+	vpnMu.RLock()
+	defer vpnMu.RUnlock()
+	if !vpnAttached {
 		return nil
 	}
-	dialer.DefaultSocketHook = func(network, address string, conn syscall.RawConn) error {
-		var sockErr error
-		if err := conn.Control(func(fd uintptr) {
-			if C.cx_call_protect(C.jint(fd)) == 0 {
-				sockErr = fmt.Errorf("VpnService.protect failed for fd %d", fd)
-			}
-		}); err != nil {
-			return err
+	var sockErr error
+	if err := conn.Control(func(fd uintptr) {
+		if C.cx_call_protect(C.jint(fd)) == 0 {
+			sockErr = fmt.Errorf("VpnService.protect failed for fd %d", fd)
 		}
-		return sockErr
+	}); err != nil {
+		return err
 	}
-	protectHooks = true
-	return nil
+	return sockErr
 }
 
 // resolvePackageName supplies Android UID/package metadata under the CMFA
@@ -48,6 +76,11 @@ func installProtectHook() error {
 // to process.DefaultPackageNameResolver; without this hook PROCESS-NAME rules
 // and process names in the connections view would stay empty.
 func resolvePackageName(metadata *constant.Metadata) (string, error) {
+	vpnMu.RLock()
+	defer vpnMu.RUnlock()
+	if !vpnAttached {
+		return "", process.ErrPlatformNotSupport
+	}
 	if metadata == nil {
 		return "", process.ErrNotFound
 	}
@@ -134,8 +167,7 @@ func callResolvePackage(uid int) string {
 	return C.GoString(ptr)
 }
 
-func installPackageResolver() {
-	process.DefaultPackageNameResolver = resolvePackageName
+func updateSystemDNS() {
 	if ptr := C.cx_call_system_dns(); ptr != nil {
 		raw := C.GoString(ptr)
 		C.cx_free(unsafe.Pointer(ptr))
@@ -148,19 +180,5 @@ func installPackageResolver() {
 		if len(servers) > 0 {
 			dns.UpdateSystemDNS(servers)
 		}
-	}
-}
-
-func removePackageResolver() {
-	process.DefaultPackageNameResolver = nil
-	dns.UpdateSystemDNS(nil)
-}
-
-func removeProtectHook() {
-	stateMu.Lock()
-	defer stateMu.Unlock()
-	if protectHooks {
-		dialer.DefaultSocketHook = nil
-		protectHooks = false
 	}
 }

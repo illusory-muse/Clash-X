@@ -30,15 +30,13 @@ class VpnNotificationController(private val service: Service) {
 
     @Synchronized
     fun startConnecting() {
+        if (shown) return
+        service.startForeground(
+            NOTIFICATION_ID,
+            buildNotification("Clash-X 正在连接 VPN…", "正在启用 VPN 接管…"),
+        )
         shown = true
         lastText = ""
-        try {
-            service.startForeground(
-                NOTIFICATION_ID,
-                buildNotification("Clash-X 正在连接 VPN…", "正在启用 VPN 接管…"),
-            )
-        } catch (_: Throwable) {
-        }
     }
 
     @Synchronized
@@ -47,9 +45,9 @@ class VpnNotificationController(private val service: Service) {
             hide()
             return
         }
+        if (!shown) return
         val text = statusText ?: "正在获取网速…"
-        if (shown && text == lastText) return
-        shown = true
+        if (text == lastText) return
         lastText = text
         try {
             service.getSystemService(NotificationManager::class.java)

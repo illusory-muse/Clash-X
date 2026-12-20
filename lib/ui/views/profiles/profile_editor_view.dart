@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../theme/cx_theme.dart';
+import '../../../utils/format.dart';
 import '../../widgets/common.dart';
 
 class ProfileEditorView extends StatefulWidget {
@@ -55,17 +56,7 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
       c.closeEditor();
     } catch (e) {
       if (!mounted) return;
-      var message = e.toString();
-      for (final prefix in [
-        'FormatException: ',
-        'ApiException: ',
-        'Exception: ',
-      ]) {
-        if (message.startsWith(prefix)) {
-          message = message.substring(prefix.length);
-        }
-      }
-      c.showToast(message);
+      c.showToast(errorText(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }

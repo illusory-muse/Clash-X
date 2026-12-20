@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../state/app_controller.dart';
 import '../../../theme/cx_theme.dart';
+import '../../../utils/format.dart';
 import '../../widgets/common.dart';
 
 Future<void> showAddProfileModal(
@@ -87,18 +88,7 @@ class _AddProfileDialogState extends State<_AddProfileDialog> {
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
-      var message = e.toString();
-      for (final prefix in [
-        'Exception: ',
-        'FormatException: ',
-        'SubscriptionFetchException: ',
-        'ApiException: ',
-      ]) {
-        if (message.startsWith(prefix)) {
-          message = message.substring(prefix.length);
-        }
-      }
-      setState(() => _error = message);
+      setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -5,7 +5,9 @@ import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 import '../../utils/format.dart';
+import '../widgets/action_fab.dart';
 import '../widgets/common.dart';
+import '../widgets/proxy_node_card.dart';
 import 'control_view.dart' show AppScope;
 import 'profiles_view.dart' show showAddProfileModal;
 
@@ -26,10 +28,14 @@ class ProxiesView extends StatelessWidget {
     return isMobile ? _buildMobile(context) : _buildDesktop(context);
   }
 
-  List<ProxyEntry> _filteredNodes(AppController c) {
-    final group = c.currentGroup;
+  int _delayRank(ProxyEntry node) {
+    final delay = node.delay;
+    return delay == null || delay <= 0 ? 1 << 30 : delay;
+  }
+
+  List<ProxyEntry> _filteredNodes(AppController c, ProxyGroup? group) {
     if (group == null) return [];
-    var nodes = List<ProxyEntry>.from(group.nodes);
+    var nodes = group.nodes;
     final q = c.proxySearch.trim().toLowerCase();
     if (q.isNotEmpty) {
       nodes = nodes
@@ -42,13 +48,8 @@ class ProxiesView extends StatelessWidget {
           .toList();
     }
     if (c.proxySortLatency) {
-      nodes.sort((a, b) {
-        final da = a.delay;
-        final db = b.delay;
-        final va = (da == null || da <= 0) ? 1 << 30 : da;
-        final vb = (db == null || db <= 0) ? 1 << 30 : db;
-        return va.compareTo(vb);
-      });
+      if (q.isEmpty) nodes = List.of(nodes);
+      nodes.sort((a, b) => _delayRank(a).compareTo(_delayRank(b)));
     }
     return nodes;
   }
@@ -69,7 +70,7 @@ class ProxiesView extends StatelessWidget {
         ),
       );
     }
-    final nodes = _filteredNodes(c);
+    final nodes = _filteredNodes(c, c.currentGroup);
     final groupNodes = c.currentGroup?.nodes ?? const <ProxyEntry>[];
 
     return Stack(
@@ -152,9 +153,11 @@ class ProxiesView extends StatelessWidget {
         Positioned(
           right: 20,
           bottom: 20,
-          child: _LatencyFab(
+          child: ActionFab(
+            icon: LucideIcons.zap,
+            tooltip: c.testingLatency ? '测速中...' : '一键测速',
             size: 44,
-            testing: c.testingLatency,
+            busy: c.testingLatency,
             onTap: c.testLatency,
           ),
         ),
@@ -163,7 +166,6 @@ class ProxiesView extends StatelessWidget {
   }
 
   Widget _buildMobile(BuildContext context) {
-    final cx = context.cx;
     final c = AppScope.of(context);
     if (c.profiles.isEmpty) {
       return Padding(
@@ -176,108 +178,117 @@ class ProxiesView extends StatelessWidget {
         ),
       );
     }
-    final nodes = _filteredNodes(c);
     final group = c.currentGroup;
-    final groupNodes = group?.nodes ?? const <ProxyEntry>[];
-
+    final nodes = _filteredNodes(c, group);
     return Stack(
+      fit: StackFit.expand,
       children: [
-        Positioned.fill(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (showMobileSearch) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: CxSearchField(
-                          value: c.proxySearch,
-                          hint: '搜索节点或协议...',
-                          onChanged: c.setProxySearch,
-                          suffix: c.proxySearch.isEmpty
-                              ? null
-                              : Padding(
-                                  padding: const EdgeInsets.only(right: 4),
-                                  child: SoftIconButton(
-                                    icon: LucideIcons.x,
-                                    size: 24,
-                                    iconSize: 13,
-                                    bg: Colors.transparent,
-                                    onTap: () => c.setProxySearch(''),
-                                  ),
-                                ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      HoverRegion(
-                        onTap: onCloseMobileSearch,
-                        builder: (context, hover) => Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 8,
-                          ),
-                          child: Text(
-                            '取消',
-                            style: context.text(
-                              size: 12,
-                              color: hover ? cx.text1 : cx.text2,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.only(bottom: 2),
-                  child: _GroupPills(
-                    groups: c.visibleProxyGroups,
-                    activeGroup: c.activeGroup,
-                    onSelect: c.selectGroup,
-                    accent: true,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (groupNodes.isEmpty)
-                  _ProxyNoNodesCard(controller: c, mobile: true)
-                else if (nodes.isEmpty)
-                  _SearchEmptyProxyCard(controller: c)
-                else
-                  GlassCard(
-                    padding: EdgeInsets.zero,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(15),
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < nodes.length; i++)
-                            _MobileNodeRow(
-                              node: nodes[i],
-                              selected: group?.now == nodes[i].name,
-                              testing: c.isLatencyPending(nodes[i].name),
-                              first: i == 0,
-                              onTap: () => c.selectNode(nodes[i].name),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: _mobileToolbar(context, c),
             ),
-          ),
+            Expanded(
+              child: ListView.separated(
+                key: ValueKey(group?.name),
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 96),
+                itemCount: nodes.isEmpty ? 1 : nodes.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  if (group == null || group.nodes.isEmpty) {
+                    return _ProxyNoNodesCard(controller: c, mobile: true);
+                  }
+                  if (nodes.isEmpty) {
+                    return _SearchEmptyProxyCard(controller: c);
+                  }
+                  final node = nodes[index];
+                  return ProxyNodeCard(
+                    key: ValueKey(node.name),
+                    node: node,
+                    selected: group.now == node.name,
+                    testing: c.isLatencyPending(node.name),
+                    onTap: () => c.selectNode(node.name),
+                  );
+                },
+              ),
+            ),
+          ],
         ),
         Positioned(
           right: 16,
           bottom: mobileFabBottom,
-          child: _LatencyFab(
-            size: 48,
-            testing: c.testingLatency,
+          child: ActionFab(
+            icon: LucideIcons.zap,
+            tooltip: c.testingLatency ? '测速中...' : '一键测速',
+            busy: c.testingLatency,
             onTap: c.testLatency,
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _mobileToolbar(BuildContext context, AppController c) {
+    final cx = context.cx;
+    final groups = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.only(bottom: 2),
+      child: _GroupPills(
+        groups: c.visibleProxyGroups,
+        activeGroup: c.activeGroup,
+        onSelect: c.selectGroup,
+        accent: true,
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showMobileSearch) ...[
+          Row(
+            children: [
+              Expanded(
+                child: CxSearchField(
+                  value: c.proxySearch,
+                  hint: '搜索节点或协议...',
+                  onChanged: c.setProxySearch,
+                  suffix: c.proxySearch.isEmpty
+                      ? null
+                      : Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: SoftIconButton(
+                            icon: LucideIcons.x,
+                            size: 24,
+                            iconSize: 13,
+                            bg: Colors.transparent,
+                            onTap: () => c.setProxySearch(''),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              HoverRegion(
+                onTap: onCloseMobileSearch,
+                builder: (context, hover) => Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 8,
+                  ),
+                  child: Text(
+                    '取消',
+                    style: context.text(
+                      size: 12,
+                      color: hover ? cx.text1 : cx.text2,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
+        groups,
       ],
     );
   }
@@ -317,7 +328,7 @@ class _GroupPills extends StatelessWidget {
             label: groups[i].name,
             selected: groups[i].name == activeGroup,
             accentStyle: true,
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             trailing: Text(
               '${groups[i].nodes.length}',
               style: context.text(
@@ -503,135 +514,6 @@ class _DesktopNodeCard extends StatelessWidget {
   }
 }
 
-class _MobileNodeRow extends StatefulWidget {
-  const _MobileNodeRow({
-    required this.node,
-    required this.selected,
-    required this.testing,
-    required this.first,
-    required this.onTap,
-  });
-
-  final ProxyEntry node;
-  final bool selected;
-  final bool testing;
-  final bool first;
-  final VoidCallback onTap;
-
-  @override
-  State<_MobileNodeRow> createState() => _MobileNodeRowState();
-}
-
-class _MobileNodeRowState extends State<_MobileNodeRow> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final node = widget.node;
-    final selected = widget.selected;
-    final delay = node.delay;
-    final text = widget.testing
-        ? '...'
-        : delay == null
-        ? '—'
-        : delay == 0
-        ? '超时'
-        : '$delay ms';
-    final color = widget.testing
-        ? cx.text2
-        : delay == null
-        ? cx.text3
-        : latencyColor(cx, delay);
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: selected
-              ? cx.accentSoft
-              : (_pressed
-                    ? cx.glassSubtle
-                    : cx.accentSoft.withValues(alpha: 0)),
-          border: widget.first
-              ? null
-              : Border(top: BorderSide(color: cx.borderSoft, width: 1)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: selected ? cx.accent : cx.glassSubtle,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                regionTag(node.name),
-                style: context.text(
-                  size: 10,
-                  weight: FontWeight.w700,
-                  mono: true,
-                  color: selected ? Colors.white : cx.text2,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          node.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.text(
-                            size: 12,
-                            weight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    protocolLabel(node.type),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text(size: 10, color: cx.text3),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              text,
-              style: context.text(
-                size: 12,
-                weight: FontWeight.w600,
-                color: color,
-                mono: true,
-              ),
-            ),
-            const SizedBox(width: 9),
-            SignalBars(delay: delay, testing: widget.testing),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _ProxiesNoProfilesCard extends StatelessWidget {
   const _ProxiesNoProfilesCard({
     required this.controller,
@@ -792,82 +674,6 @@ class _SearchEmptyProxyCard extends StatelessWidget {
             onTap: () => controller.setProxySearch(''),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _LatencyFab extends StatefulWidget {
-  const _LatencyFab({
-    required this.size,
-    required this.testing,
-    required this.onTap,
-  });
-
-  final double size;
-  final bool testing;
-  final VoidCallback onTap;
-
-  @override
-  State<_LatencyFab> createState() => _LatencyFabState();
-}
-
-class _LatencyFabState extends State<_LatencyFab> {
-  bool _hover = false;
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    return Tooltip(
-      message: widget.testing ? '测速中...' : '一键测速',
-      child: MouseRegion(
-        cursor: widget.testing ? MouseCursor.defer : SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTap: widget.testing ? null : widget.onTap,
-          child: AnimatedScale(
-            scale: _pressed ? 0.95 : (_hover && !widget.testing ? 1.05 : 1.0),
-            duration: const Duration(milliseconds: 150),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              width: widget.size,
-              height: widget.size,
-              decoration: BoxDecoration(
-                color: cx.accent,
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: cx.accent.withValues(alpha: 0.35),
-                    blurRadius: 16,
-                    spreadRadius: -4,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: Center(
-                child: widget.testing
-                    ? SizedBox(
-                        width: widget.size * 0.4,
-                        height: widget.size * 0.4,
-                        child: const CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation(Colors.white),
-                        ),
-                      )
-                    : Icon(
-                        LucideIcons.zap,
-                        size: widget.size * 0.4,
-                        color: Colors.white,
-                      ),
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

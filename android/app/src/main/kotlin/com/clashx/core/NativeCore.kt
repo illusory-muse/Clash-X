@@ -17,6 +17,4 @@ object NativeCore {
     ): String?
 
     external fun stop()
-
-    external fun isRunning(): Int
 }

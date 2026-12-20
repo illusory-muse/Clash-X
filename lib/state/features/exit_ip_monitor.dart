@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/models.dart';
 import '../../services/mihomo_api.dart';
+import '../../utils/format.dart';
 
 /// Serializes exit-IP probes, retries transient failures after startup, and
 /// invalidates stale in-flight results when the core session changes.
@@ -14,20 +15,17 @@ class ExitIpMonitor {
     required bool Function() probeDirect,
     required VoidCallback onChanged,
     required void Function(String message) onToast,
-    required String Function(Object error) describeError,
   }) : _apiProvider = apiProvider,
        _canProbe = canProbe,
        _probeDirect = probeDirect,
        _onChanged = onChanged,
-       _onToast = onToast,
-       _describeError = describeError;
+       _onToast = onToast;
 
   final MihomoApi? Function() _apiProvider;
   final bool Function() _canProbe;
   final bool Function() _probeDirect;
   final VoidCallback _onChanged;
   final void Function(String message) _onToast;
-  final String Function(Object error) _describeError;
 
   ExitIpInfo? info;
   bool checking = false;
@@ -75,9 +73,7 @@ class ExitIpMonitor {
       }
       if (epoch != _epoch) return;
       if (lastError != null) {
-        error = lastError is ExitIpException
-            ? lastError.message
-            : _describeError(lastError);
+        error = errorText(lastError);
       }
     } finally {
       if (epoch == _epoch) {
@@ -111,21 +107,13 @@ class ExitIpMonitor {
         return;
       }
       info = result;
-    } on ExitIpException catch (e) {
-      if (!_isCurrent(epoch)) return;
-      if (direct != _probeDirect()) {
-        _pending = true;
-        return;
-      }
-      error = e.message;
-      if (!silent) _onToast(e.message);
     } catch (e) {
       if (!_isCurrent(epoch)) return;
       if (direct != _probeDirect()) {
         _pending = true;
         return;
       }
-      error = _describeError(e);
+      error = errorText(e);
       if (!silent) _onToast(error!);
     } finally {
       if (epoch == _epoch) {
@@ -145,8 +133,7 @@ class ExitIpMonitor {
     });
   }
 
-  bool _isCurrent(int epoch) =>
-      !_disposed && epoch == _epoch && _canProbe();
+  bool _isCurrent(int epoch) => !_disposed && epoch == _epoch && _canProbe();
 
   void _rescheduleIfPending() {
     if (_disposed) return;

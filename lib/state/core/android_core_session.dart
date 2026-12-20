@@ -1,0 +1,144 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../../models/models.dart';
+import '../../services/android_vpn.dart';
+import '../../services/platform_adapter.dart';
+import '../../utils/format.dart';
+import 'core_session.dart';
+
+class AndroidCoreSession extends CoreSession {
+  AndroidCoreSession(
+    super.api, {
+    super.mixedPort,
+    required this.homeDir,
+    required this.runtimePath,
+    required this.settings,
+  });
+
+  final String homeDir;
+  final String runtimePath;
+  final AppSettings settings;
+
+  @override
+  Future<CoreStatus> start(VoidCallback onExit) async {
+    await _startLocal();
+    return _waitReady(false);
+  }
+
+  Future<void> _startLocal() => AndroidVpnBridge.startCore(
+    homeDir: homeDir,
+    configPath: runtimePath,
+    controller: Uri.parse(api.baseUrl).authority,
+    secret: api.secret,
+  );
+
+  @override
+  Future<void> stop({required bool fast}) => AndroidVpnBridge.stopVpn();
+
+  @override
+  Future<CoreStatus> checkHealth() async {
+    final state = await AndroidVpnBridge.getState();
+    if (!state.running) throw CoreStopped(state.error ?? '内核服务已停止');
+    if (!state.started) throw CoreException('内核服务正在启动');
+    final status = await super.checkHealth();
+    return CoreStatus(status.version, vpnActive: state.vpnActive);
+  }
+
+  // The service acknowledges the native operation. Its HTTP listener may
+  // become reachable slightly later, independently of command completion.
+  Future<CoreStatus> waitForRecovery() => _waitReady(null);
+
+  Future<CoreStatus> _waitReady(bool? expectVpn) async {
+    final elapsed = Stopwatch()..start();
+    while (!closed) {
+      try {
+        final status = await checkHealth();
+        if (expectVpn != null && status.vpnActive != expectVpn) {
+          throw CoreException(expectVpn ? 'VPN 未成功开启' : 'VPN 未成功关闭');
+        }
+        return status;
+      } on CoreException {
+        rethrow;
+      } catch (_) {
+        if (elapsed.elapsed >= const Duration(seconds: 25)) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
+    throw CoreStopped('内核服务已停止');
+  }
+
+  Future<CoreStatus> switchVpn(bool enable) async {
+    if (enable && !await AndroidVpnBridge.prepareVpn()) {
+      throw CoreException('需要授予 VPN 权限才能开启');
+    }
+    if (closed) throw CoreStopped('内核服务已停止');
+    await _setVpn(enable);
+    return _waitReady(enable);
+  }
+
+  Future<void> _setVpn(bool enable) => AndroidVpnBridge.setVpnEnabled(
+    enable,
+    perAppMode: settings.effectivePerAppMode,
+    packages: settings.perAppSelected,
+  );
+
+  Future<String> _readRuntime() async {
+    final yaml = await PlatformAdapter.readText(runtimePath);
+    if (yaml == null) throw CoreException('无法读取当前运行时配置');
+    if (closed) throw CoreStopped('内核服务已停止');
+    return yaml;
+  }
+
+  @override
+  Future<void> setMode(String mode, String Function() runtimeYaml) async {
+    final previous = await _readRuntime();
+    await PlatformAdapter.writeText(runtimePath, runtimeYaml());
+    try {
+      await api.cxSetMode(mode);
+    } catch (_) {
+      await PlatformAdapter.writeText(runtimePath, previous);
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> applyConfig(String yaml) async {
+    final previous = await _readRuntime();
+    if (previous == yaml) return;
+    final state = await AndroidVpnBridge.getState();
+    if (closed) throw CoreStopped('内核服务已停止');
+    try {
+      await PlatformAdapter.writeText(runtimePath, yaml);
+      await _reload(state.vpnActive);
+    } catch (error) {
+      await PlatformAdapter.writeText(runtimePath, previous);
+      if (!closed) {
+        try {
+          await _startLocal();
+          if (state.vpnActive) {
+            await _reload(true);
+          } else {
+            await _waitReady(false);
+          }
+        } catch (rollback) {
+          throw CoreException(
+            '${errorText(error)}；恢复配置失败：${errorText(rollback)}',
+          );
+        }
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _reload(bool vpn) async {
+    if (closed) throw CoreStopped('内核服务已停止');
+    if (vpn) {
+      await _setVpn(true);
+    } else {
+      await _startLocal();
+    }
+    await _waitReady(vpn);
+  }
+}

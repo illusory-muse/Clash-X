@@ -124,15 +124,13 @@ ParsedProxies parseProxies(
   final groupNames = entries.values
       .where((e) => e.isGroup)
       .map((e) => e.name)
-      .toList();
-  final ordered = <String>[];
-  for (final name in preferredGroupOrder) {
-    if (groupNames.contains(name) && !ordered.contains(name)) ordered.add(name);
-  }
-  for (final name in groupNames) {
-    if (name != 'GLOBAL' && !ordered.contains(name)) ordered.add(name);
-  }
-  if (groupNames.contains('GLOBAL')) ordered.add('GLOBAL');
+      .toSet();
+  final hasGlobal = groupNames.remove('GLOBAL');
+  final ordered = <String>{
+    ...preferredGroupOrder.where(groupNames.contains),
+    ...groupNames,
+    if (hasGlobal) 'GLOBAL',
+  };
 
   final groups = <ProxyGroup>[];
   for (final groupName in ordered) {

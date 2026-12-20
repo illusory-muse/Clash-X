@@ -22,12 +22,12 @@ class Profile {
 #   - { name: MyGroup, type: select, proxies: [MyNode, DIRECT] }
 ''';
 
-  String id;
-  String name;
-  String url;
-  String rawYaml;
-  String overrideYaml;
-  DateTime updatedAt;
+  final String id;
+  final String name;
+  final String url;
+  final String rawYaml;
+  final String overrideYaml;
+  final DateTime updatedAt;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -158,6 +158,17 @@ class ProxyEntry {
   final List<int> history;
   final String providerName;
 
+  ProxyEntry withDelay(int result) => ProxyEntry(
+    name: name,
+    type: type,
+    now: now,
+    all: all,
+    delay: result,
+    alive: result > 0,
+    history: [...history, result],
+    providerName: providerName,
+  );
+
   bool get hasProvider => providerName.isNotEmpty;
 
   bool get isGroup => groupTypes.contains(type);
@@ -187,6 +198,14 @@ class ProxyGroup {
   final String now;
   final List<String> all;
   final List<ProxyEntry> nodes;
+
+  ProxyGroup withSelection(String selection) => ProxyGroup(
+    name: name,
+    type: type,
+    now: selection,
+    all: all,
+    nodes: nodes,
+  );
 
   bool get canSelect => type == 'Selector';
 

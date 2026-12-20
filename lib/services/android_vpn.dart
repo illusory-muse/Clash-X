@@ -3,21 +3,17 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 
 class AndroidVpnState {
-  AndroidVpnState({
+  const AndroidVpnState({
     required this.running,
     required this.started,
-    required this.fd,
-    this.vpnActive = false,
+    required this.vpnActive,
     this.error,
-    this.generation = 0,
   });
 
   final bool running;
   final bool started;
-  final int fd;
   final bool vpnActive;
   final String? error;
-  final int generation;
 }
 
 class AndroidVpnBridge {
@@ -28,58 +24,66 @@ class AndroidVpnBridge {
     return result ?? false;
   }
 
+  static Future<void> _command(
+    String method, [
+    Map<String, Object>? args,
+  ]) async {
+    try {
+      final completed = await _channel
+          .invokeMethod<bool>(method, args)
+          .timeout(
+            const Duration(seconds: 25),
+            onTimeout: () => throw CoreException('内核服务操作超时'),
+          );
+      if (completed != true) throw CoreException('内核服务未确认操作成功');
+    } on PlatformException catch (error) {
+      throw CoreException(error.message ?? error.code);
+    }
+  }
+
   static Future<void> startCore({
     required String homeDir,
     required String configPath,
     required String controller,
     required String secret,
-    required String perAppMode,
-    required List<String> packages,
-  }) async {
-    await _channel.invokeMethod('startCore', {
-      'homeDir': homeDir,
-      'configPath': configPath,
-      'controller': controller,
-      'secret': secret,
-      'perAppMode': perAppMode,
-      'packages': packages,
-    });
-  }
+  }) => _command('startCore', {
+    'homeDir': homeDir,
+    'configPath': configPath,
+    'controller': controller,
+    'secret': secret,
+  });
 
   static Future<void> setVpnEnabled(
     bool enabled, {
-    String? perAppMode,
-    List<String>? packages,
-  }) async {
-    await _channel.invokeMethod('setVpnEnabled', {
-      'enabled': enabled,
-      if (perAppMode != null) 'perAppMode': perAppMode,
-      if (packages != null) 'packages': packages,
-    });
-  }
+    required String perAppMode,
+    required List<String> packages,
+  }) => _command('setVpnEnabled', {
+    'enabled': enabled,
+    'perAppMode': perAppMode,
+    'packages': packages,
+  });
 
-  /// Kept for compatibility; stops the foreground core service completely.
-  static Future<void> stopVpn() async {
-    await _channel.invokeMethod('stopVpn');
-  }
+  static Future<void> stopVpn() => _command('stopVpn');
 
   static Future<AndroidVpnState> getState() async {
-    try {
-      final map = await _channel.invokeMapMethod<String, dynamic>('getVpnState');
-      if (map == null) {
-        return AndroidVpnState(running: false, started: false, fd: 0);
-      }
+    final map = await _channel.invokeMapMethod<String, dynamic>('getVpnState');
+    if (map
+        case {
+          'running': bool running,
+          'started': bool started,
+          'vpnActive': bool vpnActive,
+        }
+        when (!started || running) &&
+            (!vpnActive || started) &&
+            (map['error'] == null || map['error'] is String)) {
       return AndroidVpnState(
-        running: map['running'] == true,
-        started: map['started'] == true,
-        fd: (map['fd'] as num?)?.toInt() ?? 0,
-        vpnActive: map['vpnActive'] == true,
+        running: running,
+        started: started,
+        vpnActive: vpnActive,
         error: map['error'] as String?,
-        generation: (map['generation'] as num?)?.toInt() ?? 0,
       );
-    } on MissingPluginException {
-      return AndroidVpnState(running: false, started: false, fd: 0);
     }
+    throw CoreException('无法读取 Android 内核状态');
   }
 
   static Future<List<InstalledApp>> getInstalledApps() async {

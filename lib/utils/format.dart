@@ -1,5 +1,11 @@
 import 'package:yaml/yaml.dart';
 
+String errorText(Object error) {
+  if (error is FormatException) return error.message;
+  final text = error.toString();
+  return text.startsWith('Exception: ') ? text.substring(11) : text;
+}
+
 class ValueUnit {
   const ValueUnit(this.value, this.unit);
   final String value;

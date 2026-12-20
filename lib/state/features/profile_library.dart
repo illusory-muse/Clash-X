@@ -1,264 +1,201 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
-import '../../models/models.dart';
+
 import '../../domain/runtime_config.dart';
+import '../../models/models.dart';
 import '../../services/key_value_store.dart';
 import '../../services/subscription.dart';
+import '../../utils/format.dart';
+import '../serial_executor.dart';
 
-/// Owns the profile list, active selection, persistence, validation and
-/// subscription refresh workflows. Core apply/reload is delegated to a callback
-/// so this feature stays independent from the controller lifecycle.
+/// Downloads may overlap. Changes to the library, the persisted selection and
+/// the running core are committed in order, using the latest local overrides.
 class ProfileLibrary {
   ProfileLibrary({
     required KeyValueStore storage,
-    required AppSettings Function() settingsProvider,
-    required bool Function() runningProvider,
-    required bool Function() isAndroidProvider,
-    required int Function() androidFdProvider,
     required Future<void> Function() applyActiveProfile,
     required VoidCallback onChanged,
     required void Function(String message) onToast,
-    required String Function(Object error) describeError,
-    required VoidCallback onRefreshProxies,
+    Future<String> Function(String) fetch = SubscriptionFetcher.fetch,
   }) : _storage = storage,
-       _settingsProvider = settingsProvider,
-       _runningProvider = runningProvider,
-       _isAndroidProvider = isAndroidProvider,
-       _androidFdProvider = androidFdProvider,
        _applyActiveProfile = applyActiveProfile,
        _onChanged = onChanged,
        _onToast = onToast,
-       _describeError = describeError,
-       _onRefreshProxies = onRefreshProxies;
+       _fetch = fetch;
 
-  static const String _profilesKey = 'cx_profiles_v1';
-  static const String _activeProfileKey = 'cx_active_profile_v1';
+  static const _profilesKey = 'cx_profiles_v1';
+  static const _activeProfileKey = 'cx_active_profile_v1';
 
   final KeyValueStore _storage;
-  final AppSettings Function() _settingsProvider;
-  final bool Function() _runningProvider;
-  final bool Function() _isAndroidProvider;
-  final int Function() _androidFdProvider;
   final Future<void> Function() _applyActiveProfile;
   final VoidCallback _onChanged;
   final void Function(String message) _onToast;
-  final String Function(Object error) _describeError;
-  final VoidCallback _onRefreshProxies;
+  final Future<String> Function(String) _fetch;
+  final _changes = SerialExecutor();
 
   List<Profile> profiles = [];
   String activeProfileId = '';
   final Set<String> updatingProfiles = {};
 
-  Profile? get activeProfileOrNull {
-    if (profiles.isEmpty) return null;
-    return profiles.firstWhere(
-      (e) => e.id == activeProfileId,
-      orElse: () => profiles.first,
-    );
-  }
+  Profile? get activeProfileOrNull =>
+      profiles.isEmpty ? null : _find(activeProfileId) ?? profiles.first;
 
   void load() {
     profiles = Profile.decodeList(_storage.getString(_profilesKey) ?? '');
     activeProfileId = _storage.getString(_activeProfileKey) ?? '';
-    if (profiles.isEmpty) {
-      activeProfileId = '';
-    } else if (!profiles.any((e) => e.id == activeProfileId)) {
-      activeProfileId = profiles.first.id;
-    }
+    activeProfileId = activeProfileOrNull?.id ?? '';
   }
 
-  Future<void> persist() async {
-    await _storage.setString(_profilesKey, Profile.encodeList(profiles));
-    await _storage.setString(_activeProfileKey, activeProfileId);
-  }
+  Profile? _find(String id) => profiles.where((p) => p.id == id).firstOrNull;
 
-  Profile? find(String id) {
-    for (final profile in profiles) {
-      if (profile.id == id) return profile;
-    }
-    return null;
-  }
-
-  Future<void> select(String id) async {
-    final profile = find(id);
-    if (profile == null) return;
-    if (activeProfileId == id) return;
+  Future<void> _commit(List<Profile> next, String nextId) async {
+    final previous = profiles;
     final previousId = activeProfileId;
-    activeProfileId = id;
-    await persist();
-    _onChanged();
-    if (_runningProvider()) {
+    final previousActive = activeProfileOrNull;
+    final listChanged = !identical(previous, next);
+    final selectionChanged = previousId != nextId;
+
+    Future<void> persist(List<Profile> list, String id) async {
+      if (listChanged) {
+        await _storage.setString(_profilesKey, Profile.encodeList(list));
+      }
+      if (selectionChanged) await _storage.setString(_activeProfileKey, id);
+    }
+
+    var applying = false;
+    try {
+      await persist(next, nextId);
+      profiles = next;
+      activeProfileId = nextId;
+      applying = !identical(previousActive, activeProfileOrNull);
+      if (applying) await _applyActiveProfile();
+    } catch (error) {
+      profiles = previous;
+      activeProfileId = previousId;
+      final failures = <String>[];
       try {
-        await _applyActiveProfile();
+        await persist(previous, previousId);
       } catch (e) {
-        activeProfileId = previousId;
-        await persist();
-        _onChanged();
+        failures.add('恢复已保存的配置失败：${errorText(e)}');
+      }
+      if (applying) {
         try {
           await _applyActiveProfile();
-        } catch (_) {}
-        _onToast('切换配置失败：${_describeError(e)}');
+        } catch (e) {
+          failures.add('恢复内核配置失败：${errorText(e)}');
+        }
       }
-      _onRefreshProxies();
-    } else {
+      if (failures.isNotEmpty) {
+        throw CoreException([errorText(error), ...failures].join('；'));
+      }
+      rethrow;
+    } finally {
+      _onChanged();
     }
   }
+
+  Future<void> select(String id) => _changes.run(() async {
+    if (activeProfileId == id || _find(id) == null) return;
+    try {
+      await _commit(profiles, id);
+    } catch (e) {
+      _onToast('切换配置失败：${errorText(e)}');
+    }
+  });
 
   Future<void> save({
     required String profileId,
     String? rawYaml,
     String? overrideYaml,
-  }) async {
-    final idx = profiles.indexWhere((p) => p.id == profileId);
-    if (idx < 0) throw CoreException('配置不存在');
-    final old = profiles[idx];
-    final newRaw = rawYaml ?? old.rawYaml;
-    final yamlError = validateYamlFragment(newRaw);
-    if (yamlError != null) {
-      throw FormatException(yamlError);
-    }
+  }) => _changes.run(() async {
+    final old = _find(profileId);
+    if (old == null) throw CoreException('配置不存在');
+    final yamlError = validateYamlFragment(rawYaml ?? old.rawYaml);
+    if (yamlError != null) throw FormatException(yamlError);
     if (overrideYaml != null) {
-      final overrideError = validateYamlFragment(
-        overrideYaml,
-        allowEmpty: true,
-      );
-      if (overrideError != null) {
-        throw FormatException('覆写配置：$overrideError');
-      }
+      final error = validateYamlFragment(overrideYaml, allowEmpty: true);
+      if (error != null) throw FormatException('覆写配置：$error');
     }
+    await _replace(old, rawYaml: rawYaml, overrideYaml: overrideYaml);
+  });
+
+  Future<void> _replace(
+    Profile old, {
+    String? rawYaml,
+    String? overrideYaml,
+    DateTime? refreshedAt,
+  }) {
     final updated = Profile(
       id: old.id,
       name: old.name,
       url: old.url,
-      rawYaml: newRaw,
+      rawYaml: rawYaml ?? old.rawYaml,
       overrideYaml: overrideYaml ?? old.overrideYaml,
-      updatedAt: old.updatedAt,
+      updatedAt: refreshedAt ?? old.updatedAt,
     );
-    profiles[idx] = updated;
-    await persist();
-    final isActive = activeProfileId == profileId;
-    final running = _runningProvider();
-    if (isActive && running) {
-      try {
-        await _applyActiveProfile();
-      } catch (e) {
-        profiles[idx] = old;
-        await persist();
-        try {
-          await _applyActiveProfile();
-        } catch (_) {}
-        rethrow;
-      }
-    }
-    if (isActive && !running) {
-      try {
-        buildRuntimeConfig(
-          profile: updated,
-          settings: _settingsProvider(),
-          isAndroid: _isAndroidProvider(),
-          androidFd: _androidFdProvider() > 0 ? _androidFdProvider() : 1,
-        );
-      } catch (e) {
-        profiles[idx] = old;
-        await persist();
-        rethrow;
-      }
-    }
-    _onChanged();
+    return _commit([
+      for (final profile in profiles) profile == old ? updated : profile,
+    ], activeProfileId);
   }
 
   Future<void> addUrl({required String name, required String url}) async {
-    final raw = await SubscriptionFetcher.fetch(url);
-    final trimmedUrl = url.trim();
-    var finalName = name.trim();
-    if (finalName.isEmpty) {
-      final host = Uri.tryParse(trimmedUrl)?.host ?? '';
-      finalName = host.isNotEmpty ? host : '订阅配置';
-    }
-    final profile = Profile(
-      id: 'p_${DateTime.now().millisecondsSinceEpoch}',
-      name: finalName,
-      url: trimmedUrl,
-      rawYaml: raw,
-      overrideYaml: Profile.defaultOverrideYaml,
-      updatedAt: DateTime.now(),
-    );
-    await _addAndActivate(profile);
+    final raw = await _fetch(url);
+    final trimmed = url.trim();
+    final host = Uri.tryParse(trimmed)?.host ?? '';
+    final customName = name.trim();
+    final fallback = host.isEmpty ? '订阅配置' : host;
+    await _add(customName.isEmpty ? fallback : customName, raw, trimmed);
   }
 
   Future<void> addLocal({required String name, required String content}) async {
-    final yamlError = validateYamlFragment(content);
-    if (yamlError != null) throw FormatException(yamlError);
-    var finalName = name.trim();
-    if (finalName.isEmpty) finalName = '本地配置';
-    final profile = Profile(
-      id: 'p_${DateTime.now().millisecondsSinceEpoch}',
-      name: finalName,
-      url: '',
-      rawYaml: content,
-      overrideYaml: Profile.defaultOverrideYaml,
-      updatedAt: DateTime.now(),
-    );
-    await _addAndActivate(profile);
+    final error = validateYamlFragment(content);
+    if (error != null) throw FormatException(error);
+    await _add(name.trim().isEmpty ? '本地配置' : name.trim(), content, '');
   }
 
-  Future<void> _addAndActivate(Profile profile) async {
-    final oldProfiles = List<Profile>.from(profiles);
-    final oldActive = activeProfileId;
-    profiles = [profile, ...profiles];
-    activeProfileId = profile.id;
-    await persist();
-    if (_runningProvider()) {
-      try {
-        await _applyActiveProfile();
-      } catch (e) {
-        profiles = oldProfiles;
-        activeProfileId = oldActive;
-        await persist();
-        rethrow;
-      }
-    }
-    _onChanged();
-  }
+  Future<void> _add(String name, String raw, String url) =>
+      _changes.run(() async {
+        final now = DateTime.now();
+        final profile = Profile(
+          id: 'p_${now.microsecondsSinceEpoch}',
+          name: name,
+          url: url,
+          rawYaml: raw,
+          updatedAt: now,
+        );
+        await _commit([profile, ...profiles], profile.id);
+      });
 
   Future<bool> update(String id) async {
-    final profile = find(id);
-    if (profile == null) return false;
+    final profile = _find(id);
+    if (profile == null || updatingProfiles.contains(id)) return false;
     if (profile.url.trim().isEmpty) {
       _onToast('「${profile.name}」是本地配置，无法在线更新');
       return false;
     }
-    if (updatingProfiles.contains(id)) return false;
     updatingProfiles.add(id);
     _onChanged();
     try {
-      final raw = await SubscriptionFetcher.fetch(profile.url);
-      final idx = profiles.indexWhere((p) => p.id == id);
-      if (idx < 0) return false;
-      final current = profiles[idx];
-      profiles[idx] = Profile(
-        id: current.id,
-        name: current.name,
-        url: current.url,
-        rawYaml: raw,
-        overrideYaml: current.overrideYaml,
-        updatedAt: DateTime.now(),
-      );
-      await persist();
-      if (activeProfileId == id && _runningProvider()) {
-        await _applyActiveProfile();
-      }
-      if (activeProfileId == id) _onRefreshProxies();
-      _onChanged();
-      return true;
+      return await _refresh(profile);
     } catch (e) {
-      _onToast('更新失败：${_describeError(e)}');
+      _onToast('更新失败：${errorText(e)}');
       return false;
     } finally {
       updatingProfiles.remove(id);
       _onChanged();
     }
+  }
+
+  Future<bool> _refresh(Profile source) async {
+    final raw = await _fetch(source.url);
+    return _changes.run(() async {
+      final current = _find(source.id);
+      if (current == null) return false;
+      if (current.rawYaml != source.rawYaml) {
+        throw CoreException('下载期间已编辑原始配置，请重新更新');
+      }
+      await _replace(current, rawYaml: raw, refreshedAt: DateTime.now());
+      return true;
+    });
   }
 
   Future<void> updateAll() async {
@@ -267,68 +204,39 @@ class ProfileLibrary {
       _onToast('没有可在线更新的订阅');
       return;
     }
-    for (final target in targets) {
-      updatingProfiles.add(target.id);
-    }
+    targets.removeWhere((p) => updatingProfiles.contains(p.id));
+    if (targets.isEmpty) return;
+    updatingProfiles.addAll(targets.map((p) => p.id));
     _onChanged();
     var success = 0;
     var failed = 0;
-    var activeChanged = false;
+    String? firstError;
     for (final target in targets) {
       try {
-        final raw = await SubscriptionFetcher.fetch(target.url);
-        final idx = profiles.indexWhere((p) => p.id == target.id);
-        if (idx >= 0) {
-          final current = profiles[idx];
-          profiles[idx] = Profile(
-            id: current.id,
-            name: current.name,
-            url: current.url,
-            rawYaml: raw,
-            overrideYaml: current.overrideYaml,
-            updatedAt: DateTime.now(),
-          );
-          if (current.id == activeProfileId) activeChanged = true;
-          success++;
-        }
-      } catch (_) {
-        failed++;
-      }
-      updatingProfiles.remove(target.id);
-      _onChanged();
-    }
-    await persist();
-    if (activeChanged && _runningProvider()) {
-      try {
-        await _applyActiveProfile();
+        if (await _refresh(target)) success++;
       } catch (e) {
-        _onToast('订阅已下载，但应用到内核失败：${_describeError(e)}');
+        failed++;
+        firstError ??= '「${target.name}」${errorText(e)}';
+      } finally {
+        updatingProfiles.remove(target.id);
         _onChanged();
-        return;
       }
     }
-    if (activeChanged) _onRefreshProxies();
-    _onChanged();
-    if (failed > 0) {
-      _onToast('已更新 $success 个订阅，$failed 个失败');
+    if (firstError != null) {
+      _onToast('已更新 $success 个订阅，$failed 个失败：$firstError');
     }
   }
 
-  Future<void> delete(String id) async {
-    final wasActive = activeProfileId == id;
-    profiles.removeWhere((p) => p.id == id);
-    if (wasActive) {
-      activeProfileId = profiles.isEmpty ? '' : profiles.first.id;
+  Future<void> delete(String id) => _changes.run(() async {
+    if (_find(id) == null) return;
+    final next = profiles.where((p) => p.id != id).toList();
+    final nextId = id == activeProfileId
+        ? next.firstOrNull?.id ?? ''
+        : activeProfileId;
+    try {
+      await _commit(next, nextId);
+    } catch (e) {
+      _onToast('删除配置失败：${errorText(e)}');
     }
-    await persist();
-    _onChanged();
-    if (wasActive && _runningProvider()) {
-      try {
-        await _applyActiveProfile();
-      } catch (e) {
-        _onToast('配置已删除，但热重载失败：${_describeError(e)}');
-        return;
-      }
-    }
-  }
+  });
 }

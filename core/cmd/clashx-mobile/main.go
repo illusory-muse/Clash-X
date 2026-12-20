@@ -12,20 +12,18 @@ import (
 	"fmt"
 	"os"
 	"sync"
-	"syscall"
 	"unsafe"
 
 	"clashx/core/internal/cxcore"
 
 	"github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/hub"
 	"github.com/sirupsen/logrus"
+	"golang.org/x/sys/unix"
 )
 
 var (
-	stateMu      sync.Mutex
-	coreRunning  bool
-	protectHooks = false
+	stateMu     sync.Mutex
+	coreRunning bool
 )
 
 func main() {}
@@ -43,9 +41,6 @@ func goString(env unsafe.Pointer, jstr unsafe.Pointer) string {
 }
 
 func javaString(env unsafe.Pointer, text string) unsafe.Pointer {
-	if text == "" {
-		return nil
-	}
 	cs := C.CString(text)
 	defer C.cx_free(unsafe.Pointer(cs))
 	return C.cx_new_string(env, cs)
@@ -53,120 +48,74 @@ func javaString(env unsafe.Pointer, text string) unsafe.Pointer {
 
 //export Java_com_clashx_core_NativeCore_start
 func Java_com_clashx_core_NativeCore_start(env unsafe.Pointer, thiz unsafe.Pointer, homeDirJ unsafe.Pointer, configPathJ unsafe.Pointer, fd C.jint, vpn unsafe.Pointer, controllerJ unsafe.Pointer, secretJ unsafe.Pointer) unsafe.Pointer {
-	homeDir := goString(env, homeDirJ)
-	configPath := goString(env, configPathJ)
-	controller := goString(env, controllerJ)
-	secret := goString(env, secretJ)
-
-	// The fd handed over by Kotlin belongs to the native core once parsing
-	// succeeds (sing-tun closes it on StopAll). Any early failure must close it
-	// here so Android can tear the VPN interface down.
-	useVpn := vpn != nil
-	pendingFd := int(fd)
-	if !useVpn {
-		pendingFd = 0
-	}
-	closePending := func() {
-		if pendingFd > 0 {
-			_ = syscall.Close(pendingFd)
-			pendingFd = 0
-		}
-	}
-	fail := func(err error) unsafe.Pointer {
-		closePending()
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	err := startCore(env, vpn, int(fd), goString(env, homeDirJ), goString(env, configPathJ), goString(env, controllerJ), goString(env, secretJ))
+	if err != nil {
 		return javaString(env, err.Error())
 	}
+	coreRunning = true
+	return nil
+}
 
-	if homeDir == "" || configPath == "" || controller == "" {
-		return fail(errors.New("缺少核心启动参数"))
+func startCore(env, vpn unsafe.Pointer, fd int, home, path, controller, secret string) (err error) {
+	if (vpn == nil && fd != 0) || (vpn != nil && fd <= 2) {
+		return fmt.Errorf("无效的 VPN 文件描述符: %d", fd)
 	}
-	if useVpn && pendingFd <= 2 {
-		return fail(fmt.Errorf("无效的 VPN 文件描述符: %d", pendingFd))
+	applying := false
+	if vpn != nil {
+		// Before apply we own the detached descriptor. During apply sing-tun
+		// may consume and close it even on error. Never close a reused socket.
+		defer func() {
+			if err != nil && (!applying || unix.IoctlIfreq(fd, unix.TUNGETIFF, &unix.Ifreq{}) == nil) {
+				_ = unix.Close(fd)
+			}
+		}()
 	}
-	if err := os.MkdirAll(homeDir, 0o755); err != nil {
-		return fail(fmt.Errorf("无法创建数据目录: %w", err))
-	}
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		return fail(fmt.Errorf("无法读取运行时配置: %w", err))
-	}
-	patched, err := patchTunForFD(raw, pendingFd, useVpn)
-	if err != nil {
-		return fail(err)
-	}
-
-	stateMu.Lock()
 	if coreRunning {
-		stateMu.Unlock()
-		return fail(errors.New("内核已在运行"))
+		return errors.New("内核已在运行")
 	}
-	stateMu.Unlock()
-
-	attached := false
-	if useVpn {
-		if rc := C.cx_jni_attach(env, vpn); rc != 0 {
-			return fail(fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc)))
-		}
-		attached = true
-		if err := installProtectHook(); err != nil {
-			C.cx_jni_release(env)
-			return fail(err)
-		}
-		installPackageResolver()
+	if home == "" || path == "" || controller == "" || secret == "" {
+		return errors.New("缺少核心启动参数")
 	}
-
-	if err := cxcore.EnsureGeodata(homeDir); err != nil {
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return fmt.Errorf("无法创建数据目录: %w", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("无法读取运行时配置: %w", err)
+	}
+	if vpn != nil {
+		if err := attachVPN(env, vpn); err != nil {
+			return err
+		}
+		defer func() {
+			if err != nil {
+				detachVPN(env)
+			}
+		}()
+	}
+	if err := cxcore.EnsureGeodata(home); err != nil {
 		logrus.Warnf("[ClashX] seed geodata failed: %v", err)
 	}
-	constant.SetHomeDir(homeDir)
-	constant.SetConfig(configPath)
+	constant.SetHomeDir(home)
+	constant.SetConfig(path)
 	cxcore.RegisterRoutes()
-
-	if err := hub.Parse(
-		patched,
-		hub.WithExternalController(controller),
-		hub.WithSecret(secret),
-	); err != nil {
-		removePackageResolver()
-		removeProtectHook()
-		if attached {
-			C.cx_jni_release(env)
-		}
-		if pendingFd > 0 {
-			_ = syscall.Close(pendingFd)
-			pendingFd = 0
-		}
-		return fail(fmt.Errorf("Mihomo 内核启动失败: %w", err))
+	cfg, err := cxcore.ParseMobileConfig(raw, controller, secret, fd)
+	if err != nil {
+		return fmt.Errorf("Mihomo 内核启动失败: %w", err)
 	}
-
-	stateMu.Lock()
-	coreRunning = true
-	pendingFd = 0
-	stateMu.Unlock()
-	return nil
+	applying = true
+	return cxcore.ApplyMobileConfig(cfg)
 }
 
 //export Java_com_clashx_core_NativeCore_stop
 func Java_com_clashx_core_NativeCore_stop(env unsafe.Pointer, thiz unsafe.Pointer) {
 	stateMu.Lock()
-	wasRunning := coreRunning
-	coreRunning = false
-	stateMu.Unlock()
-	if wasRunning {
-		// StopAll -> listener.Cleanup -> sing-tun Close closes the TUN fd.
-		cxcore.StopAll()
-	}
-	removePackageResolver()
-	removeProtectHook()
-	C.cx_jni_release(env)
-}
-
-//export Java_com_clashx_core_NativeCore_isRunning
-func Java_com_clashx_core_NativeCore_isRunning(env unsafe.Pointer, thiz unsafe.Pointer) C.jint {
-	stateMu.Lock()
 	defer stateMu.Unlock()
 	if coreRunning {
-		return 1
+		cxcore.StopAll()
+		detachVPN(env)
+		coreRunning = false
 	}
-	return 0
 }

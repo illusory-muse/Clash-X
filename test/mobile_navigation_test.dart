@@ -209,7 +209,8 @@ void main() {
 
     expect(find.text('编辑'), findsOneWidget);
     expect(find.text('覆写'), findsOneWidget);
-    expect(find.text('更新订阅'), findsOneWidget);
+    expect(find.text('更新'), findsOneWidget);
+    expect(find.text('更新订阅'), findsNothing);
     expect(find.text('删除'), findsOneWidget);
     expect(find.text('取消'), findsNothing);
 
