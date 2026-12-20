@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
-import '../views/profiles_view.dart' show showAddProfileModal;
+import '../views/profiles_view.dart'
+    show showAddProfileModal, showEditProfileModal;
 
 class _PaletteCommand {
   _PaletteCommand(this.label, this.tag, this.run);
@@ -39,6 +39,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
 
   List<_PaletteCommand> _commands() {
     final c = widget.controller;
+    if (!c.supportsProfiles) return [];
     final host = widget.hostContext;
     final list = <_PaletteCommand>[];
 
@@ -78,7 +79,11 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     list.addAll([
       _PaletteCommand('检查出口 IP', '核心', () => c.checkExitIp()),
       if (c.activeProfileOrNull != null) ...[
-        _PaletteCommand('编辑配置', '配置', () => c.openEditor(c.activeProfile.id)),
+        _PaletteCommand(
+          '编辑配置',
+          '配置',
+          () => showEditProfileModal(host, c, c.activeProfile),
+        ),
         _PaletteCommand(
           '覆写配置',
           '配置',
@@ -115,98 +120,88 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   }
 
   void _execute(_PaletteCommand cmd) {
+    final c = widget.controller;
+    final host = widget.hostContext;
     Navigator.of(context).pop();
-    Future<void>.microtask(cmd.run);
+    Future<void>.microtask(() {
+      if (host.mounted && c.supportsProfiles) cmd.run();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
     final results = _filtered();
-    return Focus(
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            event.logicalKey == LogicalKeyboardKey.escape) {
-          Navigator.of(context).pop();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
-            child: Row(
-              children: [
-                Icon(LucideIcons.search, size: 16, color: cx.text3),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _input,
-                    autofocus: true,
-                    cursorColor: cx.accent,
-                    style: context.text(size: 13, weight: FontWeight.w500),
-                    onChanged: (v) => setState(() => _query = v),
-                    onSubmitted: (_) {
-                      if (results.isNotEmpty) _execute(results.first);
-                    },
-                    decoration: InputDecoration(
-                      isCollapsed: true,
-                      border: InputBorder.none,
-                      hintText: '切换 TUN、系统代理、节点、或编辑配置...',
-                      hintStyle: context.text(size: 13, color: cx.text3),
-                    ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+          child: Row(
+            children: [
+              Icon(LucideIcons.search, size: 16, color: cx.text3),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _input,
+                  autofocus: true,
+                  cursorColor: cx.accent,
+                  style: context.text(size: 13, weight: FontWeight.w500),
+                  onChanged: (v) => setState(() => _query = v),
+                  onSubmitted: (_) {
+                    if (results.isNotEmpty) _execute(results.first);
+                  },
+                  decoration: InputDecoration(
+                    isCollapsed: true,
+                    border: InputBorder.none,
+                    hintText: '切换 TUN、系统代理、节点、或编辑配置...',
+                    hintStyle: context.text(size: 13, color: cx.text3),
                   ),
                 ),
-                const SizedBox(width: 8),
-                GestureDetector(
-                  onTap: () => Navigator.of(context).pop(),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: cx.glassSubtle,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      'ESC',
-                      style: context.text(
-                        size: 10,
-                        color: cx.text3,
-                        mono: true,
-                      ),
-                    ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () => Navigator.of(context).pop(),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cx.glassSubtle,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    'ESC',
+                    style: context.text(size: 10, color: cx.text3, mono: true),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          Divider(height: 1, thickness: 1, color: cx.borderSoft),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 312),
-            child: results.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      '无匹配命令',
-                      style: context.text(size: 12, color: cx.text3),
-                    ),
-                  )
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(6),
-                    child: Column(
-                      children: [
-                        for (final cmd in results)
-                          _PaletteRow(command: cmd, onTap: () => _execute(cmd)),
-                      ],
-                    ),
+        ),
+        Divider(height: 1, thickness: 1, color: cx.borderSoft),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 312),
+          child: results.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    '无匹配命令',
+                    style: context.text(size: 12, color: cx.text3),
                   ),
-          ),
-        ],
-      ),
+                )
+              : SingleChildScrollView(
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    children: [
+                      for (final cmd in results)
+                        _PaletteRow(command: cmd, onTap: () => _execute(cmd)),
+                    ],
+                  ),
+                ),
+        ),
+      ],
     );
   }
 }

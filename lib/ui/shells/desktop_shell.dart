@@ -5,16 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:window_manager/window_manager.dart';
 
-import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
-import '../views/connections_view.dart';
-import '../views/control_view.dart';
-import '../views/logs_view.dart';
-import '../views/profiles/profile_editor_view.dart';
-import '../views/profiles_view.dart';
-import '../views/proxies_view.dart';
+import '../views/control_view.dart' show AppScope;
 import '../widgets/common.dart';
+import 'wide_content.dart';
 
 enum DesktopStyle { macos, windows, linux }
 
@@ -57,7 +52,7 @@ class DesktopShell extends StatelessWidget {
           child: GlassBlur(
             color: context.cx.glassContent,
             blur: 22,
-            child: _ContentArea(style: style, controller: c),
+            child: _ContentArea(style: style),
           ),
         ),
       ],
@@ -425,50 +420,17 @@ class _RailItemState extends State<_RailItem> {
 }
 
 class _ContentArea extends StatelessWidget {
-  const _ContentArea({required this.style, required this.controller});
+  const _ContentArea({required this.style});
 
   final DesktopStyle style;
-  final AppController controller;
 
   @override
   Widget build(BuildContext context) {
-    final c = AppScope.of(context);
-    final editingId = c.editingProfileId;
-    final editing =
-        c.activeTab == 'profiles' &&
-        editingId != null &&
-        c.profiles.isNotEmpty;
-    final Profile? editingProfile = editing
-        ? c.profiles.firstWhere(
-            (p) => p.id == editingId,
-            orElse: () => c.profiles.first,
-          )
-        : null;
-    final animatedView = CxSlideOverlay(
-      overlayKey: editingProfile == null
-          ? null
-          : '${editingProfile.id}:${c.editingOverride}',
-      overlay: editingProfile == null
-          ? null
-          : GlassBlur(
-              color: context.cx.glassContent,
-              blur: 22,
-              child: ProfileEditorView(
-                key: ValueKey(
-                  '${editingProfile.id}_${c.editingOverride}',
-                ),
-                controller: c,
-                profile: editingProfile,
-                isOverride: c.editingOverride,
-                isMobile: false,
-              ),
-            ),
-      child: _baseView(c),
-    );
+    const content = WideContent();
     if (style == DesktopStyle.macos) {
       return Stack(
         children: [
-          Positioned.fill(child: animatedView),
+          Positioned.fill(child: content),
           Positioned(
             left: 0,
             right: 0,
@@ -514,7 +476,7 @@ class _ContentArea extends StatelessWidget {
               ],
             ),
           ),
-          Expanded(child: animatedView),
+          Expanded(child: content),
         ],
       );
     }
@@ -558,21 +520,10 @@ class _ContentArea extends StatelessWidget {
             ],
           ),
         ),
-        Expanded(child: animatedView),
+        Expanded(child: content),
       ],
     );
   }
-
-  Widget _baseView(AppController c) {
-    return switch (c.activeTab) {
-      'proxies' => ProxiesView(isMobile: false),
-      'profiles' => ProfilesView(isMobile: false),
-      'connections' => ConnectionsView(isMobile: false),
-      'logs' => LogsView(isMobile: false),
-      _ => ControlView(controller: c, isMobile: false),
-    };
-  }
-
 }
 
 class _WinCaptionButton extends StatefulWidget {

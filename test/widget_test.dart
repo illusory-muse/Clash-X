@@ -39,6 +39,41 @@ dns:
     expect(yaml, contains('MATCH,Proxy'));
   });
 
+  test('only listeners colliding with the managed port are removed', () {
+    final profile = Profile(
+      id: 'listen',
+      name: 'listen',
+      updatedAt: DateTime(2026),
+      rawYaml: 'port: 7890\nsocks-port: 7891\nredir-port: 7892\nrules: []',
+      overrideYaml: 'tproxy-port: 7890\nredir-port: 7890',
+    );
+    Map<String, dynamic> runtime(int port) => tryParseYamlMap(
+      buildRuntimeConfig(
+        profile: profile,
+        settings: AppSettings(),
+        isAndroid: false,
+        mixedPort: port,
+      ),
+    )!;
+    final standard = runtime(7890);
+    expect(standard['mixed-port'], 7890);
+    expect(standard['socks-port'], 7891);
+    for (final field in ['port', 'redir-port', 'tproxy-port']) {
+      expect(standard.containsKey(field), isFalse);
+      expect(runtime(7891)[field], 7890);
+    }
+    expect(runtime(7891).containsKey('socks-port'), isFalse);
+  });
+
+  test('Android mode writes only replace the top-level scalar', () {
+    const raw =
+        'name: 场景\nsub: {mode: global}\nmode: rule # mode\nentry: "001"\n';
+    expect(runtimeWithMode(raw, 'direct'), raw.replaceFirst('rule', 'direct'));
+    for (final invalid in ['', 'null', '# empty', 'mode: []', 'rules: []']) {
+      expect(() => runtimeWithMode(invalid, 'rule'), throwsFormatException);
+    }
+  });
+
   test('android local-only runtime still prepares DNS for later VPN mode', () {
     final yaml = buildRuntimeConfig(
       profile: null,
@@ -144,21 +179,25 @@ dns:
     expect(dns['fallback'], ['8.8.8.8']);
   });
 
-  test('Android runtime never persists a previous or imported TUN descriptor', () {
-    final profile = Profile(
-      id: 'p2',
-      name: 'Starter',
-      rawYaml: 'tun: {enable: true, file-descriptor: 42}\nrules: ["MATCH,DIRECT"]',
-      updatedAt: DateTime(2026, 1, 1),
-    );
-    final yaml = buildRuntimeConfig(
-      profile: profile,
-      settings: AppSettings(),
-      isAndroid: true,
-    );
-    expect(tryParseYamlMap(yaml)!['tun'], {'enable': false});
-    expect(yaml, isNot(contains('file-descriptor')));
-  });
+  test(
+    'Android runtime never persists a previous or imported TUN descriptor',
+    () {
+      final profile = Profile(
+        id: 'p2',
+        name: 'Starter',
+        rawYaml:
+            'tun: {enable: true, file-descriptor: 42}\nrules: ["MATCH,DIRECT"]',
+        updatedAt: DateTime(2026, 1, 1),
+      );
+      final yaml = buildRuntimeConfig(
+        profile: profile,
+        settings: AppSettings(),
+        isAndroid: true,
+      );
+      expect(tryParseYamlMap(yaml)!['tun'], {'enable': false});
+      expect(yaml, isNot(contains('file-descriptor')));
+    },
+  );
 
   test('empty runtime config starts core without a profile', () {
     final yaml = buildRuntimeConfig(
@@ -172,23 +211,26 @@ dns:
     expect(yaml, contains('enable: false'));
   });
 
-  test('override config is always retained, including legacy disabled profiles', () {
-    final profile = Profile.fromJson({
-      'id': 'legacy',
-      'name': 'Legacy',
-      'rawYaml': 'rules:\n  - MATCH,DIRECT\n',
-      'overrideYaml': 'rules+:\n  - DOMAIN,override.example,DIRECT\n',
-      'overrideEnabled': false,
-      'updatedAt': '2026-01-01T00:00:00.000',
-    });
-    final yaml = buildRuntimeConfig(
-      profile: profile,
-      settings: AppSettings(),
-      isAndroid: false,
-    );
-    final rules = (tryParseYamlMap(yaml)!['rules'] as List).cast<String>();
-    expect(rules.first, 'DOMAIN,override.example,DIRECT');
-  });
+  test(
+    'override config is always retained, including legacy disabled profiles',
+    () {
+      final profile = Profile.fromJson({
+        'id': 'legacy',
+        'name': 'Legacy',
+        'rawYaml': 'rules:\n  - MATCH,DIRECT\n',
+        'overrideYaml': 'rules+:\n  - DOMAIN,override.example,DIRECT\n',
+        'overrideEnabled': false,
+        'updatedAt': '2026-01-01T00:00:00.000',
+      });
+      final yaml = buildRuntimeConfig(
+        profile: profile,
+        settings: AppSettings(),
+        isAndroid: false,
+      );
+      final rules = (tryParseYamlMap(yaml)!['rules'] as List).cast<String>();
+      expect(rules.first, 'DOMAIN,override.example,DIRECT');
+    },
+  );
 
   test('settings keep master proxy state and migrate old settings', () {
     final migrated = AppSettings.fromJson({
@@ -207,7 +249,10 @@ dns:
     expect(round.proxyEnabled, isFalse);
     expect(round.resumeTunEnabled, isTrue);
     expect(round.resumeSystemProxyEnabled, isTrue);
-    final sized = AppSettings.fromJson({'windowWidth': 1280, 'windowHeight': 800});
+    final sized = AppSettings.fromJson({
+      'windowWidth': 1280,
+      'windowHeight': 800,
+    });
     expect(sized.windowWidth, 1280);
     expect(sized.windowHeight, 800);
     expect(sized.toJson()['windowWidth'], 1280);

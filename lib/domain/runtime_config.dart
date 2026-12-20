@@ -1,3 +1,4 @@
+import 'package:yaml/yaml.dart';
 import 'package:yaml_writer/yaml_writer.dart';
 
 import '../models/models.dart';
@@ -185,7 +186,12 @@ String buildRuntimeConfig({
   }
 
   merged['mode'] = settings.mode;
-  merged['mixed-port'] = mixedPort ?? settings.mixedPort;
+  final port = mixedPort ?? settings.mixedPort;
+  merged['mixed-port'] = port;
+  // Mihomo opens the individual inbound listeners before the mixed listener.
+  for (final key in ['port', 'socks-port', 'redir-port', 'tproxy-port']) {
+    if (merged[key] == port) merged.remove(key);
+  }
   merged['log-level'] = 'info';
   merged.putIfAbsent('allow-lan', () => false);
   merged.putIfAbsent('ipv6', () => false);
@@ -228,6 +234,20 @@ String buildRuntimeConfig({
   }
 
   return YamlWriter(allowUnquotedStrings: true).write(merged);
+}
+
+/// Android's mode endpoint changes only the mode, not the active profile.
+String runtimeWithMode(String current, String mode) {
+  final root = loadYamlNode(current);
+  final field = root is YamlMap ? root.nodes['mode'] : null;
+  if (field is! YamlScalar || field.value is! String) {
+    throw const FormatException('运行时配置缺少有效的模式');
+  }
+  return current.replaceRange(
+    field.span.start.offset,
+    field.span.end.offset,
+    mode,
+  );
 }
 
 /// Validates a user-edited YAML fragment and returns an error message or null.

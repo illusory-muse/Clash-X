@@ -171,6 +171,7 @@ class SoftIconButton extends StatefulWidget {
     this.bg,
     this.fg,
     this.radius = 8,
+    this.border,
     this.tooltip,
     this.danger = false,
     this.active = false,
@@ -184,6 +185,7 @@ class SoftIconButton extends StatefulWidget {
   final Color? bg;
   final Color? fg;
   final double radius;
+  final BoxBorder? border;
   final String? tooltip;
   final bool danger;
   final bool active;
@@ -221,6 +223,7 @@ class _SoftIconButtonState extends State<SoftIconButton> {
       padding: widget.padding == EdgeInsets.zero ? EdgeInsets.zero : null,
       decoration: BoxDecoration(
         color: bg,
+        border: widget.border,
         borderRadius: BorderRadius.circular(widget.radius),
       ),
       child: Center(
@@ -1009,31 +1012,26 @@ class _SoftButtonState extends State<SoftButton> {
 Future<T?> showGlassDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
+  AppController? controller,
   bool dismissible = true,
+  bool avoidKeyboard = false,
   double maxWidth = 420,
-}) {
+}) async {
   final cx = context.cx;
-  return showGeneralDialog<T>(
-    context: context,
-    barrierDismissible: false,
-    barrierLabel: 'dialog',
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final route = RawDialogRoute<T>(
+    barrierDismissible: dismissible,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.transparent,
     transitionDuration: const Duration(milliseconds: 200),
     pageBuilder: (dialogContext, animation, secondaryAnimation) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      );
+      final curved = animation.drive(CurveTween(curve: Curves.easeOutCubic));
       return Stack(
         children: [
           Positioned.fill(
             child: FadeTransition(
               opacity: curved,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: dismissible
-                    ? () => Navigator.of(dialogContext).pop()
-                    : null,
+              child: IgnorePointer(
                 child: BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
                   child: Container(
@@ -1046,8 +1044,8 @@ Future<T?> showGlassDialog<T>({
             ),
           ),
           Center(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
+            child: _DialogPadding(
+              avoidKeyboard: avoidKeyboard,
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: maxWidth),
                 child: FadeTransition(
@@ -1086,6 +1084,39 @@ Future<T?> showGlassDialog<T>({
       );
     },
   );
+  if (controller == null || !controller.isWeb) return navigator.push(route);
+  if (!controller.supportsProfiles) return null;
+  void onSessionChanged() {
+    if (!controller.supportsProfiles && route.isActive) {
+      navigator.removeRoute(route);
+    }
+  }
+
+  controller.addListener(onSessionChanged);
+  try {
+    return await navigator.push(route);
+  } finally {
+    controller.removeListener(onSessionChanged);
+  }
+}
+
+class _DialogPadding extends StatelessWidget {
+  const _DialogPadding({required this.avoidKeyboard, required this.child});
+
+  final bool avoidKeyboard;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    const margin = EdgeInsets.all(16);
+    if (!avoidKeyboard) return Padding(padding: margin, child: child);
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 150),
+      curve: Curves.easeOutCubic,
+      padding: margin + MediaQuery.viewInsetsOf(context),
+      child: child,
+    );
+  }
 }
 
 /// Keeps the base page mounted underneath and slides an overlay page in from
@@ -1108,15 +1139,8 @@ class CxSlideOverlay extends StatefulWidget {
 
 class _CxSlideOverlayState extends State<CxSlideOverlay>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 230),
-  );
-  late final Animation<double> _curve = CurvedAnimation(
-    parent: _controller,
-    curve: Curves.easeOutCubic,
-    reverseCurve: Curves.easeInCubic,
-  );
+  late final AnimationController _controller;
+  late final CurvedAnimation _curve;
   Widget? _overlay;
   Object? _overlayKey;
   bool _closing = false;
@@ -1124,11 +1148,18 @@ class _CxSlideOverlayState extends State<CxSlideOverlay>
   @override
   void initState() {
     super.initState();
-    if (widget.overlay != null) {
-      _overlay = widget.overlay;
-      _overlayKey = widget.overlayKey;
-      _controller.value = 1;
-    }
+    _overlay = widget.overlay;
+    _overlayKey = widget.overlayKey;
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 230),
+      value: _overlay == null ? 0 : 1,
+    );
+    _curve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
   }
 
   @override
@@ -1136,7 +1167,8 @@ class _CxSlideOverlayState extends State<CxSlideOverlay>
     super.didUpdateWidget(oldWidget);
     if (widget.overlay != null) {
       final keyChanged =
-          oldWidget.overlay == null || oldWidget.overlayKey != widget.overlayKey;
+          oldWidget.overlay == null ||
+          oldWidget.overlayKey != widget.overlayKey;
       _overlay = widget.overlay;
       _overlayKey = widget.overlayKey;
       _closing = false;
@@ -1158,6 +1190,7 @@ class _CxSlideOverlayState extends State<CxSlideOverlay>
 
   @override
   void dispose() {
+    _curve.dispose();
     _controller.dispose();
     super.dispose();
   }

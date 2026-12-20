@@ -29,6 +29,15 @@ class ToastData {
   final int id;
 }
 
+class ProfileEditSession {
+  ProfileEditSession(this.id, this.override, this.rawDraft);
+
+  final String id;
+  final bool override;
+  final String? rawDraft;
+  bool modified = false;
+}
+
 class AppController extends ChangeNotifier {
   AppController({
     KeyValueStore? storage,
@@ -71,6 +80,7 @@ class AppController extends ChangeNotifier {
     _profiles = ProfileLibrary(
       storage: _storage,
       applyActiveProfile: applyActiveProfile,
+      sharedCore: isWeb,
       onChanged: _publish,
       onToast: showToast,
     );
@@ -98,8 +108,17 @@ class AppController extends ChangeNotifier {
 
   // Navigation / UI state
   String activeTab = 'control';
-  String? editingProfileId;
-  bool editingOverride = false;
+  ProfileEditSession? _editor;
+  ProfileEditSession? get editorSession => _editor;
+  bool get editorHasChanges => _editor?.modified ?? false;
+  Profile? get editingProfile {
+    final id = _editor?.id;
+    return id == null ? null : _profiles.find(id);
+  }
+
+  String? get editingProfileId => _editor?.id;
+  bool get editingOverride => _editor?.override ?? false;
+  String? get editingRawDraft => _editor?.rawDraft;
   final ValueNotifier<ToastData?> toastNotifier = ValueNotifier(null);
   int _toastSeq = 0;
 
@@ -164,12 +183,13 @@ class AppController extends ChangeNotifier {
   bool get _closed => _disposed || _core.closed;
   int _sessionId = 0;
   int _configRevision = 0;
+  int _pendingModeChanges = 0;
 
   Profile get activeProfile => activeProfileOrNull!;
 
   bool get supportsTun => isDesktopNative || isWeb;
   bool get supportsSystemProxy => isDesktopNative;
-  bool get supportsProfiles => true;
+  bool get supportsProfiles => !isWeb || (running && !webNeedsLogin);
 
   /// Master proxy switch. On desktop the core daemon keeps running regardless
   /// of this switch; only traffic takeover (TUN / system proxy) is toggled.
@@ -296,6 +316,7 @@ class AppController extends ChangeNotifier {
             _core.phase == CorePhase.reconfiguring && isAndroid)) {
       _stopSession();
     }
+    if (!supportsProfiles) _editor = null;
     if (_core.phase == CorePhase.stopping && api == null) {
       _resetRuntimeState(keepProxies: isDesktopNative);
     }
@@ -342,6 +363,19 @@ class AppController extends ChangeNotifier {
     if (isDesktopNative) _scheduleExitCheck();
   }
 
+  void _syncModeAndPort(Map<String, dynamic> configs, {bool syncMode = true}) {
+    final mode = configs['mode'];
+    if (syncMode &&
+        mode is String &&
+        const ['rule', 'global', 'direct'].contains(mode) &&
+        settings.mode != mode) {
+      settings.mode = mode;
+      _proxyStore.syncActiveGroupForMode();
+    }
+    final port = configs['mixed-port'];
+    if (port is int && port > 0) mixedPort = port;
+  }
+
   Future<void> fetchConfigs({bool silent = false}) async {
     final revision = ++_configRevision;
     final api = _api;
@@ -351,13 +385,7 @@ class AppController extends ChangeNotifier {
     try {
       final configs = await api.getConfigs();
       if (revision != _configRevision || _closed || masterBusy) return;
-      final modeValue = configs['mode']?.toString();
-      if (modeValue != null &&
-          const ['rule', 'global', 'direct'].contains(modeValue)) {
-        settings.mode = modeValue;
-      }
-      final mp = configs['mixed-port'];
-      if (mp is num && mp.toInt() > 0) mixedPort = mp.toInt();
+      _syncModeAndPort(configs, syncMode: _pendingModeChanges == 0);
       final tun = configs['tun'];
       if (tun is Map && !isAndroid) {
         final actual = tun['enable'] == true;
@@ -365,7 +393,6 @@ class AppController extends ChangeNotifier {
           settings.tunEnabled = actual;
         }
       }
-      if (wasMode != settings.mode) _proxyStore.syncActiveGroupForMode();
       if (wasMode != settings.mode || wasTun != settings.tunEnabled) {
         await _persistSettings();
       }
@@ -439,7 +466,6 @@ class AppController extends ChangeNotifier {
     _proxyTimer?.cancel();
     _connTimer = null;
     _proxyTimer = null;
-    _perAppApplyTimer?.cancel();
   }
 
   void _stopSession() {
@@ -457,24 +483,23 @@ class AppController extends ChangeNotifier {
 
   Future<void> setMode(String mode) async {
     if (!const ['rule', 'global', 'direct'].contains(mode)) return;
-    _configRevision++;
-    final previousGroup = activeGroup;
-    await _core.setMode(mode, _runtimeYamlForActive);
-    if (_closed) return;
-    _configRevision++;
-    if (settings.mode == mode) {
-      _proxyStore.syncActiveGroupForMode();
-      _scheduleExitCheck(500);
-    } else {
-      activeGroup = previousGroup;
+    _pendingModeChanges++;
+    try {
+      await _core.setMode(mode);
+    } finally {
+      _pendingModeChanges--;
+      _configRevision++;
     }
+    if (_closed || settings.mode != mode) return;
+    _proxyStore.syncActiveGroupForMode();
+    _scheduleExitCheck(500);
     _publish();
   }
 
   Future<void> setTun(bool value) async {
     if (isAndroid || masterBusy) return;
     _configRevision++;
-    await _core.setTun(value);
+    await _core.setTun(value, onConfigs: _syncModeAndPort);
     _scheduleExitCheck();
   }
 
@@ -554,6 +579,7 @@ class AppController extends ChangeNotifier {
   String _runtimeYamlForActive() => buildRuntimeConfig(
     profile: activeProfileOrNull,
     settings: settings,
+    mixedPort: isWeb ? mixedPort : null,
     isAndroid: isAndroid,
   );
 
@@ -568,12 +594,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> saveProfile({
     required String profileId,
+    String? name,
+    String? url,
     String? rawYaml,
     String? overrideYaml,
+    String? expectedRawYaml,
   }) => _profiles.save(
     profileId: profileId,
+    name: name,
+    url: url,
     rawYaml: rawYaml,
     overrideYaml: overrideYaml,
+    expectedRawYaml: expectedRawYaml,
   );
 
   Future<void> addUrlProfile({required String name, required String url}) =>
@@ -589,23 +621,24 @@ class AppController extends ChangeNotifier {
   Future<void> updateAllProfiles() => _profiles.updateAll();
 
   Future<void> deleteProfile(String id) async {
-    if (editingProfileId == id) {
-      editingProfileId = null;
-      editingOverride = false;
-    }
+    if (editingProfileId == id) _editor = null;
     await _profiles.delete(id);
   }
 
-  void openEditor(String profileId, {bool override = false}) {
-    editingProfileId = profileId;
-    editingOverride = override;
+  void openEditor(String profileId, {bool override = false, String? rawDraft}) {
+    assert(!override || rawDraft == null);
+    if (!supportsProfiles) return;
+    if (editorHasChanges) {
+      showToast('编辑器有未保存的修改，请先保存或返回');
+      return;
+    }
+    _editor = ProfileEditSession(profileId, override, rawDraft);
     activeTab = 'profiles';
     _publish();
   }
 
   void closeEditor() {
-    editingProfileId = null;
-    editingOverride = false;
+    _editor = null;
     _publish();
   }
 
@@ -683,9 +716,7 @@ class AppController extends ChangeNotifier {
   void setTab(String tab) {
     if (activeTab == tab) return;
     activeTab = tab;
-    if (tab != 'profiles') {
-      editingProfileId = null;
-    }
+    if (tab != 'profiles') _editor = null;
     _publish();
     if (tab == 'proxies' || tab == 'control') {
       unawaited(fetchProxies(silent: true));
@@ -701,6 +732,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> shutdown({bool fast = false}) {
+    _perAppApplyTimer?.cancel();
     _stopSession();
     return _core.shutdown(fast: fast);
   }
@@ -708,6 +740,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _perAppApplyTimer?.cancel();
     _stopSession();
     _core.dispose();
     _exitMonitor.dispose();

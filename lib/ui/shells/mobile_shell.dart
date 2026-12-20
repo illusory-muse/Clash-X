@@ -37,7 +37,8 @@ class _MobileShellState extends State<MobileShell> {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
-    final editing = c.activeTab == 'profiles' && c.editingProfileId != null;
+    final profile = c.editingProfile;
+    final editing = profile != null;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0.5;
     final showNav = !keyboardOpen;
     final currentTab = _currentMobileTab(c);
@@ -74,12 +75,15 @@ class _MobileShellState extends State<MobileShell> {
         body: SafeArea(
           bottom: false,
           child: CxPageSwitcher(
-            pageKey: editing
-                ? 'editor:${c.editingProfileId}|${c.editingOverride}'
-                : 'shell',
+            pageKey: c.editorSession ?? 'shell',
             order: editing ? 100 : 0,
             child: editing
-                ? _buildBody(context, c)
+                ? ProfileEditorView(
+                    controller: c,
+                    profile: profile,
+                    session: c.editorSession!,
+                    isMobile: true,
+                  )
                 : _buildShellContent(context, c, currentTab, showNav),
           ),
         ),
@@ -140,7 +144,6 @@ class _MobileShellState extends State<MobileShell> {
   ];
 
   int _mobilePageOrder(AppController c) {
-    if (c.activeTab == 'profiles' && c.editingProfileId != null) return 10;
     final idx = _pageOrder.indexOf(c.activeTab);
     return idx < 0 ? 0 : idx;
   }
@@ -323,20 +326,6 @@ class _MobileShellState extends State<MobileShell> {
           }),
         );
       case 'profiles':
-        final editingId = c.editingProfileId;
-        if (editingId != null && c.profiles.isNotEmpty) {
-          final profile = c.profiles.firstWhere(
-            (p) => p.id == editingId,
-            orElse: () => c.profiles.first,
-          );
-          return ProfileEditorView(
-            key: ValueKey('${profile.id}_${c.editingOverride}'),
-            controller: c,
-            profile: profile,
-            isOverride: c.editingOverride,
-            isMobile: true,
-          );
-        }
         return const ProfilesView(isMobile: true);
       case 'connections':
         return ConnectionsView(

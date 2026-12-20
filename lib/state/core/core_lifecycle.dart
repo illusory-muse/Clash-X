@@ -147,6 +147,14 @@ class CoreLifecycle {
       return;
     }
     _session = session;
+    if (target == CoreTarget.web) {
+      session.api.onUnauthorized = (error) {
+        if (closed || !identical(session, _session) || _needsLogin) return;
+        _needsLogin = true;
+        _onChanged();
+        if (running) _reportLoss(session, error);
+      };
+    }
     try {
       final status = await session.start(() {
         _reportLoss(session, CoreStopped('内核意外退出，正在自动重启…'));
@@ -166,7 +174,7 @@ class CoreLifecycle {
     }
   }
 
-  void _ready() {
+  void _ready({bool reconcileRules = false}) {
     final session = _session!;
     _supervisor.watch(
       session,
@@ -179,6 +187,12 @@ class CoreLifecycle {
       },
     );
     _transition(CorePhase.running);
+    if (reconcileRules &&
+        session is AndroidCoreSession &&
+        vpnActive &&
+        !session.rulesCurrent) {
+      unawaited(refreshPerAppRules());
+    }
   }
 
   void _reportLoss(CoreSession source, Object error, {int? watch}) {
@@ -287,7 +301,10 @@ class CoreLifecycle {
     await _changeDesktop(() => _desktop.setSystemProxy(enabled));
   });
 
-  Future<void> setTun(bool enabled) => _serialize(() async {
+  Future<void> setTun(
+    bool enabled, {
+    void Function(Map<String, dynamic>)? onConfigs,
+  }) => _serialize(() async {
     if (target == CoreTarget.web) {
       final api = _session?.api;
       if (api == null) return;
@@ -300,6 +317,7 @@ class CoreLifecycle {
         if (closed) return;
         final tun = configs['tun'];
         _settings.tunEnabled = tun is Map && tun['enable'] == true;
+        onConfigs?.call(configs);
         if (_settings.tunEnabled != enabled) {
           _onError(enabled ? 'TUN 开启失败（后端可能缺少管理员权限）' : 'TUN 关闭失败');
         }
@@ -344,7 +362,9 @@ class CoreLifecycle {
   }
 
   Future<void> refreshPerAppRules() => _serialize(() async {
-    if (vpnActive) await _switchVpn(true);
+    if (vpnActive && !(_session! as AndroidCoreSession).rulesCurrent) {
+      await _switchVpn(true);
+    }
   });
 
   Future<void> _switchVpn(bool enabled) async {
@@ -368,7 +388,7 @@ class CoreLifecycle {
       if (!closed && running) _onError(errorText(error));
       return;
     }
-    if (!closed) _ready();
+    if (!closed) _ready(reconcileRules: enabled);
   }
 
   Future<void> _recoverAndroid(AndroidCoreSession session, Object error) async {
@@ -386,7 +406,10 @@ class CoreLifecycle {
 
   Future<void> applyConfig(String Function() yaml) => _serialize(() async {
     final payload = yaml();
-    if (!running) return;
+    if (!running) {
+      if (target == CoreTarget.web) throw CoreStopped('服务未连接，配置未应用');
+      return;
+    }
     final session = _session!;
     _supervisor.cancel();
     _transition(CorePhase.reconfiguring);
@@ -398,27 +421,24 @@ class CoreLifecycle {
       }
       rethrow;
     } finally {
-      if (!closed && phase == CorePhase.reconfiguring) _ready();
+      if (!closed && phase == CorePhase.reconfiguring) {
+        _ready(reconcileRules: true);
+      }
     }
   });
 
-  Future<void> setMode(String mode, String Function() yaml) =>
-      _serialize(() async {
-        final old = _settings.mode;
-        _settings.mode = mode;
-        _onChanged();
-        try {
-          if (running) await _session!.setMode(mode, yaml);
-        } catch (error) {
-          _settings.mode = old;
-          if (!closed) {
-            _onChanged();
-            _onError(errorText(error));
-          }
-          return;
-        }
-        await _savePreference();
-      });
+  Future<void> setMode(String mode) => _serialize(() async {
+    try {
+      if (running) await _session!.setMode(mode);
+    } catch (error) {
+      if (!closed) _onError(errorText(error));
+      return;
+    }
+    if (closed) return;
+    _settings.mode = mode;
+    _onChanged();
+    await _savePreference();
+  });
 
   void dispose() {
     if (closed) return;

@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 class PlatformAdapter {
   static String? dataDirOverride;
 
@@ -20,10 +18,6 @@ class PlatformAdapter {
   static Future<void> writeText(String path, String content) async {}
 
   static Future<String?> readText(String path) async => null;
-
-  static Future<String> readPickedFile(String? path, Uint8List? bytes) async {
-    throw Exception('当前环境无法读取本地文件');
-  }
 
   static Future<void> setSystemProxy({
     required bool enable,

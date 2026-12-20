@@ -29,6 +29,8 @@ class Profile {
   final String overrideYaml;
   final DateTime updatedAt;
 
+  bool get isSubscription => url.trim().isNotEmpty;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,

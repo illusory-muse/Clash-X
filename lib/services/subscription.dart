@@ -29,12 +29,22 @@ class SubscriptionFetcher {
     ),
   );
 
-  static Future<String> fetch(String url) async {
+  static String validateUrl(String url) {
     final trimmed = url.trim();
     final uri = Uri.tryParse(trimmed);
-    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
-      throw SubscriptionFetchException('订阅链接格式不正确，需以 http:// 或 https:// 开头');
+    if (uri == null ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty ||
+        uri.port < 1 ||
+        uri.port > 65535 ||
+        RegExp(r'\s').hasMatch(trimmed)) {
+      throw SubscriptionFetchException('请输入有效的 HTTP 或 HTTPS 订阅地址');
     }
+    return trimmed;
+  }
+
+  static Future<String> fetch(String url) async {
+    final trimmed = validateUrl(url);
     String body;
     try {
       final res = await _dio.get<String>(trimmed);

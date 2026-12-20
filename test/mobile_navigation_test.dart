@@ -225,8 +225,17 @@ void main() {
     expect((menu.right - (buttonRect.right + 3)).abs(), lessThan(2));
 
     await tester.tap(find.text('编辑'));
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(controller.editingProfileId, isNull);
+    expect(find.text('编辑配置'), findsOneWidget);
+    expect(find.text('订阅地址'), findsNothing);
+    expect(find.text('配置文件'), findsOneWidget);
+    expect(find.text('上传'), findsOneWidget);
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
     expect(controller.editingProfileId, 'p_test');
+    expect(find.text('编辑配置'), findsNothing);
+    expect(find.text(starterRawYaml), findsOneWidget);
 
     controller.dispose();
     tester.view.resetPhysicalSize();

@@ -11,9 +11,9 @@ import '../../widgets/action_fab.dart';
 import '../../widgets/common.dart';
 import '../control_view.dart' show AppScope;
 
-import 'profile_cards.dart';
 import 'add_profile_modal.dart';
-export 'add_profile_modal.dart' show showAddProfileModal;
+import 'edit_profile_modal.dart';
+import 'profile_cards.dart';
 
 class ProfilesView extends StatelessWidget {
   const ProfilesView({super.key, required this.isMobile});
@@ -84,7 +84,7 @@ class ProfilesView extends StatelessWidget {
                           nodes: _nodesFor(p, c, p.id == c.activeProfileId),
                           onSelect: () => c.selectProfile(p.id),
                           onUpdate: () => c.updateProfile(p.id),
-                          onEditRaw: () => c.openEditor(p.id),
+                          onEdit: () => showEditProfileModal(context, c, p),
                           onEditOverride: () =>
                               c.openEditor(p.id, override: true),
                           onDelete: () => c.deleteProfile(p.id),
@@ -129,7 +129,7 @@ class ProfilesView extends StatelessWidget {
                 updating: c.updatingProfiles.contains(id),
                 nodes: _nodesFor(profile, c, active),
                 onSelect: () => c.selectProfile(id),
-                onEditRaw: () => c.openEditor(id),
+                onEdit: () => showEditProfileModal(context, c, profile),
                 onEditOverride: () => c.openEditor(id, override: true),
                 onUpdate: () => c.updateProfile(id),
                 onDelete: () => c.deleteProfile(id),

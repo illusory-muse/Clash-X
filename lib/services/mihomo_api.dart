@@ -12,17 +12,25 @@ class ApiException implements Exception {
 
 class MihomoApi {
   MihomoApi({required String baseUrl, required this.secret})
-      : baseUrl = _normalizeBase(baseUrl) {
+    : baseUrl = _normalizeBase(baseUrl) {
     _dio = Dio(
       BaseOptions(
         baseUrl: this.baseUrl,
         connectTimeout: const Duration(seconds: 4),
         receiveTimeout: const Duration(seconds: 12),
         sendTimeout: const Duration(seconds: 8),
-        headers: {
-          if (secret.isNotEmpty) 'Authorization': 'Bearer $secret',
-        },
+        headers: {if (secret.isNotEmpty) 'Authorization': 'Bearer $secret'},
         validateStatus: (status) => status != null && status < 400,
+      ),
+    );
+    _dio.interceptors.add(
+      InterceptorsWrapper(
+        onError: (error, handler) {
+          if (error.response?.statusCode == 401) {
+            onUnauthorized?.call(ApiException('登录已过期', statusCode: 401));
+          }
+          handler.next(error);
+        },
       ),
     );
   }
@@ -31,7 +39,12 @@ class MihomoApi {
   final String secret;
   late final Dio _dio;
 
-  void close() => _dio.close(force: true);
+  void Function(ApiException error)? onUnauthorized;
+
+  void close() {
+    onUnauthorized = null;
+    _dio.close(force: true);
+  }
 
   static String _normalizeBase(String value) {
     var url = value.trim();
@@ -62,7 +75,9 @@ class MihomoApi {
       if (data is Map) {
         final raw = data['message'] ?? data['error'];
         if (raw is String && raw.isNotEmpty) message = raw;
-      } else if (data is String && data.trim().isNotEmpty && data.length < 300) {
+      } else if (data is String &&
+          data.trim().isNotEmpty &&
+          data.length < 300) {
         message = data.trim();
       } else if (error.type == DioExceptionType.connectionTimeout ||
           error.type == DioExceptionType.receiveTimeout ||
@@ -78,8 +93,10 @@ class MihomoApi {
 
   Future<String> getVersion() async {
     try {
-      final res = await _dio.get('/version',
-          options: Options(receiveTimeout: const Duration(seconds: 3)));
+      final res = await _dio.get(
+        '/version',
+        options: Options(receiveTimeout: const Duration(seconds: 3)),
+      );
       final data = res.data;
       if (data case {'version': String version} when version.isNotEmpty) {
         return version;
@@ -165,11 +182,7 @@ class MihomoApi {
     try {
       final res = await _dio.get(
         '/providers/proxies/${Uri.encodeComponent(providerName)}/${Uri.encodeComponent(proxyName)}/healthcheck',
-        queryParameters: {
-          'url': url,
-          'timeout': '$timeout',
-          'expected': '204',
-        },
+        queryParameters: {'url': url, 'timeout': '$timeout', 'expected': '204'},
         options: Options(
           receiveTimeout: Duration(milliseconds: timeout + 2000),
         ),
@@ -203,11 +216,7 @@ class MihomoApi {
     try {
       final res = await _dio.get(
         '/proxies/${Uri.encodeComponent(proxyName)}/delay',
-        queryParameters: {
-          'url': url,
-          'timeout': '$timeout',
-          'expected': '204',
-        },
+        queryParameters: {'url': url, 'timeout': '$timeout', 'expected': '204'},
         options: Options(
           receiveTimeout: Duration(milliseconds: timeout + 1500),
         ),
@@ -252,8 +261,10 @@ class MihomoApi {
 
   Future<Map<String, dynamic>?> getCxInfo() async {
     try {
-      final res = await _dio.get('/cx/info',
-          options: Options(receiveTimeout: const Duration(seconds: 4)));
+      final res = await _dio.get(
+        '/cx/info',
+        options: Options(receiveTimeout: const Duration(seconds: 4)),
+      );
       if (res.data is Map) {
         return Map<String, dynamic>.from(res.data as Map);
       }

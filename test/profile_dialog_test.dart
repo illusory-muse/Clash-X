@@ -1,0 +1,494 @@
+import 'dart:async';
+
+import 'package:clashx/models/models.dart';
+import 'package:clashx/services/profile_file_picker.dart';
+import 'package:clashx/state/app_controller.dart';
+import 'package:clashx/state/core/core_session.dart';
+import 'package:clashx/theme/cx_theme.dart';
+import 'package:clashx/ui/shells/desktop_shell.dart';
+import 'package:clashx/ui/shells/mobile_shell.dart';
+import 'package:clashx/ui/shells/web_shell.dart';
+import 'package:clashx/ui/views/control_view.dart' show AppScope;
+import 'package:clashx/ui/views/profiles/profile_dialog.dart';
+import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
+import 'package:clashx/ui/widgets/command_palette.dart';
+import 'package:clashx/ui/widgets/common.dart' show showGlassDialog;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/memory_store.dart';
+
+const _url = 'https://example.invalid/old?token=demo';
+const _raw = 'rules: ["MATCH,DIRECT"]';
+const _replacement = 'rules: ["MATCH,REJECT"]';
+
+class _Controller extends AppController {
+  _Controller(CoreTarget target)
+    : super(target: target, storage: MemoryStore());
+
+  String? file;
+  bool failRead = false;
+  int reloads = 0;
+  Completer<void>? applying;
+
+  bool connected = true;
+
+  @override
+  bool get running => connected;
+
+  void disconnect() {
+    connected = false;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> applyActiveProfile() async {
+    reloads++;
+    await applying?.future;
+  }
+
+  @override
+  Future<PickedProfileFile?> pickProfileFile() async {
+    if (failRead) throw const FormatException('文件不可读');
+    final content = file;
+    return content == null
+        ? null
+        : PickedProfileFile(name: 'test.yml', content: content);
+  }
+}
+
+Future<_Controller> _mount(
+  WidgetTester tester,
+  CoreTarget target, {
+  bool local = false,
+  bool dark = false,
+  double width = 390,
+  List<Profile> extraProfiles = const [],
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = target == CoreTarget.android
+      ? Size(width, 700)
+      : const Size(1100, 720);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  final c = _Controller(target)
+    ..profiles = [
+      Profile(
+        id: 'test',
+        name: '示例配置',
+        url: local ? '' : _url,
+        rawYaml: _raw,
+        overrideYaml: 'ipv6: false',
+        updatedAt: DateTime(2025),
+      ),
+      ...extraProfiles,
+    ]
+    ..activeProfileId = 'test'
+    ..activeTab = 'profiles'
+    ..loaded = true;
+  addTearDown(c.dispose);
+  final shell = switch (target) {
+    CoreTarget.android => MobileShell(controller: c),
+    CoreTarget.desktop => DesktopShell(
+      controller: c,
+      style: DesktopStyle.windows,
+    ),
+    CoreTarget.web => WebShell(controller: c, onOpenCommandPalette: () {}),
+  };
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildCxTheme(dark: dark),
+      home: AppScope(
+        controller: c,
+        child: Material(child: shell),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return c;
+}
+
+Future<void> _openPalette(WidgetTester tester, AppController c) async {
+  final host = tester.element(find.byType(DesktopShell));
+  showGlassDialog<void>(
+    context: host,
+    controller: c,
+    builder: (_) => CommandPaletteDialog(controller: c, hostContext: host),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _editFromPalette(WidgetTester tester, AppController c) async {
+  await _openPalette(tester, c);
+  await tester.enterText(find.byType(TextField).last, '编辑');
+  await tester.pumpAndSettle();
+  await _tap(tester, '编辑配置');
+}
+
+Future<void> _menu(WidgetTester tester, [String action = '编辑']) async {
+  await tester.tap(find.byTooltip('更多操作'));
+  await tester.pumpAndSettle();
+  await _tap(tester, action);
+}
+
+Future<void> _tap(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  for (final target in CoreTarget.values) {
+    testWidgets(
+      '$target edits the selected subscription without replacing YAML',
+      (tester) async {
+        final c = await _mount(tester, target);
+        await _menu(tester);
+        expect(c.editingProfileId, isNull);
+        expect(find.text('编辑配置'), findsOneWidget);
+        expect(find.text('名称'), findsOneWidget);
+        expect(find.text('订阅地址'), findsOneWidget);
+        expect(find.text(_url), findsOneWidget);
+        expect(find.text('配置文件'), findsOneWidget);
+        expect(find.text('上传'), findsOneWidget);
+        expect(find.textContaining('0.1 KB · '), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField).last).maxLines,
+          2,
+        );
+        expect(
+          tester.getSize(find.byType(ProfileDialog)).width,
+          lessThanOrEqualTo(448),
+        );
+        await tester.enterText(find.byType(TextField).first, ' 更新名称 ');
+        await tester.enterText(find.byType(TextField).last, 'bad address');
+        await _tap(tester, '保存');
+        expect(find.textContaining('有效的 HTTP'), findsOneWidget);
+        expect(c.activeProfile.name, '示例配置');
+        await tester.enterText(
+          find.byType(TextField).last,
+          'https://example.invalid/new',
+        );
+        await _tap(tester, '保存');
+        expect(find.byType(ProfileDialog), findsNothing);
+        expect(c.activeProfile.name, '更新名称');
+        expect(c.activeProfile.url, 'https://example.invalid/new');
+        expect(c.activeProfile.rawYaml, _raw);
+        expect(c.activeProfile.overrideYaml, 'ipv6: false');
+        expect(c.reloads, 0);
+      },
+    );
+  }
+
+  testWidgets(
+    'Escape dismisses the palette and its profile dialog separately',
+    (tester) async {
+      final c = await _mount(tester, CoreTarget.desktop);
+      await _openPalette(tester, c);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(CommandPaletteDialog), findsNothing);
+      await _editFromPalette(tester, c);
+      expect(find.byType(ProfileDialog), findsOneWidget);
+      expect(find.byType(CommandPaletteDialog), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileDialog), findsNothing);
+      expect(find.byType(DesktopShell), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the Web login gate blocks commands and closes open profile dialogs',
+    (tester) async {
+      final c = await _mount(tester, CoreTarget.web);
+      await _menu(tester);
+      expect(find.text(_url), findsOneWidget);
+      c.disconnect();
+      await tester.pumpAndSettle();
+      expect(find.text(_url), findsNothing);
+      expect(find.byType(ProfileDialog), findsNothing);
+      expect(find.byTooltip('打开命令面板'), findsNothing);
+      final host = tester.element(find.byType(WebShell));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildCxTheme(dark: false),
+          home: Material(
+            child: CommandPaletteDialog(controller: c, hostContext: host),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('编辑配置'), findsNothing);
+      expect(find.text('覆写配置'), findsNothing);
+      expect(find.text('添加订阅...'), findsNothing);
+    },
+  );
+
+  for (final openEditor in [false, true]) {
+    testWidgets(
+      'replacing through the palette ${openEditor ? 'opens a new draft' : 'retires the old editor'}',
+      (tester) async {
+        final c = await _mount(tester, CoreTarget.desktop);
+        c.openEditor('test');
+        await tester.pumpAndSettle();
+        await _editFromPalette(tester, c);
+        c.file = _replacement;
+        await _tap(tester, '上传');
+        await tester.tap(
+          find.descendant(
+            of: find.byType(ProfileDialog),
+            matching: find.text(openEditor ? '编辑' : '保存'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (openEditor) {
+          expect(find.text(_replacement), findsOneWidget);
+          expect(c.activeProfile.rawYaml, _raw);
+          await _tap(tester, '保存');
+        }
+        expect(find.byType(ProfileEditorView), findsNothing);
+        expect(c.activeProfile.rawYaml, _replacement);
+        expect(c.reloads, 1);
+      },
+    );
+  }
+
+  testWidgets('a palette upload cannot discard unsaved YAML', (tester) async {
+    final c = await _mount(tester, CoreTarget.desktop);
+    c.openEditor('test');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'rules: []');
+    await _editFromPalette(tester, c);
+    c.file = _replacement;
+    await _tap(tester, '上传');
+    await _tap(tester, '编辑');
+    expect(find.textContaining('未保存的修改'), findsOneWidget);
+    await _tap(tester, '取消');
+    expect(find.text('rules: []'), findsOneWidget);
+    expect(c.activeProfile.rawYaml, _raw);
+    expect(c.reloads, 0);
+  });
+
+  testWidgets('a failed second upload never saves the first candidate', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.android, local: true);
+    await _menu(tester);
+    c.file = _replacement;
+    await _tap(tester, '上传');
+    c.failRead = true;
+    await _tap(tester, '上传');
+    expect(find.textContaining('读取文件失败'), findsOneWidget);
+    await _tap(tester, '保存');
+    expect(c.activeProfile.rawYaml, _raw);
+    expect(c.reloads, 0);
+  });
+
+  testWidgets('cancel, outside click, Escape and back discard the draft', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.android, dark: true);
+    for (final action in ['取消', 'outside', 'escape', 'back', 'close']) {
+      await _menu(tester);
+      await tester.enterText(find.byType(TextField).first, '没有保存');
+      c.file = _replacement;
+      await _tap(tester, '上传');
+      expect(find.textContaining('KB · 刚刚'), findsOneWidget);
+      switch (action) {
+        case '取消':
+          await tester.tap(find.text('取消'));
+        case 'outside':
+          await tester.tapAt(const Offset(5, 5));
+        case 'escape':
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        case 'back':
+          await tester.binding.handlePopRoute();
+        case 'close':
+          await tester.tap(find.byTooltip('关闭'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileDialog), findsNothing, reason: action);
+      expect(c.activeProfile.name, '示例配置');
+      expect(c.activeProfile.rawYaml, _raw);
+      expect(c.reloads, 0);
+    }
+  });
+
+  for (final importing in [false, true]) {
+    testWidgets(
+      '${importing ? 'import' : 'edit'} cannot submit twice or close while applying',
+      (tester) async {
+        final c = await _mount(tester, CoreTarget.desktop);
+        c.file = _replacement;
+        if (importing) {
+          await _tap(tester, '添加订阅');
+          await _tap(tester, '本地文件');
+          await _tap(tester, '点击选择本地配置文件');
+        } else {
+          await _menu(tester);
+          await _tap(tester, '上传');
+        }
+        final applying = c.applying = Completer<void>();
+        final action = importing ? '导入' : '保存';
+        await tester.tap(find.text(action));
+        await tester.pump();
+        expect(find.text('$action中...'), findsOneWidget);
+        await tester.tap(find.text('$action中...'));
+        await tester.binding.handlePopRoute();
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(find.byType(ProfileDialog), findsOneWidget);
+        expect(c.reloads, 1);
+        applying.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(ProfileDialog), findsNothing);
+        expect(c.reloads, 1);
+      },
+    );
+  }
+
+  testWidgets('replacement is validated and only applied on save', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.android, local: true);
+    await _menu(tester);
+    expect(find.text('订阅地址'), findsNothing);
+    await tester.enterText(find.byType(TextField), '新名称');
+    c.file = 'rules: [';
+    await _tap(tester, '上传');
+    await _tap(tester, '保存');
+    expect(find.byType(ProfileDialog), findsOneWidget);
+    expect(c.activeProfile.name, '示例配置');
+    expect(c.reloads, 0);
+    c.file = _replacement;
+    await _tap(tester, '上传');
+    expect(c.activeProfile.rawYaml, _raw);
+    await _tap(tester, '保存');
+    expect(c.activeProfile.name, '新名称');
+    expect(c.activeProfile.rawYaml, _replacement);
+    expect(c.activeProfile.url, isEmpty);
+    expect(c.activeProfile.overrideYaml, 'ipv6: false');
+    expect(c.reloads, 1);
+  });
+
+  testWidgets(
+    'inner edit saves metadata but file stays a draft until YAML save',
+    (tester) async {
+      final c = await _mount(tester, CoreTarget.desktop);
+      await _menu(tester);
+      await tester.enterText(find.byType(TextField).first, '重命名');
+      c.file = _replacement;
+      await _tap(tester, '上传');
+      await _tap(tester, '编辑');
+      expect(find.byType(ProfileEditorView), findsOneWidget);
+      expect(find.text('编辑 · 重命名'), findsOneWidget);
+      expect(find.text(_replacement), findsOneWidget);
+      expect(c.activeProfile.rawYaml, _raw);
+      expect(c.reloads, 0);
+      await _tap(tester, '保存');
+      expect(c.activeProfile.rawYaml, _replacement);
+      expect(c.editingRawDraft, isNull);
+      expect(c.reloads, 1);
+      await _menu(tester, '覆写');
+      expect(find.byType(ProfileDialog), findsNothing);
+      expect(find.text('覆写 · 重命名'), findsOneWidget);
+      expect(find.text('ipv6: false'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'editing an inactive card never selects it and backing out clears the file draft',
+    (tester) async {
+      final c = await _mount(
+        tester,
+        CoreTarget.android,
+        extraProfiles: [
+          Profile(
+            id: 'other',
+            name: '备用',
+            rawYaml: 'mode: rule',
+            updatedAt: DateTime(2025),
+          ),
+        ],
+      );
+      await tester.tap(find.byTooltip('更多操作').last);
+      await tester.pumpAndSettle();
+      await _tap(tester, '编辑');
+      expect(find.text('订阅地址'), findsNothing);
+      await tester.enterText(find.byType(TextField), '备用 2');
+      c.file = _replacement;
+      await _tap(tester, '上传');
+      await _tap(tester, '编辑');
+      expect(c.editingProfileId, 'other');
+      expect(find.text(_replacement), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(c.editingRawDraft, isNull);
+      expect(c.profiles.last.rawYaml, 'mode: rule');
+      expect(c.profiles.last.name, '备用 2');
+      expect(c.activeProfileId, 'test');
+      expect(c.reloads, 0);
+    },
+  );
+
+  testWidgets(
+    'import retries invalid input and unreadable files without losing the name',
+    (tester) async {
+      final c = await _mount(tester, CoreTarget.desktop);
+      await _tap(tester, '添加订阅');
+      await tester.enterText(find.byType(TextField).first, '自定义名称');
+      await _tap(tester, '导入');
+      expect(find.text('请输入订阅 URL'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, 'not-a-url');
+      await _tap(tester, '导入');
+      expect(find.textContaining('有效的 HTTP'), findsOneWidget);
+      await _tap(tester, '本地文件');
+      c.failRead = true;
+      await _tap(tester, '点击选择本地配置文件');
+      expect(find.text('读取文件失败：文件不可读'), findsOneWidget);
+      expect(c.profiles, hasLength(1));
+      c.failRead = false;
+      c.file = _replacement;
+      await _tap(tester, '点击选择本地配置文件');
+      expect(find.textContaining('读取文件失败'), findsNothing);
+      await _tap(tester, '导入');
+      expect(c.activeProfile.name, '自定义名称');
+      expect(c.reloads, 1);
+    },
+  );
+
+  testWidgets('the import form still adds a local file under its own name', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.desktop);
+    c.file = _replacement;
+    await _tap(tester, '添加订阅');
+    await _tap(tester, '本地文件');
+    await _tap(tester, '点击选择本地配置文件');
+    expect(find.text('test.yml'), findsOneWidget);
+    await _tap(tester, '导入');
+    expect(find.byType(ProfileDialog), findsNothing);
+    expect(c.profiles, hasLength(2));
+    expect(c.activeProfile.name, 'test');
+    expect(c.activeProfile.rawYaml, _replacement);
+    expect(c.reloads, 1);
+  });
+
+  testWidgets('small screen with a keyboard still allows scrolling to save', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.android, width: 320);
+    await _menu(tester);
+    await tester.enterText(find.byType(TextField).first, '小屏');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 430);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(find.text('保存')).dy, lessThan(270));
+    await _tap(tester, '保存');
+    expect(c.activeProfile.name, '小屏');
+  });
+}

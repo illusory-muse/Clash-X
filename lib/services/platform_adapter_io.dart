@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+
+import 'windows_proxy.dart';
 
 class _CoreProc {
   _CoreProc({this.process, required this.elevated});
@@ -158,7 +159,14 @@ class PlatformAdapter {
   static Future<void> writeText(String path, String content) async {
     final file = File(path);
     await file.parent.create(recursive: true);
-    await file.writeAsString(content, flush: true);
+    final staging = await file.parent.createTemp('.runtime-');
+    try {
+      final next = File(p.join(staging.path, 'config.yaml'));
+      await next.writeAsString(content, flush: true);
+      await next.rename(file.path);
+    } finally {
+      await staging.delete(recursive: true);
+    }
   }
 
   static Future<String?> readText(String path) async {
@@ -167,16 +175,6 @@ class PlatformAdapter {
     } catch (_) {
       return null;
     }
-  }
-
-  static Future<String> readPickedFile(String? path, Uint8List? bytes) async {
-    if (bytes != null && bytes.isNotEmpty) {
-      return utf8.decode(bytes, allowMalformed: true);
-    }
-    if (path != null && path.isNotEmpty) {
-      return File(path).readAsString();
-    }
-    throw Exception('未能读取所选文件');
   }
 
   static String _shQuote(String value) => "'${value.replaceAll("'", "'\\''")}'";
@@ -476,68 +474,6 @@ class PlatformAdapter {
     return result;
   }
 
-  static Future<void> _setWindowsProxy(
-    bool enable,
-    String host,
-    int port, {
-    bool fast = false,
-  }) async {
-    const key =
-        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
-    await _mustRun('reg', [
-      'add',
-      key,
-      '/v',
-      'ProxyEnable',
-      '/t',
-      'REG_DWORD',
-      '/d',
-      enable ? '1' : '0',
-      '/f',
-    ], '写入系统代理设置');
-    if (enable) {
-      await _mustRun('reg', [
-        'add',
-        key,
-        '/v',
-        'ProxyServer',
-        '/t',
-        'REG_SZ',
-        '/d',
-        '$host:$port',
-        '/f',
-      ], '写入代理服务器地址');
-    }
-    const refresh = r'''
-$sig = '[DllImport("wininet.dll", SetLastError = true)] public static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);'
-Add-Type -Namespace ClashXWinInet -Name Native -MemberDefinition $sig
-[ClashXWinInet.Native]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null
-[ClashXWinInet.Native]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null
-''';
-    final args = ['-NoProfile', '-NonInteractive', '-Command', refresh];
-    if (fast) {
-      // Registry restoration is already complete; let WinINet refresh finish
-      // without blocking application exit.
-      try {
-        final proc = await Process.start('powershell.exe', args);
-        unawaited(proc.stdout.drain<void>());
-        unawaited(proc.stderr.drain<void>());
-        unawaited(proc.exitCode);
-      } catch (_) {}
-      return;
-    }
-    try {
-      await _mustRun(
-        'powershell.exe',
-        args,
-        '刷新系统代理',
-        timeout: const Duration(seconds: 3),
-      );
-    } catch (_) {
-      // The registry values are already written; refresh failure is non-fatal.
-    }
-  }
-
   static Future<void> _setMacProxy(bool enable, String host, int port) async {
     final list = await _mustRun('networksetup', [
       '-listallnetworkservices',
@@ -585,13 +521,13 @@ Add-Type -Namespace ClashXWinInet -Name Native -MemberDefinition $sig
     }
 
     if (enable) {
-      await gset(['org.gnome.system.proxy', 'mode', 'manual']);
       await gset(['org.gnome.system.proxy.http', 'host', host]);
       await gset(['org.gnome.system.proxy.http', 'port', '$port']);
       await gset(['org.gnome.system.proxy.https', 'host', host]);
       await gset(['org.gnome.system.proxy.https', 'port', '$port']);
       await gset(['org.gnome.system.proxy.socks', 'host', host]);
       await gset(['org.gnome.system.proxy.socks', 'port', '$port']);
+      await gset(['org.gnome.system.proxy', 'mode', 'manual']);
     } else {
       await gset(['org.gnome.system.proxy', 'mode', 'none']);
     }
@@ -604,7 +540,7 @@ Add-Type -Namespace ClashXWinInet -Name Native -MemberDefinition $sig
     bool fast = false,
   }) async {
     if (Platform.isWindows) {
-      await _setWindowsProxy(enable, host, port, fast: fast);
+      await setWindowsProxy(enable, '$host:$port', fast: fast);
       return;
     }
     if (Platform.isMacOS) {

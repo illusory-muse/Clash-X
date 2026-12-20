@@ -41,8 +41,7 @@ abstract class CoreSession {
 
   Future<void> applyConfig(String yaml) => api.putConfigsPayload(yaml);
 
-  Future<void> setMode(String mode, String Function() runtimeYaml) =>
-      api.patchConfigs({'mode': mode});
+  Future<void> setMode(String mode) => api.patchConfigs({'mode': mode});
 
   /// Release the client and cancel pending work without stopping the service.
   void detach() {

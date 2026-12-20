@@ -1,6 +1,7 @@
-import 'package:file_picker/file_picker.dart';
+import 'dart:convert';
 
-import 'platform_adapter.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class PickedProfileFile {
   const PickedProfileFile({required this.name, required this.content});
@@ -18,11 +19,15 @@ class ProfileFilePicker {
       withData: true,
     );
     if (result == null || result.files.isEmpty) return null;
-    final file = result.files.first;
-    final content = await PlatformAdapter.readPickedFile(
-      file.path,
-      file.bytes,
-    );
-    return PickedProfileFile(name: file.name, content: content);
+    final file = result.files.single;
+    if (file.bytes == null && (kIsWeb || file.path == null)) {
+      throw const FormatException('无法读取所选配置文件');
+    }
+    final bytes = file.bytes ?? await file.xFile.readAsBytes();
+    try {
+      return PickedProfileFile(name: file.name, content: utf8.decode(bytes));
+    } on FormatException {
+      throw const FormatException('请选择 UTF-8 编码的配置文件');
+    }
   }
 }

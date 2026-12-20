@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../domain/runtime_config.dart';
 import '../../models/models.dart';
 import '../../services/android_vpn.dart';
 import '../../services/platform_adapter.dart';
@@ -20,6 +21,13 @@ class AndroidCoreSession extends CoreSession {
   final String homeDir;
   final String runtimePath;
   final AppSettings settings;
+  String? _appliedMode;
+  List<String> _appliedPackages = const [];
+
+  bool get rulesCurrent =>
+      _appliedMode == settings.effectivePerAppMode &&
+      (_appliedMode == 'all' ||
+          listEquals(_appliedPackages, settings.perAppSelected));
 
   @override
   Future<CoreStatus> start(VoidCallback onExit) async {
@@ -78,11 +86,17 @@ class AndroidCoreSession extends CoreSession {
     return _waitReady(enable);
   }
 
-  Future<void> _setVpn(bool enable) => AndroidVpnBridge.setVpnEnabled(
-    enable,
-    perAppMode: settings.effectivePerAppMode,
-    packages: settings.perAppSelected,
-  );
+  Future<void> _setVpn(bool enable) async {
+    final mode = settings.effectivePerAppMode;
+    final packages = List<String>.of(settings.perAppSelected);
+    await AndroidVpnBridge.setVpnEnabled(
+      enable,
+      perAppMode: mode,
+      packages: packages,
+    );
+    _appliedMode = enable ? mode : null;
+    _appliedPackages = packages;
+  }
 
   Future<String> _readRuntime() async {
     final yaml = await PlatformAdapter.readText(runtimePath);
@@ -92,9 +106,12 @@ class AndroidCoreSession extends CoreSession {
   }
 
   @override
-  Future<void> setMode(String mode, String Function() runtimeYaml) async {
+  Future<void> setMode(String mode) async {
     final previous = await _readRuntime();
-    await PlatformAdapter.writeText(runtimePath, runtimeYaml());
+    await PlatformAdapter.writeText(
+      runtimePath,
+      runtimeWithMode(previous, mode),
+    );
     try {
       await api.cxSetMode(mode);
     } catch (_) {
@@ -109,8 +126,8 @@ class AndroidCoreSession extends CoreSession {
     if (previous == yaml) return;
     final state = await AndroidVpnBridge.getState();
     if (closed) throw CoreStopped('内核服务已停止');
+    await PlatformAdapter.writeText(runtimePath, yaml);
     try {
-      await PlatformAdapter.writeText(runtimePath, yaml);
       await _reload(state.vpnActive);
     } catch (error) {
       await PlatformAdapter.writeText(runtimePath, previous);

@@ -57,14 +57,15 @@ class DesktopProxy {
   /// Exit restores the OS without forgetting the next startup preference.
   Future<void> restoreOnExit({required bool fast}) async {
     final pending = _applying;
-    if (pending != null) {
+    if (pending == null && !_settings.systemProxyEnabled) return;
+    // On Windows registry writes are synchronous. Never wait for a pending
+    // WinINet broadcast before issuing the final disable.
+    if (pending != null && !fast) {
       try {
         await pending;
       } catch (_) {
         // A partially applied OS change also needs to be undone.
       }
-    } else if (!_settings.systemProxyEnabled) {
-      return;
     }
     await _apply(false, fast: fast);
   }

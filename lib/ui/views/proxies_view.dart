@@ -23,11 +23,6 @@ class ProxiesView extends StatelessWidget {
   final bool showMobileSearch;
   final VoidCallback? onCloseMobileSearch;
 
-  @override
-  Widget build(BuildContext context) {
-    return isMobile ? _buildMobile(context) : _buildDesktop(context);
-  }
-
   int _delayRank(ProxyEntry node) {
     final delay = node.delay;
     return delay == null || delay <= 0 ? 1 << 30 : delay;
@@ -54,126 +49,19 @@ class ProxiesView extends StatelessWidget {
     return nodes;
   }
 
-  Widget _buildDesktop(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     final c = AppScope.of(context);
+    final margin = isMobile ? 16.0 : 20.0;
     if (c.profiles.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(20),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 384),
-            child: SizedBox(
-              width: double.infinity,
-              child: _ProxiesNoProfilesCard(controller: c, mobile: false),
-            ),
-          ),
-        ),
-      );
-    }
-    final nodes = _filteredNodes(c, c.currentGroup);
-    final groupNodes = c.currentGroup?.nodes ?? const <ProxyEntry>[];
-
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 86),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: _GroupPills(
-                          groups: c.visibleProxyGroups,
-                          activeGroup: c.activeGroup,
-                          onSelect: c.selectGroup,
-                          accent: false,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    SizedBox(
-                      width: 172,
-                      height: 34,
-                      child: CxSearchField(
-                        value: c.proxySearch,
-                        hint: '筛选节点...',
-                        onChanged: c.setProxySearch,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    _OutlineIconButton(
-                      icon: LucideIcons.arrowUpDown,
-                      active: c.proxySortLatency,
-                      tooltip: '按延迟排序',
-                      onTap: c.toggleProxySort,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                if (groupNodes.isEmpty)
-                  _ProxyNoNodesCard(controller: c, mobile: false)
-                else if (nodes.isEmpty)
-                  _SearchEmptyProxyCard(controller: c)
-                else
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final width = constraints.maxWidth;
-                      final cols = width >= 660 ? 3 : (width >= 430 ? 2 : 1);
-                      const gap = 12.0;
-                      final itemWidth = (width - gap * (cols - 1)) / cols;
-                      final group = c.currentGroup;
-                      return Wrap(
-                        spacing: gap,
-                        runSpacing: gap,
-                        children: [
-                          for (final node in nodes)
-                            SizedBox(
-                              width: itemWidth,
-                              child: _DesktopNodeCard(
-                                node: node,
-                                selected: group?.now == node.name,
-                                testing: c.isLatencyPending(node.name),
-                                canSelect: group?.canSelect ?? false,
-                                onTap: () => c.selectNode(node.name),
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                const SizedBox(height: 72),
-              ],
-            ),
-          ),
-        ),
-        Positioned(
-          right: 20,
-          bottom: 20,
-          child: ActionFab(
-            icon: LucideIcons.zap,
-            tooltip: c.testingLatency ? '测速中...' : '一键测速',
-            size: 44,
-            busy: c.testingLatency,
-            onTap: c.testLatency,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMobile(BuildContext context) {
-    final c = AppScope.of(context);
-    if (c.profiles.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        padding: isMobile
+            ? const EdgeInsets.fromLTRB(16, 0, 16, 16)
+            : const EdgeInsets.all(20),
         child: Center(
           child: SizedBox(
-            width: double.infinity,
-            child: _ProxiesNoProfilesCard(controller: c, mobile: true),
+            width: isMobile ? double.infinity : 384,
+            child: _ProxiesNoProfilesCard(controller: c, mobile: isMobile),
           ),
         ),
       );
@@ -187,29 +75,61 @@ class ProxiesView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-              child: _mobileToolbar(context, c),
+              padding: EdgeInsets.fromLTRB(
+                margin,
+                isMobile ? 4 : 20,
+                margin,
+                isMobile ? 10 : 12,
+              ),
+              child: _toolbar(context, c),
             ),
             Expanded(
-              child: ListView.separated(
-                key: ValueKey(group?.name),
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 96),
-                itemCount: nodes.isEmpty ? 1 : nodes.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (context, index) {
-                  if (group == null || group.nodes.isEmpty) {
-                    return _ProxyNoNodesCard(controller: c, mobile: true);
-                  }
-                  if (nodes.isEmpty) {
-                    return _SearchEmptyProxyCard(controller: c);
-                  }
-                  final node = nodes[index];
-                  return ProxyNodeCard(
-                    key: ValueKey(node.name),
-                    node: node,
-                    selected: group.now == node.name,
-                    testing: c.isLatencyPending(node.name),
-                    onTap: () => c.selectNode(node.name),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth - 2 * margin;
+                  final columns = isMobile || width < 430
+                      ? 1
+                      : width < 660
+                      ? 2
+                      : 3;
+                  return ListView.separated(
+                    key: ValueKey(group?.name),
+                    padding: EdgeInsets.fromLTRB(
+                      margin,
+                      2,
+                      margin,
+                      isMobile ? 96 : 80,
+                    ),
+                    itemCount: nodes.isEmpty
+                        ? 1
+                        : (nodes.length + columns - 1) ~/ columns,
+                    separatorBuilder: (_, _) =>
+                        SizedBox(height: isMobile ? 8 : 12),
+                    itemBuilder: (context, row) {
+                      if (group == null || group.nodes.isEmpty) {
+                        return _ProxyNoNodesCard(
+                          controller: c,
+                          mobile: isMobile,
+                        );
+                      }
+                      if (nodes.isEmpty) {
+                        return _SearchEmptyProxyCard(controller: c);
+                      }
+                      if (columns == 1) return _nodeCard(c, group, nodes[row]);
+                      final start = row * columns;
+                      return Row(
+                        children: [
+                          for (var col = 0; col < columns; col++) ...[
+                            if (col > 0) const SizedBox(width: 12),
+                            Expanded(
+                              child: start + col < nodes.length
+                                  ? _nodeCard(c, group, nodes[start + col])
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ],
+                      );
+                    },
                   );
                 },
               ),
@@ -217,11 +137,12 @@ class ProxiesView extends StatelessWidget {
           ],
         ),
         Positioned(
-          right: 16,
-          bottom: mobileFabBottom,
+          right: margin,
+          bottom: isMobile ? mobileFabBottom : 20,
           child: ActionFab(
             icon: LucideIcons.zap,
             tooltip: c.testingLatency ? '测速中...' : '一键测速',
+            size: isMobile ? 48 : 44,
             busy: c.testingLatency,
             onTap: c.testLatency,
           ),
@@ -230,18 +151,58 @@ class ProxiesView extends StatelessWidget {
     );
   }
 
-  Widget _mobileToolbar(BuildContext context, AppController c) {
+  Widget _nodeCard(AppController c, ProxyGroup group, ProxyEntry node) =>
+      ProxyNodeCard(
+        key: ValueKey(node.name),
+        node: node,
+        mobile: isMobile,
+        selected: group.now == node.name,
+        testing: c.isLatencyPending(node.name),
+        canSelect: group.canSelect,
+        onTap: () => c.selectNode(node.name),
+      );
+
+  Widget _toolbar(BuildContext context, AppController c) {
     final cx = context.cx;
     final groups = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.only(bottom: 2),
+      padding: EdgeInsets.only(bottom: isMobile ? 2 : 0),
       child: _GroupPills(
         groups: c.visibleProxyGroups,
         activeGroup: c.activeGroup,
         onSelect: c.selectGroup,
-        accent: true,
+        accent: isMobile,
       ),
     );
+    if (!isMobile) {
+      return Row(
+        children: [
+          Expanded(child: groups),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 160,
+            height: 34,
+            child: CxSearchField(
+              value: c.proxySearch,
+              hint: '筛选节点...',
+              onChanged: c.setProxySearch,
+            ),
+          ),
+          const SizedBox(width: 8),
+          SoftIconButton(
+            icon: LucideIcons.arrowUpDown,
+            size: 32,
+            radius: 12,
+            iconSize: 14,
+            bg: cx.glassCard,
+            border: Border.all(color: cx.borderSoft),
+            active: c.proxySortLatency,
+            tooltip: '按延迟排序',
+            onTap: c.toggleProxySort,
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -348,172 +309,6 @@ class _GroupPills extends StatelessWidget {
   }
 }
 
-class _OutlineIconButton extends StatefulWidget {
-  const _OutlineIconButton({
-    required this.icon,
-    required this.active,
-    required this.onTap,
-    this.tooltip,
-  });
-
-  final IconData icon;
-  final bool active;
-  final VoidCallback onTap;
-  final String? tooltip;
-
-  @override
-  State<_OutlineIconButton> createState() => _OutlineIconButtonState();
-}
-
-class _OutlineIconButtonState extends State<_OutlineIconButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final child = MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: widget.active ? cx.accentSoft : cx.glassCard,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: cx.borderSoft),
-          ),
-          child: Icon(
-            widget.icon,
-            size: 14,
-            color: widget.active ? cx.accent : (_hover ? cx.text1 : cx.text2),
-          ),
-        ),
-      ),
-    );
-    return widget.tooltip == null
-        ? child
-        : Tooltip(message: widget.tooltip!, child: child);
-  }
-}
-
-class _DesktopNodeCard extends StatelessWidget {
-  const _DesktopNodeCard({
-    required this.node,
-    required this.selected,
-    required this.testing,
-    required this.canSelect,
-    required this.onTap,
-  });
-
-  final ProxyEntry node;
-  final bool selected;
-  final bool testing;
-  final bool canSelect;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final delay = node.delay;
-    final showTesting = testing;
-    final hasDelay = delay != null && delay > 0;
-    final text = showTesting
-        ? '...'
-        : delay == null
-        ? '—'
-        : delay == 0
-        ? '超时'
-        : '$delay ms';
-    final color = showTesting
-        ? cx.text2
-        : delay == null
-        ? cx.text3
-        : latencyColor(cx, delay);
-
-    return GlassCard(
-      radius: 13,
-      padding: const EdgeInsets.all(14),
-      active: selected,
-      hoverable: true,
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      node.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.text(size: 12, weight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      protocolLabel(node.type),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.text(size: 10, color: cx.text3),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: cx.glassSubtle,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  regionTag(node.name),
-                  style: context.text(
-                    size: 10,
-                    color: cx.text2,
-                    mono: true,
-                    weight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Opacity(
-                opacity: canSelect ? 1 : 0.7,
-                child: SignalBars(
-                  delay: hasDelay ? delay : (delay == 0 ? 0 : null),
-                  testing: testing,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                text,
-                style: context.text(
-                  size: 12,
-                  weight: FontWeight.w600,
-                  color: color,
-                  mono: true,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ProxiesNoProfilesCard extends StatelessWidget {
   const _ProxiesNoProfilesCard({
     required this.controller,
@@ -610,13 +405,7 @@ class _ProxyNoNodesCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 onTap: active == null
                     ? null
-                    : () {
-                        if (active.url.trim().isEmpty) {
-                          controller.showToast('「${active.name}」是本地配置，无法在线更新');
-                          return;
-                        }
-                        controller.updateProfile(active.id);
-                      },
+                    : () => controller.updateProfile(active.id),
               ),
               const SizedBox(width: 8),
               SoftButton(

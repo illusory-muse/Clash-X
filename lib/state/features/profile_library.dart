@@ -15,6 +15,7 @@ class ProfileLibrary {
     required Future<void> Function() applyActiveProfile,
     required VoidCallback onChanged,
     required void Function(String message) onToast,
+    this.sharedCore = false,
     Future<String> Function(String) fetch = SubscriptionFetcher.fetch,
   }) : _storage = storage,
        _applyActiveProfile = applyActiveProfile,
@@ -25,6 +26,8 @@ class ProfileLibrary {
   static const _profilesKey = 'cx_profiles_v1';
   static const _activeProfileKey = 'cx_active_profile_v1';
 
+  // Browser storage is not a snapshot of the shared server's running config.
+  final bool sharedCore;
   final KeyValueStore _storage;
   final Future<void> Function() _applyActiveProfile;
   final VoidCallback _onChanged;
@@ -37,7 +40,7 @@ class ProfileLibrary {
   final Set<String> updatingProfiles = {};
 
   Profile? get activeProfileOrNull =>
-      profiles.isEmpty ? null : _find(activeProfileId) ?? profiles.first;
+      profiles.isEmpty ? null : find(activeProfileId) ?? profiles.first;
 
   void load() {
     profiles = Profile.decodeList(_storage.getString(_profilesKey) ?? '');
@@ -45,9 +48,13 @@ class ProfileLibrary {
     activeProfileId = activeProfileOrNull?.id ?? '';
   }
 
-  Profile? _find(String id) => profiles.where((p) => p.id == id).firstOrNull;
+  Profile? find(String id) => profiles.where((p) => p.id == id).firstOrNull;
 
-  Future<void> _commit(List<Profile> next, String nextId) async {
+  Future<void> _commit(
+    List<Profile> next,
+    String nextId, {
+    bool reapply = false,
+  }) async {
     final previous = profiles;
     final previousId = activeProfileId;
     final previousActive = activeProfileOrNull;
@@ -66,7 +73,12 @@ class ProfileLibrary {
       await persist(next, nextId);
       profiles = next;
       activeProfileId = nextId;
-      applying = !identical(previousActive, activeProfileOrNull);
+      final active = activeProfileOrNull;
+      applying =
+          reapply ||
+          selectionChanged ||
+          previousActive?.rawYaml != active?.rawYaml ||
+          previousActive?.overrideYaml != active?.overrideYaml;
       if (applying) await _applyActiveProfile();
     } catch (error) {
       profiles = previous;
@@ -77,7 +89,7 @@ class ProfileLibrary {
       } catch (e) {
         failures.add('恢复已保存的配置失败：${errorText(e)}');
       }
-      if (applying) {
+      if (applying && !sharedCore) {
         try {
           await _applyActiveProfile();
         } catch (e) {
@@ -94,9 +106,9 @@ class ProfileLibrary {
   }
 
   Future<void> select(String id) => _changes.run(() async {
-    if (activeProfileId == id || _find(id) == null) return;
+    if (find(id) == null || activeProfileId == id && !sharedCore) return;
     try {
-      await _commit(profiles, id);
+      await _commit(profiles, id, reapply: sharedCore);
     } catch (e) {
       _onToast('切换配置失败：${errorText(e)}');
     }
@@ -104,37 +116,77 @@ class ProfileLibrary {
 
   Future<void> save({
     required String profileId,
+    String? name,
+    String? url,
     String? rawYaml,
     String? overrideYaml,
+    String? expectedRawYaml,
   }) => _changes.run(() async {
-    final old = _find(profileId);
+    final old = find(profileId);
     if (old == null) throw CoreException('配置不存在');
-    final yamlError = validateYamlFragment(rawYaml ?? old.rawYaml);
-    if (yamlError != null) throw FormatException(yamlError);
+    if (expectedRawYaml != null && old.rawYaml != expectedRawYaml) {
+      throw CoreException('原始配置已更新，请重新打开编辑器后再保存');
+    }
+    final nextName = name?.trim() ?? old.name;
+    if (name != null && nextName.isEmpty) {
+      throw const FormatException('请输入配置名称');
+    }
+    if (url != null && !old.isSubscription) {
+      throw const FormatException('本地配置不支持订阅地址');
+    }
+    final nextUrl = url == null
+        ? old.url
+        : SubscriptionFetcher.validateUrl(url);
+    if (rawYaml != null) {
+      final error = validateYamlFragment(rawYaml);
+      if (error != null) throw FormatException(error);
+    }
     if (overrideYaml != null) {
       final error = validateYamlFragment(overrideYaml, allowEmpty: true);
       if (error != null) throw FormatException('覆写配置：$error');
     }
-    await _replace(old, rawYaml: rawYaml, overrideYaml: overrideYaml);
+    final reapply =
+        sharedCore &&
+        profileId == activeProfileId &&
+        (rawYaml != null || overrideYaml != null);
+    final yamlUnchanged =
+        (rawYaml == null || rawYaml == old.rawYaml) &&
+        (overrideYaml == null || overrideYaml == old.overrideYaml);
+    if (nextName == old.name && nextUrl == old.url && yamlUnchanged) {
+      if (reapply) await _applyActiveProfile();
+      return;
+    }
+    await _replace(
+      old,
+      reapply: reapply,
+      name: nextName,
+      url: nextUrl,
+      rawYaml: rawYaml,
+      overrideYaml: overrideYaml,
+    );
   });
 
   Future<void> _replace(
     Profile old, {
+    required bool reapply,
+    String? name,
+    String? url,
     String? rawYaml,
     String? overrideYaml,
-    DateTime? refreshedAt,
   }) {
     final updated = Profile(
       id: old.id,
-      name: old.name,
-      url: old.url,
+      name: name ?? old.name,
+      url: url ?? old.url,
       rawYaml: rawYaml ?? old.rawYaml,
       overrideYaml: overrideYaml ?? old.overrideYaml,
-      updatedAt: refreshedAt ?? old.updatedAt,
+      updatedAt: DateTime.now(),
     );
-    return _commit([
-      for (final profile in profiles) profile == old ? updated : profile,
-    ], activeProfileId);
+    return _commit(
+      [for (final profile in profiles) profile == old ? updated : profile],
+      activeProfileId,
+      reapply: reapply,
+    );
   }
 
   Future<void> addUrl({required String name, required String url}) async {
@@ -166,9 +218,9 @@ class ProfileLibrary {
       });
 
   Future<bool> update(String id) async {
-    final profile = _find(id);
+    final profile = find(id);
     if (profile == null || updatingProfiles.contains(id)) return false;
-    if (profile.url.trim().isEmpty) {
+    if (!profile.isSubscription) {
       _onToast('「${profile.name}」是本地配置，无法在线更新');
       return false;
     }
@@ -188,18 +240,25 @@ class ProfileLibrary {
   Future<bool> _refresh(Profile source) async {
     final raw = await _fetch(source.url);
     return _changes.run(() async {
-      final current = _find(source.id);
+      final current = find(source.id);
       if (current == null) return false;
+      if (current.url != source.url) {
+        throw CoreException('下载期间已更改订阅地址，请重新更新');
+      }
       if (current.rawYaml != source.rawYaml) {
         throw CoreException('下载期间已编辑原始配置，请重新更新');
       }
-      await _replace(current, rawYaml: raw, refreshedAt: DateTime.now());
+      await _replace(
+        current,
+        rawYaml: raw,
+        reapply: sharedCore && current.id == activeProfileId,
+      );
       return true;
     });
   }
 
   Future<void> updateAll() async {
-    final targets = profiles.where((p) => p.url.trim().isNotEmpty).toList();
+    final targets = profiles.where((p) => p.isSubscription).toList();
     if (targets.isEmpty) {
       _onToast('没有可在线更新的订阅');
       return;
@@ -228,7 +287,7 @@ class ProfileLibrary {
   }
 
   Future<void> delete(String id) => _changes.run(() async {
-    if (_find(id) == null) return;
+    if (find(id) == null) return;
     final next = profiles.where((p) => p.id != id).toList();
     final nextId = id == activeProfileId
         ? next.firstOrNull?.id ?? ''

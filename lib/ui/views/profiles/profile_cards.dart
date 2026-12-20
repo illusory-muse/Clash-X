@@ -9,12 +9,12 @@ import '../../widgets/common.dart';
 class ProfileMenuButton extends StatefulWidget {
   const ProfileMenuButton({
     super.key,
-    required this.onEditRaw,
+    required this.onEdit,
     required this.onEditOverride,
     required this.onDelete,
   });
 
-  final VoidCallback onEditRaw;
+  final VoidCallback onEdit;
   final VoidCallback onEditOverride;
   final VoidCallback onDelete;
 
@@ -87,7 +87,7 @@ class _ProfileMenuButtonState extends State<ProfileMenuButton> {
                     label: '编辑',
                     onTap: () {
                       _hide();
-                      widget.onEditRaw();
+                      widget.onEdit();
                     },
                   ),
                   _MenuRow(
@@ -206,14 +206,14 @@ class _MenuRowState extends State<_MenuRow> {
 class _MobileProfileMenuButton extends StatefulWidget {
   const _MobileProfileMenuButton({
     required this.updating,
-    required this.onEditRaw,
+    required this.onEdit,
     required this.onEditOverride,
     required this.onUpdate,
     required this.onDelete,
   });
 
   final bool updating;
-  final VoidCallback onEditRaw;
+  final VoidCallback onEdit;
   final VoidCallback onEditOverride;
   final VoidCallback onUpdate;
   final VoidCallback onDelete;
@@ -287,7 +287,7 @@ class _MobileProfileMenuButtonState extends State<_MobileProfileMenuButton> {
                     label: '编辑',
                     onTap: () {
                       _hide();
-                      widget.onEditRaw();
+                      widget.onEdit();
                     },
                   ),
                   _MobileMenuRow(
@@ -432,7 +432,7 @@ class DesktopProfileCard extends StatelessWidget {
     required this.nodes,
     required this.onSelect,
     required this.onUpdate,
-    required this.onEditRaw,
+    required this.onEdit,
     required this.onEditOverride,
     required this.onDelete,
   });
@@ -443,7 +443,7 @@ class DesktopProfileCard extends StatelessWidget {
   final int nodes;
   final VoidCallback onSelect;
   final VoidCallback onUpdate;
-  final VoidCallback onEditRaw;
+  final VoidCallback onEdit;
   final VoidCallback onEditOverride;
   final VoidCallback onDelete;
 
@@ -486,7 +486,7 @@ class DesktopProfileCard extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               ProfileMenuButton(
-                onEditRaw: onEditRaw,
+                onEdit: onEdit,
                 onEditOverride: onEditOverride,
                 onDelete: onDelete,
               ),
@@ -521,7 +521,7 @@ class MobileProfileCard extends StatelessWidget {
     required this.updating,
     required this.nodes,
     required this.onSelect,
-    required this.onEditRaw,
+    required this.onEdit,
     required this.onEditOverride,
     required this.onUpdate,
     required this.onDelete,
@@ -532,7 +532,7 @@ class MobileProfileCard extends StatelessWidget {
   final bool updating;
   final int nodes;
   final VoidCallback onSelect;
-  final VoidCallback onEditRaw;
+  final VoidCallback onEdit;
   final VoidCallback onEditOverride;
   final VoidCallback onUpdate;
   final VoidCallback onDelete;
@@ -577,7 +577,7 @@ class MobileProfileCard extends StatelessWidget {
               const SizedBox(width: 8),
               _MobileProfileMenuButton(
                 updating: updating,
-                onEditRaw: onEditRaw,
+                onEdit: onEdit,
                 onEditOverride: onEditOverride,
                 onUpdate: onUpdate,
                 onDelete: onDelete,

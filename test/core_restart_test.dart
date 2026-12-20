@@ -59,7 +59,11 @@ void main() {
     expect(controller.mixedPort, greaterThan(0));
 
     // Adding the first profile hot-applies to the already running daemon.
-    await controller.addLocalProfile(name: 'Test', content: starterRawYaml);
+    final port = controller.mixedPort;
+    await controller.addLocalProfile(
+      name: 'Test',
+      content: 'port: $port\n$starterRawYaml',
+    );
     await waitFor(
       () => controller.proxyGroups.isNotEmpty,
       reason: 'profile applied to running core',
@@ -88,6 +92,7 @@ void main() {
         () => controller.running,
         reason: 'restart in round $round',
       );
+      expect(controller.mixedPort, port);
       expect(controller.coreError, isNull, reason: 'no error in round $round');
       expect(controller.coreVersion, contains('v1.19'));
     }

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
 import 'package:yaml/yaml.dart';
 
 String errorText(Object error) {
@@ -67,6 +70,11 @@ String formatBytes(int bytes) {
   return '${v.value} ${v.unit}';
 }
 
+String formatProfileSize(String yaml) {
+  final kb = math.max(0.1, utf8.encode(yaml).length / 1024);
+  return '${kb.toStringAsFixed(1)} KB';
+}
+
 String formatRelativeTime(DateTime time) {
   final diff = DateTime.now().difference(time);
   if (diff.inSeconds < 45) return '刚刚';
@@ -126,33 +134,6 @@ String protocolLabel(String type) {
     default:
       return type.isEmpty ? 'Proxy' : type;
   }
-}
-
-String regionTag(String name) {
-  final upper = name.toUpperCase();
-  final lower = name.toLowerCase();
-  bool has(List<String> keys) => keys.any((k) => lower.contains(k));
-  if (upper == 'DIRECT' || has(['direct', '直连'])) return 'DIR';
-  if (upper == 'REJECT' || has(['reject', '拒绝'])) return 'REJ';
-  if (has(['香港', 'hong kong', 'hongkong', '🇭🇰']) || RegExp(r'(^|[^a-z])hk([^a-z]|$)').hasMatch(lower)) return 'HK';
-  if (has(['台湾', '台北', 'taiwan', 'taipei', '🇹🇼']) || RegExp(r'(^|[^a-z])tw([^a-z]|$)').hasMatch(lower)) return 'TW';
-  if (has(['日本', '东京', '大阪', 'japan', 'tokyo', 'osaka', '🇯🇵']) || RegExp(r'(^|[^a-z])jp([^a-z]|$)').hasMatch(lower)) return 'JP';
-  if (has(['新加坡', '狮城', 'singapore', '🇸🇬']) || RegExp(r'(^|[^a-z])sg([^a-z]|$)').hasMatch(lower)) return 'SG';
-  if (has(['美国', '洛杉矶', '圣何塞', '西雅图', '纽约', 'united states', 'los angeles', 'san jose', 'seattle', '🇺🇸']) || RegExp(r'(^|[^a-z])(us|usa)([^a-z]|$)').hasMatch(lower)) return 'US';
-  if (has(['英国', '伦敦', 'united kingdom', 'london', '🇬🇧']) || RegExp(r'(^|[^a-z])(uk|gb)([^a-z]|$)').hasMatch(lower)) return 'UK';
-  if (has(['德国', '法兰克福', 'germany', 'frankfurt', '🇩🇪']) || RegExp(r'(^|[^a-z])de([^a-z]|$)').hasMatch(lower)) return 'DE';
-  if (has(['韩国', '首尔', 'korea', 'seoul', '🇰🇷']) || RegExp(r'(^|[^a-z])kr([^a-z]|$)').hasMatch(lower)) return 'KR';
-  if (has(['加拿大', 'canada', '🇨🇦']) || RegExp(r'(^|[^a-z])ca([^a-z]|$)').hasMatch(lower)) return 'CA';
-  if (has(['澳大利亚', '澳洲', 'australia', '🇦🇺']) || RegExp(r'(^|[^a-z])au([^a-z]|$)').hasMatch(lower)) return 'AU';
-  if (has(['法国', 'france', '🇫🇷']) || RegExp(r'(^|[^a-z])fr([^a-z]|$)').hasMatch(lower)) return 'FR';
-  if (has(['荷兰', 'netherlands', '🇳🇱']) || RegExp(r'(^|[^a-z])nl([^a-z]|$)').hasMatch(lower)) return 'NL';
-  if (has(['俄罗斯', 'russia', '🇷🇺']) || RegExp(r'(^|[^a-z])ru([^a-z]|$)').hasMatch(lower)) return 'RU';
-  if (has(['土耳其', 'turkey', '🇹🇷']) || RegExp(r'(^|[^a-z])tr([^a-z]|$)').hasMatch(lower)) return 'TR';
-  if (has(['印度', 'india', '🇮🇳']) || RegExp(r'(^|[^a-z])in([^a-z]|$)').hasMatch(lower)) return 'IN';
-  if (has(['局域网', '内网', 'lan', 'local', '内网ip'])) return 'LAN';
-  final cleaned = name.replaceAll(RegExp(r'[^A-Za-z]'), '');
-  if (cleaned.length >= 2) return cleaned.substring(0, 2).toUpperCase();
-  return '节点';
 }
 
 int countProxyNodes(String rawYaml) {

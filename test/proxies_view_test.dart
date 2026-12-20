@@ -8,9 +8,11 @@ import 'package:clashx/ui/widgets/proxy_node_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<void> _mount(WidgetTester tester) async {
+Future<void> _mount(WidgetTester tester, {required bool mobile}) async {
   tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = const Size(390, 750);
+  tester.view.physicalSize = mobile
+      ? const Size(390, 750)
+      : const Size(960, 600);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final nodes = List.generate(
@@ -48,8 +50,8 @@ Future<void> _mount(WidgetTester tester) async {
       theme: buildCxTheme(dark: false),
       home: AppScope(
         controller: controller,
-        child: const Material(
-          child: ProxiesView(isMobile: true, showMobileSearch: true),
+        child: Material(
+          child: ProxiesView(isMobile: mobile, showMobileSearch: mobile),
         ),
       ),
     ),
@@ -57,46 +59,70 @@ Future<void> _mount(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('Mobile nodes use independent cards and fixed filters', (
-    tester,
-  ) async {
-    await _mount(tester);
-    expect(find.text('HK'), findsNothing);
-    expect(find.text('超时'), findsOneWidget);
-    expect(find.text('香港线路 99'), findsNothing);
-    final first = find.byType(ProxyNodeCard).first;
-    final second = find.byType(ProxyNodeCard).at(1);
-    expect(
-      tester
-          .widget<GlassCard>(
-            find.descendant(of: first, matching: find.byType(GlassCard)),
-          )
-          .active,
-      isTrue,
+  testWidgets('unused editor overlay can be disposed', (tester) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: CxSlideOverlay(overlay: null, child: SizedBox.expand()),
+      ),
     );
-    final rect = tester.getRect(first);
-    final next = tester.getRect(second);
-    expect(rect.height, closeTo(64, 1));
-    expect(next.height, rect.height);
-    final bars = tester.getRect(find.byType(SignalBars).first);
-    final latency = tester.getRect(find.text('20 ms'));
-    expect(rect.left, 16);
-    expect(rect.width, 358);
-    expect(next.top - rect.bottom, 8);
-    expect(bars.left - latency.right, closeTo(10, 0.1));
-    expect(tester.widget<Text>(find.text('香港线路 0')).style!.fontSize, 13);
-    expect(tester.widget<Text>(find.text('VLESS')).style!.fontSize, 11);
-    final group = find.text('自动选择');
-    final groupTop = tester.getTopLeft(group);
-    final searchTop = tester.getTopLeft(find.byType(TextField));
-    await tester.drag(find.byType(ListView), const Offset(0, -510));
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(group), groupTop);
-    expect(tester.getTopLeft(find.byType(TextField)), searchTop);
-    expect(find.text('香港线路 0').hitTestable(), findsNothing);
-    await tester.enterText(find.byType(TextField), 'VLESS');
-    await tester.pumpAndSettle();
-    expect(find.byType(ProxyNodeCard), findsOneWidget);
-    expect(find.text('香港线路 0').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
   });
+
+  for (final mobile in [true, false]) {
+    testWidgets(
+      '${mobile ? 'Mobile' : 'Desktop/web'} nodes use independent cards and fixed filters',
+      (tester) async {
+        await _mount(tester, mobile: mobile);
+        expect(find.text('HK'), findsNothing);
+        expect(find.text('超时'), findsOneWidget);
+        expect(find.text('香港线路 99'), findsNothing);
+        final first = find.byType(ProxyNodeCard).first;
+        final second = find.byType(ProxyNodeCard).at(1);
+        expect(
+          tester
+              .widget<GlassCard>(
+                find.descendant(of: first, matching: find.byType(GlassCard)),
+              )
+              .active,
+          isTrue,
+        );
+        final rect = tester.getRect(first);
+        final next = tester.getRect(second);
+        expect(rect.height, closeTo(mobile ? 64 : 89, 1));
+        expect(next.height, rect.height);
+        final bars = tester.getRect(find.byType(SignalBars).first);
+        final latency = tester.getRect(find.text('20 ms'));
+        if (mobile) {
+          expect(rect.left, 16);
+          expect(rect.width, 358);
+          expect(next.top - rect.bottom, 8);
+          expect(bars.left - latency.right, closeTo(10, 0.1));
+          expect(tester.widget<Text>(find.text('香港线路 0')).style!.fontSize, 13);
+          expect(tester.widget<Text>(find.text('VLESS')).style!.fontSize, 11);
+        } else {
+          expect(rect.top, next.top);
+          expect(next.left - rect.right, closeTo(12, 0.1));
+          expect(bars.right, lessThan(latency.left));
+          expect(
+            tester.getRect(find.byType(ProxyNodeCard).at(2)).right,
+            closeTo(940, 0.1),
+          );
+        }
+        final group = find.text('自动选择');
+        final groupTop = tester.getTopLeft(group);
+        final searchTop = tester.getTopLeft(find.byType(TextField));
+        await tester.drag(find.byType(ListView), const Offset(0, -510));
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(group), groupTop);
+        expect(tester.getTopLeft(find.byType(TextField)), searchTop);
+        expect(find.text('香港线路 0').hitTestable(), findsNothing);
+        await tester.enterText(find.byType(TextField), 'VLESS');
+        await tester.pumpAndSettle();
+        expect(find.byType(ProxyNodeCard), findsOneWidget);
+        expect(find.text('香港线路 0').hitTestable(), findsOneWidget);
+      },
+    );
+  }
 }

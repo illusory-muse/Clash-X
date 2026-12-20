@@ -28,7 +28,6 @@ class _CxAppState extends State<CxApp> with WindowListener {
   final AppController _controller = AppController();
   final ValueNotifier<bool> _dark = ValueNotifier<bool>(false);
   bool _windowHookInstalled = false;
-  bool _closing = false;
   bool _quitting = false;
   DesktopTrayService? _tray;
   Timer? _windowSizeTimer;
@@ -63,7 +62,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
       onShow: _showWindow,
       onQuit: _quitApp,
     );
-    if (!mounted) {
+    if (!mounted || _quitting) {
       await tray?.destroy();
       return;
     }
@@ -133,27 +132,22 @@ class _CxAppState extends State<CxApp> with WindowListener {
   }
 
   Future<void> _quitApp() async {
-    if (_closing) return;
-    _closing = true;
+    if (_quitting) return;
     _quitting = true;
     _windowSizeTimer?.cancel();
     unawaited(_persistWindowSize());
     try {
       await _tray?.destroy().timeout(const Duration(milliseconds: 250));
     } catch (_) {}
-    final budget = defaultTargetPlatform == TargetPlatform.macOS
-        ? const Duration(seconds: 25)
-        : const Duration(milliseconds: 1200);
     try {
-      await _controller.shutdown(fast: true).timeout(budget);
-    } catch (_) {
-      // Never block exiting on core/proxy cleanup.
+      await _controller.shutdown(fast: true);
+    } catch (error) {
+      debugPrint('Desktop cleanup failed: $error');
     }
-    PlatformAdapter.disposeAll();
     try {
-      await windowManager.setPreventClose(false).timeout(
-        const Duration(milliseconds: 120),
-      );
+      await windowManager
+          .setPreventClose(false)
+          .timeout(const Duration(milliseconds: 120));
     } catch (_) {}
     unawaited(windowManager.destroy());
     // Never await cleanup before exit: releasing the Windows single-instance
@@ -296,8 +290,10 @@ class _AdaptiveShellState extends State<_AdaptiveShell> {
     BuildContext context,
     AppController c,
   ) async {
+    if (!c.supportsProfiles) return;
     await showGlassDialog<void>(
       context: context,
+      controller: c,
       maxWidth: 460,
       builder: (_) => CommandPaletteDialog(controller: c, hostContext: context),
     );
@@ -309,7 +305,7 @@ class _AdaptiveShellState extends State<_AdaptiveShell> {
     final c = AppScope.of(context);
     final Widget shell;
     if (kIsWeb) {
-      switch (c.previewShell) {
+      switch (c.supportsProfiles ? c.previewShell : null) {
         case 'mobile':
           shell = MobileShell(controller: c);
         case 'macos':
