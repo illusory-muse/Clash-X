@@ -13,7 +13,6 @@ import (
 	"clashx/core/internal/cxcore"
 
 	"github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/hub"
 	"github.com/sirupsen/logrus"
 )
 
@@ -83,7 +82,6 @@ func main() {
 
 	constant.SetHomeDir(absHome)
 	constant.SetConfig(absConfig)
-	cxcore.RegisterRoutes()
 
 	if *parentPID > 0 {
 		go watchParent(*parentPID)
@@ -94,11 +92,7 @@ func main() {
 		failInit("cannot read config: %v", err)
 	}
 
-	if err := hub.Parse(
-		raw,
-		hub.WithExternalController(*controller),
-		hub.WithSecret(*secret),
-	); err != nil {
+	if err := cxcore.Start(raw, *controller, *secret); err != nil {
 		failInit("%v", err)
 	}
 

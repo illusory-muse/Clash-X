@@ -5,8 +5,8 @@ import (
 
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/hub"
 	"github.com/metacubex/mihomo/listener"
+	"go.yaml.in/yaml/v3"
 )
 
 // ParseMobileConfig binds the controller and the current VpnService descriptor
@@ -15,8 +15,15 @@ func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	if fd != 0 && fd <= 2 {
 		return nil, fmt.Errorf("无效的 VPN 文件描述符: %d", fd)
 	}
-	raw, err := config.UnmarshalRawConfig(data)
-	if err != nil {
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return nil, err
+	}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode || len(document.Content[0].Content) == 0 {
+		return nil, fmt.Errorf("运行时配置必须是非空 YAML 映射")
+	}
+	raw := config.DefaultRawConfig()
+	if err := document.Decode(raw); err != nil {
 		return nil, err
 	}
 	raw.ExternalController = controller
@@ -32,13 +39,18 @@ func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	return config.ParseRawConfig(raw)
 }
 
+func checkMobileListeners(cfg *config.Config) error {
+	if cfg.General.Tun.Enable && !listener.GetTunConf().Enable {
+		return fmt.Errorf("VPN 启动失败：Mihomo 未能启动 TUN 监听")
+	}
+	if port := cfg.General.MixedPort; port > 0 && listener.GetPorts().MixedPort != port {
+		return fmt.Errorf("代理端口 %d 未就绪", port)
+	}
+	return nil
+}
+
 // ApplyMobileConfig checks the listener after the synchronous apply. Mihomo
 // logs TUN initialization errors and disables the listener without returning an error.
 func ApplyMobileConfig(cfg *config.Config) error {
-	hub.ApplyConfig(cfg)
-	if cfg.General.Tun.Enable && !listener.GetTunConf().Enable {
-		StopAll()
-		return fmt.Errorf("VPN 启动失败：Mihomo 未能启动 TUN 监听")
-	}
-	return nil
+	return startCore(cfg, true)
 }

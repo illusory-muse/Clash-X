@@ -20,7 +20,6 @@ import (
 	"clashx/core/internal/webhost"
 
 	"github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/hub"
 )
 
 const defaultWebConfig = `mixed-port: 7890
@@ -105,25 +104,6 @@ func resolveWebDir(explicit string) (string, error) {
 	return "", errors.New("未找到 Web 静态资源目录（需要 web/index.html）。请从发布包目录运行，或使用 --web-dir / 环境变量 CLASHX_WEB_DIR 指定 Flutter Web 构建目录（build/web）")
 }
 
-func waitCoreReady(coreAddr, secret string, timeout time.Duration) {
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		req, err := http.NewRequest(http.MethodGet, "http://"+coreAddr+"/version", nil)
-		if err == nil {
-			req.Header.Set("Authorization", "Bearer "+secret)
-			resp, reqErr := client.Do(req)
-			if reqErr == nil {
-				_ = resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					return
-				}
-			}
-		}
-		time.Sleep(60 * time.Millisecond)
-	}
-}
-
 func runWeb(args []string) int {
 	fs := flag.NewFlagSet("web", flag.ContinueOnError)
 	listen := fs.String("listen", envOr("CLASHX_WEB_LISTEN", ":8080"), "Web listen address (env CLASHX_WEB_LISTEN)")
@@ -204,21 +184,15 @@ func runWeb(args []string) int {
 	}
 	constant.SetHomeDir(absHome)
 	constant.SetConfig(configPath)
-	cxcore.RegisterRoutes()
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot read config: %v\n", err)
 		return 2
 	}
-	if err := hub.Parse(
-		raw,
-		hub.WithExternalController(coreAddr),
-		hub.WithSecret(coreSecret),
-	); err != nil {
+	if err := cxcore.Start(raw, coreAddr, coreSecret); err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: %v\n", err)
 		return 2
 	}
-	waitCoreReady(coreAddr, coreSecret, 6*time.Second)
 
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {

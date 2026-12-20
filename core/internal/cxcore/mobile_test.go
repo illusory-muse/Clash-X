@@ -1,6 +1,7 @@
 package cxcore
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,6 +46,14 @@ rules: ["MATCH,DIRECT"]
 	}
 }
 
+func TestMobileRejectsEmptyAndNonMappingConfig(t *testing.T) {
+	for _, data := range []string{"", "  ", "# not a config\n", "null", "~", "{}", "[]", "rules: ["} {
+		if _, err := ParseMobileConfig([]byte(data), "127.0.0.1:9090", "test", 0); err == nil {
+			t.Errorf("accepted %q", data)
+		}
+	}
+}
+
 func TestMobileTunFailureIsReportedAndLocalCoreCanRecover(t *testing.T) {
 	home := t.TempDir()
 	constant.SetHomeDir(home)
@@ -56,7 +65,9 @@ func TestMobileTunFailureIsReportedAndLocalCoreCanRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	cfg, err := ParseMobileConfig(data, "", "test", int(file.Fd()))
+	port := freePort(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	cfg, err := ParseMobileConfig(data, addr, "test", int(file.Fd()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +76,7 @@ func TestMobileTunFailureIsReportedAndLocalCoreCanRecover(t *testing.T) {
 	if err := ApplyMobileConfig(cfg); err == nil {
 		t.Fatal("reported VPN success without a working TUN listener")
 	}
-	local, err := ParseMobileConfig(data, "", "test", 0)
+	local, err := ParseMobileConfig(data, addr, "test", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,4 +87,8 @@ func TestMobileTunFailureIsReportedAndLocalCoreCanRecover(t *testing.T) {
 	if listener.GetTunConf().Enable || listener.GetPorts().MixedPort != local.General.MixedPort {
 		t.Fatal("local-only core did not recover after failed VPN start")
 	}
+	if _, err := getVersion(port, "wrong"); err == nil {
+		t.Fatal("controller accepted an invalid secret")
+	}
+	waitVersion(t, port, "test")
 }

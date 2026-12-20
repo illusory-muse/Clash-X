@@ -23,10 +23,7 @@ import (
 	"github.com/metacubex/mihomo/dns"
 )
 
-var (
-	vpnMu       sync.RWMutex
-	vpnAttached bool
-)
+var vpnMu sync.RWMutex
 
 // Mihomo's dialer may invoke its global callback after a restart. Keep the
 // functions stable and pin the JNI reference only for the duration of each call.
@@ -41,7 +38,7 @@ func attachVPN(env, vpn unsafe.Pointer) error {
 	if rc := C.cx_jni_attach(env, vpn); rc != 0 {
 		return fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc))
 	}
-	vpnAttached = true
+	dialer.SocketHookActive.Store(true)
 	updateSystemDNS()
 	return nil
 }
@@ -49,7 +46,7 @@ func attachVPN(env, vpn unsafe.Pointer) error {
 func detachVPN(env unsafe.Pointer) {
 	vpnMu.Lock()
 	defer vpnMu.Unlock()
-	vpnAttached = false
+	dialer.SocketHookActive.Store(false)
 	C.cx_jni_release(env)
 	dns.UpdateSystemDNS(nil)
 }
@@ -57,7 +54,7 @@ func detachVPN(env unsafe.Pointer) {
 func protectSocket(_, _ string, conn syscall.RawConn) error {
 	vpnMu.RLock()
 	defer vpnMu.RUnlock()
-	if !vpnAttached {
+	if !dialer.SocketHookActive.Load() {
 		return nil
 	}
 	var sockErr error
@@ -78,7 +75,7 @@ func protectSocket(_, _ string, conn syscall.RawConn) error {
 func resolvePackageName(metadata *constant.Metadata) (string, error) {
 	vpnMu.RLock()
 	defer vpnMu.RUnlock()
-	if !vpnAttached {
+	if !dialer.SocketHookActive.Load() {
 		return "", process.ErrPlatformNotSupport
 	}
 	if metadata == nil {

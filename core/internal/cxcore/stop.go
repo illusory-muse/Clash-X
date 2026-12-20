@@ -4,21 +4,26 @@ import (
 	"sync"
 
 	"github.com/metacubex/mihomo/hub/executor"
-	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/tunnel"
 )
 
-var stopMu sync.Mutex
+var coreMu sync.Mutex
 
 // StopAll tears down every inbound listener, the TUN adapter and the external
 // controller. Mihomo supports being configured again afterwards, which the
 // Android service relies on when the VPN is toggled repeatedly.
 func StopAll() {
-	stopMu.Lock()
-	defer stopMu.Unlock()
+	coreMu.Lock()
+	defer coreMu.Unlock()
 
+	stopController()
+	stopListeners()
+}
+
+func stopListeners() {
+	listener.PatchInboundListeners(nil, tunnel.Tunnel, true)
 	listener.ReCreateHTTP(0, tunnel.Tunnel)
 	listener.ReCreateSocks(0, tunnel.Tunnel)
 	listener.ReCreateRedir(0, tunnel.Tunnel)
@@ -27,9 +32,6 @@ func StopAll() {
 	listener.ReCreateShadowSocks("", tunnel.Tunnel)
 	listener.ReCreateVmess("", tunnel.Tunnel)
 	listener.ReCreateTuic(LC.TuicServer{}, tunnel.Tunnel)
-	listener.Cleanup()
-	// Reset the cached TUN options so a later start creates a fresh adapter.
-	listener.LastTunConf = LC.Tun{}
-	route.ReCreateServer(&route.Config{})
+	listener.ReCreateTun(LC.Tun{}, tunnel.Tunnel)
 	executor.Shutdown()
 }

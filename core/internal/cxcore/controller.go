@@ -1,0 +1,136 @@
+package cxcore
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+	_ "unsafe" // go:linkname
+
+	"github.com/metacubex/chi"
+	"github.com/metacubex/http"
+	"github.com/metacubex/mihomo/config"
+	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/hub/route"
+	"github.com/sirupsen/logrus"
+)
+
+// Mihomo v1.19.35 exports only asynchronous ReCreateServer. Reuse its
+// authenticated REST/WS handler, but own the lifetime of the loopback listener.
+// Keep this signature in sync with hub/route/server.go on dependency upgrades.
+//
+//go:linkname controllerRouter github.com/metacubex/mihomo/hub/route.router
+func controllerRouter(debug bool, secret, dohServer string, cors route.Cors) *chi.Mux
+
+type controller struct {
+	server *http.Server
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// Server.Close excludes hijacked connections. Only take ownership after a
+// successful upgrade; ordinary HTTP errors still need to reach the client.
+type streamWriter struct {
+	http.ResponseWriter
+	ctx     context.Context
+	release func()
+}
+
+func (w *streamWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		stop := context.AfterFunc(w.ctx, func() { _ = conn.Close() })
+		w.release = func() {
+			if stop() {
+				_ = conn.Close()
+			}
+		}
+	}
+	return conn, rw, err
+}
+
+func withStreamLifetime(ctx context.Context, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "websocket" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		s := &streamWriter{ResponseWriter: w, ctx: ctx}
+		defer func() {
+			if s.release != nil {
+				s.release()
+			}
+		}()
+		next.ServeHTTP(s, r)
+	})
+}
+
+var currentController *controller
+
+// Start starts the managed desktop or hosted core with its own controller.
+func Start(data []byte, addr, secret string) error {
+	cfg, err := config.Parse(data)
+	if err != nil {
+		return err
+	}
+	cfg.Controller.ExternalController = addr
+	cfg.Controller.Secret = secret
+	return startCore(cfg, false)
+}
+
+func startCore(cfg *config.Config, mobile bool) error {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	if currentController != nil {
+		return errors.New("内核已在运行")
+	}
+	c := cfg.Controller
+	ln, err := net.Listen("tcp", c.ExternalController)
+	if err != nil {
+		return fmt.Errorf("控制端口监听失败: %w", err)
+	}
+	executor.ApplyConfig(cfg, true)
+	if mobile {
+		if err := checkMobileListeners(cfg); err != nil {
+			_ = ln.Close()
+			stopListeners()
+			return err
+		}
+	}
+	RegisterRoutes()
+	router := controllerRouter(false, c.Secret, "", route.Cors{
+		AllowOrigins: c.Cors.AllowOrigins, AllowPrivateNetwork: c.Cors.AllowPrivateNetwork,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	ctrl := &controller{
+		server: &http.Server{
+			Handler:           withStreamLifetime(ctx, router),
+			ReadHeaderTimeout: 10 * time.Second,
+		},
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	currentController = ctrl
+	go func() {
+		defer close(ctrl.done)
+		if err := ctrl.server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			logrus.Errorf("控制服务异常退出: %v", err)
+		}
+	}()
+	return nil
+}
+
+func stopController() {
+	if currentController == nil {
+		return
+	}
+	currentController.cancel()
+	if err := currentController.server.Close(); err != nil {
+		logrus.Warnf("关闭控制服务失败: %v", err)
+	}
+	// Serve can start after Close; wait for it to release its listener too.
+	<-currentController.done
+	currentController = nil
+}

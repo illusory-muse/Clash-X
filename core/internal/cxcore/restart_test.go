@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/hub"
+	"golang.org/x/net/websocket"
 )
 
 func freePort(t *testing.T) int {
@@ -70,23 +70,35 @@ func TestCoreCanRestartInSameProcess(t *testing.T) {
 	}
 	constant.SetHomeDir(home)
 	constant.SetConfig(config)
-	RegisterRoutes()
-
-	for round := 1; round <= 2; round++ {
-		port := freePort(t)
+	port := freePort(t)
+	for round := 1; round <= 3; round++ {
 		secret := fmt.Sprintf("secret-%d", round)
 		raw, err := os.ReadFile(config)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := hub.Parse(raw, hub.WithExternalController(fmt.Sprintf("127.0.0.1:%d", port)), hub.WithSecret(secret)); err != nil {
+		if err := Start(raw, fmt.Sprintf("127.0.0.1:%d", port), secret); err != nil {
 			t.Fatalf("round %d: parse failed: %v", round, err)
 		}
 		if v := waitVersion(t, port, secret); v == "" {
 			t.Fatalf("round %d: empty version", round)
 		}
+		if _, err := getVersion(port, "invalid"); err == nil {
+			t.Fatal("controller accepted an invalid secret")
+		}
+		stream, err := websocket.Dial(fmt.Sprintf("ws://127.0.0.1:%d/traffic?token=%s", port, secret), "", "http://127.0.0.1/")
+		if err != nil {
+			t.Fatal(err)
+		}
 		StopAll()
-		time.Sleep(250 * time.Millisecond)
+		if err := stream.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		_, readErr := stream.Read(make([]byte, 512))
+		_ = stream.Close()
+		if readErr == nil || os.IsTimeout(readErr) {
+			t.Fatalf("round %d: old traffic socket did not close: %v", round, readErr)
+		}
 		if _, err := getVersion(port, secret); err == nil {
 			t.Fatalf("round %d: controller still reachable after StopAll", round)
 		}

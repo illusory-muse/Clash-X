@@ -100,7 +100,6 @@ func startCore(env, vpn unsafe.Pointer, fd int, home, path, controller, secret s
 	}
 	constant.SetHomeDir(home)
 	constant.SetConfig(path)
-	cxcore.RegisterRoutes()
 	cfg, err := cxcore.ParseMobileConfig(raw, controller, secret, fd)
 	if err != nil {
 		return fmt.Errorf("Mihomo 内核启动失败: %w", err)
