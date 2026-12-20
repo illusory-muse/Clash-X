@@ -135,8 +135,8 @@ jobs:
           cp -R LICENSE THIRD_PARTY_NOTICES.md licenses "$app/Contents/Resources/"
           arch=$ARCH
           if [[ "$arch" == amd64 ]]; then arch=x86_64; fi
-          lipo -verify_arch "$arch" "$app/Contents/MacOS/Clash-X"
-          lipo -verify_arch "$arch" "$app/Contents/MacOS/clashx-core"
+          lipo "$app/Contents/MacOS/Clash-X" -verify_arch "$arch"
+          lipo "$app/Contents/MacOS/clashx-core" -verify_arch "$arch"
           codesign --force --sign - "$app/Contents/MacOS/clashx-core"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
