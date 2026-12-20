@@ -242,7 +242,9 @@ CLASHX_SIGNING_DIR=/path/to/private-directory \
 
 维护者在 `pubspec.yaml` 更新版本和递增的构建号，并添加 `docs/releases/v<版本>.md`。从 GitHub Actions 手动运行 `Build release candidate`，全部成功后将同一提交快进合并至 `main`，推送对应的 `v<版本>` 标签。
 
-下载该次运行的 `artifact-android`，先核对来源和提交，再用 `scripts/sign_android.sh` 本地签名，并以 `python3 -I scripts/verify_android.py <未签名目录> <已签名目录>` 校验。为标签创建勾选 **Pre-release** 的草稿，仅上传三份已签名的 APK。最后在 `main` 运行 `Publish prerelease`，传入构建编号 `build_run` 和草稿的数字 ID `draft_id`。它会比对签名和原始载荷、补齐各平台附件、计算 SHA-256，核对 GitHub 端摘要后才发布。仅推送标签不会自动公开文件。
+下载该次运行的产物，先核对来源和提交，再用 `scripts/sign_android.sh` 本地签名，并以 `python3 -I scripts/verify_android.py <未签名目录> <已签名目录>` 校验。为标签创建勾选 **Pre-release** 的草稿，上传三份已签名的 APK。大文件传输不稳定时，可改用 `zstd --patch-from=未签名.apk 已签名.apk -o 已签名.apk.zst`（保留完整的发布文件名）仅上传差异。还原和校验均在 Actions 执行，差异文件会在公开前移除。两种方式均不传输签名私钥。
+
+将本地核验过的 11 个发布文件放在同一目录，执行 `sha256sum Clash-X-* | LC_ALL=C sort -k2 > SHA256SUMS.txt`。在 `main` 运行 `Publish prerelease`，传入构建编号 `build_run`、草稿数字 ID `draft_id` 和 `sha256sum SHA256SUMS.txt` 输出的摘要 `manifest_sha256`。工作流核对标签、原始载荷、发布证书及全部摘要后才发布。仅推送标签不会公开附件。
 
 macOS 产物采用 ad-hoc 签名，未经 Apple 公证；Windows 产物未使用 Authenticode 签名。安装前请核实来源和文件摘要。
 
