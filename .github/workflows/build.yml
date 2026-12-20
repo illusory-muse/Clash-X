@@ -81,7 +81,7 @@ jobs:
         if: matrix.target == 'android'
         shell: bash
         run: |
-          sdkmanager --install 'ndk;27.1.12297006' 'ndk;27.0.12077973'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;27.1.12297006' 'ndk;27.0.12077973'
           bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006"
           flutter build apk --release --split-per-abi --no-pub
           mkdir -p dist
