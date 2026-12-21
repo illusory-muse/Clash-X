@@ -193,7 +193,7 @@ class ProxiesView extends StatelessWidget {
         node: node,
         mobile: isMobile,
         selected: group.now == node.name,
-        testing: c.testingLatency,
+        testing: c.isLatencyPending(node.name),
         unifiedDelay: c.unifiedDelay,
         onTap: () {
           if (c.activeGroup == group.name) c.selectNode(node.name);

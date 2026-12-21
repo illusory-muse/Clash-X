@@ -37,7 +37,7 @@ class ProxyStore {
   String activeGroup = '';
   String search = '';
   bool sortLatency = false;
-  bool testingLatency = false;
+  Map<String, ProxyEntry> _pendingLatency = {};
   int _epoch = 0;
   int _revision = 0;
   bool _fetching = false;
@@ -48,6 +48,8 @@ class ProxyStore {
 
   int get leafNodeCount => _leafNodeCount;
   bool get loaded => _loaded;
+  bool get testingLatency => _pendingLatency.isNotEmpty;
+  bool isLatencyPending(String name) => _pendingLatency.containsKey(name);
 
   List<ProxyGroup> get visibleGroups {
     final showGlobal = _modeProvider() == 'global';
@@ -200,7 +202,7 @@ class ProxyStore {
     final epoch = _epoch;
     _revision++;
     _signature = '';
-    testingLatency = true;
+    _pendingLatency = byName;
     // Index once per batch. A node can occur in several groups, including GLOBAL.
     final slots = <String, List<(List<ProxyEntry>, int)>>{};
     for (final g in groups) {
@@ -233,6 +235,8 @@ class ProxyStore {
         for (final (nodes, index) in slots[node.name]!) {
           nodes[index] = result;
         }
+        byName.remove(node.name);
+        _onChanged();
       }
     }
 
@@ -240,8 +244,8 @@ class ProxyStore {
       final workers = List.generate(min(6, targets.length), (_) => worker());
       await Future.wait(workers);
     } finally {
-      if (epoch == _epoch) {
-        testingLatency = false;
+      if (epoch == _epoch && byName.isNotEmpty) {
+        byName.clear();
         _onChanged();
       }
     }
@@ -254,7 +258,7 @@ class ProxyStore {
     _selecting = false;
     _fetching = false;
     outboundTypes = const {};
-    testingLatency = false;
+    _pendingLatency.clear();
     _loaded = false;
   }
 

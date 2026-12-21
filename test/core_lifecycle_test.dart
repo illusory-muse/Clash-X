@@ -14,7 +14,12 @@ import 'package:clashx/state/core/core_lifecycle.dart';
 import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/state/core/desktop_proxy.dart';
 import 'package:clashx/state/features/settings_store.dart';
+import 'package:clashx/theme/cx_theme.dart';
+import 'package:clashx/ui/app_scope.dart';
+import 'package:clashx/ui/views/proxies_view.dart';
 import 'package:clashx/utils/profile_yaml.dart';
+import 'package:flutter/material.dart'
+    show Material, MaterialApp, CircularProgressIndicator, ValueKey;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -94,6 +99,26 @@ class _Api extends MihomoApi {
     closes++;
     super.close();
   }
+}
+
+class _DelayApi extends _Api {
+  final slow = Completer<int?>();
+  final fast = Completer<int?>();
+
+  @override
+  Future<int?> getDelay(
+    String proxyName, {
+    String url = '',
+    int timeout = 6000,
+  }) => slow.future;
+
+  @override
+  Future<int?> getProviderDelay(
+    String providerName,
+    String proxyName, {
+    String url = '',
+    int timeout = 6000,
+  }) => fast.future;
 }
 
 class _Streams extends MihomoStreamClient {
@@ -1087,6 +1112,70 @@ void main() {
     expect(c.activeTab, 'profiles');
     await c.shutdown();
   });
+
+  for (final mobile in [false, true]) {
+    testWidgets(
+      'latency cards reveal each result before batch completion (mobile=$mobile)',
+      (tester) async {
+        final api = _DelayApi();
+        api.proxies.addAll({
+          'slow': {'type': 'Vless'},
+          'REJECT': {'type': 'Reject'},
+          'G': {
+            'type': 'Selector',
+            'all': ['slow', 'fast', 'REJECT'],
+            'now': 'slow',
+          },
+        });
+        api.providerProxies = {
+          'P': {
+            'vehicleType': 'HTTP',
+            'proxies': [
+              {'name': 'fast', 'type': 'Trojan'},
+            ],
+          },
+        };
+        final c = AppController(
+          target: CoreTarget.web,
+          launcher: _Launcher([WebCoreSession(api)]),
+          storage: MemoryStore(),
+          streams: _Streams(),
+        )..activeTab = 'proxies';
+        addTearDown(c.dispose);
+        await c.connectWeb();
+        await tester.pump();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildCxTheme(dark: false),
+            home: AppScope(
+              controller: c,
+              child: Material(child: ProxiesView(isMobile: mobile)),
+            ),
+          ),
+        );
+        Finder spinner(String name) => find.descendant(
+          of: find.byKey(ValueKey(name)),
+          matching: find.byType(CircularProgressIndicator),
+        );
+        await tester.tap(find.byTooltip('一键测速'));
+        await tester.pump();
+        expect(spinner('fast'), findsOneWidget);
+        api.fast.complete(26);
+        await tester.pump();
+        expect(find.text('26 ms'), findsOneWidget);
+        expect(spinner('fast'), findsNothing);
+        expect(spinner('slow'), findsOneWidget);
+        expect(spinner('REJECT'), findsNothing);
+        expect(find.byTooltip('测速中...'), findsOneWidget);
+        api.slow.complete(null);
+        await tester.pump();
+        expect(find.text('超时'), findsOneWidget);
+        expect(find.text('26 ms'), findsOneWidget);
+        expect(find.byTooltip('一键测速'), findsOneWidget);
+        await c.shutdown();
+      },
+    );
+  }
 
   testWidgets('provider profile count waits for live proxies to load', (
     tester,

@@ -209,6 +209,7 @@ class AppController extends ChangeNotifier {
   String get proxySearch => _proxyStore.search;
   bool get proxySortLatency => _proxyStore.sortLatency;
   bool get testingLatency => _proxyStore.testingLatency;
+  bool isLatencyPending(String name) => _proxyStore.isLatencyPending(name);
 
   // Per-app proxy
   List<InstalledApp> installedApps = [];
