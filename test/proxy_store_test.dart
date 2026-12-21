@@ -80,8 +80,8 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(store.currentGroup!.nodes.last.delay, 26);
       expect(store.groups.last.nodes.first.delay, 26);
-      expect(store.isLatencyPending('A'), isTrue);
-      expect(store.isLatencyPending('B'), isFalse);
+      expect(store.currentGroup!.nodes.first.delay, isNull);
+      expect(store.testingLatency, isTrue);
       api.delayed['A']!.complete(null);
       await test;
       api.polling!.complete(api.snapshot);
@@ -102,48 +102,9 @@ void main() {
       api.delayed['B']!.complete(42);
       await test;
       expect(store.testingLatency, isFalse);
-      expect(store.isLatencyPending('A'), isFalse);
       expect(store.currentGroup!.nodes.map((n) => n.delay), [null, null]);
     },
   );
-
-  test(
-    'single node test only marks that node pending and records timeout',
-    () async {
-      final pending = store.testNodeLatency('B');
-      await Future<void>.delayed(Duration.zero);
-      expect(store.isLatencyPending('B'), isTrue);
-      expect(store.isLatencyPending('A'), isFalse);
-      expect(store.testingLatency, isFalse);
-      api.delayed['B']!.complete(31);
-      await pending;
-      expect(store.isLatencyPending('B'), isFalse);
-      expect(store.groups.last.nodes.first.delay, 31);
-      expect(store.currentGroup!.nodes.last.delay, 31);
-
-      final timeout = store.testNodeLatency('A');
-      await Future<void>.delayed(Duration.zero);
-      expect(store.isLatencyPending('A'), isTrue);
-      expect(store.groups.last.nodes.last.delay, isNull);
-      api.delayed['A']!.complete(null);
-      await timeout;
-      expect(store.isLatencyPending('A'), isFalse);
-      expect(store.currentGroup!.nodes.first.delay, 0);
-      expect(store.groups.last.nodes.last.delay, 0);
-      expect(errors, isEmpty);
-    },
-  );
-
-  test('ending a session cancels a pending single node test', () async {
-    final pending = store.testNodeLatency('B');
-    await Future<void>.delayed(Duration.zero);
-    expect(store.isLatencyPending('B'), isTrue);
-    store.invalidate();
-    expect(store.isLatencyPending('B'), isFalse);
-    api.delayed['B']!.complete(44);
-    await pending;
-    expect(store.currentGroup!.nodes.last.delay, isNull);
-  });
 
   test(
     'a quick second selection wins over the first request and older polling',

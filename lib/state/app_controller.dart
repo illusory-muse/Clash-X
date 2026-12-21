@@ -205,8 +205,6 @@ class AppController extends ChangeNotifier {
   String get proxySearch => _proxyStore.search;
   bool get proxySortLatency => _proxyStore.sortLatency;
   bool get testingLatency => _proxyStore.testingLatency;
-  bool isLatencyPending(String nodeName) =>
-      _proxyStore.isLatencyPending(nodeName);
 
   // Per-app proxy
   List<InstalledApp> installedApps = [];
@@ -561,8 +559,6 @@ class AppController extends ChangeNotifier {
   Future<void> selectNode(String nodeName) => _proxyStore.selectNode(nodeName);
 
   Future<void> testLatency() => _proxyStore.testLatency();
-  Future<void> testNodeLatency(String nodeName) =>
-      _proxyStore.testNodeLatency(nodeName);
 
   // ---------------------------------------------------------------------------
   // Connections

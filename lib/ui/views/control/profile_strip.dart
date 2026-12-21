@@ -28,20 +28,9 @@ class _ProfileStrip extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    isMobile ? '暂无配置' : '暂无配置文件',
-                    style: context.text(size: 12, weight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    isMobile ? '添加订阅或本地文件后启动' : '添加订阅链接或导入本地文件即可开始使用',
-                    style: context.text(size: 11, color: cx.text3),
-                  ),
-                ],
+              child: Text(
+                '暂无配置',
+                style: context.text(size: 12, weight: FontWeight.w600),
               ),
             ),
             const SizedBox(width: 8),
@@ -58,9 +47,7 @@ class _ProfileStrip extends StatelessWidget {
     }
     final nodes = math.max(p.nodeCount, c.leafNodeCount);
     final updating = c.updatingProfiles.contains(p.id);
-    final subtitle = isMobile
-        ? '$nodes 个节点 · ${formatRelativeTime(p.updatedAt)}'
-        : '$nodes 个节点 · 更新于 ${formatRelativeTime(p.updatedAt)}';
+    final subtitle = '$nodes 节点 · ${formatRelativeTime(p.updatedAt)}';
 
     return GlassCard(
       padding: isMobile

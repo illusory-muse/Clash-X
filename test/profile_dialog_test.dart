@@ -476,7 +476,7 @@ void main() {
     expect(c.editorSession, isNull);
   });
 
-  testWidgets('tapping a busy refresh icon never activates its profile', (
+  testWidgets('a busy update action never activates its profile', (
     tester,
   ) async {
     final other = Profile(
@@ -490,12 +490,10 @@ void main() {
     c.updatingProfiles.add(other.id);
     c.toggleTheme();
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(ValueKey(other.id)),
-        matching: find.byTooltip('更新订阅'),
-      ),
-    );
+    await tester.tap(_profileMenu(other.id));
+    await tester.pumpAndSettle();
+    expect(find.text('正在更新...'), findsOneWidget);
+    await tester.tap(find.text('正在更新...'));
     await tester.pumpAndSettle();
     expect(c.activeProfileId, 'test');
     expect(c.reloads, 0);

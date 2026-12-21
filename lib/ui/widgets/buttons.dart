@@ -10,6 +10,7 @@ class SoftIconButton extends StatefulWidget {
     this.size = 28,
     this.iconSize = 14,
     this.bg,
+    this.hoverBg,
     this.fg,
     this.radius = 8,
     this.border,
@@ -24,6 +25,7 @@ class SoftIconButton extends StatefulWidget {
   final double size;
   final double iconSize;
   final Color? bg;
+  final Color? hoverBg;
   final Color? fg;
   final double radius;
   final BoxBorder? border;
@@ -55,6 +57,7 @@ class _SoftIconButtonState extends State<SoftIconButton> {
         fg = cx.accent;
       } else {
         fg = cx.text1;
+        if (widget.hoverBg != null) bg = widget.hoverBg!;
       }
     }
     Widget child = AnimatedContainer(

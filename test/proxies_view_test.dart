@@ -185,24 +185,30 @@ void main() {
       );
       final rect = tester.getRect(first);
       final next = tester.getRect(second);
-      expect(rect.height, closeTo(mobile ? 67 : 93, 1));
+      expect(rect.height, closeTo(mobile ? 67 : 68, 1));
       expect(
         tester.widget<Text>(find.text('VLESS')).style!.fontSize,
         mobile ? 12 : 11,
       );
       expect(next.height, rect.height);
-      final bars = tester.getRect(find.byType(SignalBars).first);
+      final name = tester.getRect(find.text('香港线路 0'));
+      final protocol = tester.getRect(find.text('VLESS'));
       final latency = tester.getRect(find.text('20 ms'));
       if (mobile) {
         expect(rect.left, 16);
         expect(rect.width, 358);
         expect(next.top - rect.bottom, 8);
-        expect(bars.left - latency.right, closeTo(10, 0.1));
+        expect(latency.right, closeTo(rect.right - 17, 0.1));
         expect(tester.widget<Text>(find.text('香港线路 0')).style!.fontSize, 14);
       } else {
         expect(rect.top, next.top);
         expect(next.left - rect.right, closeTo(12, 0.1));
-        expect(bars.right, lessThan(latency.left));
+        expect(name.left, closeTo(rect.left + 15, 0.1));
+        expect(protocol.left, closeTo(rect.left + 15, 0.1));
+        expect(protocol.center.dy, closeTo(latency.center.dy, 0.1));
+        expect(latency.right, closeTo(rect.right - 15, 0.1));
+        expect(protocol.right, lessThan(latency.left));
+        expect(name.bottom, lessThan(protocol.top));
         expect(
           tester.getRect(find.byType(ProxyNodeCard).at(2)).right,
           closeTo(940, 0.1),
@@ -225,7 +231,7 @@ void main() {
 
   for (final mobile in [true, false]) {
     testWidgets(
-      '${mobile ? 'mobile' : 'desktop'} node latency cycles bolt, loading and result',
+      '${mobile ? 'mobile' : 'desktop'} node cards show untested, loading, latency and timeout states',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(mobile ? 390 : 960, 320);
@@ -233,11 +239,9 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         final node = ProxyEntry(name: 'HK-X', type: 'Vless');
         var cardTaps = 0;
-        var testTaps = 0;
         Widget card({
           required bool testing,
           int? delay,
-          bool testable = true,
           bool unifiedDelay = false,
         }) {
           return MaterialApp(
@@ -254,9 +258,7 @@ void main() {
                     selected: false,
                     testing: testing,
                     unifiedDelay: unifiedDelay,
-                    canSelect: true,
                     onTap: () => cardTaps++,
-                    onTest: testable ? () => testTaps++ : null,
                   ),
                 ),
               ),
@@ -265,26 +267,47 @@ void main() {
         }
 
         await tester.pumpWidget(card(testing: false));
-        expect(find.byTooltip('点击测速'), findsOneWidget);
-        expect(find.byIcon(LucideIcons.zap), findsOneWidget);
-        expect(find.byType(CircularProgressIndicator), findsNothing);
-        expect(find.byType(SignalBars), findsNothing);
-        await tester.tap(find.byTooltip('点击测速'));
-        await tester.pump();
-        expect(testTaps, 1);
-        expect(cardTaps, 0);
-
-        await tester.pumpWidget(card(testing: true));
         expect(find.byTooltip('点击测速'), findsNothing);
         expect(find.byIcon(LucideIcons.zap), findsNothing);
+        expect(find.byIcon(LucideIcons.activity), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        final placeholder = tester.widget<Icon>(
+          find.byIcon(LucideIcons.activity),
+        );
+        expect(placeholder.size, 14);
+        expect(placeholder.color, CxColors.light.text3);
+        expect(
+          tester
+              .widget<Opacity>(
+                find.ancestor(
+                  of: find.byIcon(LucideIcons.activity),
+                  matching: find.byType(Opacity),
+                ),
+              )
+              .opacity,
+          0.45,
+        );
+        await tester.tap(find.byIcon(LucideIcons.activity));
+        await tester.pump();
+        expect(cardTaps, 1);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        await tester.pumpWidget(card(testing: true));
+        expect(find.byIcon(LucideIcons.activity), findsNothing);
+        expect(find.byIcon(LucideIcons.zap), findsNothing);
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
-        expect(find.byType(SignalBars), findsNothing);
+        expect(find.text('--'), findsNothing);
+
+        await tester.pumpWidget(card(testing: true, delay: 25));
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.text('25 ms'), findsNothing);
 
         await tester.pumpWidget(card(testing: false, delay: 25));
         expect(find.byTooltip('点击测速'), findsNothing);
+        expect(find.byIcon(LucideIcons.activity), findsNothing);
+        expect(find.byIcon(LucideIcons.zap), findsNothing);
         expect(find.text('25 ms'), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
-        expect(find.byType(SignalBars), findsOneWidget);
         expect(
           tester.widget<Text>(find.text('25 ms')).style!.color,
           CxColors.light.good,
@@ -294,10 +317,6 @@ void main() {
         expect(
           tester.widget<Text>(find.text('999 ms')).style!.color,
           CxColors.light.good,
-        );
-        expect(
-          tester.widget<SignalBars>(find.byType(SignalBars)).unifiedDelay,
-          isFalse,
         );
 
         await tester.pumpWidget(card(testing: false, delay: 1000));
@@ -313,10 +332,6 @@ void main() {
           tester.widget<Text>(find.text('599 ms')).style!.color,
           CxColors.light.good,
         );
-        expect(
-          tester.widget<SignalBars>(find.byType(SignalBars)).unifiedDelay,
-          isTrue,
-        );
 
         await tester.pumpWidget(
           card(testing: false, delay: 600, unifiedDelay: true),
@@ -328,7 +343,6 @@ void main() {
 
         await tester.pumpWidget(card(testing: false, delay: 0));
         expect(find.text('超时'), findsOneWidget);
-        expect(tester.widget<SignalBars>(find.byType(SignalBars)).delay, 0);
         expect(
           tester.widget<Text>(find.text('超时')).style!.color,
           CxColors.light.bad,
@@ -341,14 +355,6 @@ void main() {
           tester.widget<Text>(find.text('超时')).style!.color,
           CxColors.light.bad,
         );
-
-        await tester.pumpWidget(card(testing: false, testable: false));
-        expect(find.byTooltip('点击测速'), findsNothing);
-        expect(find.byIcon(LucideIcons.zap), findsOneWidget);
-        expect(find.byType(SignalBars), findsNothing);
-        await tester.tap(find.byIcon(LucideIcons.zap));
-        await tester.pump();
-        expect(testTaps, 1);
       },
     );
   }

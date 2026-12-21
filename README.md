@@ -2,7 +2,7 @@
 
 Clash-X 是基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 的开源代理客户端。可以在电脑和 Android 手机上管理订阅、切换节点、查看流量，也可以用浏览器管理自己服务器上的内核。
 
-**[下载 v0.3.0 预发布版](https://github.com/myflv/Clash-X/releases/tag/v0.3.0)** · [更新说明](docs/releases/v0.3.0.md) · [常见问题](docs/guide/faq.md) · [Web 部署](docs/guide/web.md)
+**[下载 v0.3.1 预发布版](https://github.com/myflv/Clash-X/releases/tag/v0.3.1)** · [更新说明](docs/releases/v0.3.1.md) · [常见问题](docs/guide/faq.md) · [Web 部署](docs/guide/web.md)
 
 ![桌面端控制页：实时网速、系统代理、虚拟网卡和出站模式](docs/screenshots/v0.2.0/windows-control-light.png)
 

@@ -196,8 +196,6 @@ class _LanIpCard extends StatelessWidget {
                     mono: true,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text('局域网', style: context.text(size: 11, color: cx.text3)),
               ],
             ),
           ],
@@ -413,7 +411,7 @@ class _MobileTrafficCard extends StatelessWidget {
             children: [
               _TrafficLegendRow(
                 dotColor: cx.accent,
-                label: '下载',
+                label: '↓',
                 value: downUnit.value,
                 unit: downUnit.unit,
                 weight: FontWeight.w600,
@@ -421,7 +419,7 @@ class _MobileTrafficCard extends StatelessWidget {
               const SizedBox(height: 4),
               _TrafficLegendRow(
                 dotColor: cx.accent2.withValues(alpha: 0.85),
-                label: '上传',
+                label: '↑',
                 value: upUnit.value,
                 unit: upUnit.unit,
                 weight: FontWeight.w500,

@@ -92,10 +92,12 @@ class _ProfileMenuState extends State<_ProfileMenu> {
         );
       },
       child: SoftIconButton(
-        icon: mobile ? LucideIcons.moreVertical : LucideIcons.moreHorizontal,
-        size: mobile ? 32 : 28,
-        iconSize: mobile ? 16 : 14,
-        radius: mobile ? 999 : 8,
+        icon: LucideIcons.moreVertical,
+        size: 32,
+        iconSize: 16,
+        radius: 8,
+        bg: Colors.transparent,
+        hoverBg: context.cx.accent.withValues(alpha: 0.10),
         active: _portal.isShowing,
         tooltip: '更多操作',
         onTap: () => setState(_portal.toggle),
@@ -276,71 +278,41 @@ class ProfileCard extends StatelessWidget {
     final cx = context.cx;
     return GlassCard(
       radius: 13,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       active: active,
       hoverable: true,
       onTap: onSelect,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: [
-          Row(
-            children: [
-              if (mobile) ...[
-                Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: active ? cx.good : cx.borderStrong,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: Text(
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
                   profile.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: context.text(
-                    size: 14,
-                    weight: mobile ? FontWeight.w700 : FontWeight.w600,
-                  ),
+                  style: context.text(size: 14, weight: FontWeight.w600),
                 ),
-              ),
-              const SizedBox(width: 8),
-              if (!mobile) ...[
-                if (profile.isSubscription)
-                  SoftIconButton(
-                    icon: LucideIcons.refreshCw,
-                    tooltip: '更新订阅',
-                    // Keep the tap inside the button, not the profile selector.
-                    onTap: updating ? () {} : onUpdate,
-                  ),
-                const SizedBox(width: 4),
+                const SizedBox(height: 4),
+                Text(
+                  '$nodes 节点 · ${formatRelativeTime(profile.updatedAt)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text(size: 11, color: cx.text3),
+                ),
               ],
-              _ProfileMenu(
-                mobile: mobile,
-                updating: updating,
-                onEdit: onEdit,
-                onPreview: onPreview,
-                onUpdate: mobile && profile.isSubscription ? onUpdate : null,
-                onDelete: onDelete,
-              ),
-            ],
+            ),
           ),
-          SizedBox(height: mobile ? 12 : 14),
-          Row(
-            children: [
-              Text(
-                '$nodes 个节点',
-                style: context.text(size: 11, color: cx.text3),
-              ),
-              const Spacer(),
-              Text(
-                '更新于 ${formatRelativeTime(profile.updatedAt)}',
-                style: context.text(size: 11, color: cx.text3),
-              ),
-            ],
+          const SizedBox(width: 12),
+          _ProfileMenu(
+            mobile: mobile,
+            updating: updating,
+            onEdit: onEdit,
+            onPreview: onPreview,
+            onUpdate: profile.isSubscription ? onUpdate : null,
+            onDelete: onDelete,
           ),
         ],
       ),

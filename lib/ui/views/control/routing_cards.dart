@@ -119,11 +119,6 @@ class _ModeCard extends StatelessWidget {
     final cx = context.cx;
     final c = AppScope.of(context);
     final mode = c.settings.mode;
-    final desc = mode == 'rule'
-        ? '按分流规则'
-        : mode == 'global'
-        ? '全局代理'
-        : '全部直连';
     const modes = [
       SegItem(value: 'rule', label: '规则'),
       SegItem(value: 'global', label: '全局'),
@@ -168,17 +163,10 @@ class _ModeCard extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
                 '出站模式',
                 style: context.text(size: 13, weight: FontWeight.w600),
-              ),
-              Flexible(
-                child: Text(
-                  desc,
-                  style: context.text(size: 11, color: cx.text3),
-                ),
               ),
             ],
           ),

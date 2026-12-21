@@ -1,3 +1,4 @@
+import 'package:clashx/models/models.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/shells/desktop_shell.dart';
@@ -80,6 +81,106 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final mobile in [true, false]) {
+    testWidgets(
+      '${mobile ? 'mobile' : 'desktop'} home keeps concise profile, LAN and traffic copy',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = mobile
+            ? TargetPlatform.android
+            : TargetPlatform.linux;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(mobile ? 390 : 960, 760);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final c = _TrafficController()
+          ..loaded = true
+          ..lanIp = '192.168.3.12'
+          ..profiles = [
+            Profile(
+              id: 'p',
+              name: 'Test',
+              rawYaml: 'proxies:\n  - {name: A, type: direct}\nrules: []',
+              updatedAt: DateTime.now(),
+            ),
+          ]
+          ..activeProfileId = 'p';
+        addTearDown(c.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildCxTheme(dark: false).copyWith(
+              platform: mobile ? TargetPlatform.android : TargetPlatform.linux,
+            ),
+            home: AppScope(
+              controller: c,
+              child: Material(
+                child: ControlView(controller: c, isMobile: mobile),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('192.168.3.12'), findsOneWidget);
+        expect(find.text('局域网'), findsNothing);
+        expect(find.textContaining('1 节点 · '), findsOneWidget);
+        expect(find.textContaining('个节点'), findsNothing);
+        expect(find.textContaining('更新于'), findsNothing);
+        if (mobile) {
+          expect(find.text('↓'), findsOneWidget);
+          expect(find.text('↑'), findsOneWidget);
+          expect(find.text('下载'), findsNothing);
+          expect(find.text('上传'), findsNothing);
+        } else {
+          expect(find.text('↓ 下载'), findsOneWidget);
+          expect(find.text('↑ 上传'), findsOneWidget);
+          expect(find.text('按分流规则'), findsNothing);
+          expect(find.text('全局代理'), findsNothing);
+          expect(find.text('全部直连'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
+  }
+
+  for (final mobile in [true, false]) {
+    testWidgets(
+      '${mobile ? 'mobile' : 'desktop'} home empty profile uses the short copy',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = mobile
+            ? TargetPlatform.android
+            : TargetPlatform.linux;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(mobile ? 390 : 960, 760);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final c = _TrafficController()..loaded = true;
+        addTearDown(c.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildCxTheme(dark: false).copyWith(
+              platform: mobile ? TargetPlatform.android : TargetPlatform.linux,
+            ),
+            home: AppScope(
+              controller: c,
+              child: Material(
+                child: ControlView(controller: c, isMobile: mobile),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('暂无配置'), findsOneWidget);
+        expect(find.text('暂无配置文件'), findsNothing);
+        expect(find.text('添加订阅或本地文件后启动'), findsNothing);
+        expect(find.text('添加订阅链接或导入本地文件即可开始使用'), findsNothing);
+        expect(tester.takeException(), isNull);
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
+  }
 
   for (final shell in ['windows', 'linux', 'web', 'android']) {
     testWidgets(

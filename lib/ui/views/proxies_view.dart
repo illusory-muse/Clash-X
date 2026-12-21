@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../domain/proxy_parser.dart' show isLatencyTestable;
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
@@ -178,12 +177,8 @@ class ProxiesView extends StatelessWidget {
         node: node,
         mobile: isMobile,
         selected: group.now == node.name,
-        testing: c.isLatencyPending(node.name),
+        testing: c.testingLatency,
         unifiedDelay: c.unifiedDelay,
-        onTest: isLatencyTestable(node)
-            ? () => c.testNodeLatency(node.name)
-            : null,
-        canSelect: group.canSelect,
         onTap: () {
           if (c.activeGroup == group.name) c.selectNode(node.name);
         },
