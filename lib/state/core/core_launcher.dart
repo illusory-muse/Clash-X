@@ -38,10 +38,15 @@ class CoreLauncher {
 
     // A recreated Android activity may still have a service on our mixed port.
     final existing = android ? await AndroidVpnBridge.getState() : null;
-    final mixedPort = existing?.running == true
+    final reuseExisting = existing?.running == true;
+    final configuredMixedPort = reuseExisting
+        ? null
+        : runtimeMixedPort(profile);
+    final mixedPort = reuseExisting
         ? settings.mixedPort
         : await PlatformAdapter.pickFreePort(
-            preferred: settings.mixedPort,
+            preferred: configuredMixedPort,
+            fallbacks: [settings.mixedPort],
             udp: true,
             host: runtimeBindHost(profile),
           );
@@ -63,6 +68,7 @@ class CoreLauncher {
       return AndroidCoreSession(
         api,
         mixedPort: mixedPort,
+        configuredMixedPort: configuredMixedPort,
         homeDir: home,
         runtimePath: path,
         settings: settings,
@@ -71,6 +77,7 @@ class CoreLauncher {
     return DesktopCoreSession(
       api,
       mixedPort: mixedPort,
+      configuredMixedPort: configuredMixedPort,
       home: home,
       runtimePath: path,
       seedHome: separate ? regularHome : '',

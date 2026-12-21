@@ -38,6 +38,7 @@ class ProxyStore {
   bool sortLatency = false;
   bool testingLatency = false;
   final Set<String> _pendingLatency = {};
+  String? _testingNode;
   int _epoch = 0;
   int _revision = 0;
   bool _fetching = false;
@@ -48,7 +49,8 @@ class ProxyStore {
 
   int get leafNodeCount => _leafNodeCount;
 
-  bool isLatencyPending(String nodeName) => _pendingLatency.contains(nodeName);
+  bool isLatencyPending(String nodeName) =>
+      _pendingLatency.contains(nodeName) || _testingNode == nodeName;
 
   List<ProxyGroup> get visibleGroups {
     final showGlobal = _modeProvider() == 'global';
@@ -181,7 +183,7 @@ class ProxyStore {
       _onToast('请先启动内核');
       return;
     }
-    if (testingLatency) return;
+    if (testingLatency || _testingNode != null) return;
     if (group == null) {
       _onToast('当前没有可测试的分组');
       return;
@@ -248,6 +250,52 @@ class ProxyStore {
     }
   }
 
+  Future<void> testNodeLatency(String nodeName) async {
+    if (testingLatency || _testingNode != null) return;
+    final api = _apiProvider();
+    if (api == null) {
+      _onToast('请先启动内核');
+      return;
+    }
+    ProxyEntry? node;
+    for (final candidate in currentGroup?.nodes ?? const <ProxyEntry>[]) {
+      if (candidate.name == nodeName) {
+        node = candidate;
+        break;
+      }
+    }
+    if (node == null || !isLatencyTestable(node)) return;
+    final epoch = _epoch;
+    _revision++;
+    _signature = '';
+    _testingNode = nodeName;
+    _onChanged();
+    try {
+      int delay = 0;
+      try {
+        delay =
+            (node.hasProvider
+                ? await api.getProviderDelay(node.providerName, node.name)
+                : await api.getDelay(node.name)) ??
+            0;
+      } catch (_) {
+        delay = 0;
+      }
+      if (epoch != _epoch) return;
+      final result = node.withDelay(delay);
+      for (final group in groups) {
+        for (final (index, entry) in group.nodes.indexed) {
+          if (entry.name == nodeName) group.nodes[index] = result;
+        }
+      }
+    } finally {
+      if (epoch == _epoch) {
+        _testingNode = null;
+        _onChanged();
+      }
+    }
+  }
+
   void invalidate() {
     _epoch++;
     _signature = '';
@@ -256,6 +304,7 @@ class ProxyStore {
     _fetching = false;
     outboundTypes = const {};
     _pendingLatency.clear();
+    _testingNode = null;
     testingLatency = false;
   }
 

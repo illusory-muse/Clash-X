@@ -15,14 +15,14 @@
 从[项目发布页](https://github.com/myflv/Clash-X/releases)下载相同版本的 `SHA256SUMS.txt`，将本地文件的 SHA-256 与对应文件名那一行逐字比较。不一致时不要运行。下列命令中的文件名按实际下载内容替换：
 
 ```powershell
-Get-FileHash .\Clash-X-0.2.1-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\Clash-X-0.3.0-windows-amd64.zip -Algorithm SHA256
 ```
 
 ```bash
 # Linux
-sha256sum Clash-X-0.2.1-linux-amd64.tar.gz
+sha256sum Clash-X-0.3.0-linux-amd64.tar.gz
 # macOS
-shasum -a 256 Clash-X-0.2.1-macos-arm64.dmg
+shasum -a 256 Clash-X-0.3.0-macos-arm64.dmg
 ```
 
 Windows 未使用 Authenticode 签名，macOS 使用临时签名且未经 Apple 公证。来源无法确认时不要关闭系统安全保护。Android 发布证书 SHA-256：
@@ -38,7 +38,7 @@ B9:C2:98:05:09:47:4B:19:18:20:94:96:E8:81:87:89:FB:E2:1F:82:F9:F0:21:AE:F9:A7:6D
 ## 开了代理还是连不上？
 
 - 先确认当前配置、出站模式和分组选择。「直连」模式不经过代理；「规则」按 YAML 分流。「全局」模式下才会出现置顶的 `GLOBAL` 分组。测速成功不表示所有目标都能访问。
-- 系统代理只对遵循该设置的程序有效。桌面虚拟网卡需要系统授权；取消或失败时应用会尝试退回普通模式。Linux 的系统代理集成面向 GNOME，其他桌面可在应用中手工填写首页显示的代理地址。默认端口 `7890` 被占用时，桌面端可能自动换端口。
+- 系统代理只对遵循该设置的程序有效。桌面虚拟网卡需要系统授权；取消或失败时应用会尝试退回普通模式。Linux 的系统代理集成面向 GNOME，其他桌面可在应用中手工填写首页显示的代理地址。配置里有效的 `mixed-port` 优先；该端口被占用或无效时，会先尝试应用端口，再自动换用随机空闲端口。
 - Android 请检查系统 VPN 状态和「工具 → 分应用代理」。白名单只代理所选应用，黑名单排除所选应用。确认没有另一个 VPN 占用连接，或系统的「始终开启 VPN」「阻止未使用 VPN 的连接」限制网络。
 - 桌面启动失败时先检查压缩包是否完整、同目录的内核是否仍在、系统是否提示缺少依赖。Linux 需要 GTK 3 和 Ayatana AppIndicator。异常退出后如网络仍不可用，请检查系统代理是否仍指向已经停止的程序。
 

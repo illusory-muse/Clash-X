@@ -140,7 +140,7 @@ rules: ['MATCH,DIRECT']
       expect(yaml, isNot(contains('external-controller')));
       expect(yaml, isNot(contains('file-descriptor')));
       final doc = tryParseYamlMap(yaml)!;
-      expect(doc['mixed-port'], 7890);
+      expect(doc['mixed-port'], 7999);
       expect(doc['tun'], {'enable': false});
       expect(doc['literal'], {'<<': 'value'});
       expect(doc['proxies'], [
@@ -153,6 +153,198 @@ rules: ['MATCH,DIRECT']
         },
       ]);
       expect(() => tryParseYamlMap('<<: invalid'), throwsFormatException);
+    },
+  );
+
+  test(
+    'profile mixed-port leads unless the runtime explicitly assigns one',
+    () {
+      Profile profile(String yaml) => Profile(
+        id: 'port',
+        name: 'Port',
+        rawYaml: yaml,
+        updatedAt: DateTime(2026),
+      );
+      for (final invalid in [
+        'mixed-port: 0',
+        'mixed-port: -1',
+        'mixed-port: 70000',
+        "mixed-port: '3456'",
+        'mixed-port: 3456.5',
+        'mixed-port: .inf',
+        'mixed-port: [3456]',
+      ]) {
+        expect(
+          runtimeMixedPort(profile('$invalid\nrules: []')),
+          isNull,
+          reason: invalid,
+        );
+      }
+      expect(runtimeMixedPort(null), isNull);
+      expect(runtimeMixedPort(profile('rules: []')), isNull);
+      final rest = tryParseYamlMap(
+        buildRuntimeConfig(
+          profile: null,
+          settings: AppSettings(),
+          isAndroid: false,
+        ),
+      )!;
+      expect(rest['mixed-port'], 7890);
+      expect(rest['unified-delay'], isFalse);
+      expect(rest['allow-lan'], isFalse);
+      expect(rest['ipv6'], isFalse);
+      expect(rest['log-level'], 'info');
+
+      const raw = '''
+mixed-port: 3456
+port: 3456
+socks-port: 3456
+redir-port: 7890
+rules: ['MATCH,DIRECT']
+''';
+      final source = profile(raw);
+      expect(runtimeMixedPort(source), 3456);
+      final settings = AppSettings(mixedPort: 7890);
+      Map<String, dynamic> runtime(int? override) => tryParseYamlMap(
+        buildRuntimeConfig(
+          profile: source,
+          settings: settings,
+          isAndroid: false,
+          mixedPort: override,
+        ),
+      )!;
+      final preferred = runtime(null);
+      expect(preferred['mixed-port'], 3456);
+      expect(preferred.containsKey('port'), isFalse);
+      expect(preferred.containsKey('socks-port'), isFalse);
+      expect(preferred['redir-port'], 7890);
+      final explicit = runtime(7777);
+      expect(explicit['mixed-port'], 7777);
+      expect(explicit['port'], 3456);
+      expect(explicit['socks-port'], 3456);
+      expect(explicit['redir-port'], 7890);
+      expect(settings.mixedPort, 7890);
+      expect(source.rawYaml, raw);
+    },
+  );
+
+  test('runtime defaults never override explicit profile policy fields', () {
+    Profile profile(String raw) => Profile(
+      id: 'policy',
+      name: 'Policy',
+      rawYaml: raw,
+      updatedAt: DateTime(2026),
+    );
+    for (final value in ['true', 'false']) {
+      final runtime = tryParseYamlMap(
+        buildRuntimeConfig(
+          profile: profile('''
+mode: direct
+unified-delay: $value
+ipv6: $value
+allow-lan: $value
+log-level: warning
+rules: ['MATCH,DIRECT']
+'''),
+          settings: AppSettings(mode: 'rule'),
+          isAndroid: false,
+        ),
+      )!;
+      expect(runtime['mode'], 'rule');
+      expect(runtime['unified-delay'], value == 'true');
+      expect(runtime['ipv6'], value == 'true');
+      expect(runtime['allow-lan'], value == 'true');
+      expect(runtime['log-level'], 'warning');
+    }
+    for (final raw in [
+      'unified-delay: true\nrules: []',
+      'unified-delay: false\nrules: []',
+      'rules: []',
+      'unified-delay: true\nrules: [',
+      'unified-delay: true\n',
+      '<<: [invalid]',
+    ]) {
+      var expected = false;
+      try {
+        expected = tryParseYamlMap(raw)?['unified-delay'] == true;
+      } on FormatException {
+        expected = false;
+      }
+      expect(runtimeUnifiedDelay(profile(raw)), expected, reason: raw);
+    }
+    expect(runtimeUnifiedDelay(null), isFalse);
+    expect(runtimeUnifiedDelay(profile('unified-delay: true\n')), isTrue);
+  });
+
+  test(
+    'desktop TUN and DNS defaults merge beneath explicit profile values',
+    () {
+      final source = Profile(
+        id: 'tun_dns',
+        name: 'TUN DNS',
+        updatedAt: DateTime(2026),
+        rawYaml: '''
+tun:
+  enable: false
+  stack: gvisor
+  auto-route: false
+  auto-detect-interface: false
+  dns-hijack: ['198.18.0.2:53']
+  mtu: 1400
+  file-descriptor: 42
+dns:
+  enable: false
+  ipv6: true
+  enhanced-mode: redir-host
+  nameserver: ['1.1.1.1']
+  fake-ip-filter: ['+.lan']
+rules: ['MATCH,DIRECT']
+''',
+      );
+      final config = tryParseYamlMap(
+        buildRuntimeConfig(
+          profile: source,
+          settings: AppSettings(tunEnabled: true),
+          isAndroid: false,
+        ),
+      )!;
+      final tun = config['tun'] as Map<String, dynamic>;
+      expect(tun['enable'], isTrue);
+      expect(tun['stack'], 'gvisor');
+      expect(tun['auto-route'], isFalse);
+      expect(tun['auto-detect-interface'], isFalse);
+      expect(tun['dns-hijack'], ['198.18.0.2:53']);
+      expect(tun['mtu'], 1400);
+      expect(tun.containsKey('file-descriptor'), isFalse);
+      final dns = config['dns'] as Map<String, dynamic>;
+      expect(dns['enable'], isFalse);
+      expect(dns['ipv6'], isTrue);
+      expect(dns['enhanced-mode'], 'redir-host');
+      expect(dns['nameserver'], ['1.1.1.1']);
+      expect(dns['fake-ip-filter'], ['+.lan']);
+      expect(dns['default-nameserver'], isNotEmpty);
+      expect(dns['fake-ip-range'], '198.18.0.1/16');
+      final partial = tryParseYamlMap(
+        buildRuntimeConfig(
+          profile: Profile(
+            id: 'partial',
+            name: 'Partial',
+            rawYaml: 'tun: {mtu: 1380}\nrules: []',
+            updatedAt: DateTime(2026),
+          ),
+          settings: AppSettings(tunEnabled: true),
+          isAndroid: false,
+        ),
+      )!;
+      final merged = partial['tun'] as Map<String, dynamic>;
+      expect(merged['enable'], isTrue);
+      expect(merged['mtu'], 1380);
+      expect(merged['stack'], 'mixed');
+      expect(merged['auto-route'], isTrue);
+      expect(merged['auto-detect-interface'], isTrue);
+      expect(merged['dns-hijack'], ['any:53']);
+      expect((partial['dns'] as Map)['enhanced-mode'], 'fake-ip');
+      expect(source.rawYaml, contains('file-descriptor: 42'));
     },
   );
 
@@ -324,7 +516,10 @@ rules:
       updatedAt: DateTime(2026, 1, 1),
     );
     expect(runtimeBindHost(null), '127.0.0.1');
-    expect(runtimeBindHost(profileWith('rules: ["MATCH,DIRECT"]')), '127.0.0.1');
+    expect(
+      runtimeBindHost(profileWith('rules: ["MATCH,DIRECT"]')),
+      '127.0.0.1',
+    );
     expect(
       runtimeBindHost(
         profileWith('allow-lan: true\nbind-address: 192.168.1.10\nrules: []'),
@@ -336,7 +531,9 @@ rules:
       '0.0.0.0',
     );
     expect(
-      runtimeBindHost(profileWith("allow-lan: true\nbind-address: '*'\nrules: []")),
+      runtimeBindHost(
+        profileWith("allow-lan: true\nbind-address: '*'\nrules: []"),
+      ),
       '0.0.0.0',
     );
     expect(
@@ -347,12 +544,16 @@ rules:
     );
     expect(
       runtimeBindHost(
-        profileWith("allow-lan: false\nbind-address: '192.168.1.10'\nrules: []"),
+        profileWith(
+          "allow-lan: false\nbind-address: '192.168.1.10'\nrules: []",
+        ),
       ),
       '127.0.0.1',
     );
     expect(
-      runtimeBindHost(profileWith("allow-lan: true\nbind-address: '::'\nrules: []")),
+      runtimeBindHost(
+        profileWith("allow-lan: true\nbind-address: '::'\nrules: []"),
+      ),
       '::',
     );
   });

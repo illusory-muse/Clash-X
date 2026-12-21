@@ -152,15 +152,18 @@ class PlatformAdapter {
   static Future<int> pickFreePort({
     bool udp = false,
     int? preferred,
+    Iterable<int> fallbacks = const [],
     int? excluding,
     String host = '127.0.0.1',
   }) async {
-    if (preferred != null &&
-        preferred > 0 &&
-        preferred <= 65535 &&
-        preferred != excluding &&
-        await _probePort(preferred, udp: udp, host: host) != null) {
-      return preferred;
+    final candidates = <int>{if (preferred != null) preferred, ...fallbacks};
+    for (final port in candidates) {
+      if (port > 0 &&
+          port <= 65535 &&
+          port != excluding &&
+          await _probePort(port, udp: udp, host: host) != null) {
+        return port;
+      }
     }
     for (var i = 0; i < 8; i++) {
       final port = await _probePort(0, udp: udp, host: host);

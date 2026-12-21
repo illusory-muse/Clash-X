@@ -53,14 +53,6 @@ class _ActionFabState extends State<ActionFab> {
               decoration: BoxDecoration(
                 color: accent,
                 shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: accent.withValues(alpha: 0.35),
-                    blurRadius: 16,
-                    spreadRadius: -4,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
               ),
               child: widget.busy
                   ? SizedBox.square(

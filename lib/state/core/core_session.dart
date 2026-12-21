@@ -23,10 +23,13 @@ class CoreStatus {
 
 /// One connection attempt owns one API client, including during startup.
 abstract class CoreSession {
-  CoreSession(this.api, {this.mixedPort});
+  CoreSession(this.api, {this.mixedPort, this.configuredMixedPort});
 
   final MihomoApi api;
   final int? mixedPort;
+
+  /// The port requested by the profile, before any fallback was chosen.
+  final int? configuredMixedPort;
   int? get pid => null;
   Future<void>? _stopping;
   bool _closed = false;

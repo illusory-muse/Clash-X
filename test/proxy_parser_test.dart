@@ -79,6 +79,7 @@ void main() {
     expect(xin.nodes.map((n) => n.name).toList(), ['AWS-X', 'Oracle-X', 'HK-X', 'ZGO-US']);
     expect(xin.nodes.every((n) => n.type == 'Vless'), isTrue);
     expect(xin.nodes.every((n) => n.providerName == 'private'), isTrue);
+    expect(xin.nodes[0].delay, isNull);
     expect(xin.nodes[1].delay, 88);
     final ugos = parsed.groups[1];
     expect(ugos.nodes.firstWhere((n) => n.name == 'UGreen').providerName, 'edge');

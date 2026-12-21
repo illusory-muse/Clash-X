@@ -3,10 +3,16 @@ import 'package:flutter/material.dart';
 import '../../theme/cx_theme.dart';
 
 class SignalBars extends StatelessWidget {
-  const SignalBars({super.key, required this.delay, this.testing = false});
+  const SignalBars({
+    super.key,
+    required this.delay,
+    this.testing = false,
+    this.unifiedDelay = false,
+  });
 
   final int? delay;
   final bool testing;
+  final bool unifiedDelay;
 
   @override
   Widget build(BuildContext context) {
@@ -15,8 +21,10 @@ class SignalBars extends StatelessWidget {
     int level = 0;
     Color color = cx.text3;
     if (ms != null && ms > 0) {
-      level = ms < 100 ? 3 : (ms < 250 ? 2 : 1);
-      color = latencyColor(cx, ms);
+      final medium = unifiedDelay ? 400 : 600;
+      final strong = unifiedDelay ? 200 : 300;
+      level = ms < strong ? 3 : (ms < medium ? 2 : 1);
+      color = latencyColor(cx, ms, unifiedDelay: unifiedDelay);
     } else if (ms == 0) {
       color = cx.bad;
     }
@@ -43,11 +51,11 @@ class SignalBars extends StatelessWidget {
   }
 }
 
-Color latencyColor(CxColors cx, int ms) {
+/// Unified delay measures a reused connection; it reads lower than a full
+/// handshake, so its warning threshold is lower.
+Color latencyColor(CxColors cx, int ms, {bool unifiedDelay = false}) {
   if (ms <= 0) return cx.bad;
-  if (ms < 140) return cx.good;
-  if (ms < 320) return cx.warn;
-  return cx.bad;
+  return ms < (unifiedDelay ? 600 : 1000) ? cx.good : cx.warn;
 }
 
 class StatusOrb extends StatelessWidget {

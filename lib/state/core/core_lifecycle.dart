@@ -163,11 +163,19 @@ class CoreLifecycle {
       });
       if (closed) return;
       final port = session.mixedPort;
-      if (port != null && port != preferred) {
-        _settings.mixedPort = port;
-        await _savePreference();
-        if (closed) return;
-        _onError('本地端口 $preferred 已被占用，已自动改用 $port');
+      if (port != null) {
+        final configured = session.configuredMixedPort;
+        final fallback = configured != null && port != configured;
+        if (port != preferred) {
+          _settings.mixedPort = port;
+          await _savePreference();
+          if (closed) return;
+        }
+        if (fallback) {
+          _onError('配置中的端口 $configured 不可用，已自动改用 $port');
+        } else if (configured == null && port != preferred) {
+          _onError('本地端口 $preferred 已被占用，已自动改用 $port');
+        }
       }
       _status = status;
     } catch (_) {

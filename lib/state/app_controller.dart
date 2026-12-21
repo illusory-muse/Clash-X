@@ -176,6 +176,8 @@ class AppController extends ChangeNotifier {
   String? get coreError => _core.error;
   String get coreVersion => _core.version;
   int mixedPort = 7890;
+  bool? _effectiveUnifiedDelay;
+  bool get unifiedDelay => _effectiveUnifiedDelay ?? false;
   String lanIp = '—';
   ExitIpInfo? get exitIpInfo => _exitMonitor.info;
   bool get checkingExitIp => _exitMonitor.checking;
@@ -356,6 +358,9 @@ class AppController extends ChangeNotifier {
     if (_core.phase == CorePhase.running && api != null && _api == null) {
       _api = api;
       mixedPort = settings.mixedPort;
+      _effectiveUnifiedDelay = isWeb
+          ? null
+          : runtimeUnifiedDelay(activeProfileOrNull);
       logs.addSystem(
         'Mihomo 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})',
       );
@@ -404,6 +409,7 @@ class AppController extends ChangeNotifier {
       _proxyStore.syncActiveGroupForMode();
     }
     _syncMixedPort(configs['mixed-port']);
+    _effectiveUnifiedDelay = configs['unified-delay'] == true;
   }
 
   void _syncMixedPort(Object? value) {
@@ -496,6 +502,7 @@ class AppController extends ChangeNotifier {
     _sessionId++;
     _configRevision++;
     _api = null;
+    _effectiveUnifiedDelay = null;
     _exitMonitor.invalidate();
     _streams.stop();
     _stopTimers();
@@ -554,6 +561,8 @@ class AppController extends ChangeNotifier {
   Future<void> selectNode(String nodeName) => _proxyStore.selectNode(nodeName);
 
   Future<void> testLatency() => _proxyStore.testLatency();
+  Future<void> testNodeLatency(String nodeName) =>
+      _proxyStore.testNodeLatency(nodeName);
 
   // ---------------------------------------------------------------------------
   // Connections
@@ -572,12 +581,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> selectProfile(String id) => _profiles.select(id);
 
-  String _runtimeYaml(Profile? profile) => buildRuntimeConfig(
-    profile: profile,
-    settings: settings,
-    mixedPort: isWeb ? mixedPort : null,
-    isAndroid: isAndroid,
-  );
+  String _runtimeYaml(Profile? profile, {bool active = false}) =>
+      buildRuntimeConfig(
+        profile: profile,
+        settings: settings,
+        mixedPort:
+            isWeb ||
+                running &&
+                    (active || profile != null && profile.id == activeProfileId)
+            ? mixedPort
+            : null,
+        isAndroid: isAndroid,
+      );
 
   Future<void> applyActiveProfile() async {
     _configRevision++;
@@ -585,7 +600,9 @@ class AppController extends ChangeNotifier {
     final previousTypes = _proxyStore.outboundTypes;
     _proxyStore.invalidate();
     try {
-      await _core.applyConfig(() => _runtimeYaml(activeProfileOrNull));
+      await _core.applyConfig(
+        () => _runtimeYaml(activeProfileOrNull, active: true),
+      );
     } catch (_) {
       // A rejected reload leaves the old outbounds live. Web deliberately
       // does not reapply a local snapshot to the shared server on failure.
@@ -594,6 +611,7 @@ class AppController extends ChangeNotifier {
       }
       rethrow;
     }
+    _effectiveUnifiedDelay = runtimeUnifiedDelay(activeProfileOrNull);
     if (_closed || !running || isAndroid) return;
     await Future.wait([fetchConfigs(silent: true), fetchProxies(silent: true)]);
     _scheduleExitCheck(400);

@@ -9,6 +9,7 @@ class DesktopCoreSession extends CoreSession {
   DesktopCoreSession(
     super.api, {
     required int mixedPort,
+    super.configuredMixedPort,
     required this.home,
     required this.runtimePath,
     required this.seedHome,

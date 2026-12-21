@@ -10,6 +10,7 @@ class PlatformAdapter {
   static Future<int> pickFreePort({
     bool udp = false,
     int? preferred,
+    Iterable<int> fallbacks = const [],
     int? excluding,
     String host = '127.0.0.1',
   }) => throw UnsupportedError('Web 端不分配本地端口');

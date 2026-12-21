@@ -99,7 +99,8 @@ class _Streams extends MihomoStreamClient {
 }
 
 class _Session extends CoreSession {
-  _Session({super.mixedPort}) : super(_Api());
+  _Session({super.mixedPort, super.configuredMixedPort, _Api? api})
+    : super(api ?? _Api());
 
   late VoidCallback exit;
   int starts = 0;
@@ -159,7 +160,9 @@ class _Harness {
             fast = false,
           }) async {
             writes.add((enabled: enable, fast: fast));
-            if (!enable && failRestore) throw StateError('proxy restore failed');
+            if (!enable && failRestore) {
+              throw StateError('proxy restore failed');
+            }
             if (!enable) await proxyRestore?.future;
           },
     );
@@ -346,6 +349,50 @@ void main() {
     await h.core.shutdown();
   });
 
+  testWidgets(
+    'profile port is adopted silently and persisted for proxy setup',
+    (tester) async {
+      final session = _Session(mixedPort: 3456, configuredMixedPort: 3456);
+      final h = _Harness(CoreTarget.desktop, [session]);
+      expect(h.store.value.mixedPort, 7890);
+      await h.core.start();
+      expect(h.core.running, isTrue);
+      expect(h.store.value.mixedPort, 3456);
+      expect(h.errors, isEmpty);
+      expect(h.writes, isEmpty);
+      await h.core.shutdown();
+    },
+  );
+
+  for (final fallback in [7890, 40002]) {
+    testWidgets(
+      'unavailable profile port falls back to $fallback with a clear notice',
+      (tester) async {
+        final session = _Session(
+          mixedPort: fallback,
+          configuredMixedPort: 3456,
+        );
+        final h = _Harness(CoreTarget.desktop, [session]);
+        await h.core.start();
+        expect(h.core.running, isTrue);
+        expect(h.store.value.mixedPort, fallback);
+        expect(h.errors, ['配置中的端口 3456 不可用，已自动改用 $fallback']);
+        await h.core.shutdown();
+      },
+    );
+  }
+
+  testWidgets('occupied app port without a profile port keeps its notice', (
+    tester,
+  ) async {
+    final session = _Session(mixedPort: 40002);
+    final h = _Harness(CoreTarget.desktop, [session]);
+    await h.core.start();
+    expect(h.store.value.mixedPort, 40002);
+    expect(h.errors, ['本地端口 7890 已被占用，已自动改用 40002']);
+    await h.core.shutdown();
+  });
+
   testWidgets('failed teardown is retried without closing the client twice', (
     tester,
   ) async {
@@ -497,10 +544,7 @@ void main() {
             if (enable || failDisable) throw StateError('partial write');
           },
     );
-    await expectLater(
-      proxy.setSystemProxy(true),
-      throwsA(isA<StateError>()),
-    );
+    await expectLater(proxy.setSystemProxy(true), throwsA(isA<StateError>()));
     expect(writes, [true, false]);
     expect(proxy.mayBeActive, isTrue);
     failDisable = false;
@@ -694,6 +738,108 @@ void main() {
       await c.shutdown();
     },
   );
+
+  testWidgets(
+    'desktop startup follows profile delay mode until core confirms it',
+    (tester) async {
+      final pending = Completer<Map<String, dynamic>>();
+      final api = _Api()..configs = () => pending.future;
+      final session = _Session(api: api);
+      final c = AppController(
+        target: CoreTarget.desktop,
+        launcher: _Launcher([session]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+      );
+      c.profiles = [
+        Profile(
+          id: 'p',
+          name: 'Unified',
+          rawYaml: 'unified-delay: true\nrules: ["MATCH,DIRECT"]',
+          updatedAt: DateTime(2026),
+        ),
+      ];
+      c.activeProfileId = 'p';
+      addTearDown(c.dispose);
+      await c.reconnect();
+      expect(c.running, isTrue);
+      expect(c.unifiedDelay, isTrue);
+      pending.complete({'mixed-port': 7890, 'unified-delay': false});
+      await tester.pump();
+      expect(c.unifiedDelay, isFalse);
+      await c.shutdown();
+      expect(c.unifiedDelay, isFalse);
+    },
+  );
+
+  testWidgets(
+    'active preview shows the fallback port while inactive profiles keep theirs',
+    (tester) async {
+      final session = _Session(mixedPort: 40002, configuredMixedPort: 3456);
+      final c = AppController(
+        target: CoreTarget.desktop,
+        launcher: _Launcher([session]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+      );
+      c.profiles = [
+        Profile(
+          id: 'active',
+          name: 'Active',
+          rawYaml: 'mixed-port: 3456\nrules: ["MATCH,DIRECT"]',
+          updatedAt: DateTime(2026),
+        ),
+        Profile(
+          id: 'other',
+          name: 'Other',
+          rawYaml: 'mixed-port: 3457\nrules: ["MATCH,DIRECT"]',
+          updatedAt: DateTime(2026),
+        ),
+      ];
+      c.activeProfileId = 'active';
+      addTearDown(c.dispose);
+      await c.reconnect();
+      expect(c.mixedPort, 40002);
+      expect(c.settings.mixedPort, 40002);
+      c.previewProfile('active');
+      expect(
+        tryParseYamlMap(c.editorSession!.initialText)!['mixed-port'],
+        40002,
+      );
+      c.closeEditor();
+      c.previewProfile('other');
+      expect(
+        tryParseYamlMap(c.editorSession!.initialText)!['mixed-port'],
+        3457,
+      );
+      await c.shutdown();
+    },
+  );
+
+  testWidgets('core configs drive the effective unified-delay mode', (
+    tester,
+  ) async {
+    final api = _Api();
+    api.configs = () async => {'mixed-port': 7890, 'unified-delay': true};
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([WebCoreSession(api)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    await c.connectWeb();
+    await c.fetchConfigs();
+    expect(c.unifiedDelay, isTrue);
+    api.configs = () async => {'mixed-port': 7890, 'unified-delay': false};
+    await c.fetchConfigs();
+    expect(c.unifiedDelay, isFalse);
+    api.configs = () async => {'mixed-port': 7890, 'unified-delay': true};
+    await c.fetchConfigs();
+    expect(c.unifiedDelay, isTrue);
+    await c.shutdown();
+    expect(c.unifiedDelay, isFalse);
+  });
 
   testWidgets('Connections refreshes named outbounds on entry and while open', (
     tester,
@@ -1127,7 +1273,8 @@ void main() {
         await switching;
         await tester.pump();
         final saved =
-            jsonDecode(storage.values['cx_settings_v1']!) as Map<String, dynamic>;
+            jsonDecode(storage.values['cx_settings_v1']!)
+                as Map<String, dynamic>;
         expect(saved['proxyEnabled'], isTrue);
         expect(settings.proxyEnabled, isTrue);
       },

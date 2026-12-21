@@ -6,6 +6,7 @@ import 'package:clashx/ui/views/proxies_view.dart';
 import 'package:clashx/ui/widgets/common.dart';
 import 'package:clashx/ui/widgets/proxy_node_card.dart';
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> _mount(WidgetTester tester, {required bool mobile}) async {
@@ -184,7 +185,7 @@ void main() {
       );
       final rect = tester.getRect(first);
       final next = tester.getRect(second);
-      expect(rect.height, closeTo(mobile ? 67 : 91, 1));
+      expect(rect.height, closeTo(mobile ? 67 : 93, 1));
       expect(
         tester.widget<Text>(find.text('VLESS')).style!.fontSize,
         mobile ? 12 : 11,
@@ -197,10 +198,7 @@ void main() {
         expect(rect.width, 358);
         expect(next.top - rect.bottom, 8);
         expect(bars.left - latency.right, closeTo(10, 0.1));
-        expect(
-          tester.widget<Text>(find.text('香港线路 0')).style!.fontSize,
-          14,
-        );
+        expect(tester.widget<Text>(find.text('香港线路 0')).style!.fontSize, 14);
       } else {
         expect(rect.top, next.top);
         expect(next.left - rect.right, closeTo(12, 0.1));
@@ -223,5 +221,135 @@ void main() {
       expect(find.byType(ProxyNodeCard), findsOneWidget);
       expect(find.text('香港线路 0').hitTestable(), findsOneWidget);
     });
+  }
+
+  for (final mobile in [true, false]) {
+    testWidgets(
+      '${mobile ? 'mobile' : 'desktop'} node latency cycles bolt, loading and result',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(mobile ? 390 : 960, 320);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final node = ProxyEntry(name: 'HK-X', type: 'Vless');
+        var cardTaps = 0;
+        var testTaps = 0;
+        Widget card({
+          required bool testing,
+          int? delay,
+          bool testable = true,
+          bool unifiedDelay = false,
+        }) {
+          return MaterialApp(
+            theme: buildCxTheme(dark: false).copyWith(
+              platform: mobile ? TargetPlatform.android : TargetPlatform.linux,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: mobile ? 390 : 360,
+                  child: ProxyNodeCard(
+                    node: delay == null ? node : node.withDelay(delay),
+                    mobile: mobile,
+                    selected: false,
+                    testing: testing,
+                    unifiedDelay: unifiedDelay,
+                    canSelect: true,
+                    onTap: () => cardTaps++,
+                    onTest: testable ? () => testTaps++ : null,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        await tester.pumpWidget(card(testing: false));
+        expect(find.byTooltip('点击测速'), findsOneWidget);
+        expect(find.byIcon(LucideIcons.zap), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.byType(SignalBars), findsNothing);
+        await tester.tap(find.byTooltip('点击测速'));
+        await tester.pump();
+        expect(testTaps, 1);
+        expect(cardTaps, 0);
+
+        await tester.pumpWidget(card(testing: true));
+        expect(find.byTooltip('点击测速'), findsNothing);
+        expect(find.byIcon(LucideIcons.zap), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(SignalBars), findsNothing);
+
+        await tester.pumpWidget(card(testing: false, delay: 25));
+        expect(find.byTooltip('点击测速'), findsNothing);
+        expect(find.text('25 ms'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.byType(SignalBars), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.text('25 ms')).style!.color,
+          CxColors.light.good,
+        );
+
+        await tester.pumpWidget(card(testing: false, delay: 999));
+        expect(
+          tester.widget<Text>(find.text('999 ms')).style!.color,
+          CxColors.light.good,
+        );
+        expect(
+          tester.widget<SignalBars>(find.byType(SignalBars)).unifiedDelay,
+          isFalse,
+        );
+
+        await tester.pumpWidget(card(testing: false, delay: 1000));
+        expect(
+          tester.widget<Text>(find.text('1000 ms')).style!.color,
+          CxColors.light.warn,
+        );
+
+        await tester.pumpWidget(
+          card(testing: false, delay: 599, unifiedDelay: true),
+        );
+        expect(
+          tester.widget<Text>(find.text('599 ms')).style!.color,
+          CxColors.light.good,
+        );
+        expect(
+          tester.widget<SignalBars>(find.byType(SignalBars)).unifiedDelay,
+          isTrue,
+        );
+
+        await tester.pumpWidget(
+          card(testing: false, delay: 600, unifiedDelay: true),
+        );
+        expect(
+          tester.widget<Text>(find.text('600 ms')).style!.color,
+          CxColors.light.warn,
+        );
+
+        await tester.pumpWidget(card(testing: false, delay: 0));
+        expect(find.text('超时'), findsOneWidget);
+        expect(tester.widget<SignalBars>(find.byType(SignalBars)).delay, 0);
+        expect(
+          tester.widget<Text>(find.text('超时')).style!.color,
+          CxColors.light.bad,
+        );
+
+        await tester.pumpWidget(
+          card(testing: false, delay: 0, unifiedDelay: true),
+        );
+        expect(
+          tester.widget<Text>(find.text('超时')).style!.color,
+          CxColors.light.bad,
+        );
+
+        await tester.pumpWidget(card(testing: false, testable: false));
+        expect(find.byTooltip('点击测速'), findsNothing);
+        expect(find.byIcon(LucideIcons.zap), findsOneWidget);
+        expect(find.byType(SignalBars), findsNothing);
+        await tester.tap(find.byIcon(LucideIcons.zap));
+        await tester.pump();
+        expect(testTaps, 1);
+      },
+    );
   }
 }

@@ -13,6 +13,7 @@ class AndroidCoreSession extends CoreSession {
   AndroidCoreSession(
     super.api, {
     super.mixedPort,
+    super.configuredMixedPort,
     required this.homeDir,
     required this.runtimePath,
     required this.settings,

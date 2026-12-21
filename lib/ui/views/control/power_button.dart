@@ -65,14 +65,7 @@ class _PowerFabState extends State<_PowerFab> {
                 shape: BoxShape.circle,
                 border: highlight ? null : Border.all(color: cx.borderSoft),
                 boxShadow: highlight
-                    ? [
-                        BoxShadow(
-                          color: cx.accent.withValues(alpha: 0.35),
-                          blurRadius: 16,
-                          spreadRadius: -4,
-                          offset: const Offset(0, 6),
-                        ),
-                      ]
+                    ? null
                     : [
                         BoxShadow(
                           color: Colors.black.withValues(alpha: 0.06),
