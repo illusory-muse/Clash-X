@@ -9,11 +9,15 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<void> _mount(WidgetTester tester, {required bool mobile}) async {
+Future<void> _mount(
+  WidgetTester tester, {
+  required bool mobile,
+  double desktopWidth = 960,
+}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = mobile
       ? const Size(390, 750)
-      : const Size(960, 600);
+      : Size(desktopWidth, 600);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final nodes = List.generate(
@@ -210,8 +214,12 @@ void main() {
         expect(protocol.right, lessThan(latency.left));
         expect(name.bottom, lessThan(protocol.top));
         expect(
-          tester.getRect(find.byType(ProxyNodeCard).at(2)).right,
+          tester.getRect(find.byType(ProxyNodeCard).at(3)).right,
           closeTo(940, 0.1),
+        );
+        expect(
+          tester.getRect(find.byType(ProxyNodeCard).at(3)).top,
+          closeTo(rect.top, 0.1),
         );
       }
       final group = find.text('自动选择');
@@ -358,4 +366,21 @@ void main() {
       },
     );
   }
+
+  testWidgets('desktop node grid adapts its card count to available width', (
+    tester,
+  ) async {
+    await _mount(tester, mobile: false, desktopWidth: 780);
+    final cards = find.byType(ProxyNodeCard);
+    final first = tester.getRect(cards.at(0));
+    final second = tester.getRect(cards.at(1));
+    final third = tester.getRect(cards.at(2));
+    final fourth = tester.getRect(cards.at(3));
+    expect(second.top, closeTo(first.top, 0.1));
+    expect(third.top, closeTo(first.top, 0.1));
+    expect(second.left - first.right, closeTo(12, 0.1));
+    expect(third.right, closeTo(760, 0.1));
+    expect(fourth.top, greaterThan(first.bottom));
+    expect(fourth.left, closeTo(first.left, 0.1));
+  });
 }

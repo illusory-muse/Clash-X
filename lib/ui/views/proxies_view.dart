@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../models/models.dart';
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
+import '../../utils/adaptive_columns.dart';
 import '../../utils/format.dart';
 import '../widgets/action_fab.dart';
 import '../widgets/common.dart';
@@ -120,12 +121,11 @@ class ProxiesView extends StatelessWidget {
     final nodes = _filteredNodes(c, group);
     return LayoutBuilder(
       builder: (context, constraints) {
+        const gap = 12.0;
         final width = constraints.maxWidth - 2 * margin;
-        final columns = isMobile || width < 430
+        final columns = isMobile
             ? 1
-            : width < 660
-            ? 2
-            : 3;
+            : adaptiveColumnCount(width: width, minItemWidth: 220, gap: gap);
         return ListView.separated(
           key: PageStorageKey((c.activeProfileId, group?.name)),
           primary: false,
@@ -143,7 +143,7 @@ class ProxiesView extends StatelessWidget {
           itemCount: nodes.isEmpty
               ? 1
               : (nodes.length + columns - 1) ~/ columns,
-          separatorBuilder: (_, _) => SizedBox(height: isMobile ? 8 : 12),
+          separatorBuilder: (_, _) => SizedBox(height: isMobile ? 8 : gap),
           itemBuilder: (context, row) {
             if (group == null || group.nodes.isEmpty) {
               return _ProxyNoNodesCard(controller: c, mobile: isMobile);
@@ -156,7 +156,7 @@ class ProxiesView extends StatelessWidget {
             return Row(
               children: [
                 for (var col = 0; col < columns; col++) ...[
-                  if (col > 0) const SizedBox(width: 12),
+                  if (col > 0) const SizedBox(width: gap),
                   Expanded(
                     child: start + col < nodes.length
                         ? _nodeCard(c, group, nodes[start + col])

@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../models/models.dart';
 import '../../../state/app_controller.dart';
+import '../../../utils/adaptive_columns.dart';
 import '../../../theme/cx_theme.dart';
 import '../../widgets/action_fab.dart';
 import '../../widgets/common.dart';
@@ -83,10 +84,14 @@ class ProfilesView extends StatelessWidget {
           else
             LayoutBuilder(
               builder: (context, constraints) {
-                final width = constraints.maxWidth;
-                final cols = width >= 720 ? 3 : (width >= 560 ? 2 : 1);
                 const gap = 14.0;
-                final itemWidth = (width - gap * (cols - 1)) / cols;
+                final cols = adaptiveColumnCount(
+                  width: constraints.maxWidth,
+                  minItemWidth: 230,
+                  gap: gap,
+                );
+                final itemWidth =
+                    (constraints.maxWidth - gap * (cols - 1)) / cols;
                 return Wrap(
                   spacing: gap,
                   runSpacing: gap,

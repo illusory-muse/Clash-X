@@ -125,7 +125,9 @@ void main() {
     expect(tester.widget<RotationTransition>(spinInHeader()).turns.value, 0);
   });
 
-  testWidgets('desktop profiles lay out three cards per row', (tester) async {
+  testWidgets('desktop profiles adapt the cards per row to width', (
+    tester,
+  ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(960, 720);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -155,5 +157,28 @@ void main() {
     expect(second.left - first.right, closeTo(14, 0.01));
     expect(fourth.top, greaterThan(first.bottom));
     expect(fourth.left, closeTo(first.left, 0.01));
+
+    tester.view.physicalSize = const Size(1200, 720);
+    await tester.pumpWidget(
+      _host(controller, const ProfilesView(isMobile: false)),
+    );
+    final wideFirst = tester.getRect(find.byKey(const ValueKey('p3')));
+    final wideThird = tester.getRect(find.byKey(const ValueKey('p1')));
+    final wideFourth = tester.getRect(find.byKey(const ValueKey('p0')));
+    expect(wideFirst.width, closeTo(279.5, 0.01));
+    expect(wideFourth.top, closeTo(wideFirst.top, 0.01));
+    expect(wideThird.right, lessThan(wideFourth.left));
+
+    tester.view.physicalSize = const Size(700, 720);
+    await tester.pumpWidget(
+      _host(controller, const ProfilesView(isMobile: false)),
+    );
+    final narrowFirst = tester.getRect(find.byKey(const ValueKey('p3')));
+    final narrowSecond = tester.getRect(find.byKey(const ValueKey('p2')));
+    final narrowThird = tester.getRect(find.byKey(const ValueKey('p1')));
+    final narrowFourth = tester.getRect(find.byKey(const ValueKey('p0')));
+    expect(narrowSecond.top, closeTo(narrowFirst.top, 0.01));
+    expect(narrowThird.top, greaterThan(narrowFirst.bottom));
+    expect(narrowFourth.top, closeTo(narrowThird.top, 0.01));
   });
 }
