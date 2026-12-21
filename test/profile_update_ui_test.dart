@@ -16,9 +16,9 @@ Widget _host(AppController controller, Widget child) => MaterialApp(
   ),
 );
 
-Profile _profile() => Profile(
-  id: 'p',
-  name: '订阅',
+Profile _profile({String id = 'p', String name = '订阅'}) => Profile(
+  id: id,
+  name: name,
   url: 'https://example.invalid/sub',
   rawYaml: 'rules: []',
   updatedAt: DateTime(2025),
@@ -123,5 +123,37 @@ void main() {
     expect(find.byType(ProfileUpdateSpinner), findsNothing);
     expect(find.byTooltip('更多操作'), findsOneWidget);
     expect(tester.widget<RotationTransition>(spinInHeader()).turns.value, 0);
+  });
+
+  testWidgets('desktop profiles lay out three cards per row', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(960, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final controller = AppController()
+      ..loaded = true
+      ..profiles = [
+        for (var i = 0; i < 4; i++) _profile(id: 'p$i', name: '配置$i'),
+      ]
+      ..activeProfileId = 'p0';
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      _host(controller, const ProfilesView(isMobile: false)),
+    );
+
+    final first = tester.getRect(find.byKey(const ValueKey('p3')));
+    final second = tester.getRect(find.byKey(const ValueKey('p2')));
+    final third = tester.getRect(find.byKey(const ValueKey('p1')));
+    final fourth = tester.getRect(find.byKey(const ValueKey('p0')));
+    expect(first.width, closeTo(second.width, 0.01));
+    expect(second.width, closeTo(third.width, 0.01));
+    expect(first.top, closeTo(second.top, 0.01));
+    expect(second.top, closeTo(third.top, 0.01));
+    expect(first.right, lessThan(second.left));
+    expect(second.right, lessThan(third.left));
+    expect(second.left - first.right, closeTo(14, 0.01));
+    expect(fourth.top, greaterThan(first.bottom));
+    expect(fourth.left, closeTo(first.left, 0.01));
   });
 }

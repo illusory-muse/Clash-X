@@ -84,7 +84,7 @@ class ProfilesView extends StatelessWidget {
             LayoutBuilder(
               builder: (context, constraints) {
                 final width = constraints.maxWidth;
-                final cols = width >= 560 ? 2 : 1;
+                final cols = width >= 720 ? 3 : (width >= 560 ? 2 : 1);
                 const gap = 14.0;
                 final itemWidth = (width - gap * (cols - 1)) / cols;
                 return Wrap(

@@ -338,11 +338,13 @@ void main() {
         final third = tester.getTopLeft(find.text('新配置'));
         if (target == CoreTarget.android) {
           expect(first.dy, lessThan(second.dy));
+          expect(second.dy, lessThan(third.dy));
         } else {
           expect(first.dx, lessThan(second.dx));
+          expect(second.dx, lessThan(third.dx));
           expect(first.dy, second.dy);
+          expect(second.dy, third.dy);
         }
-        expect(second.dy, lessThan(third.dy));
         expect(c.activeProfileId, selected);
       },
     );
