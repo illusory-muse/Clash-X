@@ -9,21 +9,21 @@
 - **Android**：官方包名 `com.clashx.app`，选与设备匹配的 ABI。相同发布签名可从 v0.1.0 覆盖升级。预览包与官方包不是同一套数据。遇到签名冲突先核实来源，不要直接卸载，卸载会删除本地数据。
 - **桌面**：从托盘退出旧版，再把新包解压到新目录，保留所有文件。不要只替换 `clashx.exe` 或 `clashx-core`。打开时只出现旧窗口，通常是旧版仍在运行。
 - **Web**：使用原有数据目录和启动配置，改用 `clashx-web`；不再需要外置页面目录和启动脚本。
-- **Docker**：保留原来的数据目录挂载（新装默认 `/data/mihomo-ui`，也自动沿用含 `config.yaml` 的 `/data`）与固定的 `CLASHX_SECRET`，拉取新版本标签后重建容器；不要删除数据卷，否则会丢失服务端配置和缓存。
+- **Docker**：保留原来的 `/data` 数据目录挂载与固定的 `CLASHX_SECRET`，拉取新版本标签后重建容器；不要删除数据卷，否则会丢失服务端配置和缓存。
 
 ## 下载的文件对吗？
 
 从[项目发布页](https://github.com/myflv/Clash-X/releases)下载相同版本的 `SHA256SUMS.txt`，将本地文件的 SHA-256 与对应文件名那一行逐字比较。不一致时不要运行。下列命令中的文件名按实际下载内容替换：
 
 ```powershell
-Get-FileHash .\Clash-X-0.3.4-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\Clash-X-0.3.5-windows-amd64.zip -Algorithm SHA256
 ```
 
 ```bash
 # Linux
-sha256sum Clash-X-0.3.4-linux-amd64.tar.gz
+sha256sum Clash-X-0.3.5-linux-amd64.tar.gz
 # macOS
-shasum -a 256 Clash-X-0.3.4-macos-arm64.dmg
+shasum -a 256 Clash-X-0.3.5-macos-arm64.dmg
 ```
 
 Windows 未使用 Authenticode 签名，macOS 使用临时签名且未经 Apple 公证。来源无法确认时不要关闭系统安全保护。Android 发布证书 SHA-256：

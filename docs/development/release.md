@@ -46,9 +46,9 @@ cmp "$apk" "$check/$(basename "$apk")"
 
 在 `main` 手动运行 **Publish prerelease**，传入候选运行编号 `build_run`、草稿 ID `draft_id` 和清单本身的 64 位十六进制摘要 `manifest_sha256`。该工作流重新下载候选、恢复 APK、检查证书与原始载荷，核对清单和附件摘要，移除传输用差异文件，再公开草稿。
 
-同一工作流还会用已验证的 `artifact-web` 构建 Linux amd64 Docker 镜像，检查容器以 root 启动、健康请求可用且默认数据目录生成配置，然后推送 `ghcr.io/myflv/clash-x:X.Y.Z` 与 `latest`。它使用 `GITHUB_TOKEN` 的 `packages: write` 权限，不在镜像或标签中写入任何密钥。首次创建包后需确认 GHCR 包可见性为公开；后续发布沿用该设置。如在候选步骤之后 `main` 有变更，工作流会先验证标签并检出标签提交，再使用该提交的 Dockerfile 打包候选程序。
+同一工作流还会用已验证的 `artifact-web` 构建 Linux amd64 Docker 镜像，检查容器以 root 启动、健康请求可用且 `/data` 生成配置，然后推送 `ghcr.io/myflv/clash-x:X.Y.Z` 与 `latest`。它使用 `GITHUB_TOKEN` 的 `packages: write` 权限，不在镜像或标签中写入任何密钥。首次创建包后需确认 GHCR 包可见性为公开；后续发布沿用该设置。如在候选步骤之后 `main` 有变更，工作流会先验证标签并检出标签提交，再使用该提交的 Dockerfile 打包候选程序。
 
 完成后独立核对公开标签解析出的提交、发布说明、预发布标记、文件名及全部 **12 份**附件的摘要（含 `SHA256SUMS.txt`）。失败时保持草稿，先查明原因，不要跳过校验或直接覆盖同名文件。Windows 包未使用 Authenticode 签名，macOS 包仅做 ad-hoc 签名，均需如实说明。
 
 
-镜像发布后另用未登录的 Docker 客户端拉取对应版本标签，核对 amd64 摘要、`latest` 与版本标签指向同一镜像、OCI 来源/版本/修订标签、默认 UID 0、`/data/mihomo-ui` 数据目录、旧环境变量别名和 `/usr/share/licenses/Clash-X/` 许可文件。实际启动镜像，访问首页、登录控制台并确认默认数据目录中生成配置；记录版本标签与镜像摘要。若工作流末尾的 GitHub 发布已经成功而镜像失败，发布保持草稿，修复工作流后重新执行，不要手工绕过校验。
+镜像发布后另用未登录的 Docker 客户端拉取对应版本标签，核对 amd64 摘要、`latest` 与版本标签指向同一镜像、OCI 来源/版本/修订标签、默认 UID 0、`/data` 数据目录、`CLASHX_WEB_LISTEN` 与 `/usr/share/licenses/Clash-X/` 许可文件。实际启动镜像，访问首页、登录控制台并确认 `/data` 中生成配置；记录版本标签与镜像摘要。若工作流末尾的 GitHub 发布已经成功而镜像失败，发布保持草稿，修复工作流后重新执行，不要手工绕过校验。
