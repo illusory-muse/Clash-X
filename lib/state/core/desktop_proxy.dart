@@ -22,11 +22,16 @@ class DesktopProxy {
   AppSettings get _settings => _readSettings();
   Future<void>? _applying;
   bool _osProxyDirty = false;
+  bool _osProxyRestored = false;
 
-  bool get mayBeActive => _osProxyDirty || _settings.systemProxyEnabled;
+  bool get mayBeActive =>
+      _osProxyDirty || (_settings.systemProxyEnabled && !_osProxyRestored);
 
   Future<void> _apply(bool enable, {bool fast = false}) async {
-    if (enable) _osProxyDirty = true;
+    if (enable) {
+      _osProxyDirty = true;
+      _osProxyRestored = false;
+    }
     final operation = _write(
       enable: enable,
       host: '127.0.0.1',
@@ -36,7 +41,10 @@ class DesktopProxy {
     _applying = operation;
     try {
       await operation;
-      if (!enable) _osProxyDirty = false;
+      if (!enable) {
+        _osProxyDirty = false;
+        _osProxyRestored = true;
+      }
     } finally {
       _applying = null;
     }

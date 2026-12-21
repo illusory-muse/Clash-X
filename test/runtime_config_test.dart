@@ -194,6 +194,7 @@ rules: ['MATCH,DIRECT']
       expect(rest['allow-lan'], isFalse);
       expect(rest['ipv6'], isFalse);
       expect(rest['log-level'], 'info');
+      expect(rest['find-process-mode'], 'always');
 
       const raw = '''
 mixed-port: 3456
@@ -244,6 +245,7 @@ unified-delay: $value
 ipv6: $value
 allow-lan: $value
 log-level: warning
+find-process-mode: strict
 rules: ['MATCH,DIRECT']
 '''),
           settings: AppSettings(mode: 'rule'),
@@ -255,6 +257,7 @@ rules: ['MATCH,DIRECT']
       expect(runtime['ipv6'], value == 'true');
       expect(runtime['allow-lan'], value == 'true');
       expect(runtime['log-level'], 'warning');
+      expect(runtime['find-process-mode'], 'strict');
     }
     for (final raw in [
       'unified-delay: true\nrules: []',
@@ -432,6 +435,31 @@ rules: ["MATCH,DIRECT"]
     for (final invalid in ['', 'null', '# empty', 'mode: []', 'rules: []']) {
       expect(() => runtimeWithMode(invalid, 'rule'), throwsFormatException);
     }
+  });
+
+  test('Android leaves process lookup to the platform default unless set', () {
+    final profile = Profile(
+      id: 'p_process',
+      name: 'Process',
+      rawYaml: 'find-process-mode: off\nrules: ["MATCH,DIRECT"]',
+      updatedAt: DateTime(2026),
+    );
+    final implicit = tryParseYamlMap(
+      buildRuntimeConfig(
+        profile: null,
+        settings: AppSettings(),
+        isAndroid: true,
+      ),
+    )!;
+    expect(implicit.containsKey('find-process-mode'), isFalse);
+    final explicit = tryParseYamlMap(
+      buildRuntimeConfig(
+        profile: profile,
+        settings: AppSettings(),
+        isAndroid: true,
+      ),
+    )!;
+    expect(explicit['find-process-mode'], 'off');
   });
 
   test('android local-only runtime still prepares DNS for later VPN mode', () {

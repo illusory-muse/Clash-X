@@ -316,16 +316,19 @@ class _DesktopLogRowState extends State<_DesktopLogRow> {
         padding: const EdgeInsets.only(bottom: 6),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 10,
+          spacing: 8,
           children: [
             Text(
               entry.time,
               style: style.copyWith(color: cx.codeFg.withValues(alpha: 0.55)),
             ),
             SizedBox(
-              width: 48 * MediaQuery.textScalerOf(context).scale(11.5) / 11.5,
+              // 5ch of the 11.5 px monospace face (0.6 em per glyph).
+              width: 34.5 * MediaQuery.textScalerOf(context).scale(11.5) / 11.5,
               child: Text(
                 entry.level,
+                maxLines: 1,
+                softWrap: false,
                 style: style.copyWith(
                   fontWeight: FontWeight.w600,
                   color: _logColor(CxColors.dark, entry.level),

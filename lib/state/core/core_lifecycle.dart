@@ -486,6 +486,12 @@ class CoreLifecycle {
     if (pending != null) return pending;
     final future = _shutdownNow(fast);
     _shutdown = future;
+    future.then(
+      (_) {},
+      onError: (Object _, StackTrace _) {
+        if (identical(_shutdown, future)) _shutdown = null;
+      },
+    );
     return future;
   }
 

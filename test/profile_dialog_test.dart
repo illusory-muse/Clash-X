@@ -10,11 +10,13 @@ import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/shells/desktop_shell.dart';
 import 'package:clashx/ui/shells/mobile_shell.dart';
 import 'package:clashx/ui/shells/web_shell.dart';
+import 'package:clashx/ui/shells/wide_content.dart';
 import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/views/profiles/profile_dialog.dart';
 import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
 import 'package:clashx/ui/widgets/command_palette.dart';
 import 'package:clashx/ui/widgets/common.dart' show showGlassDialog;
+import 'package:clashx/ui/widgets/page_transitions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -428,6 +430,64 @@ void main() {
       expect(find.text('编辑配置'), findsNothing);
       expect(find.text('预览配置'), findsNothing);
       expect(find.text('添加订阅...'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Web preview and nested YAML edit use a centered modal, not a page slide',
+    (tester) async {
+      final c = await _mount(tester, CoreTarget.web);
+      final bounds = tester.getRect(find.byType(WebShell));
+      final content = tester.getRect(find.byType(WideContent));
+
+      await _menu(tester, '预览');
+      final dialog = find.byKey(const ValueKey('web-editor-dialog'));
+      expect(dialog, findsOneWidget);
+      expect(find.text('预览 · 示例配置'), findsOneWidget);
+      final previewRect = tester.getRect(dialog);
+      expect(previewRect.width, closeTo(760, 0.1));
+      expect(
+        previewRect.height,
+        closeTo((content.height - 64).clamp(260.0, 620.0), 0.1),
+      );
+      expect(previewRect.center.dx, closeTo(content.center.dx, 0.1));
+      expect(previewRect.center.dy, closeTo(content.center.dy, 0.1));
+      expect(previewRect.width, lessThan(bounds.width));
+      expect(previewRect.height, lessThan(bounds.height));
+      expect(find.byType(CxSlideOverlay), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(c.editorSession, isNull);
+
+      await _menu(tester, '预览');
+      expect(dialog, findsOneWidget);
+      await tester.tapAt(content.topLeft + const Offset(8, 8));
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(c.editorSession, isNull);
+
+      await _menu(tester);
+      expect(find.byType(ProfileDialog), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ProfileDialog),
+          matching: find.text('编辑'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileDialog), findsNothing);
+      expect(dialog, findsOneWidget);
+      expect(find.text('编辑 · 示例配置'), findsOneWidget);
+      expect(find.byType(ProfileEditorView), findsOneWidget);
+      expect(find.byType(CxSlideOverlay), findsNothing);
+      expect(c.activeProfile.rawYaml, _raw);
+      await tester.enterText(find.byType(TextField), _replacement);
+      await _tap(tester, '保存');
+      expect(dialog, findsNothing);
+      expect(c.activeProfile.rawYaml, _replacement);
+      expect(c.reloads, 1);
     },
   );
 

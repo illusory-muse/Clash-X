@@ -213,6 +213,20 @@ void main() {
   }
 
   testWidgets(
+    'desktop log level column and message gaps use the compact rhythm',
+    (tester) async {
+      await _pumpLogs(tester, [_entry(17)], mobile: false);
+      await tester.pump(LogStore.batchInterval);
+      final time = tester.getRect(find.text('19:00:17'));
+      final level = tester.getRect(find.text('INFO'));
+      final message = tester.getRect(find.text('log message 17'));
+      expect(level.width, closeTo(34.5, 0.01));
+      expect(level.left - time.right, closeTo(8, 0.01));
+      expect(message.left - level.right, closeTo(8, 0.01));
+    },
+  );
+
+  testWidgets(
     'resizing to fit the entire log resumes following, including near the bottom',
     (tester) async {
       final c = await _pumpLogs(

@@ -1,0 +1,180 @@
+package cxcore
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/metacubex/mihomo/constant"
+)
+
+func dialMixed(t *testing.T, port int) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+	if err != nil {
+		t.Fatalf("mixed listener %d is not reachable: %v", port, err)
+	}
+	_ = conn.Close()
+}
+
+// assertMixedBound checks the socket without accepting a proxy connection:
+// Mihomo updates process-wide inbound filters on reload, which race with
+// handlers started by a TCP probe under -race.
+func assertMixedBound(t *testing.T, port int) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err == nil {
+		_ = ln.Close()
+		t.Fatalf("mixed listener %d is not bound", port)
+	}
+}
+
+func TestTelemetryStreamDoesNotBlockStopAll(t *testing.T) {
+	_, ctrl, secret := startControlTestCore(t, "")
+	req, err := http.NewRequest(http.MethodGet, "http://"+ctrl+"/traffic", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+secret)
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatalf("start traffic stream: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("traffic stream status: %d", resp.StatusCode)
+	}
+	if _, err := resp.Body.Read(make([]byte, 64)); err != nil {
+		t.Fatalf("read first traffic sample: %v", err)
+	}
+	stopped := make(chan struct{})
+	go func() {
+		StopAll()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("StopAll blocked on a read-only telemetry stream")
+	}
+}
+
+func TestUpgradeHeaderCannotBypassConfigPreflight(t *testing.T) {
+	mixedPort, ctrl, secret := startControlTestCore(t, "")
+	occupied, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	busyPort := occupied.LocalAddr().(*net.UDPAddr).Port
+	body, _ := json.Marshal(map[string]int{"mixed-port": busyPort})
+	for _, path := range []string{"/configs", "/configs/"} {
+		req, err := http.NewRequest(http.MethodPatch, "http://"+ctrl+path, strings.NewReader(string(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Connection", "Upgrade")
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusConflict {
+			t.Fatalf("PATCH %s with Upgrade: status=%d body=%s", path, resp.StatusCode, reply)
+		}
+		assertMixedBound(t, mixedPort)
+	}
+}
+
+func TestHotReloadPreflightsOccupiedTCPAndRollsBackBindFailure(t *testing.T) {
+	mixedPort, ctrl, secret := startControlTestCore(t, "")
+	base := "http://" + ctrl
+	tcpBusy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyPort := tcpBusy.Addr().(*net.TCPAddr).Port
+	patch, _ := json.Marshal(map[string]int{"mixed-port": busyPort})
+	if resp, body := controlRequest(t, http.MethodPatch, base+"/configs", secret, patch); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("PATCH with occupied TCP: %d %s", resp.StatusCode, body)
+	}
+	_ = tcpBusy.Close()
+	assertMixedBound(t, mixedPort)
+
+	// Same-port bind move: occupy the requested loopback alias, then ensure
+	// the rejected reload restores the original listener instead of dying.
+	other, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.2:%d", mixedPort))
+	if err != nil {
+		t.Skipf("127.0.0.2 unavailable: %v", err)
+	}
+	defer other.Close()
+	bindPatch := []byte(`{"allow-lan":true,"bind-address":"127.0.0.2"}`)
+	resp, body := controlRequest(t, http.MethodPatch, base+"/configs", secret, bindPatch)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("PATCH with occupied bind address: %d %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "配置已恢复") {
+		t.Fatalf("missing rollback notice: %s", body)
+	}
+	assertMixedBound(t, mixedPort)
+	dialMixed(t, mixedPort)
+}
+
+func TestPathConfigReloadPreflightsAndRefreshesExitSnapshot(t *testing.T) {
+	home := t.TempDir()
+	configPath := filepath.Join(home, "runtime.yaml")
+	constant.SetHomeDir(home)
+	constant.SetConfig(configPath)
+	t.Cleanup(StopAll)
+	mixedPort := freePort(t)
+	ctrlPort := freePort(t)
+	ctrl := fmt.Sprintf("127.0.0.1:%d", ctrlPort)
+	writeConfig := func(port int) []byte {
+		data := []byte(fmt.Sprintf("mixed-port: %d\nallow-lan: false\nrules:\n  - MATCH,DIRECT\n", port))
+		if err := os.WriteFile(configPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	initial := writeConfig(mixedPort)
+	if err := Start(initial, ctrl, "test-secret"); err != nil {
+		t.Fatal(err)
+	}
+	waitVersion(t, ctrlPort, "test-secret")
+
+	occupied, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyPort := occupied.LocalAddr().(*net.UDPAddr).Port
+	writeConfig(busyPort)
+	body, _ := json.Marshal(map[string]string{"path": configPath})
+	base := "http://" + ctrl
+	if resp, reply := controlRequest(t, http.MethodPut, base+"/configs?force=true", "test-secret", body); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("path PUT with occupied UDP: %d %s", resp.StatusCode, reply)
+	}
+	_ = occupied.Close()
+	assertMixedBound(t, mixedPort)
+
+	nextPort := freePort(t)
+	writeConfig(nextPort)
+	if resp, reply := controlRequest(t, http.MethodPut, base+"/configs?force=true", "test-secret", body); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("path PUT with free port: %d %s", resp.StatusCode, reply)
+	}
+	snap := exitProxy.Load()
+	if snap == nil || snap.mixedPort != nextPort {
+		t.Fatalf("exit proxy snapshot not refreshed: %+v", snap)
+	}
+	assertMixedBound(t, nextPort)
+}

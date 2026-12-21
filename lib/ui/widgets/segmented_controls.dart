@@ -125,6 +125,8 @@ class AppleSegmented<T> extends StatelessWidget {
             label: item.label,
             selected: item.value == value,
             height: height,
+            unselectedWeight: FontWeight.w400,
+            textHeight: 16 / 12,
             onTap: () => onChanged(item.value),
           ),
         ),
@@ -183,6 +185,8 @@ class _TabButton extends StatelessWidget {
     required this.onTap,
     this.padding,
     this.height,
+    this.unselectedWeight = FontWeight.w500,
+    this.textHeight,
   });
 
   final String label;
@@ -190,6 +194,8 @@ class _TabButton extends StatelessWidget {
   final VoidCallback onTap;
   final EdgeInsetsGeometry? padding;
   final double? height;
+  final FontWeight unselectedWeight;
+  final double? textHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -213,11 +219,9 @@ class _TabButton extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: context.text(
               size: 12,
-              weight: selected
-                  ? FontWeight.w600
-                  : (height == null ? FontWeight.w500 : FontWeight.w400),
+              weight: selected ? FontWeight.w600 : unselectedWeight,
               color: selected ? cx.text1 : cx.text2,
-              height: height == null ? null : 16 / 12,
+              height: textHeight,
             ),
           ),
         ),

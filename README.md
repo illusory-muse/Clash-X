@@ -2,7 +2,7 @@
 
 Clash-X 是基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 的开源代理客户端。可以在电脑和 Android 手机上管理订阅、切换节点、查看流量，也可以用浏览器管理自己服务器上的内核。
 
-**[下载 v0.3.2 预发布版](https://github.com/myflv/Clash-X/releases/tag/v0.3.2)** · [更新说明](docs/releases/v0.3.2.md) · [常见问题](docs/guide/faq.md) · [Web 部署](docs/guide/web.md)
+**[下载 v0.3.3 预发布版](https://github.com/myflv/Clash-X/releases/tag/v0.3.3)** · [更新说明](docs/releases/v0.3.3.md) · [常见问题](docs/guide/faq.md) · [Web 部署](docs/guide/web.md)
 
 ![桌面端控制页：实时网速、系统代理、虚拟网卡和出站模式](docs/screenshots/v0.2.0/windows-control-light.png)
 
@@ -18,6 +18,7 @@ Clash-X 是基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 的开源代理�
 | macOS · Intel | `macos-x64.dmg` | 也可以选择同架构的 ZIP。 |
 | Linux x64 桌面 | `linux-amd64.tar.gz`（不带 `web`） | 解压后运行 `./clashx`。 |
 | Linux x64 服务器 | `web-linux-amd64.tar.gz` | 解压后只有 `clashx-web`，见 [Web 部署](docs/guide/web.md)。 |
+| Linux x64 服务器 · 容器 | `ghcr.io/myflv/clash-x:0.3.3` | 自带 `clashx-web`，需要 Docker，见 [Web 部署](docs/guide/web.md#docker)。 |
 
 > **从 v0.1 升级**：v0.2 已移除「覆写」，不会迁移旧内容。需要保留的规则，请在升级前整理为完整的本地 YAML。[安装、备份与校验](docs/guide/faq.md)
 

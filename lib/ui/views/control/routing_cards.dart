@@ -169,19 +169,12 @@ class _ModeCard extends StatelessWidget {
 
     return GlassCard(
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              Text(
-                '出站模式',
-                style: context.text(
-                  size: 13,
-                  weight: FontWeight.w600,
-                  height: 1.5,
-                ),
-              ),
-            ],
+          Text(
+            '出站模式',
+            style: context.text(size: 13, weight: FontWeight.w600, height: 1.5),
           ),
           AppleSegmented<String>(
             items: modes,

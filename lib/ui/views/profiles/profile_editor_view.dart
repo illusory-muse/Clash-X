@@ -14,12 +14,14 @@ class ProfileEditorView extends StatefulWidget {
     required this.profile,
     required this.session,
     required this.isMobile,
+    this.dialog = false,
   });
 
   final AppController controller;
   final Profile profile;
   final ProfileEditSession session;
   final bool isMobile;
+  final bool dialog;
 
   @override
   State<ProfileEditorView> createState() => _ProfileEditorViewState();
@@ -149,7 +151,10 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
       ],
     );
     if (!mobile) {
-      return Padding(padding: const EdgeInsets.all(20), child: content);
+      return Padding(
+        padding: EdgeInsets.all(widget.dialog ? 16 : 20),
+        child: content,
+      );
     }
     return AnimatedPadding(
       duration: const Duration(milliseconds: 180),

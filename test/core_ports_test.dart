@@ -108,6 +108,7 @@ void main() {
           final configs = await session.api.getConfigs();
           expect(configs['mixed-port'], profilePort);
           expect(configs['unified-delay'], explicit ?? false);
+          expect(configs['find-process-mode'], 'always');
         },
       );
     }

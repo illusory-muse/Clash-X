@@ -418,6 +418,24 @@ void main() {
     await h.core.shutdown();
   });
 
+  testWidgets(
+    'failed core close can be retried after the system proxy is restored',
+    (tester) async {
+      final session = _Session()..stopping = Completer();
+      final h = _Harness(CoreTarget.desktop, [session]);
+      await h.core.start();
+      await h.core.setSystemProxy(true);
+      final closing = h.core.shutdown(fast: true);
+      await tester.pump();
+      session.stopping!.completeError(CoreException('close timeout'));
+      await expectLater(closing, throwsA(isA<CoreException>()));
+      expect(h.core.systemProxyMayBeActive, isFalse);
+      expect(h.store.value.systemProxyEnabled, isTrue);
+      await h.core.shutdown(fast: true);
+      expect(h.launcher.attempts, 1);
+    },
+  );
+
   testWidgets('disabling takeover during crash recovery clears the OS proxy', (
     tester,
   ) async {
@@ -524,6 +542,35 @@ void main() {
       expect(session.stops, 1);
       expect(h.core.running, isFalse);
       expect(h.store.value.proxyEnabled, isFalse);
+    },
+  );
+
+  test(
+    'successful exit restore clears active state without changing preference',
+    () async {
+      final settings = AppSettings(
+        systemProxyEnabled: true,
+        resumeSystemProxyEnabled: true,
+        proxyEnabled: true,
+      );
+      final writes = <bool>[];
+      final proxy = DesktopProxy(
+        () => settings,
+        write:
+            ({
+              required enable,
+              required host,
+              required port,
+              fast = false,
+            }) async {
+              writes.add(enable);
+            },
+      );
+      expect(proxy.mayBeActive, isTrue);
+      await proxy.restoreOnExit(fast: true);
+      expect(writes, [false]);
+      expect(settings.systemProxyEnabled, isTrue);
+      expect(proxy.mayBeActive, isFalse);
     },
   );
 

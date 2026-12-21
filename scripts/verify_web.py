@@ -59,7 +59,8 @@ def check_service(port: int, login_path: str, web: Path, stack: ExitStack) -> No
     _, body = request('/api/version', headers=session)
     if not json.loads(body)['version']:
         raise ValueError('Missing core version')
-    request('/api/cx/shutdown', 403, session, 'POST')
+    origin = {'Origin': f'http://127.0.0.1:{port}'}
+    request('/api/cx/shutdown', 403, {**session, **origin}, 'POST')
     request('/api/traffic', 101, {**session, 'Origin': f'http://127.0.0.1:{port}',
                                   'Connection': 'Upgrade', 'Upgrade': 'websocket',
                                   'Sec-WebSocket-Version': '13',

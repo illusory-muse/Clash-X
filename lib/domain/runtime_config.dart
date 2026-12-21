@@ -16,14 +16,39 @@ Map<String, dynamic> _defaultTunDns() => {
   ],
 };
 
+Map<String, dynamic>? _profileConfig(Profile? profile) {
+  if (profile == null) return null;
+  try {
+    return tryParseYamlMap(profile.rawYaml);
+  } on FormatException {
+    return null;
+  }
+}
+
+int? _validMixedPort(Object? value) =>
+    value is int && value > 0 && value <= 65535 ? value : null;
+
+Map<String, dynamic> _mergeTunDns(
+  Map<String, dynamic>? existing, {
+  bool forceFakeIp = false,
+}) {
+  final dns = existing ?? <String, dynamic>{};
+  for (final entry in _defaultTunDns().entries) {
+    dns.putIfAbsent(entry.key, () => entry.value);
+  }
+  if (forceFakeIp) {
+    // Keep the TUN address derived by mihomo deterministic and aligned with
+    // the Android VpnService address 198.18.0.1/30 + DNS 198.18.0.2.
+    dns['enable'] = true;
+    dns['enhanced-mode'] = 'fake-ip';
+    dns['fake-ip-range'] = '198.18.0.1/16';
+  }
+  return dns;
+}
+
 /// Address Mihomo will actually bind for the mixed listener.
 String runtimeBindHost(Profile? profile) {
-  Map<String, dynamic>? config;
-  try {
-    config = profile == null ? null : tryParseYamlMap(profile.rawYaml);
-  } on FormatException {
-    return '127.0.0.1';
-  }
+  final config = _profileConfig(profile);
   if (config?['allow-lan'] != true) return '127.0.0.1';
   final raw = config?['bind-address'];
   if (raw == 'localhost') return '127.0.0.1';
@@ -34,27 +59,12 @@ String runtimeBindHost(Profile? profile) {
 }
 
 /// The mixed listener explicitly requested by a profile, if it is bindable.
-int? runtimeMixedPort(Profile? profile) {
-  Map<String, dynamic>? config;
-  try {
-    config = profile == null ? null : tryParseYamlMap(profile.rawYaml);
-  } on FormatException {
-    return null;
-  }
-  final port = config?['mixed-port'];
-  return port is int && port > 0 && port <= 65535 ? port : null;
-}
+int? runtimeMixedPort(Profile? profile) =>
+    _validMixedPort(_profileConfig(profile)?['mixed-port']);
 
 /// Profiles may choose their listener; the app default only fills it in when absent.
-bool runtimeUnifiedDelay(Profile? profile) {
-  Map<String, dynamic>? config;
-  try {
-    config = profile == null ? null : tryParseYamlMap(profile.rawYaml);
-  } on FormatException {
-    return false;
-  }
-  return config?['unified-delay'] == true;
-}
+bool runtimeUnifiedDelay(Profile? profile) =>
+    _profileConfig(profile)?['unified-delay'] == true;
 
 /// Generates the YAML submitted to the core without mutating the source profile.
 String buildRuntimeConfig({
@@ -80,7 +90,8 @@ String buildRuntimeConfig({
     config.remove(key);
   }
   config['mode'] = settings.mode;
-  final port = mixedPort ?? runtimeMixedPort(profile) ?? settings.mixedPort;
+  final port =
+      mixedPort ?? _validMixedPort(config['mixed-port']) ?? settings.mixedPort;
   config['mixed-port'] = port;
   // Mihomo opens the individual inbound listeners before the mixed listener.
   for (final key in ['port', 'socks-port', 'redir-port', 'tproxy-port']) {
@@ -90,45 +101,38 @@ String buildRuntimeConfig({
   config.putIfAbsent('allow-lan', () => false);
   config.putIfAbsent('ipv6', () => false);
   config.putIfAbsent('unified-delay', () => false);
+  if (!isAndroid) config.putIfAbsent('find-process-mode', () => 'always');
 
   if (isAndroid) {
     // Local mode and VPN reuse this file. Prepare DNS before the native
     // session enables TUN, or its DNS hijack has no resolver to forward to.
-    final dns = _defaultTunDns();
     final existingDns = config['dns'];
-    if (existingDns is Map<String, dynamic>) {
-      dns.addAll(existingDns);
-    }
-    dns['enable'] = true;
-    // Keep the TUN address derived by mihomo deterministic and aligned with
-    // the Android VpnService address 198.18.0.1/30 + DNS 198.18.0.2.
-    dns['enhanced-mode'] = 'fake-ip';
-    dns['fake-ip-range'] = '198.18.0.1/16';
-    config['dns'] = dns;
+    config['dns'] = _mergeTunDns(
+      existingDns is Map<String, dynamic> ? existingDns : null,
+      forceFakeIp: true,
+    );
     // A TUN descriptor belongs to one native start, not the saved YAML.
     config['tun'] = {'enable': false};
-  } else if (settings.tunEnabled) {
-    final existingTun = config['tun'];
-    final tun = <String, dynamic>{
-      'stack': 'mixed',
-      'auto-route': true,
-      'auto-detect-interface': true,
-      'dns-hijack': ['any:53'],
-      if (existingTun is Map<String, dynamic>) ...existingTun,
-    };
-    tun['enable'] = true;
-    tun.remove('file-descriptor');
-    config['tun'] = tun;
-    final existingDns = config['dns'];
-    if (existingDns == null) {
-      config['dns'] = _defaultTunDns();
-    } else if (existingDns is Map<String, dynamic>) {
-      config['dns'] = {..._defaultTunDns(), ...existingDns};
-    }
   } else {
-    final tun = config['tun'];
-    config['tun'] = {if (tun is Map<String, dynamic>) ...tun, 'enable': false}
-      ..remove('file-descriptor');
+    final existingTun = config['tun'];
+    config['tun'] = <String, dynamic>{
+      if (settings.tunEnabled) ...{
+        'stack': 'mixed',
+        'auto-route': true,
+        'auto-detect-interface': true,
+        'dns-hijack': ['any:53'],
+      },
+      if (existingTun is Map<String, dynamic>) ...existingTun,
+      'enable': settings.tunEnabled,
+    }..remove('file-descriptor');
+    if (settings.tunEnabled) {
+      final existingDns = config['dns'];
+      if (existingDns == null) {
+        config['dns'] = _mergeTunDns(null);
+      } else if (existingDns is Map<String, dynamic>) {
+        config['dns'] = _mergeTunDns(existingDns);
+      }
+    }
   }
 
   return encodeRuntimeYaml(config);

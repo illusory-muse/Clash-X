@@ -180,6 +180,12 @@ func copyMissing(src, dst *os.Root, rel string, depth int) error {
 	if err != nil {
 		return err
 	}
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 	for _, entry := range entries {
 		name := entry.Name()
 		child := name
@@ -191,9 +197,16 @@ func copyMissing(src, dst *os.Root, rel string, depth int) error {
 		}
 		if entry.IsDir() {
 			if err := ensureRootDir(dst, child); err != nil {
+				// An existing symlink or non-directory destination is skipped
+				// as a security boundary; real create failures are reported.
+				if info, statErr := dst.Lstat(filepath.FromSlash(child)); statErr == nil &&
+					(info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
+					continue
+				}
+				keep(err)
 				continue
 			}
-			_ = copyMissing(src, dst, child, depth+1)
+			keep(copyMissing(src, dst, child, depth+1))
 			continue
 		}
 		if !entry.Type().IsRegular() {
@@ -210,10 +223,16 @@ func copyMissing(src, dst *os.Root, rel string, depth int) error {
 		}
 		in, err := src.Open(filepath.FromSlash(child))
 		if err != nil {
+			keep(err)
 			continue
 		}
 		info, statErr := in.Stat()
-		if statErr != nil || !info.Mode().IsRegular() {
+		if statErr != nil {
+			_ = in.Close()
+			keep(statErr)
+			continue
+		}
+		if !info.Mode().IsRegular() {
 			_ = in.Close()
 			continue
 		}
@@ -221,7 +240,7 @@ func copyMissing(src, dst *os.Root, rel string, depth int) error {
 		// both the source and destination inside their respective directories.
 		copyErr := writeRootFileAtomic(dst, child, in, 0o644)
 		_ = in.Close()
-		_ = copyErr
+		keep(copyErr)
 	}
-	return nil
+	return firstErr
 }

@@ -78,6 +78,9 @@ String formatRelativeTime(DateTime time) {
   return '$y-$m-$d';
 }
 
+String formatProfileSummary(int nodes, DateTime updatedAt) =>
+    '$nodes 节点 · ${formatRelativeTime(updatedAt)}';
+
 String twoDigits(int n) => n.toString().padLeft(2, '0');
 
 String nowClock() {

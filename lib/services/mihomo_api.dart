@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../models/models.dart';
+import 'dio_errors.dart';
 
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode});
@@ -70,21 +71,17 @@ class MihomoApi {
 
   Never _fail(Object error, String fallback) {
     if (error is DioException) {
-      final data = error.response?.data;
-      var message = fallback;
-      if (data is Map) {
-        final raw = data['message'] ?? data['error'];
-        if (raw is String && raw.isNotEmpty) message = raw;
-      } else if (data is String &&
-          data.trim().isNotEmpty &&
-          data.length < 300) {
-        message = data.trim();
-      } else if (error.type == DioExceptionType.connectionTimeout ||
-          error.type == DioExceptionType.receiveTimeout ||
-          error.type == DioExceptionType.sendTimeout) {
-        message = '请求超时';
-      } else if (error.type == DioExceptionType.connectionError) {
-        message = '无法连接到内核';
+      final responseMessage = dioResponseErrorMessage(
+        error,
+        allowPlainText: true,
+      );
+      var message = responseMessage ?? fallback;
+      if (responseMessage == null) {
+        if (isDioTimeout(error)) {
+          message = '请求超时';
+        } else if (error.type == DioExceptionType.connectionError) {
+          message = '无法连接到内核';
+        }
       }
       throw ApiException(message, statusCode: error.response?.statusCode);
     }
@@ -298,10 +295,8 @@ class MihomoApi {
       if (code == 404) {
         throw ExitIpException('该后端不支持出口检测');
       }
-      final data = e.response?.data;
-      if (data is Map && data['message'] is String) {
-        throw ExitIpException(data['message'] as String);
-      }
+      final message = dioResponseErrorMessage(e);
+      if (message != null) throw ExitIpException(message);
       if (e.type == DioExceptionType.receiveTimeout ||
           e.type == DioExceptionType.connectionTimeout) {
         throw ExitIpException('出口检测超时');

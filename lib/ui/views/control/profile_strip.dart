@@ -54,7 +54,7 @@ class _ProfileStrip extends StatelessWidget {
     }
     final nodes = math.max(p.nodeCount, c.leafNodeCount);
     final updating = c.updatingProfiles.contains(p.id);
-    final subtitle = '$nodes 节点 · ${formatRelativeTime(p.updatedAt)}';
+    final subtitle = formatProfileSummary(nodes, p.updatedAt);
 
     return GlassCard(
       padding: isMobile

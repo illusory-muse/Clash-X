@@ -2,15 +2,23 @@ package cxcore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/metacubex/http"
+	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 const maxControllerBody = 16 << 20
@@ -18,27 +26,59 @@ const maxControllerBody = 16 << 20
 type statusCapture struct {
 	http.ResponseWriter
 	status int
+	body   bytes.Buffer
 }
 
 func (w *statusCapture) WriteHeader(code int) {
 	if w.status == 0 {
 		w.status = code
 	}
-	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *statusCapture) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	return w.ResponseWriter.Write(p)
+	return w.body.Write(p)
 }
 
-// Serializes ordinary controller mutations with Start/StopAll. Hijacked
-// telemetry streams are read-only and deliberately excluded from the lock.
+func (w *statusCapture) commit() {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	w.ResponseWriter.WriteHeader(w.status)
+	if w.body.Len() > 0 {
+		_, _ = w.ResponseWriter.Write(w.body.Bytes())
+	}
+}
+
+// Read-only telemetry streams can last indefinitely. They must not hold the
+// lifecycle read lock, or shutdown/restart waits on the stream that only the
+// controller teardown would end. Mutating requests never take this path.
+func isReadOnlyStream(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	switch path.Clean("/" + r.URL.Path) {
+	case "/traffic", "/logs", "/memory":
+		return true
+	case "/connections":
+		return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	default:
+		return false
+	}
+}
+
+type configMutationPlan struct {
+	replacement *config.Config
+	target      *config.General
+	mutation    bool
+}
+
+// Serializes ordinary controller mutations with Start/StopAll.
 func withCoreRequestGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		if isReadOnlyStream(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -48,70 +88,148 @@ func withCoreRequestGuard(next http.Handler) http.Handler {
 			writeJSONError(w, r, http.StatusServiceUnavailable, "内核正在停止或尚未启动")
 			return
 		}
-		replacement, patch, status, err := preflightConfigMutation(r)
+		current := executor.GetGeneral()
+		var previous config.General
+		if current != nil {
+			previous = *current
+		}
+		plan, status, err := preflightConfigMutation(r, current)
 		if err != nil {
 			writeJSONError(w, r, status, err.Error())
 			return
 		}
-		if replacement == nil && !patch {
+		if !plan.mutation {
 			next.ServeHTTP(w, r)
 			return
 		}
 		captured := &statusCapture{ResponseWriter: w}
 		next.ServeHTTP(captured, r)
-		if captured.status >= 200 && captured.status < 300 {
-			if replacement != nil {
-				updateExitProxyFromExecutor(replacement.Users, true)
-			} else {
+		if captured.status < 200 || captured.status >= 300 {
+			captured.commit()
+			return
+		}
+		if plan.target != nil && plan.target.MixedPort != 0 {
+			if err := mixedListenerReady(plan.target); err != nil {
+				restoreMixedListener(&previous)
 				updateExitProxyFromExecutor(nil, false)
+				writeJSONError(w, r, http.StatusConflict, "配置已恢复，混合代理端口未就绪："+err.Error())
+				return
 			}
 		}
+		if plan.replacement != nil {
+			updateExitProxyFromExecutor(plan.replacement.Users, true)
+		} else {
+			updateExitProxyFromExecutor(nil, false)
+		}
+		captured.commit()
 	})
 }
 
-// Mihomo's ReCreateMixed can leave a closed TCP listener behind after a UDP
-// bind failure. Configuration hot reloads get the same UDP precheck as startup.
-func preflightConfigMutation(r *http.Request) (*config.Config, bool, int, error) {
-	if r.URL.Path != "/configs" || r.Body == nil {
-		return nil, false, 0, nil
+func restoreMixedListener(previous *config.General) {
+	if previous == nil {
+		return
+	}
+	listener.SetAllowLan(previous.AllowLan)
+	listener.SetBindAddress(previous.BindAddress)
+	listener.ReCreateMixed(previous.MixedPort, tunnel.Tunnel)
+}
+
+func checkMixedAvailable(g *config.General) error {
+	if g.MixedPort == 0 {
+		return nil
+	}
+	if err := checkMixedUDP(g); err != nil {
+		return err
+	}
+	probe, err := inbound.NewListenConfig().Listen(context.Background(), "tcp", mixedAddress(g))
+	if err != nil {
+		return fmt.Errorf("混合代理 TCP 端口 %d 无法监听：%w", g.MixedPort, err)
+	}
+	return probe.Close()
+}
+
+func mixedListenerChanged(current, next *config.General) bool {
+	if next == nil || next.MixedPort == 0 {
+		return false
+	}
+	if current == nil || current.MixedPort == 0 {
+		return true
+	}
+	return current.MixedPort != next.MixedPort || mixedAddress(current) != mixedAddress(next)
+}
+
+func parsePathConfig(rawPath string) (*config.Config, bool) {
+	path := rawPath
+	if path == "" {
+		path = C.Path.Config()
+	} else if !filepath.IsAbs(path) || !C.Path.IsSafePath(path) {
+		// Let the controller handler produce its normal validation error.
+		return nil, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return nil, false
+	}
+	cfg, err := config.Parse(data)
+	if err != nil {
+		return nil, false
+	}
+	return cfg, true
+}
+
+// Mihomo's ReCreateMixed can leave a closed TCP listener behind after a bind
+// failure. Hot reloads get the same TCP/UDP precheck as startup whenever the
+// listener moves to a different port. Same-port bind changes are verified
+// after apply and rolled back if the new address cannot listen.
+func preflightConfigMutation(r *http.Request, current *config.General) (configMutationPlan, int, error) {
+	if path.Clean("/"+r.URL.Path) != "/configs" || r.Body == nil {
+		return configMutationPlan{}, 0, nil
 	}
 	if r.Method != http.MethodPut && r.Method != http.MethodPatch {
-		return nil, false, 0, nil
+		return configMutationPlan{}, 0, nil
 	}
-	patch := r.Method == http.MethodPatch
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxControllerBody+1))
 	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	if err != nil {
-		return nil, patch, http.StatusBadRequest, err
+		return configMutationPlan{mutation: true}, http.StatusBadRequest, err
 	}
 	if len(body) > maxControllerBody {
-		return nil, patch, http.StatusRequestEntityTooLarge, errors.New("配置请求过大")
+		return configMutationPlan{mutation: true}, http.StatusRequestEntityTooLarge, errors.New("配置请求过大")
 	}
-	current := executor.GetGeneral()
 	switch r.Method {
 	case http.MethodPut:
 		var req struct {
+			Path    string `json:"path"`
 			Payload string `json:"payload"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
-			return nil, false, http.StatusBadRequest, errors.New("请求格式错误")
+			return configMutationPlan{mutation: true}, http.StatusBadRequest, errors.New("请求格式错误")
 		}
-		if req.Payload == "" {
-			return nil, false, 0, nil
+		var cfg *config.Config
+		if req.Payload != "" {
+			cfg, err = config.Parse([]byte(req.Payload))
+			if err != nil {
+				return configMutationPlan{mutation: true}, http.StatusBadRequest, err
+			}
+		} else {
+			cfg, _ = parsePathConfig(req.Path)
 		}
-		cfg, err := config.Parse([]byte(req.Payload))
-		if err != nil {
-			return nil, true, http.StatusBadRequest, err
+		if cfg == nil {
+			return configMutationPlan{mutation: true}, 0, nil
 		}
-		if current != nil && cfg.General.MixedPort == current.MixedPort {
-			return cfg, true, 0, nil
+		plan := configMutationPlan{replacement: cfg, target: cfg.General, mutation: true}
+		if current != nil && cfg.General.MixedPort != 0 && cfg.General.MixedPort != current.MixedPort {
+			if err := checkMixedAvailable(cfg.General); err != nil {
+				return plan, http.StatusConflict, err
+			}
+		} else if current == nil && cfg.General.MixedPort != 0 {
+			if err := checkMixedAvailable(cfg.General); err != nil {
+				return plan, http.StatusConflict, err
+			}
 		}
-		if err := checkMixedUDP(cfg.General); err != nil {
-			return nil, true, http.StatusConflict, err
-		}
-		return cfg, true, 0, nil
+		return plan, 0, nil
 	case http.MethodPatch:
 		var req struct {
 			MixedPort   *int    `json:"mixed-port"`
@@ -119,31 +237,28 @@ func preflightConfigMutation(r *http.Request) (*config.Config, bool, int, error)
 			BindAddress *string `json:"bind-address"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
-			return nil, true, 0, nil
-		}
-		if req.MixedPort == nil {
-			return nil, true, 0, nil
+			return configMutationPlan{mutation: true}, 0, nil
 		}
 		var expected config.General
 		if current != nil {
 			expected = *current
+		}
+		if req.MixedPort != nil {
+			expected.MixedPort = *req.MixedPort
 		}
 		if req.AllowLan != nil {
 			expected.AllowLan = *req.AllowLan
 		}
 		if req.BindAddress != nil {
 			expected.BindAddress = *req.BindAddress
-		} else {
-			expected.BindAddress = listener.BindAddress()
 		}
-		expected.MixedPort = *req.MixedPort
-		if current != nil && expected.MixedPort == current.MixedPort {
-			return nil, true, 0, nil
+		plan := configMutationPlan{target: &expected, mutation: true}
+		if mixedListenerChanged(current, &expected) && (current == nil || expected.MixedPort != current.MixedPort) {
+			if err := checkMixedAvailable(&expected); err != nil {
+				return plan, http.StatusConflict, err
+			}
 		}
-		if err := checkMixedUDP(&expected); err != nil {
-			return nil, true, http.StatusConflict, err
-		}
-		return nil, true, 0, nil
+		return plan, 0, nil
 	}
-	return nil, patch, 0, nil
+	return configMutationPlan{}, 0, nil
 }

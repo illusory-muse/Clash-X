@@ -297,7 +297,7 @@ class ProfileCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '$nodes 节点 · ${formatRelativeTime(profile.updatedAt)}',
+                  formatProfileSummary(nodes, profile.updatedAt),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.text(size: 11, color: cx.text3),

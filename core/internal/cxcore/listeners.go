@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"strconv"
-	"time"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/config"
@@ -38,22 +37,10 @@ func checkMixedUDP(g *config.General) error {
 	return probe.Close()
 }
 
-func checkListeners(cfg *config.Config, mobile bool) error {
-	g := cfg.General
-	if mobile && g.Tun.Enable && !listener.GetTunConf().Enable {
-		return errors.New("VPN 启动失败：Mihomo 未能启动 TUN 监听")
-	}
-	if g.MixedPort == 0 {
-		return nil
-	}
-	if listener.GetPorts().MixedPort != g.MixedPort {
-		return fmt.Errorf("混合代理 TCP 端口 %d 未就绪，请检查端口占用和绑定地址", g.MixedPort)
-	}
-	// A process may have claimed UDP between preflight and apply. GetPorts
-	// alone cannot distinguish a closed listener from a working one.
+func mixedDialAddress(g *config.General) string {
 	addr, err := net.ResolveTCPAddr("tcp", mixedAddress(g))
 	if err != nil {
-		return err
+		return mixedAddress(g)
 	}
 	if len(addr.IP) == 0 || addr.IP.IsUnspecified() {
 		if len(addr.IP) != 0 && addr.IP.To4() == nil {
@@ -62,10 +49,35 @@ func checkListeners(cfg *config.Config, mobile bool) error {
 			addr.IP = net.IPv4(127, 0, 0, 1)
 		}
 	}
-	conn, err := net.DialTimeout("tcp", addr.String(), time.Second)
-	if err != nil {
+	return addr.String()
+}
+
+func checkListeners(cfg *config.Config, mobile bool) error {
+	g := cfg.General
+	if mobile && g.Tun.Enable && !listener.GetTunConf().Enable {
+		return errors.New("VPN 启动失败：Mihomo 未能启动 TUN 监听")
+	}
+	if g.MixedPort == 0 {
+		return nil
+	}
+	if err := mixedListenerReady(g); err != nil {
 		return fmt.Errorf("混合代理端口 %d 未就绪，请检查 TCP 和 UDP 端口占用：%w", g.MixedPort, err)
 	}
-	_ = conn.Close()
 	return nil
+}
+
+// GetPorts keeps returning Address after Mihomo closes a listener whose UDP
+// bind failed. Probe TCP bind instead of connecting: an accepted probe makes
+// Mihomo's accept loop read its unsynchronized process-wide filters, which
+// races under -race with the next config reload.
+func mixedListenerReady(g *config.General) error {
+	if listener.GetPorts().MixedPort != g.MixedPort {
+		return fmt.Errorf("混合代理端口 %d 未监听", g.MixedPort)
+	}
+	probe, err := inbound.NewListenConfig().Listen(context.Background(), "tcp", mixedAddress(g))
+	if err != nil {
+		return nil
+	}
+	_ = probe.Close()
+	return fmt.Errorf("混合代理端口 %d 未监听", g.MixedPort)
 }

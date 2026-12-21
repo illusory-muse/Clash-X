@@ -107,12 +107,7 @@ class ControlView extends StatelessWidget {
                       spacing: gap,
                       children: [
                         const Expanded(child: _ModeCard(mobileBento: true)),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: compact ? 84 : 91,
-                          ),
-                          child: const _LanIpCard(mobile: true),
-                        ),
+                        const _LanIpCard(mobile: true),
                       ],
                     ),
                     Column(

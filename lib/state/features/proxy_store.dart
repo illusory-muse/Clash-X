@@ -227,7 +227,6 @@ class ProxyStore {
         for (final (nodes, index) in slots[node.name]!) {
           nodes[index] = result;
         }
-        _onChanged();
       }
     }
 

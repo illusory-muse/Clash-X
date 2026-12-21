@@ -186,7 +186,8 @@ class _LanIpCard extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
           children: [
             Row(
               children: [
@@ -202,20 +203,15 @@ class _LanIpCard extends StatelessWidget {
                 ),
               ],
             ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  c.lanIp,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text(
-                    size: 12,
-                    weight: FontWeight.w600,
-                    mono: true,
-                  ),
-                ),
-              ],
+            Text(
+              c.lanIp,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.text(
+                size: 12,
+                weight: FontWeight.w600,
+                mono: true,
+              ),
             ),
           ],
         ),

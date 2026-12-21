@@ -89,12 +89,26 @@ flutter build apk --release --split-per-abi --no-pub
 ```bash
 flutter build web --release --no-pub --no-web-resources-cdn --pwa-strategy=none
 bash scripts/package_web.sh
-python3 -I scripts/verify_web.py dist/Clash-X-0.3.2-web-linux-amd64.tar.gz build/web
+python3 -I scripts/verify_web.py dist/Clash-X-0.3.3-web-linux-amd64.tar.gz build/web
 ```
 
 只需要可执行文件时，第二条命令可换成 `bash scripts/build_core.sh web build/web core/bin/clashx-web`。脚本将静态构建复制到临时 Go 模块，使用 Python 3 将 [`assets/fonts/web/`](../../assets/fonts/web/) 中的 Roboto 和 Droid Sans Fallback 写入这份副本的字体清单，再用 `with_gvisor cx_web` 和 `go:embed` 编译。这样中文界面不依赖字体 CDN，也不增加桌面和手机端的字体负担。桌面内核不包含 Web 资源，直接跑 `flutter run -d web-server` 也不会提供同源 API。
 
 验证脚本只用于自己的构建：从压缩包取出唯一的程序，在空工作目录和临时数据目录启动它，核对嵌入文件、登录、鉴权、API 和 WebSocket。实际部署见 [Web 指南](../guide/web.md)。
+
+### Docker 镜像
+
+根目录的 [`Dockerfile`](../../Dockerfile) 只封装已验证的 `clashx-web` 发布程序，不在镜像构建中重新编译 Flutter/Go。基础镜像固定为 `alpine:3.22` 的多架构索引摘要和 `linux/amd64`，运行时安装 CA 证书与时区数据，以 UID/GID `10001` 运行，数据目录为 `/data`。构建上下文需要把提取出的 `clashx-web` 与仓库中的许可证、Dockerfile 放在一起：
+
+```bash
+context="$(mktemp -d)"
+tar -xzf dist/Clash-X-0.3.3-web-linux-amd64.tar.gz -C "$context"
+cp Dockerfile LICENSE THIRD_PARTY_NOTICES.md "$context/"
+cp -R licenses "$context/"
+docker build --platform linux/amd64 -t clash-x:0.3.3 "$context"
+```
+
+发布工作流会从候选 `artifact-web` 取出程序，使用相同 Dockerfile 构建，先以临时数据目录启动镜像、用健康检查请求确认首页并核对非 root UID，再推送 `ghcr.io/myflv/clash-x:0.3.3` 与 `:latest`。镜像内不写入 `CLASHX_SECRET`、订阅、用户配置或签名材料。运行与持久化见 [Web 指南](../guide/web.md#docker)。
 
 ## 图标和分发文件
 

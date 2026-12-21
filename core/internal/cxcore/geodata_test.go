@@ -99,3 +99,21 @@ func TestSeedHomeStaysInsideTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestSeedHomeReportsCopyFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory write permissions")
+	}
+	source := t.TempDir()
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "cache.dat"), []byte("seed-cache"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(target, 0o700)
+	if err := SeedHome(target, source); err == nil {
+		t.Fatal("SeedHome reported success when the destination was not writable")
+	}
+}

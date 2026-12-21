@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// Keeps the base page mounted underneath and slides an overlay page in from
-/// the right. Used for desktop/web secondary pages (profile editor).
+/// the right. Used for desktop secondary pages (profile editor).
 class CxSlideOverlay extends StatefulWidget {
   const CxSlideOverlay({
     super.key,

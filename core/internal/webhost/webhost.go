@@ -20,10 +20,11 @@ const sessionCookieName = "clashx_session"
 const sessionLabel = "clashx-web-session-v1"
 
 type options struct {
-	Files       fs.FS
-	CoreAddr    string
-	CoreSecret  string
-	LoginSecret string
+	Files         fs.FS
+	CoreAddr      string
+	CoreSecret    string
+	LoginSecret   string
+	Subscriptions *subscriptionService
 }
 
 func sessionValue(loginSecret string) string {
@@ -101,6 +102,10 @@ func sameOrigin(r *http.Request) bool {
 func newHandler(opts options) http.Handler {
 	session := sessionValue(opts.LoginSecret)
 	coreAddr := opts.CoreAddr
+	subscriptions := opts.Subscriptions
+	if subscriptions == nil {
+		subscriptions = newSubscriptionService()
+	}
 
 	cookieAuthorized := func(r *http.Request) bool {
 		c, err := r.Cookie(sessionCookieName)
@@ -161,6 +166,10 @@ func newHandler(opts options) http.Handler {
 				writeJSONError(w, http.StatusForbidden, "已拒绝跨站请求")
 				return
 			}
+		}
+		if r.URL.Path == subscriptionEndpoint {
+			subscriptions.serveHTTP(w, r)
+			return
 		}
 		if restrictedWebPath(r.URL.Path) || restrictedWebPath(r.URL.EscapedPath()) {
 			writeJSONError(w, http.StatusForbidden, "该接口不可通过 Web 控制台调用")

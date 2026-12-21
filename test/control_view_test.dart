@@ -6,6 +6,7 @@ import 'package:clashx/ui/shells/web_shell.dart';
 import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/views/control_view.dart';
 import 'package:clashx/ui/widgets/app_logo.dart';
+import 'package:clashx/ui/widgets/glass_card.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +33,34 @@ class _TrafficController extends AppController {
     _up = 12 * 1024 * 1024;
     notifyListeners();
   }
+}
+
+Future<void> _pumpHome(
+  WidgetTester tester, {
+  required bool mobile,
+  required AppController controller,
+}) async {
+  debugDefaultTargetPlatformOverride = mobile
+      ? TargetPlatform.android
+      : TargetPlatform.linux;
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = Size(mobile ? 390 : 960, 760);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildCxTheme(dark: false).copyWith(
+        platform: mobile ? TargetPlatform.android : TargetPlatform.linux,
+      ),
+      home: AppScope(
+        controller: controller,
+        child: Material(
+          child: ControlView(controller: controller, isMobile: mobile),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -86,14 +115,6 @@ void main() {
     testWidgets(
       '${mobile ? 'mobile' : 'desktop'} home keeps concise profile, LAN and traffic copy',
       (tester) async {
-        debugDefaultTargetPlatformOverride = mobile
-            ? TargetPlatform.android
-            : TargetPlatform.linux;
-        addTearDown(() => debugDefaultTargetPlatformOverride = null);
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = Size(mobile ? 390 : 960, 760);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        addTearDown(tester.view.resetPhysicalSize);
         final c = _TrafficController()
           ..loaded = true
           ..lanIp = '192.168.3.12'
@@ -107,20 +128,7 @@ void main() {
           ]
           ..activeProfileId = 'p';
         addTearDown(c.dispose);
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildCxTheme(dark: false).copyWith(
-              platform: mobile ? TargetPlatform.android : TargetPlatform.linux,
-            ),
-            home: AppScope(
-              controller: c,
-              child: Material(
-                child: ControlView(controller: c, isMobile: mobile),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
+        await _pumpHome(tester, mobile: mobile, controller: c);
         expect(find.text('192.168.3.12'), findsOneWidget);
         expect(find.text('局域网'), findsNothing);
         expect(find.textContaining('1 节点 · '), findsOneWidget);
@@ -131,6 +139,22 @@ void main() {
           expect(find.text('↑'), findsOneWidget);
           expect(find.text('下载'), findsNothing);
           expect(find.text('上传'), findsNothing);
+          final lanCard = find.ancestor(
+            of: find.text('内网 IP'),
+            matching: find.byType(GlassCard),
+          );
+          final lanRect = tester.getRect(lanCard);
+          final labelRect = tester.getRect(find.text('内网 IP'));
+          final valueRect = tester.getRect(find.text('192.168.3.12'));
+          expect(lanRect.height, closeTo(72, 0.5));
+          expect(valueRect.top - labelRect.bottom, closeTo(6, 0.5));
+          expect(labelRect.top - lanRect.top, closeTo(15, 0.5));
+          expect(lanRect.bottom - valueRect.bottom, closeTo(15, 0.5));
+          final traffic = find.ancestor(
+            of: find.text('本次流量'),
+            matching: find.byType(GlassCard),
+          );
+          expect(tester.getRect(traffic).bottom, closeTo(lanRect.bottom, 0.5));
         } else {
           expect(find.text('↓ 下载'), findsOneWidget);
           expect(find.text('↑ 上传'), findsOneWidget);
@@ -148,30 +172,9 @@ void main() {
     testWidgets(
       '${mobile ? 'mobile' : 'desktop'} home empty profile uses the short copy',
       (tester) async {
-        debugDefaultTargetPlatformOverride = mobile
-            ? TargetPlatform.android
-            : TargetPlatform.linux;
-        addTearDown(() => debugDefaultTargetPlatformOverride = null);
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = Size(mobile ? 390 : 960, 760);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        addTearDown(tester.view.resetPhysicalSize);
         final c = _TrafficController()..loaded = true;
         addTearDown(c.dispose);
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildCxTheme(dark: false).copyWith(
-              platform: mobile ? TargetPlatform.android : TargetPlatform.linux,
-            ),
-            home: AppScope(
-              controller: c,
-              child: Material(
-                child: ControlView(controller: c, isMobile: mobile),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
+        await _pumpHome(tester, mobile: mobile, controller: c);
         expect(find.text('暂无配置'), findsOneWidget);
         expect(find.text('暂无配置文件'), findsNothing);
         expect(find.text('添加订阅或本地文件后启动'), findsNothing);
