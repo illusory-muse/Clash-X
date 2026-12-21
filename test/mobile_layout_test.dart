@@ -10,10 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<void> _mount(
-  WidgetTester tester,
-  AppController controller,
-) async {
+Future<void> _mount(WidgetTester tester, AppController controller) async {
   await tester.pumpWidget(
     MaterialApp(
       theme: buildCxTheme(dark: false),
@@ -70,14 +67,17 @@ void main() {
       addTearDown(c.dispose);
       await _mount(tester, c);
       final fab = find.byTooltip('一键测速');
+      final nav = find.byKey(const ValueKey('mobile-bottom-nav'));
       final before = tester.getRect(fab);
+      final navBefore = tester.getRect(nav);
       await tester.tap(find.byTooltip('搜索节点'));
       await tester.pumpAndSettle();
       await tester.tap(find.byType(TextField));
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       await tester.pumpAndSettle();
       final after = tester.getRect(fab);
-      expect(after.top, greaterThanOrEqualTo(before.top));
+      expect(after, before);
+      expect(tester.getRect(nav), navBefore);
       expect(after.top, greaterThan(760 - 300));
       await tester.drag(find.byType(ListView), const Offset(0, -2400));
       await tester.pumpAndSettle();
@@ -86,82 +86,127 @@ void main() {
       expect(tester.takeException(), isNull);
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
+      expect(tester.getRect(fab), before);
+      expect(tester.getRect(nav), navBefore);
       debugDefaultTargetPlatformOverride = null;
     },
   );
 
-  testWidgets('short three-button layout keeps the profile strip above the power FAB', (
-    tester,
-  ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(392, 712);
-    tester.view.padding = const FakeViewPadding(top: 24);
-    addTearDown(() {
-      tester.view.resetPadding();
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-      debugDefaultTargetPlatformOverride = null;
-    });
-    final c = AppController()
-      ..loaded = true
-      ..lanIp = '10.0.2.15'
-      ..profiles = [
-        Profile(
-          id: 'p',
-          name: 'Xin',
-          rawYaml: starterRawYaml,
-          updatedAt: DateTime(2026),
-        ),
-      ]
-      ..activeProfileId = 'p';
-    addTearDown(c.dispose);
-    await _mount(tester, c);
-    final card = tester.getRect(
-      find.ancestor(of: find.text('Xin'), matching: find.byType(GlassCard)),
-    );
-    final fab = tester.getRect(find.byTooltip('连接 VPN'));
-    expect(card.bottom, lessThanOrEqualTo(fab.top));
-    expect(tester.takeException(), isNull);
-    debugDefaultTargetPlatformOverride = null;
-  });
-
-  testWidgets('editor shrinks above the keyboard while the save action stays visible', (
-    tester,
-  ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(392, 760);
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
+  testWidgets(
+    'home FAB and tab bar stay anchored while keyboard opens and closes',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(392, 760);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetViewInsets();
+        debugDefaultTargetPlatformOverride = null;
+      });
+      final c = AppController()..loaded = true;
+      addTearDown(c.dispose);
+      await _mount(tester, c);
+      final fab = tester.getRect(find.byTooltip('连接 VPN'));
+      final nav = tester.getRect(
+        find.byKey(const ValueKey('mobile-bottom-nav')),
+      );
+      expect(find.text('首页').hitTestable(), findsOneWidget);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump();
+      expect(tester.getRect(find.byTooltip('连接 VPN')), fab);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('mobile-bottom-nav'))),
+        nav,
+      );
+      await tester.pumpAndSettle();
       tester.view.resetViewInsets();
+      await tester.pump();
+      expect(tester.getRect(find.byTooltip('连接 VPN')), fab);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('mobile-bottom-nav'))),
+        nav,
+      );
+      expect(find.text('首页').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
-    });
-    final profile = Profile(
-      id: 'p',
-      name: 'Starter',
-      rawYaml: starterRawYaml,
-      updatedAt: DateTime(2026),
-    );
-    final c = AppController()
-      ..loaded = true
-      ..profiles = [profile]
-      ..activeProfileId = profile.id;
-    c.openEditor(profile.id);
-    addTearDown(c.dispose);
-    await _mount(tester, c);
-    expect(find.byType(ProfileEditorView), findsOneWidget);
-    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-    await tester.pumpAndSettle();
-    final save = tester.getRect(find.text('保存'));
-    expect(save.bottom, lessThanOrEqualTo(760 - 300));
-    final editor = tester.getRect(find.byType(TextField));
-    expect(editor.bottom, lessThanOrEqualTo(760 - 300));
-    expect(editor.height, greaterThan(60));
-    expect(tester.takeException(), isNull);
-    tester.view.resetViewInsets();
-    await tester.pumpAndSettle();
-    debugDefaultTargetPlatformOverride = null;
-  });
+    },
+  );
+
+  testWidgets(
+    'short three-button layout keeps the profile strip above the power FAB',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(392, 712);
+      tester.view.padding = const FakeViewPadding(top: 24);
+      addTearDown(() {
+        tester.view.resetPadding();
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        debugDefaultTargetPlatformOverride = null;
+      });
+      final c = AppController()
+        ..loaded = true
+        ..lanIp = '10.0.2.15'
+        ..profiles = [
+          Profile(
+            id: 'p',
+            name: 'Xin',
+            rawYaml: starterRawYaml,
+            updatedAt: DateTime(2026),
+          ),
+        ]
+        ..activeProfileId = 'p';
+      addTearDown(c.dispose);
+      await _mount(tester, c);
+      final card = tester.getRect(
+        find.ancestor(of: find.text('Xin'), matching: find.byType(GlassCard)),
+      );
+      final fab = tester.getRect(find.byTooltip('连接 VPN'));
+      expect(card.bottom, lessThanOrEqualTo(fab.top));
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
+  testWidgets(
+    'editor shrinks above the keyboard while the save action stays visible',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(392, 760);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.view.resetViewInsets();
+        debugDefaultTargetPlatformOverride = null;
+      });
+      final profile = Profile(
+        id: 'p',
+        name: 'Starter',
+        rawYaml: starterRawYaml,
+        updatedAt: DateTime(2026),
+      );
+      final c = AppController()
+        ..loaded = true
+        ..profiles = [profile]
+        ..activeProfileId = profile.id;
+      c.openEditor(profile.id);
+      addTearDown(c.dispose);
+      await _mount(tester, c);
+      expect(find.byType(ProfileEditorView), findsOneWidget);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      final save = tester.getRect(find.text('保存'));
+      expect(save.bottom, lessThanOrEqualTo(760 - 300));
+      final editor = tester.getRect(find.byType(TextField));
+      expect(editor.bottom, lessThanOrEqualTo(760 - 300));
+      expect(editor.height, greaterThan(60));
+      expect(tester.takeException(), isNull);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
 }

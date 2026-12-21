@@ -22,8 +22,6 @@ class MobileShell extends StatelessWidget {
     final c = AppScope.of(context);
     final profile = c.editingProfile;
     final editing = profile != null;
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0.5;
-    final showNav = !keyboardOpen;
     final currentTab = _currentMobileTab(c);
     final toolSubpage =
         c.activeTab == 'connections' ||
@@ -63,7 +61,7 @@ class MobileShell extends StatelessWidget {
                     session: c.editorSession!,
                     isMobile: true,
                   )
-                : _buildShellContent(context, c, currentTab, showNav),
+                : _buildShellContent(context, c, currentTab),
           ),
         ),
       ),
@@ -74,10 +72,10 @@ class MobileShell extends StatelessWidget {
     BuildContext context,
     AppController c,
     String currentTab,
-    bool showNav,
   ) {
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0.5;
     final compactSearch =
-        !showNav &&
+        keyboardOpen &&
         c.mobileSearchOpen &&
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final header = compactSearch
@@ -89,7 +87,7 @@ class MobileShell extends StatelessWidget {
       children: [
         Positioned.fill(
           child: Padding(
-            padding: EdgeInsets.only(bottom: showNav ? 84 + navBottom - 12 : 0),
+            padding: EdgeInsets.only(bottom: 84 + navBottom - 12),
             child: Column(
               children: [
                 header,
@@ -104,13 +102,19 @@ class MobileShell extends StatelessWidget {
             ),
           ),
         ),
-        if (showNav)
-          Positioned(
-            left: 14,
-            right: 14,
-            bottom: navBottom,
-            child: _MobileBottomNav(currentTab: currentTab, onSelect: c.setTab),
+        // The keyboard overlays the shell instead of resizing it. Keeping
+        // the nav and FAB reservations mounted prevents them from jumping up
+        // when the keyboard closes; the IME simply covers them while open.
+        Positioned(
+          left: 14,
+          right: 14,
+          bottom: navBottom,
+          child: _MobileBottomNav(
+            key: const ValueKey('mobile-bottom-nav'),
+            currentTab: currentTab,
+            onSelect: c.setTab,
           ),
+        ),
       ],
     );
   }
@@ -297,7 +301,11 @@ class MobileShell extends StatelessWidget {
 }
 
 class _MobileBottomNav extends StatelessWidget {
-  const _MobileBottomNav({required this.currentTab, required this.onSelect});
+  const _MobileBottomNav({
+    super.key,
+    required this.currentTab,
+    required this.onSelect,
+  });
 
   final String currentTab;
   final ValueChanged<String> onSelect;
