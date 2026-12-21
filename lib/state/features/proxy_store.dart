@@ -31,6 +31,7 @@ class ProxyStore {
   final VoidCallback? _onProxySelected;
 
   int _leafNodeCount = 0;
+  bool _loaded = false;
   OutboundTypes outboundTypes = const {};
   List<ProxyGroup> groups = [];
   String activeGroup = '';
@@ -46,6 +47,7 @@ class ProxyStore {
   bool _selecting = false;
 
   int get leafNodeCount => _leafNodeCount;
+  bool get loaded => _loaded;
 
   List<ProxyGroup> get visibleGroups {
     final showGlobal = _modeProvider() == 'global';
@@ -80,14 +82,18 @@ class ProxyStore {
       ]);
       if (epoch != _epoch || revision != _revision) return;
       final previousCount = _leafNodeCount;
+      final wasLoaded = _loaded;
       _apply(results[0], results[1]);
+      _loaded = true;
       final signature = groups
           .map(
             (g) =>
                 '${g.name}:${g.type}:${g.now}:${g.nodes.map((n) => '${n.name}/${n.type}/${n.providerName}/${n.delay}/${n.alive}').join(',')}',
           )
           .join('|');
-      if (_leafNodeCount != previousCount || signature != _signature) {
+      if (!wasLoaded ||
+          _leafNodeCount != previousCount ||
+          signature != _signature) {
         _signature = signature;
         _onChanged();
       }
@@ -249,12 +255,14 @@ class ProxyStore {
     _fetching = false;
     outboundTypes = const {};
     testingLatency = false;
+    _loaded = false;
   }
 
   void clearGroups() {
     groups = [];
     outboundTypes = const {};
     _leafNodeCount = 0;
+    _loaded = false;
     _signature = '';
   }
 }

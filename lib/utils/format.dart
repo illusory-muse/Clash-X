@@ -78,8 +78,14 @@ String formatRelativeTime(DateTime time) {
   return '$y-$m-$d';
 }
 
-String formatProfileSummary(int nodes, DateTime updatedAt) =>
-    '$nodes 节点 · ${formatRelativeTime(updatedAt)}';
+String formatProfileSummary(
+  int? nodes,
+  DateTime updatedAt, {
+  bool loading = false,
+}) {
+  final count = nodes == null ? (loading ? '正在加载节点' : '应用后统计') : '$nodes 节点';
+  return '$count · ${formatRelativeTime(updatedAt)}';
+}
 
 String twoDigits(int n) => n.toString().padLeft(2, '0');
 

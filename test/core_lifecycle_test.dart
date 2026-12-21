@@ -75,8 +75,10 @@ class _Api extends MihomoApi {
   @override
   Future<Map<String, dynamic>> getProxies() async => proxies;
 
+  Map<String, dynamic> providerProxies = {};
+
   @override
-  Future<Map<String, dynamic>> getProviderProxies() async => {};
+  Future<Map<String, dynamic>> getProviderProxies() async => providerProxies;
 
   @override
   Future<Map<String, dynamic>> getConnections() async => connections;
@@ -1021,6 +1023,114 @@ void main() {
     await c.startLocal();
     await tester.pump();
     expect(c.lanIp, '192.168.3.12');
+    await c.shutdown();
+  });
+
+  testWidgets('Web reconnect keeps the current tab without a modal', (
+    tester,
+  ) async {
+    final old = _Api();
+    final next = _Api();
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([WebCoreSession(old), WebCoreSession(next)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    await c.connectWeb();
+    c.setTab('logs');
+    old.version = () async => throw ApiException('backend offline');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 5));
+    expect(c.running, isFalse);
+    expect(c.activeTab, 'logs');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(c.running, isTrue);
+    expect(c.activeTab, 'logs');
+    await c.shutdown();
+  });
+
+  testWidgets('Web reconnect preserves an open editor draft', (tester) async {
+    final old = _Api();
+    final next = _Api();
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([WebCoreSession(old), WebCoreSession(next)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    c.profiles = [
+      Profile(
+        id: 'test',
+        name: '示例配置',
+        rawYaml: 'rules: []',
+        updatedAt: DateTime(2025),
+      ),
+    ];
+    c.activeProfileId = 'test';
+    await c.connectWeb();
+    c.openEditor('test');
+    expect(c.editorSession, isNotNull);
+    old.version = () async => throw ApiException('backend offline');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 5));
+    expect(c.running, isFalse);
+    expect(c.editorSession, isNotNull);
+    expect(c.activeTab, 'profiles');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(c.running, isTrue);
+    expect(c.editorSession, isNotNull);
+    expect(c.activeTab, 'profiles');
+    await c.shutdown();
+  });
+
+  testWidgets('provider profile count waits for live proxies to load', (
+    tester,
+  ) async {
+    final api = _Api();
+    api.proxies.addAll({
+      'Proxy': {
+        'name': 'Proxy',
+        'type': 'Selector',
+        'all': [for (var i = 0; i < 8; i++) 'node$i'],
+        'now': 'node0',
+      },
+    });
+    api.providerProxies = {
+      'provider': {
+        'name': 'provider',
+        'vehicleType': 'HTTP',
+        'proxies': [
+          for (var i = 0; i < 8; i++) {'name': 'node$i', 'type': 'Shadowsocks'},
+        ],
+      },
+    };
+    final profile = Profile(
+      id: 'test',
+      name: '订阅',
+      rawYaml:
+          'proxies:\n  - {name: inline, type: direct}\nproxy-providers:\n  provider: {type: http}',
+      updatedAt: DateTime(2025),
+    );
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([WebCoreSession(api)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    c.profiles = [profile];
+    c.activeProfileId = 'test';
+    expect(c.profileNodeSummary(profile), (nodes: null, loading: false));
+    await c.connectWeb();
+    expect(c.profileNodeSummary(profile), (nodes: null, loading: true));
+    await tester.pump();
+    await tester.pump();
+    expect(c.profileNodeSummary(profile), (nodes: 8, loading: false));
     await c.shutdown();
   });
 

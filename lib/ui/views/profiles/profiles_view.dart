@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -32,15 +30,15 @@ class ProfilesView extends StatelessWidget {
   Widget _card(BuildContext context, AppController c, Profile profile) {
     final id = profile.id;
     final active = id == c.activeProfileId;
+    final summary = c.profileNodeSummary(profile);
     return ProfileCard(
       key: isMobile ? ValueKey(id) : null,
       mobile: isMobile,
       profile: profile,
       active: active,
       updating: c.updatingProfiles.contains(id),
-      nodes: active
-          ? math.max(profile.nodeCount, c.leafNodeCount)
-          : profile.nodeCount,
+      nodes: summary.nodes,
+      nodesLoading: summary.loading,
       onSelect: () => c.selectProfile(id),
       onUpdate: () => c.updateProfile(id),
       onEdit: () => showEditProfileModal(context, c, profile),

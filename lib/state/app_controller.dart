@@ -251,6 +251,20 @@ class AppController extends ChangeNotifier {
 
   int? get coreProcessPid => _core.pid;
 
+  ({int? nodes, bool loading}) profileNodeSummary(Profile profile) {
+    final active = profile.id == activeProfileId;
+    final live = active && running && _proxyStore.loaded;
+    if (profile.hasProxyProviders) {
+      return live
+          ? (nodes: _proxyStore.leafNodeCount, loading: false)
+          : (nodes: null, loading: active && running);
+    }
+    final nodes = live && _proxyStore.leafNodeCount > profile.nodeCount
+        ? _proxyStore.leafNodeCount
+        : profile.nodeCount;
+    return (nodes: nodes, loading: false);
+  }
+
   /// The built-in GLOBAL group is only meaningful in global mode; there it
   /// leads the list so it is the default/first tab.
   List<ProxyGroup> get visibleProxyGroups => _proxyStore.visibleGroups;
@@ -354,7 +368,7 @@ class AppController extends ChangeNotifier {
             _core.phase == CorePhase.reconfiguring && isAndroid)) {
       _stopSession();
     }
-    if (!supportsProfiles) _editor = null;
+    if (!supportsProfiles && !_core.reconnecting) _editor = null;
     if (_core.phase == CorePhase.stopping && api == null) {
       _resetRuntimeState(keepProxies: isDesktopNative);
     }

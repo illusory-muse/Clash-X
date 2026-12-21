@@ -6,10 +6,10 @@ Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接�
 
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.3.7-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.3.8-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.3.7-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.3.8-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 
@@ -35,7 +35,7 @@ tar -xzf Clash-X-0.3.7-web-linux-amd64.tar.gz
 
 ## Docker
 
-v0.3.7 起可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.3.7`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
+v0.3.8 起可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.3.8`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
 
 **容器默认直接以 `root`（UID 0）运行。** 这样做是为了让 `cap_add: NET_ADMIN` 真正提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 创建虚拟网卡（TUN）。Docker 不会给这里的非 root 进程授予有效能力。仍不需要 `privileged: true`。将容器直接作为宿主机的代理/虚拟网卡来用、避免在宿主机安装客户端，正是这套配置的用途；`network_mode: host` 会让 TUN 的路由和 DNS 变更直接作用于宿主机，请确认服务器有可用的恢复方式。
 
@@ -44,7 +44,7 @@ v0.3.7 起可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的�
 ```yaml
 services:
   clash-x:
-    image: ghcr.io/myflv/clash-x:0.3.7
+    image: ghcr.io/myflv/clash-x:0.3.8
     restart: unless-stopped
     network_mode: host
     cap_add:
@@ -73,7 +73,8 @@ docker compose logs -f
 
 - `network_mode: host` 下 TUN 会修改宿主机的路由和 DNS，操作前确认可以恢复网络，不要在无法本地登录的远程机器上直接试错。
 - Web 控制台会监听在指定端口；不要直接暴露到公网，远程访问请放在 HTTPS 反向代理后并限制来源。不要在日志或仓库中公开登录链接和 `CLASHX_SECRET`。
-- 如果完全不使用 TUN，可以去掉 `network_mode: host`、`cap_add` 和 `devices`，改用端口映射，例如 `-p 127.0.0.1:7080:8080`；容器仍以 root 运行，但不需要额外能力。
+- 服务默认启用虚拟网卡（TUN）和 `find-process-mode: always`。配置文件未写 `tun` 或 `find-process-mode` 时自动采用这些默认值，已有的显式值（包括关闭 TUN 或 `strict`）保持不变。首次启动生成的新默认配置也包含这两项。
+- 如果完全不使用 TUN，可在 `config.yaml` 显式写 `tun: {enable: false}`，去掉 `network_mode: host`、`cap_add` 和 `devices`，改用端口映射，例如 `-p 127.0.0.1:7080:8080`；容器仍以 root 运行，但不需要额外能力。
 - 镜像健康检查请求容器内 `http://127.0.0.1:8080/`。本地构建方法见[构建说明](../development/build.md)。
 
 ## 远程访问

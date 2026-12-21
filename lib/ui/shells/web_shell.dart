@@ -5,6 +5,7 @@ import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 import '../app_scope.dart';
 import '../widgets/app_logo.dart';
+import '../views/profiles/web_profile_editor_modal.dart';
 import '../widgets/common.dart';
 import 'wide_content.dart';
 
@@ -31,7 +32,7 @@ class WebShell extends StatelessWidget {
           ),
       ],
     );
-    return Column(
+    final page = Column(
       children: [
         GlassBlur(
           color: context.cx.glassTopbar,
@@ -137,6 +138,23 @@ class WebShell extends StatelessWidget {
                     child: const SizedBox.expand(child: WideContent()),
                   ),
                 ),
+        ),
+      ],
+    );
+    final profile = c.editingProfile;
+    final editor = c.editorSession;
+    if (profile == null || editor == null) return page;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        page,
+        Positioned.fill(
+          child: WebProfileEditorModal(
+            key: ValueKey(editor),
+            controller: c,
+            profile: profile,
+            session: editor,
+          ),
         ),
       ],
     );

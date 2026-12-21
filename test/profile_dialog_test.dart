@@ -10,7 +10,6 @@ import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/shells/desktop_shell.dart';
 import 'package:clashx/ui/shells/mobile_shell.dart';
 import 'package:clashx/ui/shells/web_shell.dart';
-import 'package:clashx/ui/shells/wide_content.dart';
 import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/views/profiles/profile_dialog.dart';
 import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
@@ -438,7 +437,6 @@ void main() {
     (tester) async {
       final c = await _mount(tester, CoreTarget.web);
       final bounds = tester.getRect(find.byType(WebShell));
-      final content = tester.getRect(find.byType(WideContent));
 
       await _menu(tester, '预览');
       final dialog = find.byKey(const ValueKey('web-editor-dialog'));
@@ -448,10 +446,10 @@ void main() {
       expect(previewRect.width, closeTo(760, 0.1));
       expect(
         previewRect.height,
-        closeTo((content.height - 64).clamp(260.0, 620.0), 0.1),
+        closeTo((bounds.height - 64).clamp(260.0, 620.0), 0.1),
       );
-      expect(previewRect.center.dx, closeTo(content.center.dx, 0.1));
-      expect(previewRect.center.dy, closeTo(content.center.dy, 0.1));
+      expect(previewRect.center.dx, closeTo(bounds.center.dx, 0.1));
+      expect(previewRect.center.dy, closeTo(bounds.center.dy, 0.1));
       expect(previewRect.width, lessThan(bounds.width));
       expect(previewRect.height, lessThan(bounds.height));
       expect(find.byType(CxSlideOverlay), findsNothing);
@@ -463,7 +461,7 @@ void main() {
 
       await _menu(tester, '预览');
       expect(dialog, findsOneWidget);
-      await tester.tapAt(content.topLeft + const Offset(8, 8));
+      await tester.tapAt(bounds.topLeft + const Offset(8, 8));
       await tester.pumpAndSettle();
       expect(dialog, findsNothing);
       expect(c.editorSession, isNull);

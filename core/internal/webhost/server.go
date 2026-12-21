@@ -20,18 +20,27 @@ import (
 	"clashx/core/internal/cxcore"
 
 	"github.com/metacubex/mihomo/constant"
+	"go.yaml.in/yaml/v3"
 )
 
 const defaultWebConfig = `mixed-port: 7890
 allow-lan: false
 mode: rule
 log-level: info
+find-process-mode: always
 dns:
   enable: true
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   default-nameserver: [223.5.5.5, 119.29.29.29]
   nameserver: [https://doh.pub/dns-query, https://dns.alidns.com/dns-query]
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
 proxy-groups:
   - name: 默认代理
     type: select
@@ -45,6 +54,51 @@ rules:
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
   - MATCH,DIRECT
 `
+
+const defaultWebTunConfig = `tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+`
+
+// ensureWebDefaults enables host TUN and process lookup when the configuration
+// does not mention those keys. Explicit user values (including false/strict)
+// are preserved. Existing generated configs from older releases gain the new
+// defaults without rewriting the file on disk.
+func ensureWebDefaults(raw []byte) []byte {
+	var document yaml.Node
+	if err := yaml.Unmarshal(raw, &document); err != nil ||
+		len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return raw
+	}
+	content := document.Content[0].Content
+	present := make(map[string]bool, len(content)/2)
+	for i := 0; i+1 < len(content); i += 2 {
+		if content[i].Kind == yaml.ScalarNode {
+			present[content[i].Value] = true
+		}
+	}
+	missingTun := !present["tun"]
+	missingProcess := !present["find-process-mode"]
+	if !missingTun && !missingProcess {
+		return raw
+	}
+	out := append([]byte(nil), raw...)
+	if len(out) > 0 && out[len(out)-1] != '\n' {
+		out = append(out, '\n')
+	}
+	if missingProcess {
+		out = append(out, "\nfind-process-mode: always\n"...)
+	}
+	if missingTun {
+		out = append(out, "\n"...)
+		out = append(out, defaultWebTunConfig...)
+	}
+	return out
+}
 
 func randomToken(byteLen int) string {
 	buf := make([]byte, byteLen)
@@ -145,6 +199,7 @@ func Run(args []string, files fs.FS) int {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot read config: %v\n", err)
 		return 2
 	}
+	raw = ensureWebDefaults(raw)
 	if err := cxcore.Start(raw, coreAddr, coreSecret); err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: %v\n", err)
 		return 2

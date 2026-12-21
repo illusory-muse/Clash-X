@@ -59,6 +59,10 @@ class CoreLifecycle {
       target == CoreTarget.desktop && _desktop.mayBeActive;
   String? get error => _error;
   bool get needsLogin => _needsLogin;
+  bool get reconnecting =>
+      target == CoreTarget.web &&
+      !_needsLogin &&
+      (phase == CorePhase.stopping || phase == CorePhase.starting);
   String get version => _status?.version ?? '';
   int? get pid => _session?.pid;
   MihomoApi? get api => running ? _session!.api : null;

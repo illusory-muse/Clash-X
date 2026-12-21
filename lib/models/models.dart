@@ -20,25 +20,26 @@ class Profile {
 
   late final _summary = profileSummary(rawYaml);
   int get nodeCount => _summary.nodeCount;
+  bool get hasProxyProviders => _summary.hasProxyProviders;
   List<String> get groupOrder => _summary.groupOrder;
   bool get isSubscription => url.trim().isNotEmpty;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'url': url,
-        'rawYaml': rawYaml,
-        'updatedAt': updatedAt.toIso8601String(),
-      };
+    'id': id,
+    'name': name,
+    'url': url,
+    'rawYaml': rawYaml,
+    'updatedAt': updatedAt.toIso8601String(),
+  };
 
   static Profile fromJson(Map<String, dynamic> json) => Profile(
-        id: json['id'] as String? ?? 'p_${DateTime.now().millisecondsSinceEpoch}',
-        name: json['name'] as String? ?? '未命名',
-        url: json['url'] as String? ?? '',
-        rawYaml: json['rawYaml'] as String? ?? '',
-        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
-            DateTime.now(),
-      );
+    id: json['id'] as String? ?? 'p_${DateTime.now().millisecondsSinceEpoch}',
+    name: json['name'] as String? ?? '未命名',
+    url: json['url'] as String? ?? '',
+    rawYaml: json['rawYaml'] as String? ?? '',
+    updatedAt:
+        DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? DateTime.now(),
+  );
 
   static String encodeList(List<Profile> profiles) =>
       jsonEncode(profiles.map((p) => p.toJson()).toList());
@@ -90,20 +91,20 @@ class AppSettings {
   String get effectivePerAppMode => perAppProxy ? perAppMode : 'all';
 
   Map<String, dynamic> toJson() => {
-        'darkMode': darkMode,
-        'mode': mode,
-        'tunEnabled': tunEnabled,
-        'systemProxyEnabled': systemProxyEnabled,
-        'proxyEnabled': proxyEnabled,
-        'resumeTunEnabled': resumeTunEnabled,
-        'resumeSystemProxyEnabled': resumeSystemProxyEnabled,
-        'mixedPort': mixedPort,
-        'perAppProxy': perAppProxy,
-        'perAppMode': perAppMode,
-        'perAppSelected': perAppSelected,
-        'windowWidth': windowWidth,
-        'windowHeight': windowHeight,
-      };
+    'darkMode': darkMode,
+    'mode': mode,
+    'tunEnabled': tunEnabled,
+    'systemProxyEnabled': systemProxyEnabled,
+    'proxyEnabled': proxyEnabled,
+    'resumeTunEnabled': resumeTunEnabled,
+    'resumeSystemProxyEnabled': resumeSystemProxyEnabled,
+    'mixedPort': mixedPort,
+    'perAppProxy': perAppProxy,
+    'perAppMode': perAppMode,
+    'perAppSelected': perAppSelected,
+    'windowWidth': windowWidth,
+    'windowHeight': windowHeight,
+  };
 
   static AppSettings fromJson(Map<String, dynamic> json) {
     final tun = json['tunEnabled'] as bool? ?? false;
@@ -254,10 +255,16 @@ class ConnectionItem {
   final ConnectionRoute route;
 
   bool sameAs(ConnectionItem other) =>
-      id == other.id && host == other.host && network == other.network &&
-      process == other.process && chain == other.chain && rule == other.rule &&
-      download == other.download && upload == other.upload &&
-      start == other.start && route == other.route;
+      id == other.id &&
+      host == other.host &&
+      network == other.network &&
+      process == other.process &&
+      chain == other.chain &&
+      rule == other.rule &&
+      download == other.download &&
+      upload == other.upload &&
+      start == other.start &&
+      route == other.route;
 }
 
 class LogEntry {
@@ -303,11 +310,7 @@ class CoreException implements Exception {
 }
 
 class InstalledApp {
-  InstalledApp({
-    required this.name,
-    required this.packageName,
-    this.iconBytes,
-  });
+  InstalledApp({required this.name, required this.packageName, this.iconBytes});
 
   final String name;
   final String packageName;

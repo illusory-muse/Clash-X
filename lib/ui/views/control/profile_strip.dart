@@ -52,9 +52,13 @@ class _ProfileStrip extends StatelessWidget {
         ),
       );
     }
-    final nodes = math.max(p.nodeCount, c.leafNodeCount);
+    final summary = c.profileNodeSummary(p);
     final updating = c.updatingProfiles.contains(p.id);
-    final subtitle = formatProfileSummary(nodes, p.updatedAt);
+    final subtitle = formatProfileSummary(
+      summary.nodes,
+      p.updatedAt,
+      loading: summary.loading,
+    );
 
     return GlassCard(
       padding: isMobile
