@@ -29,7 +29,7 @@ Map<String, dynamic> _sample({bool newer = false, String network = 'tcp'}) => {
         'metadata': {
           'host': host,
           'network': network,
-          'processPath': r'C:\Apps\Browser.exe',
+          if (host == 'proxy.test') 'processPath': r'C:\Apps\Browser.exe',
         },
         'chains': [chain, 'GLOBAL'],
       },
@@ -45,64 +45,58 @@ class _TrackingController extends AppController {
 }
 
 void main() {
-  test(
-    'looks up exact names and providers, excludes rejects, and uses Android process metadata',
-    () {
-      final types = parseProxies(
-        {
-          'reject': {'type': 'Direct'},
-          'block': {'type': 'Reject'},
-          'node': {'type': 'Vless'},
+  test('looks up exact names and providers and excludes rejects', () {
+    final types = parseProxies(
+      {
+        'reject': {'type': 'Direct'},
+        'block': {'type': 'Reject'},
+        'node': {'type': 'Vless'},
+      },
+      {
+        'source': {
+          'proxies': [
+            {'name': 'node', 'type': 'Direct'},
+            {'name': 'provider-block', 'type': 'Reject', 'provider-name': ''},
+          ],
         },
-        {
-          'source': {
-            'proxies': [
-              {'name': 'node', 'type': 'Direct'},
-              {'name': 'provider-block', 'type': 'Reject', 'provider-name': ''},
-            ],
+      },
+      [],
+    ).outboundTypes;
+    final items = parseConnections({
+      'connections': [
+        for (final (chain, provider) in [
+          ('REJECT', ''),
+          ('REJECT-DROP', ''),
+          ('block', ''),
+          ('provider-block', ''),
+          ('provider-block', 'source'),
+          ('COMPATIBLE', ''),
+          ('reject', ''),
+          (' REJECT ', ''),
+          ('node', ''),
+          ('node', 'source'),
+        ])
+          {
+            'chains': [chain, 'REJECT'],
+            'providerChains': [provider, ''],
           },
-        },
-        [],
-      ).outboundTypes;
-      final items = parseConnections({
-        'connections': [
-          for (final (chain, provider) in [
-            ('REJECT', ''),
-            ('REJECT-DROP', ''),
-            ('block', ''),
-            ('provider-block', ''),
-            ('provider-block', 'source'),
-            ('COMPATIBLE', ''),
-            ('reject', ''),
-            (' REJECT ', ''),
-            ('node', ''),
-            ('node', 'source'),
-          ])
-            {
-              'chains': [chain, 'REJECT'],
-              'providerChains': [provider, ''],
-              'metadata': {'process': 'com.example.browser', 'processPath': ''},
-            },
-        ],
-      }, types: types);
-      expect(items.map((item) => item.chain), [
-        'COMPATIBLE',
-        'reject',
-        ' REJECT ',
-        'node',
-        'node',
-      ]);
-      expect(items.map((item) => item.route), [
-        ConnectionRoute.direct,
-        ConnectionRoute.direct,
-        ConnectionRoute.proxy,
-        ConnectionRoute.proxy,
-        ConnectionRoute.direct,
-      ]);
-      expect(items.first.process, 'com.example.browser');
-      expect(parseConnections(_sample()).first.process, 'Browser.exe');
-    },
-  );
+      ],
+    }, types: types);
+    expect(items.map((item) => item.chain), [
+      'COMPATIBLE',
+      'reject',
+      ' REJECT ',
+      'node',
+      'node',
+    ]);
+    expect(items.map((item) => item.route), [
+      ConnectionRoute.direct,
+      ConnectionRoute.direct,
+      ConnectionRoute.proxy,
+      ConnectionRoute.proxy,
+      ConnectionRoute.direct,
+    ]);
+  });
 
   test(
     'duplicate provider names cannot hide a group or redirect its delay test',
@@ -265,7 +259,9 @@ void main() {
             ),
           ),
         );
-        expect(find.text(mobile ? '筛选域名或应用' : '搜索域名、进程或节点'), findsOneWidget);
+        expect(find.text(mobile ? '筛选域名或节点' : '搜索域名或节点'), findsOneWidget);
+        expect(find.text('Browser.exe'), findsNothing);
+        expect(find.text('未知进程'), findsNothing);
         final tabs = mobile
             ? find.byType(CxChip)
             : find.byType(PillTabs<String>);

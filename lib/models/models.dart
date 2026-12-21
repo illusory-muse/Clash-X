@@ -234,7 +234,6 @@ class ConnectionItem {
     required this.id,
     required this.host,
     required this.network,
-    required this.process,
     required this.chain,
     required this.rule,
     required this.download,
@@ -246,7 +245,6 @@ class ConnectionItem {
   final String id;
   final String host;
   final String network;
-  final String process;
   final String chain;
   final String rule;
   final int download;
@@ -258,7 +256,6 @@ class ConnectionItem {
       id == other.id &&
       host == other.host &&
       network == other.network &&
-      process == other.process &&
       chain == other.chain &&
       rule == other.rule &&
       download == other.download &&

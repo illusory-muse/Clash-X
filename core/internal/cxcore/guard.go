@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/metacubex/http"
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -70,13 +71,14 @@ func isReadOnlyStream(r *http.Request) bool {
 }
 
 type configMutationPlan struct {
+	payload     string
 	replacement *config.Config
 	target      *config.General
-	mutation    bool
 }
 
 // Serializes ordinary controller mutations with Start/StopAll.
-func withCoreRequestGuard(next http.Handler) http.Handler {
+func withCoreRequestGuard(next http.Handler, activePath string) http.Handler {
+	var mutations sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isReadOnlyStream(r) {
 			next.ServeHTTP(w, r)
@@ -88,18 +90,17 @@ func withCoreRequestGuard(next http.Handler) http.Handler {
 			writeJSONError(w, r, http.StatusServiceUnavailable, "内核正在停止或尚未启动")
 			return
 		}
-		current := executor.GetGeneral()
-		var previous config.General
-		if current != nil {
-			previous = *current
+		if !isConfigMutation(r) || r.Body == nil {
+			next.ServeHTTP(w, r)
+			return
 		}
+		// Serialize writes without blocking health checks during a provider download.
+		mutations.Lock()
+		defer mutations.Unlock()
+		current := executor.GetGeneral()
 		plan, status, err := preflightConfigMutation(r, current)
 		if err != nil {
 			writeJSONError(w, r, status, err.Error())
-			return
-		}
-		if !plan.mutation {
-			next.ServeHTTP(w, r)
 			return
 		}
 		captured := &statusCapture{ResponseWriter: w}
@@ -110,7 +111,7 @@ func withCoreRequestGuard(next http.Handler) http.Handler {
 		}
 		if plan.target != nil && plan.target.MixedPort != 0 {
 			if err := mixedListenerReady(plan.target); err != nil {
-				restoreMixedListener(&previous)
+				restoreMixedListener(current)
 				updateExitProxyFromExecutor(nil, false)
 				writeJSONError(w, r, http.StatusConflict, "配置已恢复，混合代理端口未就绪："+err.Error())
 				return
@@ -121,8 +122,23 @@ func withCoreRequestGuard(next http.Handler) http.Handler {
 		} else {
 			updateExitProxyFromExecutor(nil, false)
 		}
+		if activePath != "" && plan.payload != "" {
+			if err := saveActiveConfig(activePath, plan.payload); err != nil {
+				writeJSONError(w, r, http.StatusInternalServerError, "配置已应用但无法保存，重启后将恢复上次配置，请检查数据目录权限和空间")
+				return
+			}
+		}
 		captured.commit()
 	})
+}
+
+func saveActiveConfig(filename, payload string) error {
+	root, err := openExistingRoot(filepath.Dir(filename))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return writeRootFileAtomic(root, filepath.Base(filename), strings.NewReader(payload), 0o600)
 }
 
 func restoreMixedListener(previous *config.General) {
@@ -177,26 +193,24 @@ func parsePathConfig(rawPath string) (*config.Config, bool) {
 	return cfg, true
 }
 
+func isConfigMutation(r *http.Request) bool {
+	return (r.Method == http.MethodPut || r.Method == http.MethodPatch) && path.Clean("/"+r.URL.Path) == "/configs"
+}
+
 // Mihomo's ReCreateMixed can leave a closed TCP listener behind after a bind
 // failure. Hot reloads get the same TCP/UDP precheck as startup whenever the
 // listener moves to a different port. Same-port bind changes are verified
 // after apply and rolled back if the new address cannot listen.
 func preflightConfigMutation(r *http.Request, current *config.General) (configMutationPlan, int, error) {
-	if path.Clean("/"+r.URL.Path) != "/configs" || r.Body == nil {
-		return configMutationPlan{}, 0, nil
-	}
-	if r.Method != http.MethodPut && r.Method != http.MethodPatch {
-		return configMutationPlan{}, 0, nil
-	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxControllerBody+1))
 	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	if err != nil {
-		return configMutationPlan{mutation: true}, http.StatusBadRequest, err
+		return configMutationPlan{}, http.StatusBadRequest, err
 	}
 	if len(body) > maxControllerBody {
-		return configMutationPlan{mutation: true}, http.StatusRequestEntityTooLarge, errors.New("配置请求过大")
+		return configMutationPlan{}, http.StatusRequestEntityTooLarge, errors.New("配置请求过大")
 	}
 	switch r.Method {
 	case http.MethodPut:
@@ -205,21 +219,21 @@ func preflightConfigMutation(r *http.Request, current *config.General) (configMu
 			Payload string `json:"payload"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
-			return configMutationPlan{mutation: true}, http.StatusBadRequest, errors.New("请求格式错误")
+			return configMutationPlan{}, http.StatusBadRequest, errors.New("请求格式错误")
 		}
 		var cfg *config.Config
 		if req.Payload != "" {
 			cfg, err = config.Parse([]byte(req.Payload))
 			if err != nil {
-				return configMutationPlan{mutation: true}, http.StatusBadRequest, err
+				return configMutationPlan{}, http.StatusBadRequest, err
 			}
 		} else {
 			cfg, _ = parsePathConfig(req.Path)
 		}
 		if cfg == nil {
-			return configMutationPlan{mutation: true}, 0, nil
+			return configMutationPlan{}, 0, nil
 		}
-		plan := configMutationPlan{replacement: cfg, target: cfg.General, mutation: true}
+		plan := configMutationPlan{payload: req.Payload, replacement: cfg, target: cfg.General}
 		if current != nil && cfg.General.MixedPort != 0 && cfg.General.MixedPort != current.MixedPort {
 			if err := checkMixedAvailable(cfg.General); err != nil {
 				return plan, http.StatusConflict, err
@@ -237,7 +251,7 @@ func preflightConfigMutation(r *http.Request, current *config.General) (configMu
 			BindAddress *string `json:"bind-address"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
-			return configMutationPlan{mutation: true}, 0, nil
+			return configMutationPlan{}, 0, nil
 		}
 		var expected config.General
 		if current != nil {
@@ -252,7 +266,7 @@ func preflightConfigMutation(r *http.Request, current *config.General) (configMu
 		if req.BindAddress != nil {
 			expected.BindAddress = *req.BindAddress
 		}
-		plan := configMutationPlan{target: &expected, mutation: true}
+		plan := configMutationPlan{target: &expected}
 		if mixedListenerChanged(current, &expected) && (current == nil || expected.MixedPort != current.MixedPort) {
 			if err := checkMixedAvailable(&expected); err != nil {
 				return plan, http.StatusConflict, err

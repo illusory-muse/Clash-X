@@ -29,7 +29,9 @@ class ControlView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return isMobile ? _buildMobile(context) : _buildDesktop(context);
+    return isMobile
+        ? LayoutBuilder(builder: _buildMobile)
+        : _buildDesktop(context);
   }
 
   // ---------------------------------------------------------------------------
@@ -75,14 +77,11 @@ class ControlView extends StatelessWidget {
   // Mobile
   // ---------------------------------------------------------------------------
 
-  Widget _buildMobile(BuildContext context) {
+  Widget _buildMobile(BuildContext context, BoxConstraints bounds) {
     final c = controller;
-    // Short three-button/nav layouts have less usable height than the 760dp
-    // design canvas; tighten vertical chrome while keeping fonts readable.
-    final availableHeight =
-        MediaQuery.sizeOf(context).height -
-        MediaQuery.viewPaddingOf(context).bottom;
-    final compact = availableHeight < 728;
+    // Measure the body after safe areas, header and navigation. The original
+    // 728dp breakpoint included a 24dp status bar, 44dp header and 84dp nav.
+    final compact = bounds.maxHeight < 576;
     final gap = compact ? 10.0 : 12.0;
     return Stack(
       children: [

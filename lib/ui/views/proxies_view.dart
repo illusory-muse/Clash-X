@@ -7,6 +7,7 @@ import '../../theme/cx_theme.dart';
 import '../../utils/adaptive_columns.dart';
 import '../../utils/format.dart';
 import '../widgets/action_fab.dart';
+import '../widgets/adaptive_grid_scroll.dart';
 import '../widgets/common.dart';
 import '../widgets/proxy_node_card.dart';
 import '../app_scope.dart';
@@ -56,7 +57,8 @@ class ProxiesView extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     final margin = isMobile ? 16.0 : 20.0;
-    if (c.profiles.isEmpty) {
+    final groups = c.visibleProxyGroups;
+    if (c.profiles.isEmpty && (!c.isWeb || groups.isEmpty)) {
       return Padding(
         padding: isMobile
             ? const EdgeInsets.fromLTRB(16, 0, 16, 16)
@@ -69,7 +71,6 @@ class ProxiesView extends StatelessWidget {
         ),
       );
     }
-    final groups = c.visibleProxyGroups;
     final index = groups.indexWhere((g) => g.name == c.activeGroup);
     final order = index == -1 ? 0 : index;
     final group = groups.isEmpty ? null : groups[order];
@@ -119,53 +120,68 @@ class ProxiesView extends StatelessWidget {
 
   Widget _nodeList(AppController c, ProxyGroup? group, double margin) {
     final nodes = _filteredNodes(c, group);
+    final filter = (c.proxySearch, c.proxySortLatency);
     return LayoutBuilder(
+      key: PageStorageKey((c.activeProfileId, group?.name)),
       builder: (context, constraints) {
-        const gap = 12.0;
+        final gap = isMobile ? 8.0 : 12.0;
         final width = constraints.maxWidth - 2 * margin;
         final columns = isMobile
             ? 1
             : adaptiveColumnCount(width: width, minItemWidth: 220, gap: gap);
-        return ListView.separated(
-          key: PageStorageKey((c.activeProfileId, group?.name)),
-          primary: false,
-          padding: EdgeInsets.fromLTRB(
-            margin,
-            2,
-            margin,
-            (compactSearch
-                    ? 2
-                    : isMobile
-                    ? 96
-                    : 80) +
-                (isMobile ? mobileKeyboardInset(context) : 0),
+        final rows = (nodes.length + columns - 1) ~/ columns;
+        final bottom = compactSearch
+            ? 2.0
+            : isMobile
+            ? 96.0
+            : 80.0;
+        final padding = EdgeInsets.fromLTRB(
+          margin,
+          2,
+          margin,
+          bottom + (isMobile ? mobileKeyboardInset(context) : 0),
+        );
+        // Uniform padded rows give the lazy list an exact scroll extent.
+        final trailingGap = compactSearch || rows == 0 ? 0.0 : gap;
+        return AdaptiveGridScroll(
+          key: ValueKey(filter),
+          columns: columns,
+          rows: rows,
+          gap: gap,
+          insets: padding,
+          builder: (controller) => ListView.builder(
+            controller: controller,
+            primary: false,
+            padding: padding.copyWith(bottom: padding.bottom - trailingGap),
+            itemCount: rows == 0 ? 1 : rows,
+            itemBuilder: (context, row) {
+              if (group == null || group.nodes.isEmpty) {
+                return _ProxyNoNodesCard(controller: c, mobile: isMobile);
+              }
+              if (nodes.isEmpty) {
+                return _SearchEmptyProxyCard(controller: c);
+              }
+              final start = row * columns;
+              return Padding(
+                padding: EdgeInsets.only(
+                  bottom: row == rows - 1 ? trailingGap : gap,
+                ),
+                child: columns == 1
+                    ? _nodeCard(c, group, nodes[row])
+                    : Row(
+                        spacing: gap,
+                        children: [
+                          for (var col = 0; col < columns; col++)
+                            Expanded(
+                              child: start + col < nodes.length
+                                  ? _nodeCard(c, group, nodes[start + col])
+                                  : const SizedBox.shrink(),
+                            ),
+                        ],
+                      ),
+              );
+            },
           ),
-          itemCount: nodes.isEmpty
-              ? 1
-              : (nodes.length + columns - 1) ~/ columns,
-          separatorBuilder: (_, _) => SizedBox(height: isMobile ? 8 : gap),
-          itemBuilder: (context, row) {
-            if (group == null || group.nodes.isEmpty) {
-              return _ProxyNoNodesCard(controller: c, mobile: isMobile);
-            }
-            if (nodes.isEmpty) {
-              return _SearchEmptyProxyCard(controller: c);
-            }
-            if (columns == 1) return _nodeCard(c, group, nodes[row]);
-            final start = row * columns;
-            return Row(
-              children: [
-                for (var col = 0; col < columns; col++) ...[
-                  if (col > 0) const SizedBox(width: gap),
-                  Expanded(
-                    child: start + col < nodes.length
-                        ? _nodeCard(c, group, nodes[start + col])
-                        : const SizedBox.shrink(),
-                  ),
-                ],
-              ],
-            );
-          },
         );
       },
     );

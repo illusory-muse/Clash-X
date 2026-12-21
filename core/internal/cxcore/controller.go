@@ -74,8 +74,13 @@ func withStreamLifetime(ctx context.Context, next http.Handler) http.Handler {
 
 var currentController *controller
 
-// Start starts the managed desktop or hosted core with its own controller.
+// Start starts a core without persisting configuration changes.
 func Start(data []byte, addr, secret string) error {
+	return StartWithConfigStore(data, addr, secret, "")
+}
+
+// StartWithConfigStore saves accepted runtime payloads to a host-selected file.
+func StartWithConfigStore(data []byte, addr, secret, activePath string) error {
 	if strings.TrimSpace(secret) == "" {
 		return errors.New("控制 API 密钥不能为空")
 	}
@@ -85,10 +90,10 @@ func Start(data []byte, addr, secret string) error {
 	}
 	cfg.Controller.ExternalController = addr
 	cfg.Controller.Secret = secret
-	return startCore(cfg, false, nil)
+	return startCore(cfg, false, nil, activePath)
 }
 
-func startCore(cfg *config.Config, mobile bool, networkHook func()) error {
+func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath string) error {
 	coreMu.Lock()
 	defer coreMu.Unlock()
 	if currentController != nil {
@@ -116,7 +121,7 @@ func startCore(cfg *config.Config, mobile bool, networkHook func()) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	ctrl := &controller{
 		server: &http.Server{
-			Handler:           withStreamLifetime(ctx, withCoreRequestGuard(router)),
+			Handler:           withStreamLifetime(ctx, withCoreRequestGuard(router, activePath)),
 			ReadHeaderTimeout: 10 * time.Second,
 		},
 		cancel: cancel,

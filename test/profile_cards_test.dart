@@ -1,10 +1,35 @@
 import 'package:clashx/models/models.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/views/profiles/profile_cards.dart';
+import 'package:clashx/ui/widgets/proxy_node_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('desktop node names offer the complete label before selection', (
+    tester,
+  ) async {
+    const label = '香港线路-相同的长名称-只有最后一段不同-02';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildCxTheme(dark: false),
+        home: Scaffold(
+          body: SizedBox(
+            width: 220,
+            child: ProxyNodeCard(
+              node: ProxyEntry(name: label, type: 'Trojan'),
+              mobile: false,
+              selected: false,
+              testing: false,
+              onTap: () => fail('unexpected selection'),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byTooltip(label), findsOneWidget);
+  });
+
   for (final mobile in [true, false]) {
     testWidgets(
       '${mobile ? 'mobile' : 'desktop'} profile card uses the compact two-line layout',
@@ -55,6 +80,10 @@ void main() {
         final name = find.text('订阅配置名称很长用于验证单行省略');
         final subtitle = find.text('3 分钟前');
         expect(name, findsOneWidget);
+        expect(
+          find.byTooltip('订阅配置名称很长用于验证单行省略'),
+          mobile ? findsNothing : findsOneWidget,
+        );
         expect(subtitle, findsOneWidget);
         expect(find.textContaining('节点'), findsNothing);
         expect(find.textContaining('更新于'), findsNothing);

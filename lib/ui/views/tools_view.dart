@@ -116,7 +116,7 @@ class MobileToolsView extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '深色外观',
+                                '深色模式',
                                 style: context.text(
                                   size: 12,
                                   weight: FontWeight.w600,
@@ -124,7 +124,7 @@ class MobileToolsView extends StatelessWidget {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                isDark ? '已开启深色毛玻璃' : '当前为浅色毛玻璃',
+                                isDark ? '已开启深色主题' : '当前为浅色主题',
                                 style: context.text(size: 11, color: cx.text3),
                               ),
                             ],

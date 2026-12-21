@@ -6,6 +6,7 @@ import '../../../state/app_controller.dart';
 import '../../../utils/adaptive_columns.dart';
 import '../../../theme/cx_theme.dart';
 import '../../widgets/action_fab.dart';
+import '../../widgets/adaptive_grid_scroll.dart';
 import '../../widgets/common.dart';
 import '../../app_scope.dart';
 
@@ -50,64 +51,76 @@ class ProfilesView extends StatelessWidget {
     AppController c,
     Iterable<Profile> ordered,
   ) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Text(
-                  '配置',
-                  style: context.text(size: 14, weight: FontWeight.w600),
-                ),
-              ),
-              SoftButton(
-                label: '更新',
-                icon: LucideIcons.refreshCw,
-                spinning: c.updatingProfiles.isNotEmpty,
-                onTap: c.updateAllProfiles,
-              ),
-              const SizedBox(width: 8),
-              PrimaryButton(
-                label: '添加',
-                icon: LucideIcons.plus,
-                onTap: () => showAddProfileModal(context, c),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (c.profiles.isEmpty)
-            _ProfilesEmptyCard(isMobile: false, controller: c)
-          else
-            LayoutBuilder(
-              builder: (context, constraints) {
-                const gap = 14.0;
-                final cols = adaptiveColumnCount(
-                  width: constraints.maxWidth,
-                  minItemWidth: 230,
-                  gap: gap,
-                );
-                final itemWidth =
-                    (constraints.maxWidth - gap * (cols - 1)) / cols;
-                return Wrap(
-                  spacing: gap,
-                  runSpacing: gap,
+    const padding = EdgeInsets.fromLTRB(20, 20, 20, 24);
+    const gap = 14.0;
+    const headerHeight = 34.0;
+    const headerGap = 16.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth - padding.horizontal;
+        final cols = adaptiveColumnCount(
+          width: width,
+          minItemWidth: 230,
+          gap: gap,
+        );
+        final itemWidth = (width - gap * (cols - 1)) / cols;
+        return AdaptiveGridScroll(
+          columns: cols,
+          rows: (ordered.length + cols - 1) ~/ cols,
+          gap: gap,
+          insets: padding.copyWith(top: padding.top + headerHeight + headerGap),
+          builder: (controller) => SingleChildScrollView(
+            controller: controller,
+            padding: padding,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    for (final p in ordered)
-                      SizedBox(
-                        key: ValueKey(p.id),
-                        width: itemWidth,
-                        child: _card(context, c, p),
+                    Expanded(
+                      child: Text(
+                        '配置',
+                        style: context.text(size: 14, weight: FontWeight.w600),
                       ),
+                    ),
+                    SoftButton(
+                      height: headerHeight,
+                      label: '更新',
+                      icon: LucideIcons.refreshCw,
+                      spinning: c.updatingProfiles.isNotEmpty,
+                      onTap: c.updateAllProfiles,
+                    ),
+                    const SizedBox(width: 8),
+                    PrimaryButton(
+                      height: headerHeight,
+                      label: '添加',
+                      icon: LucideIcons.plus,
+                      onTap: () => showAddProfileModal(context, c),
+                    ),
                   ],
-                );
-              },
+                ),
+                const SizedBox(height: headerGap),
+                if (c.profiles.isEmpty)
+                  _ProfilesEmptyCard(isMobile: false, controller: c)
+                else
+                  Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final p in ordered)
+                        SizedBox(
+                          key: ValueKey(p.id),
+                          width: itemWidth,
+                          child: _card(context, c, p),
+                        ),
+                    ],
+                  ),
+              ],
             ),
-        ],
-      ),
+          ),
+        );
+      },
     );
   }
 

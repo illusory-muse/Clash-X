@@ -16,14 +16,14 @@
 从[项目发布页](https://github.com/myflv/Clash-X/releases)下载相同版本的 `SHA256SUMS.txt`，将本地文件的 SHA-256 与对应文件名那一行逐字比较。不一致时不要运行。下列命令中的文件名按实际下载内容替换：
 
 ```powershell
-Get-FileHash .\Clash-X-0.3.8-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\Clash-X-0.3.9-windows-amd64.zip -Algorithm SHA256
 ```
 
 ```bash
 # Linux
-sha256sum Clash-X-0.3.8-linux-amd64.tar.gz
+sha256sum Clash-X-0.3.9-linux-amd64.tar.gz
 # macOS
-shasum -a 256 Clash-X-0.3.8-macos-arm64.dmg
+shasum -a 256 Clash-X-0.3.9-macos-arm64.dmg
 ```
 
 Windows 未使用 Authenticode 签名，macOS 使用临时签名且未经 Apple 公证。来源无法确认时不要关闭系统安全保护。Android 发布证书 SHA-256：

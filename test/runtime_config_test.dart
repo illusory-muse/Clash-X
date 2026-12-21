@@ -194,7 +194,7 @@ rules: ['MATCH,DIRECT']
       expect(rest['allow-lan'], isFalse);
       expect(rest['ipv6'], isFalse);
       expect(rest['log-level'], 'info');
-      expect(rest['find-process-mode'], 'always');
+      expect(rest.containsKey('find-process-mode'), isFalse);
 
       const raw = '''
 mixed-port: 3456

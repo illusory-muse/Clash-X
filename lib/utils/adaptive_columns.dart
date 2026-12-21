@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
-/// Maximum number of items at least [minItemWidth] wide that fit in [width],
-/// including [gap] between adjacent items.
+/// Fits as many columns as possible with [gap] between them. Below
+/// [minItemWidth], a single column uses the available width.
 int adaptiveColumnCount({
   required double width,
   required double minItemWidth,

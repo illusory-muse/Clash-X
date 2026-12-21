@@ -38,7 +38,6 @@ class ConnectionFeed extends ChangeNotifier {
       if (filter != 'all' && item.route.name != filter) return false;
       return q.isEmpty ||
           item.host.toLowerCase().contains(q) ||
-          item.process.toLowerCase().contains(q) ||
           item.chain.toLowerCase().contains(q) ||
           item.route.label.contains(q);
     }).toList();

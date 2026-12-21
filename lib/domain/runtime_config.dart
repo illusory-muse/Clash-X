@@ -101,7 +101,6 @@ String buildRuntimeConfig({
   config.putIfAbsent('allow-lan', () => false);
   config.putIfAbsent('ipv6', () => false);
   config.putIfAbsent('unified-delay', () => false);
-  if (!isAndroid) config.putIfAbsent('find-process-mode', () => 'always');
 
   if (isAndroid) {
     // Local mode and VPN reuse this file. Prepare DNS before the native

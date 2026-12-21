@@ -3,12 +3,39 @@ import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/shells/mobile_shell.dart';
 import 'package:clashx/ui/app_scope.dart';
+import 'package:clashx/ui/widgets/segmented_controls.dart';
 import 'package:clashx/utils/format.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/memory_store.dart';
+
 void main() {
+  testWidgets(
+    'Android theme switch describes the current theme',
+    (tester) async {
+      final controller = AppController(storage: MemoryStore())
+        ..activeTab = 'tools'
+        ..loaded = true;
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildCxTheme(dark: false),
+          home: AppScope(controller: controller, child: const MobileShell()),
+        ),
+      );
+      expect(find.text('深色模式'), findsOneWidget);
+      expect(find.text('当前为浅色主题'), findsOneWidget);
+      await tester.tap(find.byType(MacSwitch));
+      await tester.pumpAndSettle();
+      expect(find.text('深色模式'), findsOneWidget);
+      expect(find.text('已开启深色主题'), findsOneWidget);
+      expect(find.text('当前为浅色主题'), findsNothing);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
   testWidgets('Android back returns from secondary pages instead of exiting', (
     tester,
   ) async {
@@ -74,14 +101,13 @@ void main() {
     testWidgets(
       '$tab stays usable with a landscape keyboard, and discards late edits on exit',
       (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = const Size(840, 400);
-        tester.view.padding = const FakeViewPadding(top: 24);
-        tester.view.viewInsets = const FakeViewPadding(bottom: 260);
-        addTearDown(tester.view.resetPadding);
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        addTearDown(tester.view.resetViewInsets);
+        addTearDown(tester.view.reset);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(840, 400)
+          ..viewPadding = const FakeViewPadding(top: 24, bottom: 24)
+          ..padding = const FakeViewPadding(top: 24)
+          ..viewInsets = const FakeViewPadding(bottom: 260);
         final c = AppController()
           ..loaded = true
           ..activeTab = tab;
@@ -138,6 +164,16 @@ void main() {
           expect(find.byTooltip('一键测速'), findsNothing);
         } else {
           expect(tester.getSize(find.byType(ListView)).height, greaterThan(20));
+        }
+        if (tab == 'logs') {
+          final message = find.text('log message');
+          expect(message.hitTestable(), findsOneWidget);
+          final text = tester.getRect(message);
+          expect(
+            text.top,
+            greaterThanOrEqualTo(tester.getTopLeft(find.byType(ListView)).dy),
+          );
+          expect(text.bottom, lessThanOrEqualTo(400 - 260));
         }
         final field = find.byType(TextField);
         await tester.enterText(field, 'e');

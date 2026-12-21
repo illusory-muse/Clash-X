@@ -125,6 +125,39 @@ void main() {
     expect(tester.widget<RotationTransition>(spinInHeader()).turns.value, 0);
   });
 
+  testWidgets('desktop resize keeps the first visible profile in its row', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1001, 600);
+    addTearDown(tester.view.reset);
+    final controller = AppController()
+      ..loaded = true
+      ..profiles = [
+        for (var i = 119; i >= 0; i--) _profile(id: 'p$i', name: '配置$i'),
+      ]
+      ..activeProfileId = 'p0';
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _host(controller, const ProfilesView(isMobile: false)),
+    );
+    final cards = find.byType(ProfileCard);
+    Scrollable.of(tester.element(cards.first)).position.jumpTo(1300);
+    await tester.pumpAndSettle();
+    final first = cards.hitTestable().first;
+    final anchor = tester.widget<ProfileCard>(first).profile.id;
+    final top = tester.getTopLeft(first).dy;
+    for (final width in [1002.0, 1001.0]) {
+      tester.view.physicalSize = Size(width, 600);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.byKey(ValueKey(anchor))).dy,
+        closeTo(top, 0.1),
+      );
+      expect(tester.getTopLeft(first).dy, closeTo(top, 0.1));
+    }
+  });
+
   testWidgets('desktop profiles adapt the cards per row to width', (
     tester,
   ) async {
@@ -144,41 +177,27 @@ void main() {
       _host(controller, const ProfilesView(isMobile: false)),
     );
 
-    final first = tester.getRect(find.byKey(const ValueKey('p3')));
-    final second = tester.getRect(find.byKey(const ValueKey('p2')));
-    final third = tester.getRect(find.byKey(const ValueKey('p1')));
-    final fourth = tester.getRect(find.byKey(const ValueKey('p0')));
-    expect(first.width, closeTo(second.width, 0.01));
-    expect(second.width, closeTo(third.width, 0.01));
-    expect(first.top, closeTo(second.top, 0.01));
-    expect(second.top, closeTo(third.top, 0.01));
-    expect(first.right, lessThan(second.left));
-    expect(second.right, lessThan(third.left));
-    expect(second.left - first.right, closeTo(14, 0.01));
-    expect(fourth.top, greaterThan(first.bottom));
-    expect(fourth.left, closeTo(first.left, 0.01));
-
-    tester.view.physicalSize = const Size(1200, 720);
-    await tester.pumpWidget(
-      _host(controller, const ProfilesView(isMobile: false)),
-    );
-    final wideFirst = tester.getRect(find.byKey(const ValueKey('p3')));
-    final wideThird = tester.getRect(find.byKey(const ValueKey('p1')));
-    final wideFourth = tester.getRect(find.byKey(const ValueKey('p0')));
-    expect(wideFirst.width, closeTo(279.5, 0.01));
-    expect(wideFourth.top, closeTo(wideFirst.top, 0.01));
-    expect(wideThird.right, lessThan(wideFourth.left));
-
-    tester.view.physicalSize = const Size(700, 720);
-    await tester.pumpWidget(
-      _host(controller, const ProfilesView(isMobile: false)),
-    );
-    final narrowFirst = tester.getRect(find.byKey(const ValueKey('p3')));
-    final narrowSecond = tester.getRect(find.byKey(const ValueKey('p2')));
-    final narrowThird = tester.getRect(find.byKey(const ValueKey('p1')));
-    final narrowFourth = tester.getRect(find.byKey(const ValueKey('p0')));
-    expect(narrowSecond.top, closeTo(narrowFirst.top, 0.01));
-    expect(narrowThird.top, greaterThan(narrowFirst.bottom));
-    expect(narrowFourth.top, closeTo(narrowThird.top, 0.01));
+    for (final (width, columns) in [(960.0, 3), (1200.0, 4), (700.0, 2)]) {
+      tester.view.physicalSize = Size(width, 720);
+      await tester.pump();
+      final cards = [
+        for (final profile in controller.profiles.reversed)
+          tester.getRect(find.byKey(ValueKey(profile.id))),
+      ];
+      final first = cards.first;
+      expect(first.left, closeTo(20, 0.01));
+      expect(cards[columns - 1].right, closeTo(width - 20, 0.01));
+      for (final (i, card) in cards.indexed) {
+        expect(card.width, closeTo(first.width, 0.01));
+        expect(
+          card.left,
+          closeTo(first.left + (i % columns) * (first.width + 14), 0.01),
+        );
+        expect(
+          card.top,
+          closeTo(first.top + (i ~/ columns) * (first.height + 14), 0.01),
+        );
+      }
+    }
   });
 }

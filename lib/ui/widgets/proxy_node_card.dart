@@ -103,7 +103,11 @@ class ProxyNodeCard extends StatelessWidget {
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  name,
+                  Tooltip(
+                    message: node.name,
+                    excludeFromSemantics: true,
+                    child: name,
+                  ),
                   const SizedBox(height: 8),
                   ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 18),

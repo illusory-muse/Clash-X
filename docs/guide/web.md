@@ -6,10 +6,10 @@ Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接�
 
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.3.8-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.3.9-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.3.8-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.3.9-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 
@@ -28,14 +28,14 @@ tar -xzf Clash-X-0.3.8-web-linux-amd64.tar.gz
 | `CLASHX_SECRET` | 仅环境变量 | 随机生成。长期运行时，通过服务管理器的私有环境文件提供足够长的随机值。 |
 | `CLASHX_WEB_LISTEN` | `--listen` | `:8080`，可能监听所有网卡。本机或反向代理场景请显式指定 `127.0.0.1:8080`。 |
 | `CLASHX_HOME` | `--home` | 系统配置目录下的 `ClashX`，通常是 `~/.config/ClashX`。存放配置、地理数据和缓存。 |
-| `CLASHX_CONFIG` | `--config` | 默认使用数据目录下的 `config.yaml`，首次启动会创建直连示例。显式指定的文件必须已存在。 |
+| `CLASHX_CONFIG` | `--config` | 显式指定时，每次启动都读取该文件，不写回。否则优先恢复 `active.yaml`，没有时读取 `config.yaml`。 |
 | `CLASHX_PUBLIC_URL` | `--public-url` | 用于生成登录链接。反向代理后填写外部 HTTPS 地址，例如 `https://proxy.example.org`。 |
 
-程序本身是单文件，**运行数据仍需可写目录**。升级时先备份配置和数据，停止旧服务，换用新程序并指定原来的数据目录。v0.1 的 `clashx-core web`、`--web-dir` 和 `CLASHX_WEB_DIR` 不再使用。浏览器中应用的内容不等于启动文件；要让服务重启时加载特定配置，请维护 `config.yaml` 或指定 `--config`。
+**重启恢复**：默认部署下，Web 成功应用的完整配置会保存到数据目录的 `active.yaml`，不会覆盖 `config.yaml`。配置列表仍在各自浏览器里，打开页面或重连不会自动下发旧副本。`active.yaml` 可能含节点凭据，请保护好数据目录。要恢复初始配置，停服后将 `active.yaml` 移出该目录再启动。
 
 ## Docker
 
-v0.3.8 起可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.3.8`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
+可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.3.9`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
 
 **容器默认直接以 `root`（UID 0）运行。** 这样做是为了让 `cap_add: NET_ADMIN` 真正提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 创建虚拟网卡（TUN）。Docker 不会给这里的非 root 进程授予有效能力。仍不需要 `privileged: true`。将容器直接作为宿主机的代理/虚拟网卡来用、避免在宿主机安装客户端，正是这套配置的用途；`network_mode: host` 会让 TUN 的路由和 DNS 变更直接作用于宿主机，请确认服务器有可用的恢复方式。
 
@@ -44,7 +44,7 @@ v0.3.8 起可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的�
 ```yaml
 services:
   clash-x:
-    image: ghcr.io/myflv/clash-x:0.3.8
+    image: ghcr.io/myflv/clash-x:0.3.9
     restart: unless-stopped
     network_mode: host
     cap_add:
@@ -67,13 +67,13 @@ docker compose logs -f
 
 `CLASHX_WEB_LISTEN` 是 `clashx-web` 从一开始就使用的原生监听变量，也对应命令行参数 `--listen`；默认 `:8080`，镜像内显式设为 `0.0.0.0:8080`，Compose 示例将其改为宿主机 `7080`。`CLASHX_SECRET` 是原生登录密钥变量，对应登录链接中的 token；请用 `openssl rand -hex 24` 生成后固定保存，并把 `CLASHX_PUBLIC_URL` 换成服务器实际 IP 或域名。首次用 `docker compose logs` 打印的登录链接访问，登录后直接打开 `http://服务器IP:7080/`。`network_mode: host` 已共享宿主机网络，不需要也不应再配置 `ports`；`TZ` 镜像已有默认值，可保留或删除。
 
-数据全部位于 `/data`：首次启动生成 `/data/config.yaml` 和地理数据。升级时保留该目录挂载和固定的 `CLASHX_SECRET`，停止并删除旧容器后用新版本标签重建；不要在升级时删除数据目录。浏览器本地保存的配置列表不在 `/data` 中。宿主机没有 `/dev/net/tun` 时需先启用 TUN 内核模块。
+请保留 `/data` 挂载和固定的 `CLASHX_SECRET`。首次启动会创建 `/data/config.yaml` 和地理数据。旧版升级后，如果还没有 `/data/active.yaml`，请在原浏览器里点一次已有配置卡片，无需重新下载订阅。
 
 注意：
 
 - `network_mode: host` 下 TUN 会修改宿主机的路由和 DNS，操作前确认可以恢复网络，不要在无法本地登录的远程机器上直接试错。
 - Web 控制台会监听在指定端口；不要直接暴露到公网，远程访问请放在 HTTPS 反向代理后并限制来源。不要在日志或仓库中公开登录链接和 `CLASHX_SECRET`。
-- 服务默认启用虚拟网卡（TUN）和 `find-process-mode: always`。配置文件未写 `tun` 或 `find-process-mode` 时自动采用这些默认值，已有的显式值（包括关闭 TUN 或 `strict`）保持不变。首次启动生成的新默认配置也包含这两项。
+- 未设置 `tun` 时默认启用虚拟网卡。`find-process-mode` 由 Mihomo 按需处理，不再默认设为 `always`。已有配置中显式设置的值仍然生效。
 - 如果完全不使用 TUN，可在 `config.yaml` 显式写 `tun: {enable: false}`，去掉 `network_mode: host`、`cap_add` 和 `devices`，改用端口映射，例如 `-p 127.0.0.1:7080:8080`；容器仍以 root 运行，但不需要额外能力。
 - 镜像健康检查请求容器内 `http://127.0.0.1:8080/`。本地构建方法见[构建说明](../development/build.md)。
 

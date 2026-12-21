@@ -27,7 +27,6 @@ const defaultWebConfig = `mixed-port: 7890
 allow-lan: false
 mode: rule
 log-level: info
-find-process-mode: always
 dns:
   enable: true
   enhanced-mode: fake-ip
@@ -64,10 +63,7 @@ const defaultWebTunConfig = `tun:
     - any:53
 `
 
-// ensureWebDefaults enables host TUN and process lookup when the configuration
-// does not mention those keys. Explicit user values (including false/strict)
-// are preserved. Existing generated configs from older releases gain the new
-// defaults without rewriting the file on disk.
+// Only supply a missing TUN block. In particular, process lookup is up to Mihomo.
 func ensureWebDefaults(raw []byte) []byte {
 	var document yaml.Node
 	if err := yaml.Unmarshal(raw, &document); err != nil ||
@@ -75,29 +71,12 @@ func ensureWebDefaults(raw []byte) []byte {
 		return raw
 	}
 	content := document.Content[0].Content
-	present := make(map[string]bool, len(content)/2)
-	for i := 0; i+1 < len(content); i += 2 {
-		if content[i].Kind == yaml.ScalarNode {
-			present[content[i].Value] = true
+	for i := 0; i < len(content); i += 2 {
+		if content[i].Value == "tun" {
+			return raw
 		}
 	}
-	missingTun := !present["tun"]
-	missingProcess := !present["find-process-mode"]
-	if !missingTun && !missingProcess {
-		return raw
-	}
-	out := append([]byte(nil), raw...)
-	if len(out) > 0 && out[len(out)-1] != '\n' {
-		out = append(out, '\n')
-	}
-	if missingProcess {
-		out = append(out, "\nfind-process-mode: always\n"...)
-	}
-	if missingTun {
-		out = append(out, "\n"...)
-		out = append(out, defaultWebTunConfig...)
-	}
-	return out
+	return append(raw, "\n"+defaultWebTunConfig...)
 }
 
 func randomToken(byteLen int) string {
@@ -111,6 +90,30 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+const activeConfigName = "active.yaml"
+
+func startupConfigPath(home, explicit string) (string, error) {
+	if explicit != "" {
+		return filepath.Abs(explicit)
+	}
+	active := filepath.Join(home, activeConfigName)
+	if info, err := os.Lstat(active); err == nil {
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("%s 不是普通文件", active)
+		}
+		return active, nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	initial := filepath.Join(home, "config.yaml")
+	if _, err := os.Stat(initial); os.IsNotExist(err) {
+		if err := os.WriteFile(initial, []byte(defaultWebConfig), 0o600); err != nil {
+			return "", err
+		}
+	}
+	return initial, nil
 }
 
 // Run serves an embedded Flutter build and the local core until shutdown.
@@ -149,26 +152,10 @@ func Run(args []string, files fs.FS) int {
 		return 2
 	}
 
-	configPath := *configFlag
-	if configPath == "" {
-		configPath = filepath.Join(absHome, "config.yaml")
-		if _, statErr := os.Stat(configPath); os.IsNotExist(statErr) {
-			if writeErr := os.WriteFile(configPath, []byte(defaultWebConfig), 0o600); writeErr != nil {
-				fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot write default config: %v\n", writeErr)
-				return 2
-			}
-		}
-	} else {
-		absConfig, absErr := filepath.Abs(configPath)
-		if absErr != nil {
-			fmt.Fprintf(os.Stderr, "INIT_ERROR: invalid config path: %v\n", absErr)
-			return 2
-		}
-		configPath = absConfig
-		if _, statErr := os.Stat(configPath); statErr != nil {
-			fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot read config: %v\n", statErr)
-			return 2
-		}
+	configPath, err := startupConfigPath(absHome, *configFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot prepare config: %v\n", err)
+		return 2
 	}
 
 	loginSecret := strings.TrimSpace(os.Getenv("CLASHX_SECRET"))
@@ -199,8 +186,14 @@ func Run(args []string, files fs.FS) int {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot read config: %v\n", err)
 		return 2
 	}
-	raw = ensureWebDefaults(raw)
-	if err := cxcore.Start(raw, coreAddr, coreSecret); err != nil {
+	var activePath string
+	if *configFlag == "" {
+		activePath = filepath.Join(absHome, activeConfigName)
+	}
+	if configPath != activePath {
+		raw = ensureWebDefaults(raw)
+	}
+	if err := cxcore.StartWithConfigStore(raw, coreAddr, coreSecret, activePath); err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: %v\n", err)
 		return 2
 	}

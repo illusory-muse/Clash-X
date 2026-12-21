@@ -21,7 +21,27 @@ const wideNavigation = [
 /// the floating navigation bar and its spacing.
 const double mobileFabBottom = 0;
 
-/// The keyboard overlays full-height mobile pages instead of resizing FABs
-/// upward. Scrollable content uses this inset at its live end.
-double mobileKeyboardInset(BuildContext context) =>
-    MediaQuery.viewInsetsOf(context).bottom;
+/// Space already below a tab's scrollable content. Keep the full screen IME
+/// inset in MediaQuery for text fields, dialogs and the full-screen editor.
+class MobileListInsets extends InheritedWidget {
+  const MobileListInsets({
+    super.key,
+    required this.bottom,
+    required super.child,
+  });
+
+  final double bottom;
+
+  @override
+  bool updateShouldNotify(MobileListInsets oldWidget) =>
+      oldWidget.bottom != bottom;
+}
+
+/// Only the part of the keyboard overlapping the list needs scroll padding.
+double mobileKeyboardInset(BuildContext context) {
+  final reserved = context
+      .dependOnInheritedWidgetOfExactType<MobileListInsets>();
+  final overlap =
+      MediaQuery.viewInsetsOf(context).bottom - (reserved?.bottom ?? 0);
+  return overlap > 0 ? overlap : 0;
+}

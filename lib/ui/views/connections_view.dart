@@ -47,7 +47,7 @@ class ConnectionsView extends StatelessWidget {
                 filter: feed.filter,
                 onFilter: feed.setFilter,
                 search: feed.search,
-                hint: isMobile ? '筛选域名或应用' : '搜索域名、进程或节点',
+                hint: isMobile ? '筛选域名或节点' : '搜索域名或节点',
                 onSearch: c.searchInput(feed.setSearch, mobile: isMobile),
                 onClear: c.clearConnections,
                 onCloseMobileSearch: onCloseMobileSearch,
@@ -202,15 +202,6 @@ class _DesktopConnRow extends StatelessWidget {
                   runSpacing: 4,
                   children: [
                     Text(
-                      item.process,
-                      style: context.text(
-                        size: 11,
-                        color: cx.text2,
-                        mono: true,
-                      ),
-                    ),
-                    Text('·', style: context.text(size: 11, color: cx.text3)),
-                    Text(
                       '↓ ${formatBytes(item.download)} / ↑ ${formatBytes(item.upload)}',
                       style: context.text(
                         size: 11,
@@ -270,17 +261,6 @@ class _MobileConnRow extends StatelessWidget {
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    Flexible(
-                      child: Text(
-                        item.process,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.text(size: 11, color: cx.text3),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text('·', style: context.text(size: 11, color: cx.text3)),
-                    const SizedBox(width: 5),
                     Text(
                       '↓${formatBytes(item.download)}',
                       style: context.text(

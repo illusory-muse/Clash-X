@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise a locally built Linux web release without the Flutter build tree nearby."""
 
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -15,17 +15,21 @@ import time
 from urllib.parse import quote
 
 
+def api_request(port, path, status=200, headers=None, method='GET', body=None):
+    conn = HTTPConnection('127.0.0.1', port, timeout=5)
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        response = conn.getresponse()
+        if response.status != status:
+            raise RuntimeError(f'{path.split("?")[0]}: HTTP {response.status}, expected {status}')
+        return response.headers, response.read()
+    finally:
+        conn.close()
+
+
 def check_service(port: int, login_path: str, web: Path, stack: ExitStack) -> None:
     def request(path, status=200, headers=None, method='GET'):
-        conn = HTTPConnection('127.0.0.1', port, timeout=5)
-        try:
-            conn.request(method, path, headers=headers or {})
-            response = conn.getresponse()
-            if response.status != status:
-                raise RuntimeError(f'{path.split("?")[0]}: HTTP {response.status}, expected {status}')
-            return response.headers, response.read()
-        finally:
-            conn.close()
+        return api_request(port, path, status, headers, method)
 
     for file in web.rglob('*'):
         if not file.is_file() or file.name.startswith('.'):
@@ -110,31 +114,57 @@ def verify(archive: Path, web: Path) -> None:
             if result.returncode != expected or b'clashx-web' not in result.stderr:
                 raise RuntimeError('Unexpected standalone CLI usage')
         log = root / 'startup.log'
-        with ExitStack() as stack, log.open('wb') as output, subprocess.Popen(
-            [binary, '--listen', '127.0.0.1:0', '--home', home], cwd=cwd,
-            env={'HOME': str(root), 'CLASHX_SECRET': 'demo+test&only'},
-            stdout=output, stderr=subprocess.STDOUT,
-        ) as server:
-            try:
-                deadline = time.monotonic() + 15
-                while server.poll() is None and time.monotonic() < deadline:
-                    match = re.search(rb'Login URL\): http://127\.0\.0\.1:(\d+)(/\?token=\S+)', log.read_bytes())
-                    if match:
-                        break
-                    time.sleep(0.05)
-                else:
-                    raise RuntimeError('Standalone web server did not start')
-                check_service(int(match[1]), match[2].decode('ascii'), web, stack)
-            finally:
-                server.terminate()
+        @contextmanager
+        def instance():
+            with log.open('wb') as output, subprocess.Popen(
+                [binary, '--listen', '127.0.0.1:0', '--home', home], cwd=cwd,
+                env={'HOME': str(root), 'CLASHX_SECRET': 'demo+test&only'},
+                stdout=output, stderr=subprocess.STDOUT,
+            ) as server:
                 try:
-                    server.wait(timeout=6)
-                except subprocess.TimeoutExpired:
-                    server.kill()
-                    raise
-            if server.returncode or list(cwd.iterdir()) or list(binary.parent.iterdir()) != [binary]:
-                raise RuntimeError('Unexpected server exit or files written outside the data directory')
-    print('Standalone web release: embedded assets, login, API and WebSocket verified')
+                    deadline = time.monotonic() + 15
+                    while server.poll() is None and time.monotonic() < deadline:
+                        match = re.search(rb'Login URL\): http://127\.0\.0\.1:(\d+)(/\?token=\S+)', log.read_bytes())
+                        if match:
+                            break
+                        time.sleep(0.05)
+                    else:
+                        raise RuntimeError('Standalone web server did not start')
+                    yield int(match[1]), match[2].decode('ascii')
+                finally:
+                    server.terminate()
+                    try:
+                        server.wait(timeout=6)
+                    except subprocess.TimeoutExpired:
+                        server.kill()
+                        raise
+                if server.returncode or list(cwd.iterdir()) or list(binary.parent.iterdir()) != [binary]:
+                    raise RuntimeError('Unexpected server exit or files written outside the data directory')
+
+        headers = {'Authorization': 'Bearer demo+test&only', 'Content-Type': 'application/json'}
+        profile = """mixed-port: 0
+tun: {enable: false}
+proxies:
+  - {name: local-node, type: http, server: 127.0.0.1, port: 10001}
+proxy-providers:
+  inline:
+    type: inline
+    payload:
+      - {name: provider-node, type: http, server: 127.0.0.1, port: 10002}
+proxy-groups:
+  - {name: restored, type: select, proxies: [local-node], use: [inline]}
+rules: ["MATCH,DIRECT"]
+"""
+        with instance() as (port, login_path), ExitStack() as stack:
+            check_service(port, login_path, web, stack)
+            api_request(port, '/api/configs?force=true', 204, headers, 'PUT', json.dumps({'payload': profile}))
+            api_request(port, '/api/configs?force=true', 400, headers, 'PUT', json.dumps({'payload': 'rules: ['}))
+            api_request(port, '/active.yaml', 404)
+        with instance() as (port, _):
+            _, body = api_request(port, '/api/proxies', headers=headers)
+            if set(json.loads(body)['proxies']['restored']['all']) != {'local-node', 'provider-node'}:
+                raise RuntimeError('Missing saved proxy or provider after restart')
+    print('Standalone web release: embedded assets, login, API, WebSocket and restart verified')
 
 
 if __name__ == '__main__':

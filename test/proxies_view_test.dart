@@ -1,5 +1,6 @@
 import 'package:clashx/models/models.dart';
 import 'package:clashx/state/app_controller.dart';
+import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/views/proxies_view.dart';
@@ -12,12 +13,12 @@ import 'package:flutter_test/flutter_test.dart';
 Future<void> _mount(
   WidgetTester tester, {
   required bool mobile,
-  double desktopWidth = 960,
+  bool webWithoutProfiles = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = mobile
       ? const Size(390, 750)
-      : Size(desktopWidth, 600);
+      : const Size(960, 600);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final nodes = List.generate(
@@ -28,16 +29,18 @@ Future<void> _mount(
       delay: i == 1 ? 0 : i + 20,
     ),
   );
-  final controller = AppController()
+  final target = webWithoutProfiles ? CoreTarget.web : null;
+  final controller = AppController(target: target)
     ..loaded = true
     ..activeTab = 'proxies'
     ..profiles = [
-      Profile(
-        id: '1',
-        name: 'Test',
-        rawYaml: 'rules: []',
-        updatedAt: DateTime(2026),
-      ),
+      if (!webWithoutProfiles)
+        Profile(
+          id: '1',
+          name: 'Test',
+          rawYaml: 'rules: []',
+          updatedAt: DateTime(2026),
+        ),
     ]
     ..activeGroup = '自动选择'
     ..proxyGroups = [
@@ -87,6 +90,13 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('web shows server groups without local profiles', (tester) async {
+    await _mount(tester, mobile: false, webWithoutProfiles: true);
+    expect(find.text('自动选择'), findsOneWidget);
+    expect(find.text('香港线路 0').hitTestable(), findsOneWidget);
+    expect(find.text('添加配置'), findsNothing);
   });
 
   testWidgets('mobile tabs show only group names, selected or not', (
@@ -213,14 +223,6 @@ void main() {
         expect(latency.right, closeTo(rect.right - 15, 0.1));
         expect(protocol.right, lessThan(latency.left));
         expect(name.bottom, lessThan(protocol.top));
-        expect(
-          tester.getRect(find.byType(ProxyNodeCard).at(3)).right,
-          closeTo(940, 0.1),
-        );
-        expect(
-          tester.getRect(find.byType(ProxyNodeCard).at(3)).top,
-          closeTo(rect.top, 0.1),
-        );
       }
       final group = find.text('自动选择');
       final groupTop = tester.getTopLeft(group);
@@ -367,20 +369,97 @@ void main() {
     );
   }
 
+  testWidgets('desktop resize keeps the first visible node in its row', (
+    tester,
+  ) async {
+    await _mount(tester, mobile: false);
+    tester.view.physicalSize = const Size(955, 600);
+    await tester.pump();
+    final cards = find.byType(ProxyNodeCard);
+    Scrollable.of(tester.element(cards.first)).position.jumpTo(1600);
+    await tester.pumpAndSettle();
+    final first = cards.hitTestable().first;
+    final anchor = tester.widget<ProxyNodeCard>(first).node.name;
+    final top = tester.getTopLeft(first).dy;
+    for (final width in [956.0, 955.0]) {
+      tester.view.physicalSize = Size(width, 600);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.byKey(ValueKey(anchor))).dy,
+        closeTo(top, 0.1),
+      );
+      expect(tester.getTopLeft(first).dy, closeTo(top, 0.1));
+    }
+  });
+
+  testWidgets('node resize clamps at the end and remembers the group anchor', (
+    tester,
+  ) async {
+    await _mount(tester, mobile: false);
+    final cards = find.byType(ProxyNodeCard);
+    ScrollPosition position() =>
+        Scrollable.of(tester.element(cards.first)).position;
+    position().jumpTo(position().maxScrollExtent);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('东京'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(1200, 600);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自动选择'));
+    await tester.pumpAndSettle();
+    expect(position().pixels, closeTo(position().maxScrollExtent, 0.1));
+    expect(find.text('香港线路 99').hitTestable(), findsOneWidget);
+    tester.view.physicalSize = const Size(1500, 600);
+    await tester.pumpAndSettle();
+    expect(position().pixels, closeTo(position().maxScrollExtent, 0.1));
+    expect(find.text('香港线路 99').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('new searches and sort changes start at the first result', (
+    tester,
+  ) async {
+    await _mount(tester, mobile: false);
+    final cards = find.byType(ProxyNodeCard);
+    Future<void> scrollDown() async {
+      Scrollable.of(tester.element(cards.first)).position.jumpTo(1200);
+      await tester.pumpAndSettle();
+    }
+
+    String first() =>
+        tester.widget<ProxyNodeCard>(cards.hitTestable().first).node.name;
+    await scrollDown();
+    await tester.enterText(find.byType(TextField), 'Shadowsocks');
+    await tester.pumpAndSettle();
+    expect(first(), '香港线路 1');
+    await scrollDown();
+    await tester.tap(find.byTooltip('按延迟排序'));
+    await tester.pumpAndSettle();
+    expect(first(), '香港线路 2');
+    await scrollDown();
+    await tester.tap(find.byTooltip('按延迟排序'));
+    await tester.pumpAndSettle();
+    expect(first(), '香港线路 1');
+    await scrollDown();
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(first(), '香港线路 0');
+  });
+
   testWidgets('desktop node grid adapts its card count to available width', (
     tester,
   ) async {
-    await _mount(tester, mobile: false, desktopWidth: 780);
+    await _mount(tester, mobile: false);
     final cards = find.byType(ProxyNodeCard);
-    final first = tester.getRect(cards.at(0));
-    final second = tester.getRect(cards.at(1));
-    final third = tester.getRect(cards.at(2));
-    final fourth = tester.getRect(cards.at(3));
-    expect(second.top, closeTo(first.top, 0.1));
-    expect(third.top, closeTo(first.top, 0.1));
-    expect(second.left - first.right, closeTo(12, 0.1));
-    expect(third.right, closeTo(760, 0.1));
-    expect(fourth.top, greaterThan(first.bottom));
-    expect(fourth.left, closeTo(first.left, 0.1));
+    for (final (width, columns) in [(960.0, 4), (780.0, 3), (1200.0, 5)]) {
+      tester.view.physicalSize = Size(width, 600);
+      await tester.pump();
+      final first = tester.getRect(cards.first);
+      final last = tester.getRect(cards.at(columns - 1));
+      final next = tester.getRect(cards.at(columns));
+      expect(last.top, closeTo(first.top, 0.1));
+      expect(last.right, closeTo(width - 20, 0.1));
+      expect(next.top - first.bottom, closeTo(12, 0.1));
+      expect(next.left, closeTo(first.left, 0.1));
+    }
   });
 }

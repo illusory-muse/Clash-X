@@ -2,21 +2,17 @@ import 'package:clashx/utils/adaptive_columns.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('column count grows only when another minimum-width card fits', () {
-    int columns(double width, double minItemWidth, double gap) =>
-        adaptiveColumnCount(width: width, minItemWidth: minItemWidth, gap: gap);
+  for (final (minWidth, gap) in [(220.0, 12.0), (230.0, 14.0)]) {
+    test('cards of width $minWidth wrap at the exact gap boundary', () {
+      int columns(double width) =>
+          adaptiveColumnCount(width: width, minItemWidth: minWidth, gap: gap);
 
-    expect(columns(219, 220, 12), 1);
-    expect(columns(220, 220, 12), 1);
-    expect(columns(452, 220, 12), 2);
-    expect(columns(451.9, 220, 12), 1);
-    expect(columns(684, 220, 12), 3);
-    expect(columns(920, 220, 12), 4);
-    expect(columns(1160, 220, 12), 5);
-    expect(columns(920, 230, 14), 3);
-    expect(columns(962, 230, 14), 4);
-    expect(columns(1160, 230, 14), 4);
-    expect(columns(1206, 230, 14), 5);
-    expect(columns(1800, 230, 14), 7);
-  });
+      expect(columns(minWidth - 1), 1);
+      for (final count in [2, 3, 4, 5, 7]) {
+        final requiredWidth = count * minWidth + (count - 1) * gap;
+        expect(columns(requiredWidth - 0.1), count - 1);
+        expect(columns(requiredWidth), count);
+      }
+    });
+  }
 }

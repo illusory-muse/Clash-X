@@ -6,7 +6,6 @@ import 'package:clashx/ui/shells/mobile_shell.dart';
 import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
 import 'package:clashx/ui/widgets/common.dart';
 import 'package:clashx/utils/format.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -26,23 +25,36 @@ Future<void> _mount(WidgetTester tester, AppController controller) async {
   await tester.pumpAndSettle();
 }
 
+const _android = TargetPlatformVariant({TargetPlatform.android});
+
+void _setViewport(
+  WidgetTester tester,
+  double height, {
+  double top = 0,
+  double bottom = 24,
+}) {
+  addTearDown(tester.view.reset);
+  tester.view
+    ..devicePixelRatio = 1
+    ..physicalSize = Size(392, height)
+    ..viewPadding = FakeViewPadding(top: top, bottom: bottom)
+    ..padding = FakeViewPadding(top: top, bottom: bottom);
+}
+
+void _setKeyboardHeight(WidgetTester tester, double height) {
+  final safe = tester.view.viewPadding;
+  tester.view.padding = FakeViewPadding(
+    top: safe.top,
+    bottom: (safe.bottom - height).clamp(0.0, safe.bottom),
+  );
+  tester.view.viewInsets = FakeViewPadding(bottom: height);
+}
+
 void main() {
   testWidgets(
     'portrait keyboard does not push the test FAB above it and keeps the last node reachable',
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(392, 760);
-      tester.view.padding = const FakeViewPadding(bottom: 24);
-      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-        tester.view.resetPadding();
-        tester.view.resetViewPadding();
-        tester.view.resetViewInsets();
-        debugDefaultTargetPlatformOverride = null;
-      });
+      _setViewport(tester, 760);
       final nodes = [
         for (var i = 0; i < 16; i++)
           ProxyEntry(name: 'Node $i', type: 'Shadowsocks', delay: 20 + i),
@@ -74,11 +86,14 @@ void main() {
       final nav = find.byKey(const ValueKey('mobile-bottom-nav'));
       final before = tester.getRect(fab);
       final navBefore = tester.getRect(nav);
+      final safeBottom =
+          tester.view.physicalSize.height - tester.view.viewPadding.bottom;
+      expect(navBefore.bottom, safeBottom - 12);
+      expect(before.bottom, safeBottom - 84);
       await tester.tap(find.byTooltip('搜索节点'));
       await tester.pumpAndSettle();
       await tester.tap(find.byType(TextField));
-      tester.view.padding = const FakeViewPadding();
-      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      _setKeyboardHeight(tester, 300);
       await tester.pumpAndSettle();
       final after = tester.getRect(fab);
       expect(after, before);
@@ -89,114 +104,78 @@ void main() {
       final last = tester.getRect(find.text('Node 15'));
       expect(last.bottom, lessThanOrEqualTo(760 - 300));
       expect(tester.takeException(), isNull);
-      tester.view.padding = const FakeViewPadding(bottom: 24);
-      tester.view.resetViewInsets();
+      _setKeyboardHeight(tester, 0);
       await tester.pumpAndSettle();
       expect(tester.getRect(fab), before);
       expect(tester.getRect(nav), navBefore);
-      debugDefaultTargetPlatformOverride = null;
     },
+    variant: _android,
   );
 
   testWidgets(
     'home FAB and tab bar stay anchored while keyboard opens and closes',
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(392, 740);
-      tester.view.padding = const FakeViewPadding(bottom: 24);
-      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-        tester.view.resetPadding();
-        tester.view.resetViewPadding();
-        tester.view.resetViewInsets();
-        debugDefaultTargetPlatformOverride = null;
-      });
+      _setViewport(tester, 740);
       final c = AppController()..loaded = true;
       addTearDown(c.dispose);
       await _mount(tester, c);
-      final fab = tester.getRect(find.byTooltip('连接 VPN'));
-      final nav = tester.getRect(
+      final anchors = [
+        find.byTooltip('连接 VPN'),
         find.byKey(const ValueKey('mobile-bottom-nav')),
-      );
-      final traffic = tester.getRect(find.text('本次流量'));
+        find.text('本次流量'),
+      ];
+      final before = anchors.map(tester.getRect).toList();
       expect(find.text('首页').hitTestable(), findsOneWidget);
-      tester.view.padding = const FakeViewPadding();
-      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-      await tester.pump();
-      expect(tester.getRect(find.byTooltip('连接 VPN')), fab);
-      expect(
-        tester.getRect(find.byKey(const ValueKey('mobile-bottom-nav'))),
-        nav,
-      );
-      expect(tester.getRect(find.text('本次流量')), traffic);
+      for (final height in [12.0, 150.0, 300.0, 150.0, 12.0, 0.0]) {
+        _setKeyboardHeight(tester, height);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(anchors.map(tester.getRect), before, reason: 'IME: $height');
+      }
       await tester.pumpAndSettle();
-      tester.view.padding = const FakeViewPadding(bottom: 24);
-      tester.view.resetViewInsets();
-      await tester.pump();
-      expect(tester.getRect(find.byTooltip('连接 VPN')), fab);
-      expect(
-        tester.getRect(find.byKey(const ValueKey('mobile-bottom-nav'))),
-        nav,
-      );
-      expect(tester.getRect(find.text('本次流量')), traffic);
+      expect(anchors.map(tester.getRect), before);
       expect(find.text('首页').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
-      debugDefaultTargetPlatformOverride = null;
     },
+    variant: _android,
   );
 
-  testWidgets(
-    'short three-button layout keeps the profile strip above the power FAB',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(392, 712);
-      tester.view.padding = const FakeViewPadding(top: 24);
-      addTearDown(() {
-        tester.view.resetPadding();
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-        debugDefaultTargetPlatformOverride = null;
-      });
-      final c = AppController()
-        ..loaded = true
-        ..lanIp = '10.0.2.15'
-        ..profiles = [
-          Profile(
-            id: 'p',
-            name: 'Xin',
-            rawYaml: starterRawYaml,
-            updatedAt: DateTime(2026),
-          ),
-        ]
-        ..activeProfileId = 'p';
-      addTearDown(c.dispose);
-      await _mount(tester, c);
-      final card = tester.getRect(
-        find.ancestor(of: find.text('Xin'), matching: find.byType(GlassCard)),
-      );
-      final fab = tester.getRect(find.byTooltip('连接 VPN'));
-      expect(card.bottom, lessThanOrEqualTo(fab.top));
-      expect(tester.takeException(), isNull);
-      debugDefaultTargetPlatformOverride = null;
-    },
-  );
+  for (final (layout, height, top, bottom) in [
+    ('short three-button', 712.0, 24.0, 0.0),
+    ('tall status bar', 752.0, 60.0, 24.0),
+  ]) {
+    testWidgets(
+      '$layout layout keeps the profile strip above the power FAB',
+      (tester) async {
+        _setViewport(tester, height, top: top, bottom: bottom);
+        final c = AppController()
+          ..loaded = true
+          ..lanIp = '10.0.2.15'
+          ..profiles = [
+            Profile(
+              id: 'p',
+              name: 'Xin',
+              rawYaml: starterRawYaml,
+              updatedAt: DateTime(2026),
+            ),
+          ]
+          ..activeProfileId = 'p';
+        addTearDown(c.dispose);
+        await _mount(tester, c);
+        final card = tester.getRect(
+          find.ancestor(of: find.text('Xin'), matching: find.byType(GlassCard)),
+        );
+        final fab = tester.getRect(find.byTooltip('连接 VPN'));
+        expect(card.bottom, lessThanOrEqualTo(fab.top));
+        expect(tester.takeException(), isNull);
+      },
+      variant: _android,
+    );
+  }
 
   testWidgets(
     'editor shrinks above the keyboard while the save action stays visible',
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(392, 760);
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-        tester.view.resetViewInsets();
-        debugDefaultTargetPlatformOverride = null;
-      });
+      _setViewport(tester, 760, bottom: 0);
       final profile = Profile(
         id: 'p',
         name: 'Starter',
@@ -211,7 +190,7 @@ void main() {
       addTearDown(c.dispose);
       await _mount(tester, c);
       expect(find.byType(ProfileEditorView), findsOneWidget);
-      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      _setKeyboardHeight(tester, 300);
       await tester.pumpAndSettle();
       final save = tester.getRect(find.text('保存'));
       expect(save.bottom, lessThanOrEqualTo(760 - 300));
@@ -219,9 +198,9 @@ void main() {
       expect(editor.bottom, lessThanOrEqualTo(760 - 300));
       expect(editor.height, greaterThan(60));
       expect(tester.takeException(), isNull);
-      tester.view.resetViewInsets();
+      _setKeyboardHeight(tester, 0);
       await tester.pumpAndSettle();
-      debugDefaultTargetPlatformOverride = null;
     },
+    variant: _android,
   );
 }

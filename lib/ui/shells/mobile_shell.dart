@@ -82,33 +82,38 @@ class MobileShell extends StatelessWidget {
         ? const SizedBox.shrink()
         : _buildHeader(context, c);
     final body = _buildBody(context, c, compactSearch);
-    final navBottom = 12 + MediaQuery.viewPaddingOf(context).bottom;
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final bodyBottom = bottomInset + 84;
+    // Feed and app lists sit inside cards with additional bottom margins.
+    final listMargin = switch (c.activeTab) {
+      'logs' || 'connections' => 8.0,
+      'perapp' => 12.0,
+      _ => 0.0,
+    };
     return Stack(
       children: [
         Positioned.fill(
-          child: Padding(
-            padding: EdgeInsets.only(bottom: 84 + navBottom - 12),
-            child: Column(
-              children: [
-                header,
-                Expanded(
-                  child: CxPageSwitcher(
-                    pageKey: c.activeTab,
-                    order: _mobilePageOrder(c),
+          bottom: bodyBottom,
+          child: Column(
+            children: [
+              header,
+              Expanded(
+                child: CxPageSwitcher(
+                  pageKey: c.activeTab,
+                  order: _mobilePageOrder(c),
+                  child: MobileListInsets(
+                    bottom: bodyBottom + listMargin,
                     child: body,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-        // The keyboard overlays the shell instead of resizing it. Keeping
-        // the nav and FAB reservations mounted prevents them from jumping up
-        // when the keyboard closes; the IME simply covers them while open.
         Positioned(
           left: 14,
           right: 14,
-          bottom: navBottom,
+          bottom: bottomInset + 12,
           child: _MobileBottomNav(
             key: const ValueKey('mobile-bottom-nav'),
             currentTab: currentTab,

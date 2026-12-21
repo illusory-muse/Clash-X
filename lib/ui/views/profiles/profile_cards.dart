@@ -294,6 +294,12 @@ class ProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
+    final name = Text(
+      profile.name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: context.text(size: 14, weight: FontWeight.w600),
+    );
     return GlassCard(
       radius: 13,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -307,12 +313,14 @@ class ProfileCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  profile.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text(size: 14, weight: FontWeight.w600),
-                ),
+                if (mobile)
+                  name
+                else
+                  Tooltip(
+                    message: profile.name,
+                    excludeFromSemantics: true,
+                    child: name,
+                  ),
                 const SizedBox(height: 4),
                 Text(
                   formatRelativeTime(profile.updatedAt),

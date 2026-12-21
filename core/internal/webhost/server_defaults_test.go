@@ -1,6 +1,8 @@
 package webhost
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,7 +18,7 @@ func decodeTopLevel(t *testing.T, raw []byte) map[string]any {
 	return out
 }
 
-func TestEnsureWebDefaultsEnablesTunAndProcessLookup(t *testing.T) {
+func TestEnsureWebDefaultsEnablesOnlyTun(t *testing.T) {
 	legacy := []byte("mixed-port: 7890\nmode: rule\nrules:\n  - MATCH,DIRECT\n")
 	merged := decodeTopLevel(t, ensureWebDefaults(legacy))
 	tun, ok := merged["tun"].(map[string]any)
@@ -26,7 +28,7 @@ func TestEnsureWebDefaultsEnablesTunAndProcessLookup(t *testing.T) {
 	if tun["enable"] != true || tun["stack"] != "mixed" || tun["auto-route"] != true || tun["auto-detect-interface"] != true {
 		t.Fatalf("unexpected tun defaults: %#v", tun)
 	}
-	if merged["find-process-mode"] != "always" {
+	if _, exists := merged["find-process-mode"]; exists {
 		t.Fatalf("find-process-mode = %#v", merged["find-process-mode"])
 	}
 	if merged["mixed-port"] != 7890 || merged["rules"] == nil {
@@ -48,7 +50,7 @@ func TestEnsureWebDefaultsPreservesExplicitValues(t *testing.T) {
 
 func TestDefaultWebConfigIncludesHostDefaults(t *testing.T) {
 	parsed := decodeTopLevel(t, []byte(defaultWebConfig))
-	if parsed["find-process-mode"] != "always" {
+	if _, exists := parsed["find-process-mode"]; exists {
 		t.Fatalf("find-process-mode = %#v", parsed["find-process-mode"])
 	}
 	tun := parsed["tun"].(map[string]any)
@@ -57,5 +59,33 @@ func TestDefaultWebConfigIncludesHostDefaults(t *testing.T) {
 	}
 	if got := string(ensureWebDefaults([]byte(defaultWebConfig))); got != defaultWebConfig {
 		t.Fatal("complete default config should not be modified")
+	}
+}
+
+func TestWebStartupConfigPrecedence(t *testing.T) {
+	home := t.TempDir()
+	initial := filepath.Join(home, "config.yaml")
+	active := filepath.Join(home, "active.yaml")
+	check := func(explicit, want string) {
+		t.Helper()
+		got, err := startupConfigPath(home, explicit)
+		if err != nil || got != want {
+			t.Fatalf("startup config = %q, %v; want %q", got, err, want)
+		}
+	}
+	check("", initial)
+	if err := os.WriteFile(active, []byte("rules: []"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("", active)
+	check(initial, initial)
+	if err := os.Remove(active); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(initial, active); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startupConfigPath(home, ""); err == nil {
+		t.Fatal("accepted symlink as managed config")
 	}
 }

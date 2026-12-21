@@ -1,5 +1,3 @@
-import 'dart:math' show max;
-
 import '../models/models.dart';
 
 ConnectionRoute? _route(String name, String? type) => switch (type) {
@@ -50,14 +48,6 @@ List<ConnectionItem> parseConnections(
       host = '$host:$port';
     }
     final network = (meta['network']?.toString() ?? 'tcp').toUpperCase();
-    var process = meta['process']?.toString().trim() ?? '';
-    if (process.isEmpty) {
-      final path = meta['processPath']?.toString() ?? '';
-      process = path.substring(
-        1 + max(path.lastIndexOf('/'), path.lastIndexOf('\\')),
-      );
-    }
-    if (process.isEmpty) process = '未知进程';
     final rulePayload = m['rulePayload'];
     final ruleText =
         '${m['rule'] ?? ''}${rulePayload != null && '$rulePayload'.isNotEmpty ? '($rulePayload)' : ''}';
@@ -66,7 +56,6 @@ List<ConnectionItem> parseConnections(
         id: id,
         host: host,
         network: network,
-        process: process,
         chain: chain,
         rule: ruleText,
         download: (m['download'] as num?)?.toInt() ?? 0,
