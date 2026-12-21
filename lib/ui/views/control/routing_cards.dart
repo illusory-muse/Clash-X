@@ -8,7 +8,7 @@ class _DesktopControls extends StatelessWidget {
     final c = AppScope.of(context);
     final supported = c.supportsSystemProxy;
     return _CardRow(
-      minHeight: 104,
+      minHeight: 112.5,
       children: [
         _SwitchCard(
           icon: LucideIcons.shieldCheck,
@@ -57,7 +57,7 @@ class _SwitchCard extends StatelessWidget {
     return GlassCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        spacing: 12,
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -95,11 +95,20 @@ class _SwitchCard extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: context.text(size: 13, weight: FontWeight.w600),
+                style: context.text(
+                  size: 12,
+                  weight: FontWeight.w600,
+                  height: 16 / 12,
+                ),
               ),
               Text(
                 detail,
-                style: context.text(size: 11, color: cx.text3, mono: mono),
+                style: context.text(
+                  size: 11,
+                  color: cx.text3,
+                  mono: mono,
+                  height: 1.5,
+                ),
               ),
             ],
           ),
@@ -166,7 +175,11 @@ class _ModeCard extends StatelessWidget {
             children: [
               Text(
                 '出站模式',
-                style: context.text(size: 13, weight: FontWeight.w600),
+                style: context.text(
+                  size: 13,
+                  weight: FontWeight.w600,
+                  height: 1.5,
+                ),
               ),
             ],
           ),
@@ -174,7 +187,7 @@ class _ModeCard extends StatelessWidget {
             items: modes,
             value: mode,
             onChanged: c.setMode,
-            height: 30,
+            height: 28,
           ),
         ],
       ),

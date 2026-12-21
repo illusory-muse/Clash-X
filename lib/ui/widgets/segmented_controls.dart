@@ -213,8 +213,11 @@ class _TabButton extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: context.text(
               size: 12,
-              weight: selected ? FontWeight.w600 : FontWeight.w500,
+              weight: selected
+                  ? FontWeight.w600
+                  : (height == null ? FontWeight.w500 : FontWeight.w400),
               color: selected ? cx.text1 : cx.text2,
+              height: height == null ? null : 16 / 12,
             ),
           ),
         ),

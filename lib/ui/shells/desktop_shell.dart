@@ -48,7 +48,7 @@ class DesktopShell extends StatelessWidget {
     return Row(
       children: [
         SizedBox(
-          width: sidebarWidth,
+          width: sidebarWidth - 1,
           child: GlassBlur(
             color: context.cx.glassSidebar,
             blur: 32,
@@ -381,9 +381,15 @@ class _ContentArea extends StatelessWidget {
       );
     }
     if (style == DesktopStyle.windows) {
-      return Column(
+      // Match the Windows mockup: the caption overlays the top 8 px of the
+      // content viewport so pages start at the compact title-bar offset.
+      return Stack(
         children: [
-          SizedBox(
+          Positioned.fill(top: 24, child: content),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
             height: 32,
             child: Row(
               children: [
@@ -412,7 +418,6 @@ class _ContentArea extends StatelessWidget {
               ],
             ),
           ),
-          Expanded(child: content),
         ],
       );
     }

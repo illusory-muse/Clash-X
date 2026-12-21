@@ -6,10 +6,10 @@ Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接�
 
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.3.1-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.3.2-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.3.1-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.3.2-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 

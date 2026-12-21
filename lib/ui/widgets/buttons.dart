@@ -102,6 +102,9 @@ class PrimaryButton extends StatefulWidget {
     this.height = 34,
     this.padding = const EdgeInsets.symmetric(horizontal: 14),
     this.enabled = true,
+    this.iconGap = 5,
+    this.textWeight = FontWeight.w600,
+    this.textHeight,
   });
 
   final String label;
@@ -110,6 +113,9 @@ class PrimaryButton extends StatefulWidget {
   final double height;
   final EdgeInsetsGeometry padding;
   final bool enabled;
+  final double iconGap;
+  final FontWeight textWeight;
+  final double? textHeight;
 
   @override
   State<PrimaryButton> createState() => _PrimaryButtonState();
@@ -160,14 +166,15 @@ class _PrimaryButtonState extends State<PrimaryButton> {
               children: [
                 if (widget.icon != null) ...[
                   Icon(widget.icon, size: 14, color: Colors.white),
-                  const SizedBox(width: 5),
+                  SizedBox(width: widget.iconGap),
                 ],
                 Text(
                   widget.label,
                   style: context.text(
                     size: 12,
-                    weight: FontWeight.w600,
+                    weight: widget.textWeight,
                     color: Colors.white,
+                    height: widget.textHeight,
                   ),
                 ),
               ],
@@ -191,6 +198,9 @@ class SoftButton extends StatefulWidget {
     this.padding = const EdgeInsets.symmetric(horizontal: 12),
     this.border = true,
     this.active = false,
+    this.iconGap = 5,
+    this.textWeight = FontWeight.w500,
+    this.textHeight,
   });
 
   final String label;
@@ -202,6 +212,9 @@ class SoftButton extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final bool border;
   final bool active;
+  final double iconGap;
+  final FontWeight textWeight;
+  final double? textHeight;
 
   @override
   State<SoftButton> createState() => _SoftButtonState();
@@ -231,9 +244,7 @@ class _SoftButtonState extends State<SoftButton> {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: widget.border ? cx.borderSoft : Colors.transparent,
-            ),
+            border: widget.border ? Border.all(color: cx.borderSoft) : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -241,14 +252,15 @@ class _SoftButtonState extends State<SoftButton> {
             children: [
               if (widget.icon != null) ...[
                 Icon(widget.icon, size: 14, color: fg),
-                const SizedBox(width: 5),
+                SizedBox(width: widget.iconGap),
               ],
               Text(
                 widget.label,
                 style: context.text(
                   size: 12,
-                  weight: FontWeight.w500,
+                  weight: widget.textWeight,
                   color: fg,
+                  height: widget.textHeight,
                 ),
               ),
             ],

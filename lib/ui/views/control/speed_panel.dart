@@ -95,6 +95,7 @@ class _DesktopHero extends StatelessWidget {
             builder: (context, constraints) {
               final exitInfo = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -111,10 +112,11 @@ class _DesktopHero extends StatelessWidget {
                             weight: FontWeight.w700,
                             mono: true,
                             letterSpacing: -0.3,
+                            height: 1.5,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 8),
                       _RefreshAction(
                         spinning: c.checkingExitIp,
                         onTap: c.running ? () => c.checkExitIp() : null,
@@ -128,7 +130,7 @@ class _DesktopHero extends StatelessWidget {
                     regionText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: context.text(size: 11, color: cx.text3),
+                    style: context.text(size: 11, color: cx.text3, height: 1.5),
                   ),
                 ],
               );
@@ -193,8 +195,10 @@ class _SpeedBlock extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: context.text(size: 11, color: cx.text3)),
-        const SizedBox(height: 2),
+        Text(
+          label,
+          style: context.text(size: 11, color: cx.text3, height: 1.5),
+        ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
@@ -206,12 +210,18 @@ class _SpeedBlock extends StatelessWidget {
                 size: 20,
                 weight: FontWeight.w600,
                 mono: true,
+                height: 1.4,
               ),
             ),
             const SizedBox(width: 2),
             Text(
               unit,
-              style: context.text(size: 11, color: cx.text3, mono: true),
+              style: context.text(
+                size: 11,
+                color: cx.text3,
+                mono: true,
+                height: 1.5,
+              ),
             ),
           ],
         ),

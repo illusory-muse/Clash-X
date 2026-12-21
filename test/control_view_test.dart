@@ -222,13 +222,19 @@ void main() {
           expect(tester.getSize(find.byType(AppLogo)), Size.square(side));
           expect(find.text('X'), findsNothing);
           expect(find.text('代理全部流量'), findsOneWidget);
-          for (final title in ['虚拟网卡', '系统代理', '出站模式']) {
+          for (final title in ['虚拟网卡', '系统代理']) {
             final style = tester.widget<Text>(find.text(title)).style!;
-            expect(style.fontSize, 13);
+            expect(style.fontSize, 12);
             if (windows) {
               expect(style.fontFamily, 'Segoe UI');
               expect(style.fontFamilyFallback!.first, 'Microsoft YaHei UI');
             }
+          }
+          final modeStyle = tester.widget<Text>(find.text('出站模式')).style!;
+          expect(modeStyle.fontSize, 13);
+          if (windows) {
+            expect(modeStyle.fontFamily, 'Segoe UI');
+            expect(modeStyle.fontFamilyFallback!.first, 'Microsoft YaHei UI');
           }
         }
         for (final mode in ['规则', '全局', '直连']) {

@@ -7,7 +7,7 @@ class _BottomStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     return _CardRow(
-      minHeight: 76,
+      minHeight: 69.5,
       children: [
         const _SessionTrafficCard(),
         GlassCard(
@@ -23,9 +23,13 @@ class _BottomStrip extends StatelessWidget {
                   children: [
                     Text(
                       '活跃连接',
-                      style: context.text(size: 11, color: context.cx.text3),
+                      style: context.text(
+                        size: 11,
+                        color: context.cx.text3,
+                        height: 1.5,
+                      ),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     ValueListenableBuilder<int>(
                       valueListenable: c.connections.count,
                       builder: (context, count, _) => Text(
@@ -34,6 +38,7 @@ class _BottomStrip extends StatelessWidget {
                           size: 14,
                           weight: FontWeight.w600,
                           mono: true,
+                          height: 20 / 14,
                         ),
                       ),
                     ),
@@ -62,7 +67,7 @@ class _StripIcon extends StatelessWidget {
       height: 32,
       decoration: BoxDecoration(
         color: cx.glassSubtle,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Icon(icon, size: 16, color: cx.text2),
     );
@@ -99,8 +104,11 @@ class _SessionTrafficCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('本次流量', style: context.text(size: 11, color: cx.text3)),
-                const SizedBox(height: 3),
+                Text(
+                  '本次流量',
+                  style: context.text(size: 11, color: cx.text3, height: 1.5),
+                ),
+                const SizedBox(height: 2),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.baseline,
                   textBaseline: TextBaseline.alphabetic,
@@ -114,6 +122,7 @@ class _SessionTrafficCard extends StatelessWidget {
                           size: 14,
                           weight: FontWeight.w600,
                           mono: true,
+                          height: 20 / 14,
                         ),
                       ),
                     ),
@@ -124,6 +133,7 @@ class _SessionTrafficCard extends StatelessWidget {
                         size: 11,
                         color: cx.text3,
                         weight: FontWeight.w400,
+                        height: 1.5,
                       ),
                     ),
                   ],
@@ -138,12 +148,21 @@ class _SessionTrafficCard extends StatelessWidget {
             children: [
               Text(
                 '↓ ${_compactBytes(c.running ? c.downTotal : 0)}',
-                style: context.text(size: 11, color: cx.text3, mono: true),
+                style: context.text(
+                  size: 11,
+                  color: cx.text3,
+                  mono: true,
+                  height: 1.625,
+                ),
               ),
-              const SizedBox(height: 2),
               Text(
                 '↑ ${_compactBytes(c.running ? c.upTotal : 0)}',
-                style: context.text(size: 11, color: cx.text3, mono: true),
+                style: context.text(
+                  size: 11,
+                  color: cx.text3,
+                  mono: true,
+                  height: 1.625,
+                ),
               ),
             ],
           ),
@@ -211,8 +230,11 @@ class _LanIpCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('内网 IP', style: context.text(size: 11, color: cx.text3)),
-                const SizedBox(height: 3),
+                Text(
+                  '内网 IP',
+                  style: context.text(size: 11, color: cx.text3, height: 1.5),
+                ),
+                const SizedBox(height: 2),
                 Text(
                   c.lanIp,
                   maxLines: 1,
@@ -221,6 +243,7 @@ class _LanIpCard extends StatelessWidget {
                     size: 14,
                     weight: FontWeight.w600,
                     mono: true,
+                    height: 20 / 14,
                   ),
                 ),
               ],
