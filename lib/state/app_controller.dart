@@ -452,21 +452,33 @@ class AppController extends ChangeNotifier {
       final info = await api.getCxInfo();
       if (session != _sessionId || _closed) return;
       if (info != null) {
-        _applyCoreInfo(info);
+        final lans =
+            (info['lanIps'] as List?)?.whereType<String>().toList() ?? [];
+        if (lans.isEmpty && !isWeb) {
+          final ips = await PlatformAdapter.lanIPv4s();
+          if (session != _sessionId || _closed) return;
+          _applyCoreInfo(info, localIps: ips);
+        } else {
+          _applyCoreInfo(info);
+        }
       } else if (!isWeb) {
         final ips = await PlatformAdapter.lanIPv4s();
         if (session != _sessionId || _closed) return;
-        if (ips.isNotEmpty) lanIp = ips.first;
+        final previous = lanIp;
+        lanIp = ips.isNotEmpty ? ips.first : '—';
+        if (lanIp != previous) _publish();
       }
     } catch (_) {}
   }
 
-  void _applyCoreInfo(Map<String, dynamic> info) {
+  void _applyCoreInfo(Map<String, dynamic> info, {List<String>? localIps}) {
     final previousLan = lanIp;
     final previousPort = mixedPort;
     final lans = (info['lanIps'] as List?)?.whereType<String>().toList() ?? [];
     if (lans.isNotEmpty) {
       lanIp = lans.first;
+    } else if (localIps != null) {
+      lanIp = localIps.isNotEmpty ? localIps.first : '—';
     } else if (info.containsKey('lanIps')) {
       lanIp = '—';
     }

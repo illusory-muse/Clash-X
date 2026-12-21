@@ -6,10 +6,10 @@ Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接�
 
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.3.6-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.3.7-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.3.6-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.3.7-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 
@@ -35,7 +35,7 @@ tar -xzf Clash-X-0.3.6-web-linux-amd64.tar.gz
 
 ## Docker
 
-v0.3.6 起可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.3.6`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
+v0.3.7 起可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.3.7`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
 
 **容器默认直接以 `root`（UID 0）运行。** 这样做是为了让 `cap_add: NET_ADMIN` 真正提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 创建虚拟网卡（TUN）。Docker 不会给这里的非 root 进程授予有效能力。仍不需要 `privileged: true`。将容器直接作为宿主机的代理/虚拟网卡来用、避免在宿主机安装客户端，正是这套配置的用途；`network_mode: host` 会让 TUN 的路由和 DNS 变更直接作用于宿主机，请确认服务器有可用的恢复方式。
 
@@ -44,7 +44,7 @@ v0.3.6 起可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的�
 ```yaml
 services:
   clash-x:
-    image: ghcr.io/myflv/clash-x:0.3.6
+    image: ghcr.io/myflv/clash-x:0.3.7
     restart: unless-stopped
     network_mode: host
     cap_add:
@@ -80,4 +80,4 @@ docker compose logs -f
 
 建议使用独立的非特权账户和专用域名，服务仅监听回环地址，由可信的 HTTPS 反向代理转发根路径 `/` 和 `/api/`。保留 WebSocket 升级头，覆盖 `X-Forwarded-Proto` 为真实协议，避免记录查询参数或 Cookie。`--public-url` 只决定登录地址，不会自行配置 TLS、访问控制或防火墙。不要把混合代理端口或内核控制端口直接暴露到公网。
 
-如果页面可以打开但没有实时流量，检查代理是否支持 WebSocket。添加或更新「订阅链接」时，由 `clashx-web` 后端代为下载，因此不受订阅服务商的浏览器跨域限制，但服务器自身必须能直接访问该订阅地址；单次最多读取 4 MB，最长约 30 秒。为避免被用来访问服务器内部资源，指向本机、内网、链路本地、共享地址及其他保留网段的订阅地址会被拒绝；这类地址或必须经代理访问的订阅，可先在本机下载后通过「本地文件」导入。Web 不能修改浏览器设备的系统代理。远程切换服务器虚拟网卡可能改变管理连接的路由，需事先确认权限和恢复方式。
+如果页面可以打开但没有实时流量，检查代理是否支持 WebSocket。添加或更新「订阅链接」时，由 `clashx-web` 后端代为下载，因此不受订阅服务商的浏览器跨域限制，但服务器自身必须能直接访问该订阅地址；如果宿主机 TUN 把系统 DNS 返回为 Fake-IP，后端会改用固定公网 IP 的公共 DoH 解析真实地址，再执行同样的公网地址校验。单次最多读取 4 MB，最长约 30 秒。为避免被用来访问服务器内部资源，指向本机、内网、链路本地、共享地址及其他保留网段的订阅地址会被拒绝；这类地址或必须经代理访问的订阅，可先在本机下载后通过「本地文件」导入。Web 不能修改浏览器设备的系统代理。远程切换服务器虚拟网卡可能改变管理连接的路由，需事先确认权限和恢复方式。

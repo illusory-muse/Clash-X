@@ -1,5 +1,6 @@
 class PlatformAdapter {
   static String? dataDirOverride;
+  static Future<List<String>> Function()? lanIPv4sOverride;
 
   static bool get elevatedUsesSameHome => false;
 

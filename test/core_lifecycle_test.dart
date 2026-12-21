@@ -6,6 +6,7 @@ import 'package:clashx/models/models.dart';
 import 'package:clashx/services/key_value_store.dart';
 import 'package:clashx/services/mihomo_api.dart';
 import 'package:clashx/services/mihomo_stream_client.dart';
+import 'package:clashx/services/platform_adapter.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/android_core_session.dart';
 import 'package:clashx/state/core/core_launcher.dart';
@@ -641,7 +642,7 @@ void main() {
   });
 
   testWidgets(
-    'hosted loss keeps the server error and only reconnects on request',
+    'hosted loss retries automatically after the server becomes unreachable',
     (tester) async {
       final old = _Api();
       final next = _Api();
@@ -656,14 +657,12 @@ void main() {
       old.version = () async => throw ApiException('backend offline');
       await tester.pump(const Duration(seconds: 5));
       await tester.pump(const Duration(seconds: 5));
-      await tester.pump(const Duration(seconds: 5));
-      expect(c.coreError, 'backend offline');
-      expect(c.running, isFalse);
-      expect(old.closes, 1);
-      expect(launcher.attempts, 1);
-      await c.reconnect();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
       expect(c.coreError, isNull);
       expect(c.running, isTrue);
+      expect(old.closes, 1);
+      expect(launcher.attempts, 2);
       await c.shutdown();
     },
   );
@@ -1006,6 +1005,25 @@ void main() {
     },
   );
 
+  testWidgets('empty core LAN list keeps the platform LAN address', (
+    tester,
+  ) async {
+    PlatformAdapter.lanIPv4sOverride = () async => ['192.168.3.12'];
+    addTearDown(() => PlatformAdapter.lanIPv4sOverride = null);
+    final api = _Api()..info = {'lanIps': <String>[], 'mixedPort': 7890};
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([_Session(api: api)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    await c.startLocal();
+    await tester.pump();
+    expect(c.lanIp, '192.168.3.12');
+    await c.shutdown();
+  });
+
   testWidgets('core network event refreshes LAN and exit IP without polling', (
     tester,
   ) async {
@@ -1050,6 +1068,37 @@ void main() {
     await c.shutdown();
   });
 
+  testWidgets('Web reconnects automatically after a failed health check', (
+    tester,
+  ) async {
+    final unavailable = _Api()
+      ..version = () async => throw ApiException('backend offline');
+    final available = _Api();
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([
+        WebCoreSession(unavailable),
+        WebCoreSession(available),
+      ]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    await c.connectWeb();
+    expect(c.running, isFalse);
+    expect(c.connecting, isTrue);
+    expect(c.webNeedsLogin, isFalse);
+    expect(c.coreError, 'backend offline');
+
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump();
+    await tester.pump();
+    expect(c.running, isTrue);
+    expect(c.connecting, isFalse);
+    expect(c.coreError, isNull);
+    await c.shutdown();
+  });
+
   testWidgets('Web startup timeout uses an actionable message', (tester) async {
     final never = Completer<String>();
     final api = _Api()..version = () => never.future;
@@ -1061,8 +1110,10 @@ void main() {
     );
     addTearDown(c.dispose);
     final connecting = c.connectWeb();
-    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 10));
     await connecting;
+    expect(c.connecting, isTrue);
     expect(c.running, isFalse);
     expect(c.webNeedsLogin, isFalse);
     expect(c.coreError, '连接 Clash-X 服务超时，请确认服务仍在运行且未被本机代理拦截');

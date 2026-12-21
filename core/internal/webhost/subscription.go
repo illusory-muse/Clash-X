@@ -41,6 +41,7 @@ var (
 // SSRF into loopback, private, link-local or documentation ranges.
 type subscriptionService struct {
 	client *http.Client
+	lookup *subscriptionLookup
 }
 
 func newSubscriptionService() *subscriptionService {
@@ -48,6 +49,7 @@ func newSubscriptionService() *subscriptionService {
 }
 
 func newSubscriptionServiceWithClient(client *http.Client) *subscriptionService {
+	lookup := newSubscriptionLookup()
 	if client == nil {
 		dialer := &net.Dialer{
 			Timeout:   subscriptionConnectTimeout,
@@ -55,7 +57,7 @@ func newSubscriptionServiceWithClient(client *http.Client) *subscriptionService 
 		}
 		transport := &http.Transport{
 			Proxy:                 nil,
-			DialContext:           guardedSubscriptionDial(dialer),
+			DialContext:           guardedSubscriptionDial(dialer, lookup),
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          4,
 			IdleConnTimeout:       30 * time.Second,
@@ -74,7 +76,7 @@ func newSubscriptionServiceWithClient(client *http.Client) *subscriptionService 
 	if client.CheckRedirect == nil {
 		client.CheckRedirect = checkSubscriptionRedirect
 	}
-	return &subscriptionService{client: client}
+	return &subscriptionService{client: client, lookup: lookup}
 }
 
 // Non-public special-purpose ranges not covered by IsGlobalUnicast/IsPrivate.
@@ -110,30 +112,18 @@ func isPublicSubscriptionIP(ip net.IP) bool {
 	return true
 }
 
-func guardedSubscriptionDial(dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
+func guardedSubscriptionDial(dialer *net.Dialer, lookup *subscriptionLookup) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, err
 		}
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		ips, err := lookup.resolve(ctx, host)
 		if err != nil {
 			return nil, err
 		}
-		if len(ips) == 0 {
-			return nil, &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
-		}
-		allowed := make([]net.IP, 0, len(ips))
-		for _, item := range ips {
-			if isPublicSubscriptionIP(item.IP) {
-				allowed = append(allowed, item.IP)
-			}
-		}
-		if len(allowed) == 0 {
-			return nil, errSubscriptionBlocked
-		}
 		var lastErr error
-		for _, ip := range allowed {
+		for _, ip := range ips {
 			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 			if err == nil {
 				return conn, nil

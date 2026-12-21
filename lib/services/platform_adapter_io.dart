@@ -34,6 +34,9 @@ class PlatformAdapter {
   @visibleForTesting
   static String? dataDirOverride;
 
+  @visibleForTesting
+  static Future<List<String>> Function()? lanIPv4sOverride;
+
   static bool get elevatedUsesSameHome => Platform.isWindows;
 
   static Future<String?> findCoreBinary() async {
@@ -77,6 +80,8 @@ class PlatformAdapter {
   }
 
   static Future<List<String>> lanIPv4s() async {
+    final override = lanIPv4sOverride;
+    if (override != null) return override();
     final scored = <MapEntry<int, String>>[];
     try {
       final interfaces = await NetworkInterface.list(

@@ -307,16 +307,22 @@ class _WebGate extends StatelessWidget {
       );
     }
 
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 440),
+      child: body,
+    );
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: GlassCard(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
-            child: body,
-          ),
-        ),
+        child: busy && !needsLogin
+            ? content
+            : GlassCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 28,
+                  vertical: 32,
+                ),
+                child: content,
+              ),
       ),
     );
   }

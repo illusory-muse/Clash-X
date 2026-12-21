@@ -237,6 +237,13 @@ class CoreLifecycle {
           _error = '连接 Clash-X 服务超时，请确认服务仍在运行且未被本机代理拦截';
         }
       }
+      final retry =
+          !_needsLogin && !(error is ApiException && error.statusCode == 404);
+      if (retry) {
+        _supervisor.retry(() => unawaited(start(silent: true)));
+        _transition(CorePhase.starting);
+        return;
+      }
     } else {
       _onError(_error!);
       if (target == CoreTarget.desktop) {
