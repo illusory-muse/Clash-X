@@ -45,7 +45,6 @@ void main() {
                 profile: profile,
                 active: true,
                 updating: updating,
-                nodes: 8,
                 onSelect: () => selects++,
                 onUpdate: () {},
                 onEdit: () {},

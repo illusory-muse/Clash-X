@@ -274,8 +274,6 @@ class ProfileCard extends StatelessWidget {
     required this.profile,
     required this.active,
     required this.updating,
-    required this.nodes,
-    this.nodesLoading = false,
     required this.onSelect,
     required this.onUpdate,
     required this.onEdit,
@@ -287,8 +285,6 @@ class ProfileCard extends StatelessWidget {
   final Profile profile;
   final bool active;
   final bool updating;
-  final int? nodes;
-  final bool nodesLoading;
   final VoidCallback onSelect;
   final VoidCallback onUpdate;
   final VoidCallback onEdit;
@@ -319,11 +315,7 @@ class ProfileCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  formatProfileSummary(
-                    nodes,
-                    profile.updatedAt,
-                    loading: nodesLoading,
-                  ),
+                  formatRelativeTime(profile.updatedAt),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.text(size: 11, color: cx.text3),

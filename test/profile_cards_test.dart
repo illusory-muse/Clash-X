@@ -35,7 +35,6 @@ void main() {
                       profile: profile,
                       active: true,
                       updating: false,
-                      nodes: 3,
                       onSelect: () => selects++,
                       onUpdate: () => updates++,
                       onEdit: () {},
@@ -54,10 +53,10 @@ void main() {
         final card = find.byType(ProfileCard);
         final menu = find.byTooltip('更多操作');
         final name = find.text('订阅配置名称很长用于验证单行省略');
-        final subtitle = find.textContaining('3 节点 · ');
+        final subtitle = find.text('3 分钟前');
         expect(name, findsOneWidget);
         expect(subtitle, findsOneWidget);
-        expect(find.textContaining('个节点'), findsNothing);
+        expect(find.textContaining('节点'), findsNothing);
         expect(find.textContaining('更新于'), findsNothing);
         expect(
           find.descendant(of: card, matching: find.byTooltip('更新订阅')),
