@@ -69,6 +69,7 @@ class ProfilesView extends StatelessWidget {
               SoftButton(
                 label: '更新',
                 icon: LucideIcons.refreshCw,
+                spinning: c.updatingProfiles.isNotEmpty,
                 onTap: c.updateAllProfiles,
               ),
               const SizedBox(width: 8),

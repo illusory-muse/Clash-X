@@ -40,7 +40,6 @@ class _MenuPosition extends SingleChildLayoutDelegate {
 class _ProfileMenu extends StatefulWidget {
   const _ProfileMenu({
     required this.mobile,
-    required this.updating,
     required this.onEdit,
     required this.onPreview,
     required this.onUpdate,
@@ -48,7 +47,6 @@ class _ProfileMenu extends StatefulWidget {
   });
 
   final bool mobile;
-  final bool updating;
   final VoidCallback onEdit;
   final VoidCallback onPreview;
   final VoidCallback? onUpdate;
@@ -158,12 +156,7 @@ class _ProfileMenuState extends State<_ProfileMenu> {
             row(LucideIcons.fileCode2, '编辑', widget.onEdit),
             row(LucideIcons.eye, '预览', widget.onPreview, divider: true),
             if (widget.onUpdate != null)
-              row(
-                LucideIcons.refreshCw,
-                widget.updating ? '正在更新...' : '更新',
-                widget.updating ? null : widget.onUpdate,
-                divider: true,
-              ),
+              row(LucideIcons.refreshCw, '更新', widget.onUpdate, divider: true),
             if (!mobile)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
@@ -247,6 +240,33 @@ class _MenuRow extends StatelessWidget {
   }
 }
 
+class ProfileUpdateSpinner extends StatelessWidget {
+  const ProfileUpdateSpinner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final cx = context.cx;
+    return Tooltip(
+      message: '更新中...',
+      child: SizedBox(
+        width: 32,
+        height: 32,
+        child: Center(
+          child: SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              backgroundColor: cx.borderStrong,
+              valueColor: AlwaysStoppedAnimation(cx.accent),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class ProfileCard extends StatelessWidget {
   const ProfileCard({
     super.key,
@@ -312,14 +332,16 @@ class ProfileCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          _ProfileMenu(
-            mobile: mobile,
-            updating: updating,
-            onEdit: onEdit,
-            onPreview: onPreview,
-            onUpdate: profile.isSubscription ? onUpdate : null,
-            onDelete: onDelete,
-          ),
+          if (updating)
+            const ProfileUpdateSpinner()
+          else
+            _ProfileMenu(
+              mobile: mobile,
+              onEdit: onEdit,
+              onPreview: onPreview,
+              onUpdate: profile.isSubscription ? onUpdate : null,
+              onDelete: onDelete,
+            ),
         ],
       ),
     );

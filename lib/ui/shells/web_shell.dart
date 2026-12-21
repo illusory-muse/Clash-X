@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
+import '../../utils/format.dart';
 import '../app_scope.dart';
 import '../widgets/app_logo.dart';
 import '../views/profiles/web_profile_editor_modal.dart';
@@ -139,6 +140,22 @@ class WebShell extends StatelessWidget {
                   ),
                 ),
         ),
+        if (connected)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 10),
+            child: Tooltip(
+              message: 'Mihomo 内核 ${c.coreVersion}',
+              child: Text(
+                formatMihomoVersion(c.coreVersion, withName: true),
+                key: const ValueKey('web-mihomo-version'),
+                style: context.text(
+                  size: 11,
+                  color: context.cx.text3,
+                  mono: true,
+                ),
+              ),
+            ),
+          ),
       ],
     );
     final profile = c.editingProfile;

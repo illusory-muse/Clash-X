@@ -87,6 +87,12 @@ String formatProfileSummary(
   return '$count · ${formatRelativeTime(updatedAt)}';
 }
 
+String formatMihomoVersion(String version, {bool withName = false}) {
+  if (version.isEmpty) return 'mihomo';
+  final label = version.startsWith('v') ? version : 'v$version';
+  return withName ? 'mihomo $label' : label;
+}
+
 String twoDigits(int n) => n.toString().padLeft(2, '0');
 
 String nowClock() {

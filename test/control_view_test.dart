@@ -16,6 +16,15 @@ class _TrafficController extends AppController {
   bool get running => true;
 
   @override
+  String get coreVersion => _coreVersion;
+  String _coreVersion = 'v1.19.35';
+
+  void setCoreVersion(String version) {
+    _coreVersion = version;
+    notifyListeners();
+  }
+
+  @override
   int get downSpeed => _down;
   int _down = 1280 * 1024;
 
@@ -103,10 +112,28 @@ void main() {
       ]) {
         expect(tester.getSize(find.text(label)).width, greaterThan(0));
       }
+      final version = find.byKey(const ValueKey('web-mihomo-version'));
+      expect(tester.widget<Text>(version).data, 'mihomo v1.19.35');
+      final versionRect = tester.getRect(version);
+      expect(versionRect.bottom, lessThanOrEqualTo(700));
+      expect(versionRect.bottom, greaterThan(680));
+
+      c.setCoreVersion('1.19.36');
+      await tester.pump();
+      expect(tester.widget<Text>(version).data, 'mihomo v1.19.36');
+
+      c.setCoreVersion('');
+      await tester.pump();
+      expect(tester.widget<Text>(version).data, 'mihomo');
+
+      c.setCoreVersion('1.19.36');
+      await tester.pump();
+
       await tester.ensureVisible(find.text('日志'));
       await tester.tap(find.text('日志'));
       await tester.pumpAndSettle();
       expect(c.activeTab, 'logs');
+      expect(tester.widget<Text>(version).data, 'mihomo v1.19.36');
       expect(tester.takeException(), isNull);
     },
   );

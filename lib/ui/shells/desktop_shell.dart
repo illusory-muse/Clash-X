@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
+import '../../utils/format.dart';
 import '../app_scope.dart';
 import '../widgets/app_logo.dart';
 import '../widgets/common.dart';
@@ -78,9 +79,7 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = controller;
-    final versionLabel = c.coreVersion.isEmpty
-        ? 'mihomo'
-        : (c.coreVersion.startsWith('v') ? c.coreVersion : 'v${c.coreVersion}');
+    final versionLabel = formatMihomoVersion(c.coreVersion);
 
     return Column(
       children: [

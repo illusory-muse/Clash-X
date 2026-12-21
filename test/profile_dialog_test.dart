@@ -534,28 +534,29 @@ void main() {
     expect(c.editorSession, isNull);
   });
 
-  testWidgets('a busy update action never activates its profile', (
-    tester,
-  ) async {
-    final other = Profile(
-      id: 'other',
-      name: 'Other',
-      rawYaml: _replacement,
-      url: _url,
-      updatedAt: DateTime(2026),
-    );
-    final c = await _mount(tester, CoreTarget.web, extraProfiles: [other]);
-    c.updatingProfiles.add(other.id);
-    c.toggleTheme();
-    await tester.pumpAndSettle();
-    await tester.tap(_profileMenu(other.id));
-    await tester.pumpAndSettle();
-    expect(find.text('正在更新...'), findsOneWidget);
-    await tester.tap(find.text('正在更新...'));
-    await tester.pumpAndSettle();
-    expect(c.activeProfileId, 'test');
-    expect(c.reloads, 0);
-  });
+  testWidgets(
+    'a busy update hides the menu and tapping its placeholder only selects',
+    (tester) async {
+      final other = Profile(
+        id: 'other',
+        name: 'Other',
+        rawYaml: _replacement,
+        url: _url,
+        updatedAt: DateTime(2026),
+      );
+      final c = await _mount(tester, CoreTarget.web, extraProfiles: [other]);
+      c.updatingProfiles.add(other.id);
+      c.toggleTheme();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_profileMenu(other.id), findsNothing);
+      expect(find.byTooltip('更新中...'), findsOneWidget);
+      await tester.tap(find.byTooltip('更新中...'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(c.activeProfileId, 'other');
+      expect(c.reloads, 1);
+    },
+  );
 
   testWidgets('a palette upload cannot discard unsaved YAML', (tester) async {
     final c = await _mount(tester, CoreTarget.desktop);

@@ -201,6 +201,7 @@ class SoftButton extends StatefulWidget {
     this.iconGap = 5,
     this.textWeight = FontWeight.w500,
     this.textHeight,
+    this.spinning = false,
   });
 
   final String label;
@@ -215,13 +216,44 @@ class SoftButton extends StatefulWidget {
   final double iconGap;
   final FontWeight textWeight;
   final double? textHeight;
+  final bool spinning;
 
   @override
   State<SoftButton> createState() => _SoftButtonState();
 }
 
-class _SoftButtonState extends State<SoftButton> {
+class _SoftButtonState extends State<SoftButton>
+    with SingleTickerProviderStateMixin {
   bool _hover = false;
+  late final AnimationController _spin;
+
+  @override
+  void initState() {
+    super.initState();
+    _spin = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    );
+    if (widget.spinning) _spin.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant SoftButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.spinning == oldWidget.spinning) return;
+    if (widget.spinning) {
+      _spin.repeat();
+    } else {
+      _spin.stop();
+      _spin.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -251,7 +283,12 @@ class _SoftButtonState extends State<SoftButton> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (widget.icon != null) ...[
-                Icon(widget.icon, size: 14, color: fg),
+                RotationTransition(
+                  turns: widget.spinning
+                      ? _spin
+                      : const AlwaysStoppedAnimation(0),
+                  child: Icon(widget.icon, size: 14, color: fg),
+                ),
                 SizedBox(width: widget.iconGap),
               ],
               Text(
