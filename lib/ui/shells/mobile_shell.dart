@@ -82,7 +82,7 @@ class MobileShell extends StatelessWidget {
         ? const SizedBox.shrink()
         : _buildHeader(context, c);
     final body = _buildBody(context, c, compactSearch);
-    final navBottom = 12 + MediaQuery.paddingOf(context).bottom;
+    final navBottom = 12 + MediaQuery.viewPaddingOf(context).bottom;
     return Stack(
       children: [
         Positioned.fill(

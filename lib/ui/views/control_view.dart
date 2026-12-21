@@ -81,7 +81,7 @@ class ControlView extends StatelessWidget {
     // design canvas; tighten vertical chrome while keeping fonts readable.
     final availableHeight =
         MediaQuery.sizeOf(context).height -
-        MediaQuery.paddingOf(context).bottom;
+        MediaQuery.viewPaddingOf(context).bottom;
     final compact = availableHeight < 728;
     final gap = compact ? 10.0 : 12.0;
     return Stack(

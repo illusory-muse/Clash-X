@@ -33,9 +33,13 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(392, 760);
+      tester.view.padding = const FakeViewPadding(bottom: 24);
+      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
       addTearDown(() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
+        tester.view.resetPadding();
+        tester.view.resetViewPadding();
         tester.view.resetViewInsets();
         debugDefaultTargetPlatformOverride = null;
       });
@@ -73,6 +77,7 @@ void main() {
       await tester.tap(find.byTooltip('搜索节点'));
       await tester.pumpAndSettle();
       await tester.tap(find.byType(TextField));
+      tester.view.padding = const FakeViewPadding();
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       await tester.pumpAndSettle();
       final after = tester.getRect(fab);
@@ -84,6 +89,7 @@ void main() {
       final last = tester.getRect(find.text('Node 15'));
       expect(last.bottom, lessThanOrEqualTo(760 - 300));
       expect(tester.takeException(), isNull);
+      tester.view.padding = const FakeViewPadding(bottom: 24);
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
       expect(tester.getRect(fab), before);
@@ -97,10 +103,14 @@ void main() {
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(392, 760);
+      tester.view.physicalSize = const Size(392, 740);
+      tester.view.padding = const FakeViewPadding(bottom: 24);
+      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
       addTearDown(() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
+        tester.view.resetPadding();
+        tester.view.resetViewPadding();
         tester.view.resetViewInsets();
         debugDefaultTargetPlatformOverride = null;
       });
@@ -111,7 +121,9 @@ void main() {
       final nav = tester.getRect(
         find.byKey(const ValueKey('mobile-bottom-nav')),
       );
+      final traffic = tester.getRect(find.text('本次流量'));
       expect(find.text('首页').hitTestable(), findsOneWidget);
+      tester.view.padding = const FakeViewPadding();
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       await tester.pump();
       expect(tester.getRect(find.byTooltip('连接 VPN')), fab);
@@ -119,7 +131,9 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('mobile-bottom-nav'))),
         nav,
       );
+      expect(tester.getRect(find.text('本次流量')), traffic);
       await tester.pumpAndSettle();
+      tester.view.padding = const FakeViewPadding(bottom: 24);
       tester.view.resetViewInsets();
       await tester.pump();
       expect(tester.getRect(find.byTooltip('连接 VPN')), fab);
@@ -127,6 +141,7 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('mobile-bottom-nav'))),
         nav,
       );
+      expect(tester.getRect(find.text('本次流量')), traffic);
       expect(find.text('首页').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
