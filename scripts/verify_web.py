@@ -155,15 +155,59 @@ proxy-groups:
   - {name: restored, type: select, proxies: [local-node], use: [inline]}
 rules: ["MATCH,DIRECT"]
 """
-        with instance() as (port, login_path), ExitStack() as stack:
+        endpoint = '/api/cx/profiles'
+        def catalog(port, auth):
+            response, body = api_request(port, endpoint, headers=auth)
+            if 'no-store' not in response.get('Cache-Control', ''):
+                raise RuntimeError('Profile response can be cached')
+            return json.loads(body)
+
+        def commit(port, auth, revision, active, status=200, **fields):
+            data = dict(revision=revision, activeProfileId=active, **fields)
+            _, body = api_request(port, endpoint, status, auth, 'PUT', json.dumps(data))
+            return json.loads(body)['revision'] if status == 200 else None
+
+        original = dict(id='p_1', name='NAS', rawYaml=profile, url='https://example.invalid/sub',
+                        updatedAt='2026-01-01T00:00:00Z')
+        other = dict(original, id='p_2', name='Local', url='', rawYaml='rules: []')
+        with ExitStack() as stack, instance() as (port, login_path):
             check_service(port, login_path, web, stack)
-            api_request(port, '/api/configs?force=true', 204, headers, 'PUT', json.dumps({'payload': profile}))
-            api_request(port, '/api/configs?force=true', 400, headers, 'PUT', json.dumps({'payload': 'rules: ['}))
+            api_request(port, endpoint, 401)
+            api_request(port, '/profiles.json', 404)
             api_request(port, '/active.yaml', 404)
+            if catalog(port, headers) != dict(revision='0', activeProfileId='', profiles=[]):
+                raise RuntimeError('Unexpected fresh profile catalog')
+            rev = commit(port, headers, '0', 'p_1', profile=original, payload=profile)
+            cookie, _ = api_request(port, login_path, 302)
+            peer = {'Cookie': cookie['Set-Cookie'].split(';', 1)[0],
+                    'Origin': f'http://127.0.0.1:{port}', 'Content-Type': 'application/json'}
+            first = catalog(port, peer)
+            if first['profiles'] != [original] or first['activeProfileId'] != 'p_1':
+                raise RuntimeError('Second session did not see the original profile')
+            rev = commit(port, peer, rev, 'p_2', profile=other,
+                         payload='mixed-port: 0\ntun: {enable: false}\nrules: ["MATCH,DIRECT"]\n')
+            commit(port, headers, first['revision'], 'p_1', 409, payload=profile)
+            rev = commit(port, headers, rev, 'p_1', payload=profile)
+            commit(port, peer, rev, 'p_1', 400, payload='rules: [')
+            api_request(port, endpoint + '?revision=' + quote(rev), 204, peer)
+            if (home / 'profiles.json').stat().st_mode & 0o077:
+                raise RuntimeError('Profile file is readable by other users')
         with instance() as (port, _):
+            saved = catalog(port, headers)
+            if saved != dict(revision=rev, activeProfileId='p_1', profiles=[other, original]):
+                raise RuntimeError('Profile selection, original YAML or metadata lost on restart')
             _, body = api_request(port, '/api/proxies', headers=headers)
             if set(json.loads(body)['proxies']['restored']['all']) != {'local-node', 'provider-node'}:
                 raise RuntimeError('Missing saved proxy or provider after restart')
+            rev = commit(port, headers, rev, 'p_1', deleteId='p_2')
+            rev = commit(port, headers, rev, '', deleteId='p_1',
+                         payload='mixed-port: 0\ntun: {enable: false}\nrules: ["MATCH,DIRECT"]\n')
+        with instance() as (port, _):
+            if catalog(port, headers) != dict(revision=rev, activeProfileId='', profiles=[]):
+                raise RuntimeError('Deleted profiles came back after restart')
+            _, body = api_request(port, '/api/proxies', headers=headers)
+            if 'restored' in json.loads(body)['proxies']:
+                raise RuntimeError('Deleted runtime came back after restart')
     print('Standalone web release: embedded assets, login, API, WebSocket and restart verified')
 
 

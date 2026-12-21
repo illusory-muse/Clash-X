@@ -26,6 +26,8 @@ Map<String, dynamic> _sample({bool newer = false, String network = 'tcp'}) => {
     ])
       {
         'id': host,
+        'download': 12800 * 1024,
+        'upload': 128 * 1024,
         'metadata': {
           'host': host,
           'network': network,
@@ -262,6 +264,23 @@ void main() {
         expect(find.text(mobile ? '筛选域名或节点' : '搜索域名或节点'), findsOneWidget);
         expect(find.text('Browser.exe'), findsNothing);
         expect(find.text('未知进程'), findsNothing);
+        expect(find.text('↓ 12.5 MB / ↑ 128.0 KB'), findsNWidgets(2));
+        final colors = dark ? CxColors.dark : CxColors.light;
+        for (final (label, background, foreground) in [
+          ('HK-01', colors.accentSoft, colors.accent),
+          ('DIRECT', colors.glassSubtle, colors.text2),
+        ]) {
+          final text = find.text(label);
+          expect(tester.widget<Text>(text).style!.color, foreground);
+          final badge = find
+              .ancestor(of: text, matching: find.byType(Container))
+              .first;
+          final decoration =
+              tester.widget<Container>(badge).decoration as BoxDecoration;
+          expect(decoration.color, background);
+          expect(decoration.borderRadius, BorderRadius.circular(6));
+        }
+        expect(find.text('·'), findsNothing);
         final tabs = mobile
             ? find.byType(CxChip)
             : find.byType(PillTabs<String>);

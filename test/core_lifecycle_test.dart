@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:clashx/models/models.dart';
+import 'package:clashx/models/profile_catalog.dart';
 import 'package:clashx/services/key_value_store.dart';
 import 'package:clashx/services/mihomo_api.dart';
 import 'package:clashx/services/mihomo_stream_client.dart';
@@ -61,6 +62,40 @@ class _Api extends MihomoApi {
 
   @override
   Future<void> patchConfigs(Map<String, dynamic> data) => patch(data);
+
+  ProfileCatalog catalog = const ProfileCatalog(
+    revision: '0',
+    activeProfileId: '',
+    profiles: [],
+  );
+  final writes = <ProfileChange>[];
+
+  @override
+  Future<ProfileCatalog?> getProfiles({String? revision}) async =>
+      revision == catalog.revision ? null : catalog;
+
+  @override
+  Future<String> putProfile(ProfileChange change, String? payload) async {
+    if (change.revision != catalog.revision) {
+      throw ApiException('配置已更新', statusCode: 409);
+    }
+    writes.add(change);
+    if (payload != null) await put(payload);
+    final updated = change.profile;
+    final profiles = [
+      if (updated != null && !catalog.profiles.any((p) => p.id == updated.id))
+        updated,
+      for (final p in catalog.profiles)
+        if (change.deleteId != p.id)
+          updated != null && p.id == updated.id ? updated : p,
+    ];
+    catalog = ProfileCatalog(
+      revision: '${int.parse(change.revision) + 1}',
+      activeProfileId: change.activeProfileId,
+      profiles: profiles,
+    );
+    return catalog.revision;
+  }
 
   @override
   Future<void> putConfigsPayload(String payload) => put(payload);
@@ -190,6 +225,7 @@ class _Harness {
       target: target,
       launcher: launcher,
       profile: () => null,
+      onWebProfiles: (_) => fail('unexpected Web session'),
       settings: store,
       onChanged: () => phases.add(core.phase),
       onError: errors.add,
@@ -512,6 +548,7 @@ void main() {
         target: CoreTarget.desktop,
         settings: settings,
         profile: () => null,
+        onWebProfiles: (_) => fail('unexpected Web session'),
         onChanged: () {},
         onError: fail,
         launcher: _Launcher([_Session()]),
@@ -964,6 +1001,78 @@ void main() {
     await c.shutdown();
   });
 
+  testWidgets(
+    'Web uses the server catalog and rejects stale saves without writing browser profiles',
+    (tester) async {
+      final storage = MemoryStore();
+      final profile = Profile(
+        id: 'server',
+        name: 'NAS',
+        url: 'https://example.invalid/sub',
+        rawYaml: 'rules: []',
+        updatedAt: DateTime(2026),
+      );
+      final api = _Api()
+        ..catalog = ProfileCatalog(
+          revision: '1',
+          activeProfileId: 'server',
+          profiles: [profile],
+        );
+      final c = AppController(
+        target: CoreTarget.web,
+        launcher: _Launcher([WebCoreSession(api)]),
+        storage: storage,
+        streams: _Streams(),
+      );
+      addTearDown(c.dispose);
+      await c.initialize();
+      expect(c.activeProfile.name, 'NAS');
+      expect(api.writes, isEmpty);
+      await c.saveProfile(profileId: 'server', name: 'Renamed');
+      expect(api.writes.single.apply, isFalse);
+      expect(api.catalog.profiles.single.name, 'Renamed');
+      await c.addLocalProfile(name: 'Local', content: 'rules: []');
+      final added = c.activeProfileId;
+      expect(api.catalog.activeProfileId, added);
+      expect(api.catalog.profiles, hasLength(2));
+      await c.selectProfile('server');
+      await c.deleteProfile(added);
+      expect(api.catalog.profiles.single.url, profile.url);
+      expect(api.writes.last.apply, isFalse);
+      expect(storage.values.containsKey('cx_profiles_v1'), isFalse);
+      expect(storage.values.containsKey('cx_active_profile_v1'), isFalse);
+      api.catalog = ProfileCatalog(
+        revision: '9',
+        activeProfileId: 'server',
+        profiles: [profile],
+      );
+      await expectLater(
+        c.saveProfile(profileId: 'server', name: 'Stale'),
+        throwsA(isA<ApiException>()),
+      );
+      await tester.pump();
+      expect(c.activeProfile.name, 'NAS');
+      expect(api.catalog.profiles.single.name, 'NAS');
+      c.openEditor('server');
+      final draft = c.editorSession!..textChanged('rules: [draft]');
+      api.catalog = const ProfileCatalog(
+        revision: '10',
+        activeProfileId: '',
+        profiles: [],
+      );
+      await tester.pump(const Duration(seconds: 4));
+      expect(c.profiles, isEmpty);
+      expect(c.activeProfileOrNull, isNull);
+      expect(c.editorSession, same(draft));
+      expect(c.editingProfile?.id, 'server');
+      await expectLater(
+        c.saveProfile(profileId: 'server', rawYaml: 'rules: []'),
+        throwsA(isA<CoreException>()),
+      );
+      await c.shutdown();
+    },
+  );
+
   testWidgets('Web rejection writes once, never synthesizes a rollback', (
     tester,
   ) async {
@@ -1019,6 +1128,7 @@ void main() {
       final unauthorized = api.onUnauthorized!;
       unauthorized(ApiException('login', statusCode: 401));
       expect(c.supportsProfiles, isFalse);
+      expect(c.profiles, isEmpty);
       expect(c.editorSession, isNull);
       await tester.pump();
       expect(c.running, isFalse);
@@ -1087,15 +1197,18 @@ void main() {
       streams: _Streams(),
     );
     addTearDown(c.dispose);
-    c.profiles = [
-      Profile(
-        id: 'test',
-        name: '示例配置',
-        rawYaml: 'rules: []',
-        updatedAt: DateTime(2025),
-      ),
-    ];
-    c.activeProfileId = 'test';
+    old.catalog = next.catalog = ProfileCatalog(
+      revision: '1',
+      activeProfileId: 'test',
+      profiles: [
+        Profile(
+          id: 'test',
+          name: '示例配置',
+          rawYaml: 'rules: []',
+          updatedAt: DateTime(2025),
+        ),
+      ],
+    );
     await c.connectWeb();
     c.openEditor('test');
     expect(c.editorSession, isNotNull);
@@ -1212,8 +1325,11 @@ void main() {
       streams: _Streams(),
     );
     addTearDown(c.dispose);
-    c.profiles = [profile];
-    c.activeProfileId = 'test';
+    api.catalog = ProfileCatalog(
+      revision: '1',
+      activeProfileId: 'test',
+      profiles: [profile],
+    );
     expect(c.profileNodeSummary(profile), (nodes: null, loading: false));
     await c.connectWeb();
     expect(c.profileNodeSummary(profile), (nodes: null, loading: true));

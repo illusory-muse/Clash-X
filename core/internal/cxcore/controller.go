@@ -33,6 +33,7 @@ type controller struct {
 	done              chan struct{}
 	network           *netrefresh.Coordinator
 	stopNetworkEvents func()
+	web               *WebProfiles
 }
 
 // Server.Close excludes hijacked connections. Only take ownership after a
@@ -81,19 +82,35 @@ func Start(data []byte, addr, secret string) error {
 
 // StartWithConfigStore saves accepted runtime payloads to a host-selected file.
 func StartWithConfigStore(data []byte, addr, secret, activePath string) error {
+	return startWithStore(data, addr, secret, activePath, nil)
+}
+
+func startWithStore(data []byte, addr, secret, activePath string, web *WebProfiles) error {
 	if strings.TrimSpace(secret) == "" {
 		return errors.New("控制 API 密钥不能为空")
 	}
-	cfg, err := config.Parse(data)
-	if err != nil {
-		return err
+	var cfg *config.Config
+	var err error
+	if web != nil && web.state.Runtime != "" {
+		cfg, err = web.parseRuntime(web.state.Runtime)
+		if err != nil {
+			return errors.New("无法加载配置库中的运行时配置")
+		}
+	} else {
+		cfg, err = config.Parse(data)
+		if err != nil {
+			return err
+		}
 	}
 	cfg.Controller.ExternalController = addr
 	cfg.Controller.Secret = secret
-	return startCore(cfg, false, nil, activePath)
+	if web != nil {
+		web.running = cfg
+	}
+	return startCore(cfg, false, nil, activePath, web)
 }
 
-func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath string) error {
+func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath string, web *WebProfiles) error {
 	coreMu.Lock()
 	defer coreMu.Unlock()
 	if currentController != nil {
@@ -120,6 +137,7 @@ func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath s
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	ctrl := &controller{
+		web: web,
 		server: &http.Server{
 			Handler:           withStreamLifetime(ctx, withCoreRequestGuard(router, activePath)),
 			ReadHeaderTimeout: 10 * time.Second,

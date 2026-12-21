@@ -40,7 +40,7 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](http
 
 [`buildRuntimeConfig`](../../lib/domain/runtime_config.dart) 只使用原文和客户端设置。无配置时使用 `MATCH,DIRECT`。它管理模式、混合端口、日志等级与平台必要的 TUN/DNS 设置，移除冲突监听端口及内部控制信息，不改写原文。只读预览使用同一生成器，不经过提交、保存或切换流程。没有额外的覆写层。
 
-桌面和 Web 通过配置 API 应用 YAML，Android 通过服务切换原生实例。失败时恢复本地记录，但 Web 不能拿浏览器缓存回滚共享服务。只改名称和地址不下发配置。具体行为见[配置与更新](../guide/profiles.md)。
+桌面和 Android 将配置保存在本机。Web 启动和重连时从 `/api/cx/profiles` 读取服务器配置库，更新时只提交一项更改、当前选择和所依据的版本。需要应用时，同一次请求携带运行时 YAML；只改名称和地址不重载内核。过期写入会被拒绝，浏览器不能用旧副本回滚共享服务。具体行为见[配置与更新](../guide/profiles.md)。
 
 ## 节点与实时数据
 

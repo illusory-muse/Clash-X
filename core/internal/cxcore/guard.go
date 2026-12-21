@@ -90,13 +90,26 @@ func withCoreRequestGuard(next http.Handler, activePath string) http.Handler {
 			writeJSONError(w, r, http.StatusServiceUnavailable, "内核正在停止或尚未启动")
 			return
 		}
-		if !isConfigMutation(r) || r.Body == nil {
+		web := currentController.web
+		if !isConfigMutation(r) && !(web != nil && r.Method == http.MethodPost && path.Clean("/"+r.URL.Path) == "/cx/mode") {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// Serialize writes without blocking health checks during a provider download.
-		mutations.Lock()
-		defer mutations.Unlock()
+		// Web profile commits share this lock with legacy configuration writes.
+		mu := &mutations
+		if web != nil {
+			mu = &web.mu
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if web != nil && r.Method == http.MethodPut && web.state.Revision != "0" {
+			writeJSONError(w, r, http.StatusConflict, "服务器已启用配置库，请通过配置库切换配置")
+			return
+		}
+		if r.Method == http.MethodPost || r.Body == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
 		current := executor.GetGeneral()
 		plan, status, err := preflightConfigMutation(r, current)
 		if err != nil {
@@ -118,6 +131,9 @@ func withCoreRequestGuard(next http.Handler, activePath string) http.Handler {
 			}
 		}
 		if plan.replacement != nil {
+			if web != nil {
+				web.running = plan.replacement
+			}
 			updateExitProxyFromExecutor(plan.replacement.Users, true)
 		} else {
 			updateExitProxyFromExecutor(nil, false)
@@ -172,6 +188,13 @@ func mixedListenerChanged(current, next *config.General) bool {
 		return true
 	}
 	return current.MixedPort != next.MixedPort || mixedAddress(current) != mixedAddress(next)
+}
+
+func preflightReplacement(current, target *config.General) error {
+	if target.MixedPort != 0 && (current == nil || target.MixedPort != current.MixedPort) {
+		return checkMixedAvailable(target)
+	}
+	return nil
 }
 
 func parsePathConfig(rawPath string) (*config.Config, bool) {
@@ -234,14 +257,8 @@ func preflightConfigMutation(r *http.Request, current *config.General) (configMu
 			return configMutationPlan{}, 0, nil
 		}
 		plan := configMutationPlan{payload: req.Payload, replacement: cfg, target: cfg.General}
-		if current != nil && cfg.General.MixedPort != 0 && cfg.General.MixedPort != current.MixedPort {
-			if err := checkMixedAvailable(cfg.General); err != nil {
-				return plan, http.StatusConflict, err
-			}
-		} else if current == nil && cfg.General.MixedPort != 0 {
-			if err := checkMixedAvailable(cfg.General); err != nil {
-				return plan, http.StatusConflict, err
-			}
+		if err := preflightReplacement(current, cfg.General); err != nil {
+			return plan, http.StatusConflict, err
 		}
 		return plan, 0, nil
 	case http.MethodPatch:

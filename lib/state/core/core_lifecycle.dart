@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../models/models.dart';
+import '../../models/profile_catalog.dart';
 import '../../services/mihomo_api.dart';
 import '../../services/platform_adapter.dart';
 import '../../utils/format.dart';
@@ -25,6 +26,7 @@ class CoreLifecycle {
     required Profile? Function() profile,
     required VoidCallback onChanged,
     required void Function(String message) onError,
+    required this.onWebProfiles,
     CoreLauncher launcher = const CoreLauncher(),
     SystemProxyWriter writeProxy = PlatformAdapter.setSystemProxy,
   }) : _store = settings,
@@ -35,6 +37,7 @@ class CoreLifecycle {
        _desktop = DesktopProxy(() => settings.value, write: writeProxy);
 
   final CoreTarget target;
+  final ValueChanged<ProfileCatalog> onWebProfiles;
   final SettingsStore _store;
   final Profile? Function() _profile;
   final VoidCallback _onChanged;
@@ -166,6 +169,11 @@ class CoreLifecycle {
         _reportLoss(session, CoreStopped('内核意外退出，正在自动重启…'));
       });
       if (closed) return;
+      if (target == CoreTarget.web) {
+        final catalog = await session.api.getProfiles();
+        if (closed) return;
+        onWebProfiles(catalog!);
+      }
       final port = session.mixedPort;
       if (port != null) {
         final configured = session.configuredMixedPort;
@@ -439,12 +447,39 @@ class CoreLifecycle {
     _ready();
   }
 
+  Future<String> commitWebProfile(
+    ProfileChange change,
+    String Function(Map<String, dynamic> live) runtimeYaml,
+  ) {
+    final session = _session;
+    return _operations.run(() async {
+      if (!running ||
+          session == null ||
+          !identical(_session, session) ||
+          _needsLogin) {
+        throw CoreStopped('服务未连接，配置未保存');
+      }
+      if (!change.apply) return session.api.putProfile(change, null);
+      _supervisor.cancel();
+      _transition(CorePhase.reconfiguring);
+      try {
+        final live = await session.api.getConfigs();
+        if (closed || _needsLogin) throw CoreStopped('服务未连接，配置未保存');
+        return await session.api.putProfile(change, runtimeYaml(live));
+      } finally {
+        if (!closed && phase == CorePhase.reconfiguring) _ready();
+      }
+    });
+  }
+
   Future<void> applyConfig(String Function() yaml) => _serialize(() async {
-    final payload = yaml();
-    if (!running) {
-      if (target == CoreTarget.web) throw CoreStopped('服务未连接，配置未应用');
-      return;
+    if (target == CoreTarget.web) {
+      throw StateError(
+        'Web configuration must be applied through the profile catalog',
+      );
     }
+    final payload = yaml();
+    if (!running) return;
     final session = _session!;
     _supervisor.cancel();
     _transition(CorePhase.reconfiguring);

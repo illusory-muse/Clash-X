@@ -25,6 +25,7 @@ type options struct {
 	CoreSecret    string
 	LoginSecret   string
 	Subscriptions *subscriptionService
+	Profiles      http.Handler
 }
 
 func sessionValue(loginSecret string) string {
@@ -153,6 +154,12 @@ func newHandler(opts options) http.Handler {
 	}
 
 	apiHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		profiles := r.URL.Path == "/api/cx/profiles"
+		if profiles {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		}
 		cookieAuth := cookieAuthorized(r)
 		tokenAuth := tokenAuthorized(r)
 		if !cookieAuth && !tokenAuth {
@@ -166,6 +173,21 @@ func newHandler(opts options) http.Handler {
 				writeJSONError(w, http.StatusForbidden, "已拒绝跨站请求")
 				return
 			}
+		}
+		if profiles {
+			// Unlike public telemetry, even GET can disclose subscription tokens.
+			// Same-origin browser GETs do not necessarily carry an Origin header.
+			site := r.Header.Get("Sec-Fetch-Site")
+			if (site != "" && site != "same-origin" && site != "none") || (r.Header.Get("Origin") != "" && !sameOrigin(r)) {
+				writeJSONError(w, http.StatusForbidden, "已拒绝跨站请求")
+				return
+			}
+			if opts.Profiles == nil {
+				writeJSONError(w, http.StatusServiceUnavailable, "配置库不可用")
+				return
+			}
+			opts.Profiles.ServeHTTP(w, r)
+			return
 		}
 		if r.URL.Path == subscriptionEndpoint {
 			subscriptions.serveHTTP(w, r)

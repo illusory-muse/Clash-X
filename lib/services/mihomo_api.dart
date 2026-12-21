@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../models/models.dart';
+import '../models/profile_catalog.dart';
 import 'dio_errors.dart';
 
 class ApiException implements Exception {
@@ -128,6 +129,39 @@ class MihomoApi {
       await _dio.post('/cx/mode', data: {'mode': mode});
     } catch (e) {
       _fail(e, '切换模式失败');
+    }
+  }
+
+  Future<ProfileCatalog?> getProfiles({String? revision}) async {
+    try {
+      final response = await _dio.get(
+        '/cx/profiles',
+        queryParameters: {if (revision != null) 'revision': revision},
+      );
+      if (revision != null && response.statusCode == 204) return null;
+      return ProfileCatalog.fromJson(response.data);
+    } on FormatException catch (error) {
+      throw ApiException(error.message);
+    } on DioException catch (error) {
+      _fail(error, '读取服务器配置列表失败');
+    }
+  }
+
+  Future<String> putProfile(ProfileChange change, String? payload) async {
+    try {
+      final response = await _dio.put(
+        '/cx/profiles',
+        data: change.toJson(payload),
+        options: Options(receiveTimeout: const Duration(seconds: 45)),
+      );
+      if (response.data case {
+        'revision': String revision,
+      } when revision.isNotEmpty) {
+        return revision;
+      }
+      throw ApiException('服务器未确认配置版本，请刷新后重试');
+    } on DioException catch (error) {
+      _fail(error, '保存服务器配置失败');
     }
   }
 

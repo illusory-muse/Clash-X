@@ -54,6 +54,7 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
     return submit(
       () => c.saveProfile(
         profileId: profile.id,
+        expectedMetadata: profile,
         name: _name.text == profile.name ? null : _name.text,
         url: _url?.text == profile.url ? null : _url?.text,
         rawYaml: openYaml ? null : draft,

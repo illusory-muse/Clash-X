@@ -41,5 +41,5 @@ func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 // ApplyMobileConfig checks the listener after the synchronous apply. Mihomo
 // logs TUN initialization errors and disables the listener without returning an error.
 func ApplyMobileConfig(cfg *config.Config, networkHook func()) error {
-	return startCore(cfg, true, networkHook, "")
+	return startCore(cfg, true, networkHook, "", nil)
 }

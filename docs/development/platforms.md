@@ -29,4 +29,4 @@ Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调�
 
 `clashx-web` 只提供编译时嵌入的 Flutter 文件，工作目录和数据目录不是静态资源目录。只嵌入干净的构建产物，不要在其中放置 `.env`、密钥、用户配置或调试日志。
 
-外部登录密钥与内核密钥分离。登录链接交换 HttpOnly Cookie，服务清除查询参数后重定向。Cookie 会话的写请求与 WebSocket 升级校验 `Origin`（兼容反向代理的 `X-Forwarded-Host/Proto`），并拒绝 `/api/restart`、`/api/upgrade`、`/api/cx/shutdown` 与 `/api/configs/geo`；Bearer 或 token 客户端不依赖浏览器 Origin。Web 的订阅拉取由后端 `POST /api/cx/subscription` 完成，沿用同样认证与同源校验，只接受 HTTP(S)，最多跟随 5 次重定向、读取 4 MB、30 秒超时；拨号前解析并固定公网 IP，拒绝回环、私网、链路本地（含云元数据）、共享地址和文档等保留网段，并禁用环境代理以免绕过目标校验。反向代理需要支持 WebSocket 并正确标明 HTTPS；不要保留带查询参数的访问日志。登录不是浏览器本地配置的加密机制。实际应用配置会影响所有访问同一服务的人，不能自动把过期的浏览器副本写回。详见 [Web 部署](../guide/web.md)。
+外部登录密钥与内核密钥分离。登录链接交换 HttpOnly Cookie，服务清除查询参数后重定向。Cookie 会话的写请求与 WebSocket 升级校验 `Origin`（兼容反向代理的 `X-Forwarded-Host/Proto`），并拒绝 `/api/restart`、`/api/upgrade`、`/api/cx/shutdown` 与 `/api/configs/geo`；Bearer 或 token 客户端不依赖浏览器 Origin。Web 的订阅拉取由后端 `POST /api/cx/subscription` 完成，沿用同样认证与同源校验，只接受 HTTP(S)，最多跟随 5 次重定向、读取 4 MB、30 秒超时；拨号前解析并固定公网 IP，拒绝回环、私网、链路本地（含云元数据）、共享地址和文档等保留网段，并禁用环境代理以免绕过目标校验。反向代理需要支持 WebSocket 并正确标明 HTTPS；不要保留带查询参数的访问日志。`/api/cx/profiles` 只向已认证的管理者提供配置库，禁止缓存。共享配置可能包含凭据，请保护好服务端数据目录。详见 [Web 部署](../guide/web.md)。

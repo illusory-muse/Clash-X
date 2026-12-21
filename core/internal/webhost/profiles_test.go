@@ -1,0 +1,380 @@
+package webhost
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"clashx/core/internal/cxcore"
+	"github.com/metacubex/mihomo/constant"
+)
+
+const (
+	profilesPath = "/api/cx/profiles"
+	directYAML   = "mixed-port: 0\ntun: {enable: false}\nmode: direct\nrules: [\"MATCH,DIRECT\"]\n"
+	activeYAML   = "mixed-port: 0\ntun: {enable: false}\nmode: rule\n# private-runtime\nrules: [\"MATCH,DIRECT\"]\n"
+)
+
+func TestProfileAccess(t *testing.T) {
+	store, _, _, err := webStartup(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHandler(options{Files: fstest.MapFS{}, LoginSecret: "login", Profiles: store})
+	for _, tc := range []struct {
+		method, origin, site string
+		cookie               bool
+		want                 int
+	}{
+		{"GET", "", "", false, 401},
+		{"PUT", "", "", false, 401},
+		{"GET", "https://other.example", "", true, 403},
+		{"GET", "", "same-site", true, 403},
+		{"GET", "", "cross-site", true, 403},
+		{"PUT", "https://other.example", "", true, 403},
+		{"PUT", "", "", true, 403},
+		{"GET", "", "same-origin", true, 200},
+		{"GET", "https://host.example", "", true, 200},
+		{"PUT", "https://host.example", "", true, 400},
+		{"POST", "https://host.example", "", true, 405},
+	} {
+		r := httptest.NewRequest(tc.method, "https://host.example"+profilesPath, nil)
+		if tc.cookie {
+			r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionValue("login")})
+		}
+		r.Header.Set("Origin", tc.origin)
+		r.Header.Set("Sec-Fetch-Site", tc.site)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want || w.Header().Get("Cache-Control") != "no-store" || !json.Valid(w.Body.Bytes()) || w.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%+v: status %d, headers %v", tc, w.Code, w.Header())
+		}
+	}
+}
+
+// Only DIRECT is used here. Real proxy adapters have an upstream asynchronous
+// finalizer racing the next reload's log.SetLevel under -race.
+func startProfiles(t *testing.T, home, explicit string) http.Handler {
+	t.Helper()
+	store, source, fallback, err := webStartup(home, explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	constant.SetHomeDir(home)
+	constant.SetConfig(source)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	activePath := ""
+	if explicit == "" {
+		activePath = filepath.Join(home, activeConfigName)
+	}
+	if err := store.Start(fallback, addr, "core", activePath); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cxcore.StopAll)
+	return newHandler(options{Files: fstest.MapFS{}, LoginSecret: "login", CoreSecret: "core", CoreAddr: addr, Profiles: store})
+}
+
+type profileJSON = map[string]any
+
+func profileRequest(h http.Handler, method, path string, body []byte) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, bytes.NewReader(body))
+	r.Header.Set("Authorization", "Bearer login")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func profileAPI(t *testing.T, h http.Handler, method, path string, req profileJSON, status int) profileJSON {
+	t.Helper()
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := profileRequest(h, method, path, body)
+	if w.Code != status {
+		t.Fatalf("%s %s: got %d, want %d: %s", method, path, w.Code, status, w.Body.String())
+	}
+	if strings.HasPrefix(path, profilesPath) && (w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "private-runtime")) {
+		t.Fatal("cacheable profile response or leaked runtime")
+	}
+	if status == 204 {
+		if w.Body.Len() != 0 {
+			t.Fatal("204 returned a body")
+		}
+		return nil
+	}
+	var data profileJSON
+	if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil {
+		t.Fatal(err)
+	}
+	if status >= 400 && (len(data) != 1 || data["message"] == nil || strings.Contains(w.Body.String(), "private-token")) {
+		t.Fatal("invalid or sensitive error response")
+	}
+	return data
+}
+
+func newProfile(id string) profileJSON {
+	return profileJSON{"id": id, "name": "test", "url": "https://example.org/sub?secret=private-token", "rawYaml": "# original\nrules: []\n", "updatedAt": "2026-02-01T08:00:00.012345+08:00"}
+}
+
+func TestProfileLibraryLifecycle(t *testing.T) {
+	home := t.TempDir()
+	initial := filepath.Join(home, "config.yaml")
+	legacy := filepath.Join(home, activeConfigName)
+	file := filepath.Join(home, cxcore.ProfilesFile)
+	if err := os.WriteFile(initial, []byte(directYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := startProfiles(t, home, "")
+	get := func() profileJSON { t.Helper(); return profileAPI(t, h, "GET", profilesPath, nil, 200) }
+	mode := func(want string) {
+		t.Helper()
+		if got := profileAPI(t, h, "GET", "/api/configs", nil, 200)["mode"]; got != want {
+			t.Fatalf("running mode = %v, want %s", got, want)
+		}
+	}
+	rev := "0"
+	put := func(active string, changes profileJSON) {
+		t.Helper()
+		changes["revision"] = rev
+		changes["activeProfileId"] = active
+		response := profileAPI(t, h, "PUT", profilesPath, changes, 200)
+		next, ok := response["revision"].(string)
+		if len(response) != 1 || !ok || next == "" || next == rev || next == "0" {
+			t.Fatal("invalid PUT response")
+		}
+		rev = next
+	}
+	profileAPI(t, h, "PUT", "/api/configs?force=true", profileJSON{"payload": directYAML}, 204)
+	if got := get(); len(got) != 3 || got["revision"] != rev || got["activeProfileId"] != "" || len(got["profiles"].([]any)) != 0 {
+		t.Fatal("expected an empty library")
+	}
+	profileAPI(t, h, "GET", profilesPath+"?revision=0", nil, 204)
+	a, b := newProfile("p_a"), newProfile("p_b")
+	b["url"] = ""
+	put("p_a", profileJSON{"profile": a, "payload": activeYAML})
+	mode("rule")
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("unsafe store: %v %v", info, err)
+	}
+	for _, path := range []string{initial, legacy} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != directYAML {
+			t.Fatalf("legacy source changed: %s", path)
+		}
+	}
+	if w := profileRequest(h, "GET", "/profiles.json", nil); w.Code != 404 {
+		t.Fatal("served the library as a static file")
+	}
+	profileAPI(t, h, "PUT", "/api/configs?force=true", profileJSON{"payload": directYAML}, 409)
+	profileAPI(t, h, "PUT", "/api/configs/", profileJSON{"path": initial}, 409)
+	mode("rule")
+	profileAPI(t, h, "PATCH", "/api/configs", profileJSON{"mode": "global"}, 204)
+	put("p_a", profileJSON{"profile": b})
+	a["name"] = "renamed"
+	a["updatedAt"] = "2026-02-02T00:00:00Z"
+	put("p_a", profileJSON{"profile": a})
+	mode("global") // neither metadata nor an inactive record reapplies the runtime
+	got := get()
+	items := got["profiles"].([]any)
+	if len(got) != 3 || got["revision"] != rev || got["activeProfileId"] != "p_a" || len(items) != 2 || items[0].(profileJSON)["id"] != "p_b" || items[0].(profileJSON)["updatedAt"] != "2026-02-01T00:00:00.012345Z" || items[1].(profileJSON)["rawYaml"] != a["rawYaml"] {
+		t.Fatal("incorrect profile order, time, or raw source")
+	}
+	profileAPI(t, h, "GET", profilesPath+"?revision="+rev, nil, 204)
+	put("p_a", profileJSON{"payload": activeYAML})
+	mode("rule")
+	cxcore.StopAll()
+	h = startProfiles(t, home, initial)
+	mode("direct")
+	if got := get(); got["activeProfileId"] != "" || got["revision"] == rev || len(got["profiles"].([]any)) != 2 {
+		t.Fatal("explicit startup claimed a selection or lost entries")
+	}
+	cxcore.StopAll()
+	h = startProfiles(t, home, "")
+	mode("rule")
+	if got := get(); got["activeProfileId"] != "p_a" || got["revision"] != rev {
+		t.Fatal("did not restore committed selection")
+	}
+	put("p_b", profileJSON{"payload": directYAML})
+	mode("direct")
+	put("p_a", profileJSON{"deleteId": "p_b", "payload": activeYAML})
+	mode("rule")
+	put("", profileJSON{"deleteId": "p_a", "payload": directYAML})
+	mode("direct")
+	cxcore.StopAll()
+	if err := os.WriteFile(legacy, []byte(activeYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h = startProfiles(t, home, "")
+	mode("direct")
+	if got := get(); got["activeProfileId"] != "" || got["revision"] != rev || len(got["profiles"].([]any)) != 0 {
+		t.Fatal("last deletion not persisted")
+	}
+}
+
+func TestMalformedProfileLibraryAndLimits(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, cxcore.ProfilesFile)
+	for _, raw := range []string{
+		`{`, `null`, `{"revision":"abc","activeProfileId":"missing","profiles":[],"runtime":"rules: []"}`,
+		`{"revision":"abc","activeProfileId":"","profiles":null,"runtime":""}`,
+		`{"revision":"abc","activeProfileId":"","profiles":[],"runtime":""} {}`,
+	} {
+		if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := webStartup(home, ""); err == nil {
+			t.Fatal("accepted malformed profile library")
+		}
+		if data, err := os.ReadFile(file); err != nil || string(data) != raw {
+			t.Fatal("overwrote a corrupt library")
+		}
+	}
+	if err := os.Truncate(file, 65<<20); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := webStartup(home, ""); err == nil {
+		t.Fatal("accepted oversized library")
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(directYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := startProfiles(t, home, "")
+	for _, source := range []string{"", "{}", "rules: [", "rules: []\n---\nmode: rule", "- sequence"} {
+		p := newProfile("invalid")
+		p["rawYaml"] = source
+		profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "", "profile": p}, 400)
+	}
+	large := newProfile("large")
+	large["rawYaml"] = strings.Repeat("x", (4<<20)+1)
+	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "", "profile": large}, 413)
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("created library after invalid edit")
+	}
+}
+
+func TestProfileApplyRollsBackModeAndListener(t *testing.T) {
+	home := t.TempDir()
+	probe, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+	other, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.2:%d", port))
+	if err != nil {
+		t.Skip("loopback alias unavailable")
+	}
+	defer other.Close()
+	initial := strings.Replace(directYAML, "mixed-port: 0", fmt.Sprintf("mixed-port: %d", port), 1)
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := startProfiles(t, home, "")
+	// A same-port address move fails only after ApplyConfig has replaced the mode.
+	target := strings.Replace(initial, "mode: direct", "mode: rule\nallow-lan: true\nbind-address: 127.0.0.2", 1)
+	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "a", "profile": newProfile("a"), "payload": target}, 400)
+	got := profileAPI(t, h, "GET", "/api/configs", nil, 200)
+	if got["mode"] != "direct" || got["mixed-port"] != float64(port) || got["allow-lan"] != false {
+		t.Fatal("partial runtime after apply failure")
+	}
+	profileAPI(t, h, "GET", profilesPath+"?revision=0", nil, 204)
+	if _, err := os.Stat(filepath.Join(home, cxcore.ProfilesFile)); !os.IsNotExist(err) {
+		t.Fatal("persisted failed runtime")
+	}
+}
+
+func TestProfileMutationErrorsAndConcurrentSessions(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, cxcore.ProfilesFile)
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(directYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := startProfiles(t, home, "")
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for _, id := range []string{"one", "two"} {
+		body, _ := json.Marshal(profileJSON{"revision": "0", "activeProfileId": id, "profile": newProfile(id), "payload": activeYAML})
+		go func() { results <- profileRequest(h, "PUT", profilesPath, body) }()
+	}
+	statuses := map[int]int{}
+	for range 2 {
+		statuses[(<-results).Code]++
+	}
+	if statuses[200] != 1 || statuses[409] != 1 {
+		t.Fatalf("concurrent writes: %v", statuses)
+	}
+	got := profileAPI(t, h, "GET", profilesPath, nil, 200)
+	id := got["activeProfileId"].(string)
+	rev := got["revision"].(string)
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got["profiles"].([]any)) != 1 || !bytes.Contains(before, []byte("private-runtime")) {
+		t.Fatal("unexpected persisted state")
+	}
+	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "", "payload": directYAML}, 409)
+	changed := newProfile(id)
+	changed["rawYaml"] = "rules: [\"MATCH,REJECT\"]"
+	badURL := newProfile("other")
+	badURL["url"] = "file:///private-token"
+	busy, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	for _, req := range []profileJSON{
+		{"profile": changed}, {"profile": badURL}, {"profile": newProfile("../other")},
+		{"activeProfileId": "", "deleteId": id}, {"activeProfileId": "missing", "payload": directYAML},
+		{"deleteId": "missing"}, {"profile": changed, "deleteId": id, "payload": activeYAML},
+		{"payload": "rules: [private-token"}, {"payload": "rules: [\"MATCH,private-token\"]"},
+		{"payload": "proxy-providers: {bad: {type: file, path: profiles.json}}"},
+		{"payload": fmt.Sprintf("mixed-port: %d\nmode: direct", busy.LocalAddr().(*net.UDPAddr).Port)},
+		{"path": "private-token"},
+	} {
+		req["revision"] = rev
+		if _, ok := req["activeProfileId"]; !ok {
+			req["activeProfileId"] = id
+		}
+		profileAPI(t, h, "PUT", profilesPath, req, 400)
+	}
+	if after, err := os.ReadFile(file); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("rejected mutation changed file")
+	}
+	if err := os.Rename(file, file+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file+".bak", file); err != nil {
+		t.Fatal(err)
+	}
+	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": rev, "activeProfileId": "", "payload": directYAML}, 500)
+	if _, _, _, err := webStartup(home, ""); err == nil {
+		t.Fatal("followed store symlink")
+	}
+	if info, err := os.Lstat(file); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("replaced store symlink")
+	}
+	profileAPI(t, h, "GET", profilesPath+"?revision="+rev, nil, 204)
+	if got := profileAPI(t, h, "GET", "/api/configs", nil, 200)["mode"]; got != "rule" {
+		t.Fatal("failed mutation changed running configuration")
+	}
+	if files, _ := filepath.Glob(filepath.Join(home, ".cx-*.tmp")); len(files) > 0 {
+		t.Fatal("leaked temporary file")
+	}
+}

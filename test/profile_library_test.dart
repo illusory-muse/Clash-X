@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:clashx/models/models.dart';
+import 'package:clashx/models/profile_catalog.dart';
 import 'package:clashx/state/features/profile_library.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -203,34 +204,46 @@ void main() {
   });
 
   test(
-    'shared core never rolls back to an unverified browser profile',
+    'a rejected web write leaves server selection and browser storage alone',
     () async {
-      late ProfileLibrary web;
-      final browser = MemoryStore();
-      web = ProfileLibrary(
+      final browser = MemoryStore()
+        ..values['cx_profiles_v1'] = Profile.encodeList([
+          _subscription('stale'),
+        ]);
+      final web = ProfileLibrary(
         storage: browser,
         onChanged: () {},
         onToast: errors.add,
-        sharedCore: true,
-        applyActiveProfile: () async {
-          applied.add(web.activeProfileOrNull?.name);
+        applyActiveProfile: () async => fail('local apply'),
+        commitRemote: (change, active) async {
+          applied.add(active?.name);
           throw CoreException('rejected');
         },
+      )..load();
+      expect(web.profiles, isEmpty);
+      web.connect(
+        const ProfileCatalog(revision: '0', activeProfileId: '', profiles: []),
       );
       await expectLater(
         web.addLocal(name: 'bad', content: 'rules: ["MATCH,MissingProxy"]'),
         throwsA(isA<CoreException>()),
       );
-      web.load();
       expect(web.profiles, isEmpty);
-      expect(applied, ['bad']);
-      web.profiles = [_subscription('a'), _subscription('b')];
-      browser.values['cx_profiles_v1'] = Profile.encodeList(web.profiles);
-      web.activeProfileId = 'a';
+      web.connect(
+        ProfileCatalog(
+          revision: '1',
+          activeProfileId: 'a',
+          profiles: [_subscription('a'), _subscription('b')],
+        ),
+      );
       await web.select('b');
-      web.load();
       expect(web.activeProfileId, 'a');
+      expect(web.revision, '1');
       expect(applied, ['bad', 'b']);
+      expect(
+        Profile.decodeList(browser.values['cx_profiles_v1']!).single.id,
+        'stale',
+      );
     },
   );
 
@@ -238,14 +251,24 @@ void main() {
     'shared core reapplies explicit updates, not metadata or inactive edits',
     () async {
       final source = _subscription('a');
-      final web = ProfileLibrary(
-        storage: storage,
-        onChanged: () {},
-        onToast: errors.add,
-        fetch: (_) async => source.rawYaml,
-        sharedCore: true,
-        applyActiveProfile: () async => applied.add('apply'),
-      )..load();
+      final web =
+          ProfileLibrary(
+            storage: storage,
+            onChanged: () {},
+            onToast: errors.add,
+            fetch: (_) async => source.rawYaml,
+            applyActiveProfile: () async => fail('local apply'),
+            commitRemote: (change, active) async {
+              if (change.apply) applied.add(active?.id);
+              return '${int.parse(change.revision) + 1}';
+            },
+          )..connect(
+            ProfileCatalog(
+              revision: '1',
+              activeProfileId: 'a',
+              profiles: [source, _subscription('b')],
+            ),
+          );
       await web.save(profileId: 'a', name: 'changed');
       await web.save(profileId: 'b', rawYaml: source.rawYaml);
       await web.update('b');
@@ -253,8 +276,78 @@ void main() {
       await web.update('a');
       await web.save(profileId: 'a', rawYaml: source.rawYaml);
       await web.select('a');
-      expect(applied, hasLength(3));
+      expect(applied, ['a', 'a', 'a']);
       expect(errors, isEmpty);
+    },
+  );
+
+  test(
+    'a stale catalog or metadata form cannot overwrite a newer server edit',
+    () async {
+      final original = _subscription('a');
+      final web =
+          ProfileLibrary(
+            storage: storage,
+            onChanged: () {},
+            onToast: errors.add,
+            applyActiveProfile: () async => fail('local apply'),
+            commitRemote: (change, active) async => '2',
+          )..connect(
+            ProfileCatalog(
+              revision: '1',
+              activeProfileId: '',
+              profiles: [original],
+            ),
+          );
+      expect(web.activeProfileOrNull, isNull);
+      await web.save(profileId: 'a', name: 'updated');
+      expect(
+        await web.acceptRemote(
+          const ProfileCatalog(
+            revision: 'old',
+            activeProfileId: '',
+            profiles: [],
+          ),
+          '1',
+        ),
+        isFalse,
+      );
+      await expectLater(
+        web.save(profileId: 'a', name: 'stale', expectedMetadata: original),
+        throwsA(isA<CoreException>()),
+      );
+      expect(web.profiles.single.name, 'updated');
+      expect(web.activeProfileOrNull, isNull);
+    },
+  );
+
+  test(
+    'a download from an expired session cannot replace a reconnected profile',
+    () async {
+      final pending = Completer<String>();
+      final web = ProfileLibrary(
+        storage: storage,
+        onChanged: () {},
+        onToast: errors.add,
+        fetch: (_) => pending.future,
+        applyActiveProfile: () async => fail('local apply'),
+        commitRemote: (_, _) async => fail('stale write'),
+      );
+      final original = _subscription('a');
+      final catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'a',
+        profiles: [original],
+      );
+      web.connect(catalog);
+      final update = web.update('a');
+      web.disconnect(clear: true);
+      expect(web.profiles, isEmpty);
+      web.connect(catalog);
+      pending.complete('rules: []');
+      expect(await update, isFalse);
+      expect(web.activeProfileOrNull, same(original));
+      expect(web.updatingProfiles, isEmpty);
     },
   );
 

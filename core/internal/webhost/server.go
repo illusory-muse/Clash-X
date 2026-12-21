@@ -116,6 +116,28 @@ func startupConfigPath(home, explicit string) (string, error) {
 	return initial, nil
 }
 
+func webStartup(home, explicit string) (store *cxcore.WebProfiles, configPath string, fallback []byte, err error) {
+	store, err = cxcore.OpenWebProfiles(home, explicit != "", func(raw string) bool {
+		_, err := parseSubscriptionURL(raw)
+		return err == nil
+	})
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if store.HasRuntime() {
+		return store, filepath.Join(home, cxcore.ProfilesFile), nil, nil
+	}
+	configPath, err = startupConfigPath(home, explicit)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	fallback, err = os.ReadFile(configPath)
+	if err == nil && (explicit != "" || configPath != filepath.Join(home, activeConfigName)) {
+		fallback = ensureWebDefaults(fallback)
+	}
+	return store, configPath, fallback, err
+}
+
 // Run serves an embedded Flutter build and the local core until shutdown.
 func Run(args []string, files fs.FS) int {
 	flags := flag.NewFlagSet("clashx-web", flag.ContinueOnError)
@@ -152,7 +174,7 @@ func Run(args []string, files fs.FS) int {
 		return 2
 	}
 
-	configPath, err := startupConfigPath(absHome, *configFlag)
+	profiles, configPath, raw, err := webStartup(absHome, *configFlag)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot prepare config: %v\n", err)
 		return 2
@@ -180,20 +202,17 @@ func Run(args []string, files fs.FS) int {
 		fmt.Fprintf(os.Stderr, "WARN: seed geodata failed: %v\n", err)
 	}
 	constant.SetHomeDir(absHome)
-	constant.SetConfig(configPath)
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot read config: %v\n", err)
-		return 2
+	if profiles.HasRuntime() {
+		// The JSON library is not a Mihomo path configuration.
+		constant.SetConfig(filepath.Join(absHome, "config.yaml"))
+	} else {
+		constant.SetConfig(configPath)
 	}
 	var activePath string
 	if *configFlag == "" {
 		activePath = filepath.Join(absHome, activeConfigName)
 	}
-	if configPath != activePath {
-		raw = ensureWebDefaults(raw)
-	}
-	if err := cxcore.StartWithConfigStore(raw, coreAddr, coreSecret, activePath); err != nil {
+	if err := profiles.Start(raw, coreAddr, coreSecret, activePath); err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: %v\n", err)
 		return 2
 	}
@@ -209,6 +228,7 @@ func Run(args []string, files fs.FS) int {
 		CoreAddr:    coreAddr,
 		CoreSecret:  coreSecret,
 		LoginSecret: loginSecret,
+		Profiles:    profiles,
 	})
 	server := &http.Server{
 		Handler:           handler,

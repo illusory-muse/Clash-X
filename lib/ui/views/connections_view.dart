@@ -131,9 +131,8 @@ class _NetworkBadge extends StatelessWidget {
 }
 
 class _ChainBadge extends StatelessWidget {
-  const _ChainBadge({required this.item, this.compact = false});
+  const _ChainBadge({required this.item});
   final ConnectionItem item;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -148,7 +147,6 @@ class _ChainBadge extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: context.text(size: 11, weight: FontWeight.w500, color: fg),
     );
-    if (compact) return Flexible(child: label);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
@@ -156,6 +154,28 @@ class _ChainBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
       ),
       child: label,
+    );
+  }
+}
+
+class _ConnectionTraffic extends StatelessWidget {
+  const _ConnectionTraffic({required this.item});
+
+  final ConnectionItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        Text(
+          '↓ ${formatBytes(item.download)} / ↑ ${formatBytes(item.upload)}',
+          style: context.text(size: 11, color: context.cx.text3, mono: true),
+        ),
+        _ChainBadge(item: item),
+      ],
     );
   }
 }
@@ -196,22 +216,7 @@ class _DesktopConnRow extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 6),
-                Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    Text(
-                      '↓ ${formatBytes(item.download)} / ↑ ${formatBytes(item.upload)}',
-                      style: context.text(
-                        size: 11,
-                        color: cx.text3,
-                        mono: true,
-                      ),
-                    ),
-                    _ChainBadge(item: item),
-                  ],
-                ),
+                _ConnectionTraffic(item: item),
               ],
             ),
           ),
@@ -258,23 +263,8 @@ class _MobileConnRow extends StatelessWidget {
                     mono: true,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Text(
-                      '↓${formatBytes(item.download)}',
-                      style: context.text(
-                        size: 11,
-                        color: cx.text3,
-                        mono: true,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text('·', style: context.text(size: 11, color: cx.text3)),
-                    const SizedBox(width: 5),
-                    _ChainBadge(item: item, compact: true),
-                  ],
-                ),
+                const SizedBox(height: 6),
+                _ConnectionTraffic(item: item),
               ],
             ),
           ),

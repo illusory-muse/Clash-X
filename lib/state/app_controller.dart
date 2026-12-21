@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
+import '../models/profile_catalog.dart';
 import '../services/android_vpn.dart';
 import '../services/key_value_store.dart';
 import '../services/mihomo_api.dart';
@@ -31,19 +32,19 @@ class ToastData {
 }
 
 class ProfileEditSession {
-  ProfileEditSession.edit(Profile profile, String? draft)
-    : id = profile.id,
-      original = profile.rawYaml,
+  ProfileEditSession.edit(this.profile, String? draft)
+    : original = profile.rawYaml,
       initialText = draft ?? profile.rawYaml,
       readOnly = false,
       modified = draft != null && draft != profile.rawYaml;
 
-  ProfileEditSession.preview(this.id, this.initialText)
+  ProfileEditSession.preview(this.profile, this.initialText)
     : original = null,
       readOnly = true,
       modified = false;
 
-  final String id;
+  final Profile profile;
+  String get id => profile.id;
   final String? original;
   final String initialText;
   final bool readOnly;
@@ -67,6 +68,7 @@ class AppController extends ChangeNotifier {
       settings: _settings,
       profile: () => activeProfileOrNull,
       onChanged: _coreChanged,
+      onWebProfiles: installWebProfiles,
       onError: showToast,
       launcher: launcher,
       writeProxy: writeProxy,
@@ -94,7 +96,7 @@ class AppController extends ChangeNotifier {
     _profiles = ProfileLibrary(
       storage: _storage,
       applyActiveProfile: applyActiveProfile,
-      sharedCore: isWeb,
+      commitRemote: isWeb ? commitWebProfile : null,
       fetch: isWeb
           ? (url) => SubscriptionFetcher.fetchFromServer(url)
           : SubscriptionFetcher.fetch,
@@ -164,8 +166,9 @@ class AppController extends ChangeNotifier {
   ProfileEditSession? get editorSession => _editor;
   bool get editorHasChanges => _editor?.modified ?? false;
   Profile? get editingProfile {
-    final id = _editor?.id;
-    return id == null ? null : _profiles.find(id);
+    final session = _editor;
+    if (session == null) return null;
+    return _profiles.find(session.id) ?? session.profile;
   }
 
   String? get editingProfileId => _editor?.id;
@@ -223,6 +226,7 @@ class AppController extends ChangeNotifier {
   bool _disposed = false;
   bool get _closed => _disposed || _core.closed;
   int _sessionId = 0;
+  bool _readingProfiles = false;
   int _configRevision = 0;
   int? _networkRevision;
   int _pendingModeChanges = 0;
@@ -294,11 +298,11 @@ class AppController extends ChangeNotifier {
     } on CoreException catch (error) {
       showToast(error.message);
     }
-    _profiles.load();
     mixedPort = settings.mixedPort;
     if (isWeb) {
       previewShell = _queryParam('shell');
     } else {
+      _profiles.load();
       final ips = await PlatformAdapter.lanIPv4s();
       if (_closed) return;
       if (ips.isNotEmpty) lanIp = ips.first;
@@ -369,7 +373,12 @@ class AppController extends ChangeNotifier {
             _core.phase == CorePhase.reconfiguring && isAndroid)) {
       _stopSession();
     }
-    if (!supportsProfiles && !_core.reconnecting) _editor = null;
+    if (!supportsProfiles && !_core.reconnecting) {
+      _editor = null;
+      if (isWeb && (_profiles.revision != null || profiles.isNotEmpty)) {
+        _profiles.disconnect(clear: true);
+      }
+    }
     if (_core.phase == CorePhase.stopping && api == null) {
       _resetRuntimeState(keepProxies: isDesktopNative);
     }
@@ -547,6 +556,7 @@ class AppController extends ChangeNotifier {
       if (running) unawaited(fetchConnections(silent: true));
     });
     _proxyTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (isWeb && running) unawaited(_syncWebProfiles());
       if (running && _needsProxyMetadata(activeTab)) {
         unawaited(fetchProxies(silent: true));
       }
@@ -562,6 +572,8 @@ class AppController extends ChangeNotifier {
 
   void _stopSession() {
     _sessionId++;
+    _readingProfiles = false;
+    if (isWeb) _profiles.disconnect(clear: !_core.reconnecting);
     _configRevision++;
     _api = null;
     _networkRevision = null;
@@ -640,6 +652,70 @@ class AppController extends ChangeNotifier {
   // Profiles
   // ---------------------------------------------------------------------------
 
+  @protected
+  void installWebProfiles(ProfileCatalog catalog) {
+    _profiles.connect(catalog);
+  }
+
+  Future<void> _syncWebProfiles() async {
+    final api = _api;
+    final revision = _profiles.revision;
+    if (api == null || revision == null || _readingProfiles || masterBusy) {
+      return;
+    }
+    _readingProfiles = true;
+    final session = _sessionId;
+    try {
+      final catalog = await api.getProfiles(revision: revision);
+      if (_closed || session != _sessionId || catalog == null) return;
+      final previous = activeProfileOrNull;
+      if (!await _profiles.acceptRemote(catalog, revision)) return;
+      if (_closed || session != _sessionId) return;
+      final active = activeProfileOrNull;
+      if (previous?.id == active?.id && previous?.rawYaml == active?.rawYaml) {
+        return;
+      }
+      _proxyStore.invalidate();
+      await Future.wait([
+        fetchConfigs(silent: true),
+        fetchProxies(silent: true),
+      ]);
+    } on ApiException catch (error) {
+      if (session == _sessionId &&
+          error.statusCode != null &&
+          error.statusCode != 401) {
+        showToast(errorText(error));
+      }
+    } finally {
+      if (session == _sessionId) _readingProfiles = false;
+    }
+  }
+
+  @protected
+  Future<String> commitWebProfile(ProfileChange change, Profile? active) async {
+    final session = _sessionId;
+    try {
+      final revision = await _core.commitWebProfile(change, (live) {
+        _syncModeAndPort(live);
+        final tun = live['tun'];
+        if (tun is Map) settings.tunEnabled = tun['enable'] == true;
+        return _runtimeYaml(active, active: true);
+      });
+      if (change.apply && session == _sessionId && running) {
+        _proxyStore.invalidate();
+        _scheduleExitCheck(400);
+        unawaited(fetchConfigs(silent: true));
+        unawaited(fetchProxies(silent: true));
+      }
+      return revision;
+    } on ApiException catch (error) {
+      if (error.statusCode == 409 && session == _sessionId) {
+        unawaited(_syncWebProfiles());
+      }
+      rethrow;
+    }
+  }
+
   Future<void> selectProfile(String id) => _profiles.select(id);
 
   String _runtimeYaml(Profile? profile, {bool active = false}) {
@@ -664,8 +740,7 @@ class AppController extends ChangeNotifier {
         () => _runtimeYaml(activeProfileOrNull, active: true),
       );
     } catch (_) {
-      // A rejected reload leaves the old outbounds live. Web deliberately
-      // does not reapply a local snapshot to the shared server on failure.
+      // A rejected reload leaves the old outbounds live.
       if (session == _sessionId && running) {
         _proxyStore.outboundTypes = previousTypes;
       }
@@ -683,12 +758,14 @@ class AppController extends ChangeNotifier {
     String? url,
     String? rawYaml,
     String? expectedRawYaml,
+    Profile? expectedMetadata,
   }) => _profiles.save(
     profileId: profileId,
     name: name,
     url: url,
     rawYaml: rawYaml,
     expectedRawYaml: expectedRawYaml,
+    expectedMetadata: expectedMetadata,
   );
 
   Future<void> addUrlProfile({required String name, required String url}) =>
@@ -725,7 +802,7 @@ class AppController extends ChangeNotifier {
       showToast('预览失败：${errorText(error)}');
       return;
     }
-    _showEditor(ProfileEditSession.preview(profileId, yaml));
+    _showEditor(ProfileEditSession.preview(profile, yaml));
   }
 
   void _showEditor(ProfileEditSession session) {
@@ -821,6 +898,7 @@ class AppController extends ChangeNotifier {
     if (activeTab == tab) return;
     _closeMobileSearch();
     activeTab = tab;
+    if (isWeb && tab == 'profiles') unawaited(_syncWebProfiles());
     if (tab != 'profiles') _editor = null;
     _publish();
     if (_needsProxyMetadata(tab)) {

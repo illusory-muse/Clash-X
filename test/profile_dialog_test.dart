@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:clashx/app.dart';
 import 'package:clashx/domain/runtime_config.dart';
 import 'package:clashx/models/models.dart';
+import 'package:clashx/models/profile_catalog.dart';
 import 'package:clashx/services/profile_file_picker.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/core_session.dart';
@@ -53,6 +54,20 @@ class _Controller extends AppController {
     notifyListeners();
   }
 
+  void seedWebProfiles() => installWebProfiles(
+    ProfileCatalog(
+      revision: '1',
+      activeProfileId: activeProfileId,
+      profiles: profiles,
+    ),
+  );
+
+  @override
+  Future<String> commitWebProfile(ProfileChange change, Profile? active) async {
+    if (change.apply) await applyActiveProfile();
+    return '${int.parse(change.revision) + 1}';
+  }
+
   @override
   Future<void> applyActiveProfile() async {
     reloads++;
@@ -97,6 +112,7 @@ Future<_Controller> _mount(
     ..activeProfileId = 'test'
     ..activeTab = 'profiles'
     ..loaded = true;
+  if (target == CoreTarget.web) c.seedWebProfiles();
   addTearDown(c.dispose);
   final shell = switch (target) {
     CoreTarget.android => const MobileShell(),
