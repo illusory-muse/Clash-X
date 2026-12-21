@@ -470,6 +470,35 @@ void main() {
     await h.core.shutdown();
   });
 
+  testWidgets(
+    'disabling TUN waits for a slow privileged core before starting the ordinary core',
+    (tester) async {
+      final elevated = _Session()..stopping = Completer<void>();
+      final ordinary = _Session();
+      final h = _Harness(CoreTarget.desktop, [elevated, ordinary]);
+      h.store.value
+        ..proxyEnabled = true
+        ..tunEnabled = true;
+      await h.core.start();
+      final stopped = h.core.toggleMaster();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      expect(h.core.phase, CorePhase.stopping);
+      expect(h.launcher.elevations, [true]);
+      expect(ordinary.starts, 0);
+      elevated.stopping!.complete();
+      await stopped;
+      expect(h.launcher.elevations, [true, false]);
+      expect(h.core.running, isTrue);
+      expect(h.store.value.proxyEnabled, isFalse);
+      expect(h.store.value.tunEnabled, isFalse);
+      expect(h.core.error, isNull);
+      expect(h.errors, isEmpty);
+      await h.core.shutdown();
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
   testWidgets('failed teardown is retried without closing the client twice', (
     tester,
   ) async {

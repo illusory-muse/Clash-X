@@ -13,6 +13,7 @@ Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调�
 ## Windows、macOS 与 Linux
 
 - **进程与端口**：普通启动使用独立进程，`--parent-pid` 约束进程寿命。桌面默认混合端口被占用时可改用空闲端口。验证时同时检查控制 API、混合监听端口和进程是否存活，不能把子进程创建成功等同于 TUN 可用。启动诊断在应用数据目录下的 `core/core.log`；Linux / macOS 提权目录为 `core-elevated`。
+- **macOS**：提权启动通过 AppleScript 返回实际内核 PID，退出时通过本机控制器请求关闭，再确认该进程已退出。不要用能否重新绑定控制端口判断退出。构建时运行 `test/macos_core_process_test.dart`；管理员授权与真实 TUN 路由回收仍需在 Mac 上手动复测。
 - **Windows**：提权通过 [`ShellExecuteExW`](../../lib/services/windows/core_process.dart)，路径和参数分开，保留进程句柄。不要通过 PowerShell 拼接参数列表，含空格、引号或结尾反斜线的路径会被错误拆分。自动测试使用不提权的同一原生路径，实际 UAC 确认、取消和 TUN 路由需要在专用测试桌面另验。
 - **退出**：窗口隐藏和退出是两条路径。退出先在核心仍可连接时还原系统代理，再停止子进程；还原失败时保留核心与窗口供重试，不能强制退出留下指向死端口的代理。Windows 写注册表后同步通知 WinINet，消除后台 isolate 在强制退出时被截断的风险；不要阻塞等待单实例文件锁。macOS 的 `networksetup` 在任一网络服务失败时停止并回滚；取消授权或超时后应确认系统代理已清理。停止或退出失败时不要把未完成的系统代理状态只记在内存里。
 - **平台差异**：Linux 系统代理使用 GNOME `gsettings`，提权依赖 `pkexec` 和可用的授权代理。WSLg 出现渲染问题时可单次使用 `LIBGL_ALWAYS_SOFTWARE=1 flutter run -d linux` 判断是否和 GPU 路径有关。macOS 包含主程序和子进程，两个 Mach-O 都要验证架构，最后再签整个 `.app`。

@@ -6,18 +6,21 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../models/models.dart' show CoreException;
+import 'macos/core_process.dart';
 import 'windows/core_process.dart';
 import 'windows/system_proxy.dart';
 
 class _CoreProc {
-  _CoreProc({this.process, this.windows, required this.elevated});
+  _CoreProc({this.process, this.windows, this.mac, required this.elevated});
 
   final Process? process;
   final WindowsCoreProcess? windows;
+  final MacCoreProcess? mac;
   final bool elevated;
   int? _exitCode;
   int? get exitCode => windows?.exitCode ?? _exitCode;
-  int? get pid => windows?.pid ?? process?.pid;
+  int? get pid => windows?.pid ?? mac?.pid ?? process?.pid;
   bool exiting = false;
   final List<String> output = [];
 
@@ -36,6 +39,10 @@ class PlatformAdapter {
 
   @visibleForTesting
   static Future<List<String>> Function()? lanIPv4sOverride;
+
+  @visibleForTesting
+  static Future<MacCoreProcess> Function(String, List<String>)?
+  macLaunchOverride;
 
   static bool get elevatedUsesSameHome => Platform.isWindows;
 
@@ -151,9 +158,6 @@ class PlatformAdapter {
     }
   }
 
-  static Future<bool> isPortFree(int port) async =>
-      port > 0 && port <= 65535 && await _probePort(port, udp: false) != null;
-
   static Future<int> pickFreePort({
     bool udp = false,
     int? preferred,
@@ -207,11 +211,6 @@ class PlatformAdapter {
       return null;
     }
   }
-
-  static String _shQuote(String value) => "'${value.replaceAll("'", "'\\''")}'";
-
-  static String _appleScriptEscape(String value) =>
-      value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 
   static List<String> coreArguments({
     required String homeDir,
@@ -292,23 +291,10 @@ class PlatformAdapter {
       return;
     }
 
-    if (Platform.isMacOS) {
-      final command = [binary, ...args].map(_shQuote).join(' ');
-      final logPath = p.join(homeDir, 'elevated.log');
-      final shell = '$command > ${_shQuote(logPath)} 2>&1 &';
-      final script =
-          'do shell script "${_appleScriptEscape(shell)}" with administrator privileges';
-      final ProcessResult res;
-      try {
-        res = await Process.run('osascript', ['-e', script]);
-      } on ProcessException catch (e) {
-        throw Exception('无法请求管理员权限：${e.message}');
-      }
-      if (res.exitCode != 0) {
-        final msg = '${res.stderr}'.trim();
-        throw Exception(msg.isNotEmpty ? '管理员授权失败：$msg' : '管理员授权被取消');
-      }
-      _procs[controller] = _CoreProc(elevated: true);
+    final macLaunch = macLaunchOverride;
+    if (Platform.isMacOS || macLaunch != null) {
+      final mac = await (macLaunch ?? MacCoreProcess.start)(binary, args);
+      _procs[controller] = _CoreProc(mac: mac, elevated: true);
       return;
     }
 
@@ -360,26 +346,32 @@ class PlatformAdapter {
     return entry;
   }
 
-  static Future<void> _requestShutdown(
+  static Future<int?> _requestShutdown(
     String controller,
     String secret, {
-    Duration timeout = const Duration(seconds: 2),
+    required Duration timeout,
   }) async {
-    final base = controller.startsWith('http')
-        ? controller
-        : 'http://$controller';
-    final client = HttpClient()..connectionTimeout = timeout;
+    final client = HttpClient()
+      ..connectionTimeout = timeout
+      ..findProxy = (_) => 'DIRECT';
+    Future<int> send() async {
+      final request = await client.postUrl(
+        Uri.http(controller, '/cx/shutdown'),
+      );
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $secret');
+      final response = await request.close();
+      await response.drain<void>();
+      return response.statusCode;
+    }
+
     try {
-      final request = await client
-          .postUrl(Uri.parse('$base/cx/shutdown'))
-          .timeout(timeout);
-      if (secret.isNotEmpty) {
-        request.headers.set('Authorization', 'Bearer $secret');
-      }
-      final response = await request.close().timeout(timeout);
-      await response.drain<void>().timeout(timeout);
-    } catch (_) {
-      // The core may already be gone; fall back to the process handle below.
+      return await send().timeout(timeout);
+    } on IOException {
+      // A closing core may tear down the HTTP connection before replying.
+      return null;
+    } on TimeoutException {
+      return null;
     } finally {
       client.close(force: true);
     }
@@ -394,31 +386,33 @@ class PlatformAdapter {
     if (entry == null) return;
     entry.exiting = true;
     final windows = entry.windows;
-    if (entry.exitCode == null) {
-      await _requestShutdown(
+    final mac = entry.mac;
+    if (entry.exitCode == null && (mac == null || !await mac.exited)) {
+      final status = await _requestShutdown(
         controller,
         secret,
         timeout: fast
             ? const Duration(milliseconds: 350)
             : const Duration(seconds: 2),
       );
-      final proc = entry.process;
-      if (proc == null) {
-        // macOS launches via AppleScript, which doesn't return a process handle.
-        final port = Uri.parse('http://$controller').port;
+      if (mac != null) {
+        if (status != null &&
+            status != HttpStatus.noContent &&
+            !await mac.exited) {
+          throw CoreException('提权内核未接受退出请求（HTTP $status），请重试');
+        }
+        await mac.waitForExit();
+      } else if (windows != null) {
         final elapsed = Stopwatch()..start();
         final timeout = Duration(milliseconds: fast ? 500 : 2000);
-        while (identical(_procs[controller], entry)) {
-          final stopped = windows != null
-              ? windows.exited
-              : await isPortFree(port);
-          if (stopped) break;
+        while (identical(_procs[controller], entry) && !windows.exited) {
           if (elapsed.elapsed >= timeout) {
-            throw TimeoutException('等待提权内核退出超时');
+            throw CoreException('等待提权内核退出超时，请稍后重试');
           }
           await Future<void>.delayed(const Duration(milliseconds: 50));
         }
       } else {
+        final proc = entry.process!;
         try {
           await proc.exitCode.timeout(
             Duration(milliseconds: fast ? 650 : 1800),
@@ -527,7 +521,7 @@ class PlatformAdapter {
     }
     final commands = <String>[];
     for (final service in lines) {
-      final q = _shQuote(service);
+      final q = macShellQuote(service);
       if (enable) {
         commands.add('networksetup -setwebproxy $q $host $port');
         commands.add('networksetup -setsecurewebproxy $q $host $port');
@@ -538,11 +532,10 @@ class PlatformAdapter {
         commands.add('networksetup -setsocksfirewallproxystate $q off');
       }
     }
-    final script =
-        'do shell script "set -e; ${_appleScriptEscape(commands.join('; '))}" with administrator privileges';
+    final script = macAdminScript("set -e; ${commands.join('; ')}");
     final ProcessResult res;
     try {
-      res = await Process.run('osascript', ['-e', script]);
+      res = await Process.run('/usr/bin/osascript', ['-e', script]);
     } on ProcessException catch (e) {
       throw Exception('设置系统代理失败：${e.message}');
     }

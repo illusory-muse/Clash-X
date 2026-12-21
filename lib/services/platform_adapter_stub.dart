@@ -16,8 +16,6 @@ class PlatformAdapter {
     String host = '127.0.0.1',
   }) => throw UnsupportedError('Web 端不分配本地端口');
 
-  static Future<bool> isPortFree(int port) async => true;
-
   static Future<String> appDataDir() async => '';
 
   static Future<void> ensureDir(String path) async {}

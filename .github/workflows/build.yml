@@ -146,6 +146,7 @@ jobs:
           codesign --force --sign - "$app/Contents/MacOS/clashx-core"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
+          CLASHX_CORE_BIN="$PWD/$app/Contents/MacOS/clashx-core" flutter test --no-pub test/macos_core_process_test.dart
           mkdir -p dist
           dest="dist/Clash-X-$APP_VERSION-$TARGET"
           ditto -c -k --keepParent "$app" "$dest.zip"
