@@ -43,7 +43,7 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
   fi
   badging="$("$tools/aapt" dump badging "$dst")"
   expected="package: name='com.clashx.app' versionCode='$((build + offset))' versionName='$version'"
-  if [[ "$badging" != "$expected"$'\n'* ]] ||
+  if [[ "$badging" != "$expected"* ]] ||
      ! grep -Fqx "native-code: '$abi'" <<< "$badging"; then
     echo "APK 包名、版本或 ABI 不匹配: $abi" >&2
     exit 1
