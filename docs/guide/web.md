@@ -6,10 +6,10 @@ Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接�
 
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.3.3-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.3.4-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.3.3-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.3.4-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 
@@ -35,22 +35,43 @@ tar -xzf Clash-X-0.3.3-web-linux-amd64.tar.gz
 
 ## Docker
 
-v0.3.3 起可在 Linux amd64 上用 Docker 运行同一个自带 Web 页面和内核的服务，不需要另装运行时依赖。镜像为 `ghcr.io/myflv/clash-x:0.3.3`，也提供 `latest` 标签；版本标签适合长期部署。镜像以非 root 的 UID/GID `10001` 运行，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`，已包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 下的许可文件。不要用 `--privileged` 或 `--network host` 启动，也不要暴露混合代理端口到公网。
+v0.3.4 起可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务，不需要另装运行时依赖。镜像为 `ghcr.io/myflv/clash-x:0.3.4`，也提供 `latest` 标签。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据与 `/usr/share/licenses/Clash-X/` 许可文件。
 
-```bash
-docker volume create clash-x-data
-docker run -d --name clash-x --restart unless-stopped \
-  -p 127.0.0.1:8080:8080 \
-  -e CLASHX_SECRET="$(openssl rand -hex 24)" \
-  -e CLASHX_PUBLIC_URL="http://127.0.0.1:8080" \
-  -v clash-x-data:/data \
-  ghcr.io/myflv/clash-x:0.3.3
-docker logs clash-x
+**容器默认直接以 `root`（UID 0）运行。** 这不是为了写入数据，而是为了让 `cap_add: NET_ADMIN` 提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 在容器内使用虚拟网卡（TUN）。Docker 的 `cap_add` 不会让这里的非 root 进程获得有效能力。仍然不需要 `privileged: true`；只授予 `NET_ADMIN` 和 TUN 设备即可。宿主机没有 `/dev/net/tun` 时先启用 TUN 内核模块，并先在测试环境确认能恢复网络。
+
+下面 Compose 与旧 `mihomo-ui` 部署结构一致，可直接在服务器上创建 `docker-compose.yml`：
+
+```yaml
+services:
+  clash-x:
+    image: ghcr.io/myflv/clash-x:0.3.4
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - TZ=Asia/Shanghai
+      - CLASHX_WEB_LISTEN=0.0.0.0:7080
+      - CLASHX_SECRET=请替换为固定随机密钥
+      - CLASHX_PUBLIC_URL=http://服务器IP:7080
+    volumes:
+      - ./data:/data/mihomo-ui
 ```
 
-容器首次启动会在卷中生成 `/data/config.yaml` 和地理数据，日志会打印登录链接。把命令中的 `CLASHX_SECRET` 换成长时间固定的随机值，否则重建容器会改变密钥并使旧登录 Cookie 失效；不要把真实密钥提交到仓库。映射到其他主机端口或域名时同步修改 `CLASHX_PUBLIC_URL`；HTTPS 反向代理后填写外部 HTTPS 地址并保留 WebSocket 升级头。如果改用主机目录挂载，请先准备目录并设为 `sudo chown 10001:10001 .clash-x-data`，再挂载 `-v "$PWD/.clash-x-data:/data"`。浏览器保存的配置列表仍位于浏览器本地，只有 `/data` 是服务端持久数据。
+```bash
+docker compose up -d
+docker compose logs -f
+```
 
-镜像健康检查请求容器内 `http://127.0.0.1:8080/`。更新时先备份卷或 `config.yaml`，停止并删除旧容器，拉取新版本标签后以相同的卷、端口、密钥和环境变量重新创建；不要升级时删除数据卷。镜像只封装发布归档中的 `clashx-web`，本地构建方法见[构建说明](../development/build.md)。
+`network_mode: host` 已共享宿主机网络，不需要再写 `ports`，`ports` 在该模式下会被 Docker 忽略。用服务器实际 IP 或域名替换 `CLASHX_PUBLIC_URL`；`CLASHX_SECRET` 请用 `openssl rand -hex 24` 生成后固定保存，不要把真实值提交到仓库。首次启动可在日志中查看登录链接，登录后使用 `http://服务器IP:7080/`。容器默认时区已是 `Asia/Shanghai`，显式写入环境变量便于迁移。
+
+数据目录默认是 `/data/mihomo-ui`，首次启动会生成 `config.yaml`、地理数据和缓存；如果数据目录根下已有 `/data/config.yaml`（v0.3.3 的 `/data` 卷布局），入口脚本会继续使用 `/data`。为兼容旧 Compose，未设置 `CLASHX_WEB_LISTEN` 时会读取 `UI_LISTEN`，未设置 `CLASHX_SECRET` 时会读取 `UI_PASSWORD`；后两个新变量更明确，建议新部署直接使用，弱密码会降低控制台安全性。只兼容旧环境变量和挂载路径，不保证旧 `mihomo-ui` 的数据文件与 Clash-X 通用；升级前先备份，最好挂载新的空目录。
+
+TUN 会在服务器网络命名空间中创建网卡、修改路由和 DNS，`network_mode: host` 时影响宿主机。确认服务器能通过其他方式登录并准备好恢复方法，不要在远程生产机上直接试错。Web 控制台监听 `7080` 等端口后，防火墙只应允许可信来源；公网使用请放在 HTTPS 反向代理后。不要把 Mihomo 混合代理端口或控制 API 暴露到公网。如果只需要 Web 控制台而不使用 TUN，可以去掉 `network_mode: host`、`cap_add`、`/dev/net/tun`，只保留 `-p 127.0.0.1:7080:8080` 之类的端口映射；容器仍会以 root 运行，但不需要额外内核能力。
+
+镜像健康检查请求容器内 `http://127.0.0.1:8080/`。验证 TUN 是否生效可在容器启动并开启虚拟网卡后检查日志及容器网络接口；切换节点、修改配置或关闭虚拟网卡前确认 Web 连接仍可用。升级时保留数据目录和固定的 `CLASHX_SECRET`，停止并删除旧容器后用新版本标签重建；不要删除数据目录。本地构建方法见[构建说明](../development/build.md)。
 
 ## 远程访问
 

@@ -108,6 +108,7 @@ jobs:
           mkdir -p "$context"
           tar -xzf "artifacts/artifact-web/$PREFIX-web-linux-amd64.tar.gz" -C "$context"
           cp Dockerfile LICENSE THIRD_PARTY_NOTICES.md "$context/"
+          cp docker/entrypoint.sh "$context/"
           cp -R licenses "$context/licenses"
           image="ghcr.io/${GH_REPO,,}"
           version="${TAG#v}"
@@ -133,8 +134,9 @@ jobs:
             sleep 1
           done
           test "$ready" = 1
-          test "$(docker exec clashx-image-smoke id -u)" = 10001
+          test "$(docker exec clashx-image-smoke id -u)" = 0
           test "$(docker exec clashx-image-smoke test -r /usr/share/licenses/Clash-X/LICENSE && echo ok)" = ok
+          test "$(docker exec clashx-image-smoke test -s /data/mihomo-ui/config.yaml && echo ok)" = ok
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           docker push "$image:$version"
           docker push "$image:latest"
