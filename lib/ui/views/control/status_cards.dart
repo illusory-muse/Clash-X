@@ -430,7 +430,7 @@ class _MobileTrafficCard extends StatelessWidget {
             children: [
               _TrafficLegendRow(
                 dotColor: cx.accent,
-                label: '↓',
+                label: '下载',
                 value: downUnit.value,
                 unit: downUnit.unit,
                 weight: FontWeight.w600,
@@ -438,7 +438,7 @@ class _MobileTrafficCard extends StatelessWidget {
               const SizedBox(height: 4),
               _TrafficLegendRow(
                 dotColor: cx.accent2.withValues(alpha: 0.85),
-                label: '↑',
+                label: '上传',
                 value: upUnit.value,
                 unit: upUnit.unit,
                 weight: FontWeight.w500,

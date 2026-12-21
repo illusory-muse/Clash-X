@@ -162,10 +162,10 @@ void main() {
         expect(find.textContaining('个节点'), findsNothing);
         expect(find.textContaining('更新于'), findsNothing);
         if (mobile) {
-          expect(find.text('↓'), findsOneWidget);
-          expect(find.text('↑'), findsOneWidget);
-          expect(find.text('下载'), findsNothing);
-          expect(find.text('上传'), findsNothing);
+          expect(find.text('↓'), findsNothing);
+          expect(find.text('↑'), findsNothing);
+          expect(find.text('下载'), findsOneWidget);
+          expect(find.text('上传'), findsOneWidget);
           final lanCard = find.ancestor(
             of: find.text('内网 IP'),
             matching: find.byType(GlassCard),
