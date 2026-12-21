@@ -16,6 +16,8 @@ import (
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 	"github.com/sirupsen/logrus"
+
+	"clashx/core/internal/netrefresh"
 )
 
 // Mihomo v1.19.35 exports only asynchronous ReCreateServer. Reuse its
@@ -26,9 +28,11 @@ import (
 func controllerRouter(debug bool, secret, dohServer string, cors route.Cors) *chi.Mux
 
 type controller struct {
-	server *http.Server
-	cancel context.CancelFunc
-	done   chan struct{}
+	server            *http.Server
+	cancel            context.CancelFunc
+	done              chan struct{}
+	network           *netrefresh.Coordinator
+	stopNetworkEvents func()
 }
 
 // Server.Close excludes hijacked connections. Only take ownership after a
@@ -81,10 +85,10 @@ func Start(data []byte, addr, secret string) error {
 	}
 	cfg.Controller.ExternalController = addr
 	cfg.Controller.Secret = secret
-	return startCore(cfg, false)
+	return startCore(cfg, false, nil)
 }
 
-func startCore(cfg *config.Config, mobile bool) error {
+func startCore(cfg *config.Config, mobile bool, networkHook func()) error {
 	coreMu.Lock()
 	defer coreMu.Unlock()
 	if currentController != nil {
@@ -118,6 +122,21 @@ func startCore(cfg *config.Config, mobile bool) error {
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
+	ctrl.network = netrefresh.NewCoordinator(netrefresh.Options{
+		OnRefresh: func(reason string) {
+			refreshNetworkState(reason, networkHook)
+		},
+	})
+	if !mobile {
+		stopEvents, err := startPlatformNetworkEvents(func(reason string) {
+			ctrl.network.Trigger(reason)
+		})
+		if err != nil {
+			logrus.Warnf("[ClashX] network change monitor unavailable: %v", err)
+		} else {
+			ctrl.stopNetworkEvents = stopEvents
+		}
+	}
 	currentController = ctrl
 	go func() {
 		defer close(ctrl.done)
@@ -132,6 +151,11 @@ func stopController() {
 	if currentController == nil {
 		return
 	}
+	if currentController.stopNetworkEvents != nil {
+		currentController.stopNetworkEvents()
+		currentController.stopNetworkEvents = nil
+	}
+	currentController.network.Close()
 	currentController.cancel()
 	if err := currentController.server.Close(); err != nil {
 		logrus.Warnf("关闭控制服务失败: %v", err)

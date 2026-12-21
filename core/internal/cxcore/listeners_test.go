@@ -46,7 +46,7 @@ func TestMixedListenerConflictAndRecovery(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					return ApplyMobileConfig(cfg)
+					return ApplyMobileConfig(cfg, nil)
 				}
 				if err := start(); err == nil {
 					t.Fatalf("reported success while %s port was occupied", proto)

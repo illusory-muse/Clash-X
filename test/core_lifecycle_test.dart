@@ -62,8 +62,11 @@ class _Api extends MihomoApi {
   @override
   Future<void> cxSetMode(String value) => mode(value);
 
+  Map<String, dynamic> info = {};
+  int exitChecks = 0;
+
   @override
-  Future<Map<String, dynamic>> getCxInfo() async => {};
+  Future<Map<String, dynamic>> getCxInfo() async => info;
 
   final proxies = <String, dynamic>{};
   final connections = <String, dynamic>{};
@@ -78,8 +81,10 @@ class _Api extends MihomoApi {
   Future<Map<String, dynamic>> getConnections() async => connections;
 
   @override
-  Future<ExitIpInfo> checkExitIp({bool direct = false}) async =>
-      ExitIpInfo(ip: '192.0.2.1', region: 'Test');
+  Future<ExitIpInfo> checkExitIp({bool direct = false}) async {
+    exitChecks++;
+    return ExitIpInfo(ip: '192.0.2.1', region: 'Test');
+  }
 
   @override
   void close() {
@@ -89,13 +94,21 @@ class _Api extends MihomoApi {
 }
 
 class _Streams extends MihomoStreamClient {
+  Uri? networkUri;
+  void Function(Map<String, dynamic> event)? network;
+
   @override
   void start({
     required Uri trafficUri,
     required Uri logsUri,
+    required Uri networkUri,
     required void Function(Map<String, dynamic> event) onTraffic,
     required void Function(Map<String, dynamic> event) onLog,
-  }) {}
+    required void Function(Map<String, dynamic> event) onNetwork,
+  }) {
+    this.networkUri = networkUri;
+    network = onNetwork;
+  }
 }
 
 class _Session extends CoreSession {
@@ -992,6 +1005,50 @@ void main() {
       await c.shutdown();
     },
   );
+
+  testWidgets('core network event refreshes LAN and exit IP without polling', (
+    tester,
+  ) async {
+    final streams = _Streams();
+    final api = _Api()
+      ..info = {
+        'lanIps': ['192.168.1.20'],
+      };
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([WebCoreSession(api)]),
+      storage: MemoryStore(),
+      streams: streams,
+    );
+    addTearDown(c.dispose);
+    await c.connectWeb();
+    await tester.pump();
+    expect(c.lanIp, '192.168.1.20');
+    expect(streams.networkUri?.path, '/cx/network');
+    streams.network!({'revision': 7});
+    await tester.pump();
+    final baselineChecks = api.exitChecks;
+
+    api.info = {
+      'lanIps': ['10.0.0.8'],
+    };
+    streams.network!({'revision': 8, 'reason': 'system'});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(c.lanIp, '10.0.0.8');
+    expect(api.exitChecks, greaterThan(baselineChecks));
+    expect(c.logs.visible.last.message, '检测到网络变化，已刷新内核网络与 DNS 缓存');
+    expect(c.running, isTrue);
+
+    api.info = {
+      'lanIps': ['172.16.0.9'],
+    };
+    streams.network!({'revision': 1});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(c.lanIp, '172.16.0.9');
+    await c.shutdown();
+  });
 
   testWidgets('Web startup timeout uses an actionable message', (tester) async {
     final never = Completer<String>();

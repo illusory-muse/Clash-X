@@ -223,6 +223,7 @@ class AppController extends ChangeNotifier {
   bool get _closed => _disposed || _core.closed;
   int _sessionId = 0;
   int _configRevision = 0;
+  int? _networkRevision;
   int _pendingModeChanges = 0;
 
   Profile get activeProfile => activeProfileOrNull!;
@@ -451,16 +452,48 @@ class AppController extends ChangeNotifier {
       final info = await api.getCxInfo();
       if (session != _sessionId || _closed) return;
       if (info != null) {
-        final lans =
-            (info['lanIps'] as List?)?.whereType<String>().toList() ?? [];
-        if (lans.isNotEmpty) lanIp = lans.first;
-        _syncMixedPort(info['mixedPort']);
+        _applyCoreInfo(info);
       } else if (!isWeb) {
         final ips = await PlatformAdapter.lanIPv4s();
         if (session != _sessionId || _closed) return;
         if (ips.isNotEmpty) lanIp = ips.first;
       }
     } catch (_) {}
+  }
+
+  void _applyCoreInfo(Map<String, dynamic> info) {
+    final previousLan = lanIp;
+    final previousPort = mixedPort;
+    final lans = (info['lanIps'] as List?)?.whereType<String>().toList() ?? [];
+    if (lans.isNotEmpty) {
+      lanIp = lans.first;
+    } else if (info.containsKey('lanIps')) {
+      lanIp = '—';
+    }
+    _syncMixedPort(info['mixedPort']);
+    if (lanIp != previousLan || mixedPort != previousPort) _publish();
+  }
+
+  void _onNetworkEvent(Map<String, dynamic> event) {
+    final revision = event['revision'];
+    if (revision is! int) return;
+    final previous = _networkRevision;
+    _networkRevision = revision;
+    final reason = event['reason'];
+    if (reason is String && reason.isNotEmpty) {
+      _handleNetworkChange();
+    } else if (previous != null && revision != previous) {
+      _handleNetworkChange();
+    }
+  }
+
+  void _handleNetworkChange() {
+    if (_closed || !running) return;
+    logs.addSystem('检测到网络变化，已刷新内核网络与 DNS 缓存');
+    _exitMonitor.invalidate();
+    unawaited(_refreshInfo());
+    unawaited(fetchConnections(silent: true));
+    _scheduleExitCheck(300);
   }
 
   // ---------------------------------------------------------------------------
@@ -472,10 +505,12 @@ class AppController extends ChangeNotifier {
     _streams.start(
       trafficUri: api.wsUri('/traffic'),
       logsUri: api.wsUri('/logs', {'level': 'info'}),
+      networkUri: api.wsUri('/cx/network'),
       onTraffic: (event) {
         if (_traffic.accept(event)) _publish();
       },
       onLog: logs.accept,
+      onNetwork: _onNetworkEvent,
     );
   }
 
@@ -502,6 +537,7 @@ class AppController extends ChangeNotifier {
     _sessionId++;
     _configRevision++;
     _api = null;
+    _networkRevision = null;
     _unifiedDelay = false;
     _exitMonitor.invalidate();
     _streams.stop();

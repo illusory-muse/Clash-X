@@ -6,23 +6,29 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 class MihomoStreamClient {
   _LiveChannel? _traffic;
   _LiveChannel? _logs;
+  _LiveChannel? _network;
 
   void start({
     required Uri trafficUri,
     required Uri logsUri,
+    required Uri networkUri,
     required void Function(Map<String, dynamic> event) onTraffic,
     required void Function(Map<String, dynamic> event) onLog,
+    required void Function(Map<String, dynamic> event) onNetwork,
   }) {
     stop();
     _traffic = _LiveChannel(trafficUri, onTraffic)..connect();
     _logs = _LiveChannel(logsUri, onLog)..connect();
+    _network = _LiveChannel(networkUri, onNetwork)..connect();
   }
 
   void stop() {
     _traffic?.close();
     _logs?.close();
+    _network?.close();
     _traffic = null;
     _logs = null;
+    _network = null;
   }
 }
 

@@ -65,6 +65,14 @@ def check_service(port: int, login_path: str, web: Path, stack: ExitStack) -> No
                                   'Connection': 'Upgrade', 'Upgrade': 'websocket',
                                   'Sec-WebSocket-Version': '13',
                                   'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
+    request('/api/cx/network', 403, {**session, 'Connection': 'Upgrade',
+                                     'Upgrade': 'websocket',
+                                     'Sec-WebSocket-Version': '13',
+                                     'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
+    request('/api/cx/network', 101, {**session, 'Origin': f'http://127.0.0.1:{port}',
+                                     'Connection': 'Upgrade', 'Upgrade': 'websocket',
+                                     'Sec-WebSocket-Version': '13',
+                                     'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
 
     # Keep an ordinary streaming request active across SIGTERM. Unlike a
     # WebSocket, it counts as an in-flight request during server shutdown.

@@ -15,3 +15,47 @@ diff --git a/component/dialer/dialer.go b/component/dialer/dialer.go
 @@ -196 +198 @@
 -		if DefaultSocketHook != nil {
 +		if SocketHookActive.Load() {
+--- a/dns/patch_android.go
++++ b/dns/patch_android.go
+@@ -5,0 +6,2 @@
++	"sync"
++
+@@ -9 +11,4 @@
+-var systemResolver []dnsClient
++var (
++	systemResolverMu sync.RWMutex
++	systemResolver   []dnsClient
++)
+@@ -17,2 +22,7 @@
+-	if len(addr) == 0 {
+-		systemResolver = nil
++	var next []dnsClient
++	if len(addr) > 0 {
++		ns := make([]NameServer, 0, len(addr))
++		for _, d := range addr {
++			ns = append(ns, NameServer{Addr: d})
++		}
++		next = transform(ns, nil)
+@@ -20,7 +30,3 @@
+-
+-	ns := make([]NameServer, 0, len(addr))
+-	for _, d := range addr {
+-		ns = append(ns, NameServer{Addr: d})
+-	}
+-
+-	systemResolver = transform(ns, nil)
++	systemResolverMu.Lock()
++	systemResolver = next
++	systemResolverMu.Unlock()
+@@ -30 +36,4 @@
+-	return systemResolver, nil
++	systemResolverMu.RLock()
++	clients := append([]dnsClient(nil), systemResolver...)
++	systemResolverMu.RUnlock()
++	return clients, nil
+@@ -34 +43,4 @@
+-	for _, r := range systemResolver {
++	systemResolverMu.RLock()
++	clients := append([]dnsClient(nil), systemResolver...)
++	systemResolverMu.RUnlock()
++	for _, r := range clients {

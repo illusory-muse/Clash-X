@@ -12,6 +12,7 @@ import java.io.FileInputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The same service runs a local core or a foreground VPN, never both. */
 class ClashXVpnService : VpnService() {
@@ -19,7 +20,9 @@ class ClashXVpnService : VpnService() {
     private var stopping = false
 
     private var traffic: VpnTrafficMonitor? = null
+    private val networkRefreshQueued = AtomicBoolean(false)
     private lateinit var notifications: VpnNotificationController
+    private lateinit var networkMonitor: NetworkChangeMonitor
 
     private var homeDir = ""
     private var configPath = ""
@@ -32,6 +35,7 @@ class ClashXVpnService : VpnService() {
         super.onCreate()
         notifications = VpnNotificationController(this)
         notifications.createChannel()
+        networkMonitor = NetworkChangeMonitor(this) { notifyNetworkChanged() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -114,9 +118,21 @@ class ClashXVpnService : VpnService() {
     }
 
     private fun stopNative() {
+        networkMonitor.stop()
         traffic?.close()
         traffic = null
         NativeCore.stop()
+    }
+
+    private fun notifyNetworkChanged() {
+        if (stopping || !CoreRuntime.current.running) return
+        if (!networkRefreshQueued.compareAndSet(false, true)) return
+        operations.execute {
+            networkRefreshQueued.set(false)
+            if (!stopping && CoreRuntime.current.running) {
+                NativeCore.onNetworkChanged()
+            }
+        }
     }
 
     /** Called from Go via JNI while the VPN TUN is active (CMFA resolver). */
@@ -183,6 +199,7 @@ class ClashXVpnService : VpnService() {
         if (!error.isNullOrEmpty()) throw IllegalStateException(error)
         val snapshot = CoreRuntime(running = true, started = true, vpnActive = useVpn)
         CoreRuntime.current = snapshot
+        networkMonitor.start()
         if (useVpn) {
             // Re-assert foreground after native success: an earlier queued OFF
             // command may have hidden the notification while this ON waited.

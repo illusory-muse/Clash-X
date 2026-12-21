@@ -13,6 +13,7 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](http
 | 操作和状态 | [`AppScope`](../../lib/ui/app_scope.dart) 提供 [`AppController`](../../lib/state/app_controller.dart)。控制器协调功能，不直接实现文件、网络、插件或进程操作。 |
 | 配置、节点、连接、日志、速度、出口 | [`state/features`](../../lib/state/features/) 按功能管理快照、更新、失效和通知。日志有独立的批量刷新和筛选通知，不靠整页重新渲染追踪每条消息。 |
 | 平台会话 | [`state/core`](../../lib/state/core/) 的 `CoreLauncher` 创建会话，`CoreLifecycle` 串行调度启动、重配置与停止，`CoreSupervisor` 检查当前会话是否健康。 |
+| 网络变化与刷新 | 平台适配器只上报“网络发生变化”；Go 的 `cxcore`/`netrefresh` 负责合并事件、刷新 Mihomo 缓存与 DNS，再通过 `/cx/network` WebSocket 推送；Flutter 只同步界面状态。 |
 | 数据与转换 | [`models`](../../lib/models/) 定义数据结构；[`domain`](../../lib/domain/) 生成运行时 YAML、解析节点和连接、计算重启退避。这里不访问 Flutter 或平台插件。 |
 | 外部接口 | [`services`](../../lib/services/) 封装 REST、WebSocket、订阅、持久化、文件选择、托盘及平台适配。Windows 的原生进程和系统代理代码在 `services/windows/`。 |
 
@@ -25,6 +26,13 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](http
 - **Web**：[`clashx-web`](../../core/cmd/clashx-web/) 内嵌 Flutter 构建目录。[`webhost`](../../core/internal/webhost/) 提供静态资源、登录和同源 `/api/` 反向代理。浏览器断开不会停止服务，也不能调用 `/api/cx/shutdown`。
 
 三个入口共享 [`cxcore`](../../core/internal/cxcore/) 的监听器、地理数据和扩展路由。`/cx/info` 返回版本和端口，`/cx/exit-ip` 执行出口探测，`/cx/mode` 处理嵌入模式切换，`/cx/shutdown` 用于受控退出。
+`/cx/network` 是核心事件流，不承担配置写入。
+
+## 网络变化如何处理
+
+- **平台监听**：桌面和 Web 复用 Mihomo 的 `sing-tun` 监听器，再经默认接口监控只保留实际出口网卡或地址变化；Android 在 `ClashXVpnService` 中用 `NetworkChangeMonitor` 监听底层网络，过滤自身 VPN 与启动回放后经 JNI 上报。
+- **核心刷新**：[`internal/netrefresh`](../../core/internal/netrefresh/) 负责非阻塞触发、去抖和最大等待，合并平台事件突发；[`cxcore/network_refresh.go`](../../core/internal/cxcore/network_refresh.go) 清接口缓存、DNS 缓存和解析器连接，Android 额外更新系统 DNS 快照。刷新只由当前运行的核心会话拥有，不关闭现有代理连接。
+- **界面同步**：[`MihomoStreamClient`](../../lib/services/mihomo_stream_client.dart) 订阅 `/cx/network`；Flutter 收到新修订号后重新读取 LAN IP、刷新连接列表并重测出口 IP。界面没有额外的网络状态轮询，核心重启后由新的初始快照重新建立基线。
 
 ## 从配置到内核
 

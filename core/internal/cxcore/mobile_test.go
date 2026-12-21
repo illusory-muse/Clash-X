@@ -73,7 +73,7 @@ func TestMobileTunFailureIsReportedAndLocalCoreCanRecover(t *testing.T) {
 	}
 	// Trigger a real listener error before sing-tun takes ownership of the fd.
 	cfg.General.Tun.DNSHijack = []string{"invalid-address"}
-	if err := ApplyMobileConfig(cfg); err == nil {
+	if err := ApplyMobileConfig(cfg, nil); err == nil {
 		t.Fatal("reported VPN success without a working TUN listener")
 	}
 	local, err := ParseMobileConfig(data, addr, "test", 0)
@@ -81,7 +81,7 @@ func TestMobileTunFailureIsReportedAndLocalCoreCanRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	local.General.MixedPort = freePort(t)
-	if err := ApplyMobileConfig(local); err != nil {
+	if err := ApplyMobileConfig(local, nil); err != nil {
 		t.Fatal(err)
 	}
 	if listener.GetTunConf().Enable || listener.GetPorts().MixedPort != local.General.MixedPort {

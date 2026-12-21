@@ -174,8 +174,6 @@ func updateSystemDNS() {
 				servers = append(servers, net.JoinHostPort(addr, "53"))
 			}
 		}
-		if len(servers) > 0 {
-			dns.UpdateSystemDNS(servers)
-		}
+		dns.UpdateSystemDNS(servers)
 	}
 }

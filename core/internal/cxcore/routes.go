@@ -33,6 +33,7 @@ func RegisterRoutes() {
 			r.Post("/cx/shutdown", handleShutdown)
 			r.Get("/cx/exit-ip", handleExitIP)
 			r.Post("/cx/mode", handleMode)
+			r.Get("/cx/network", handleNetworkEvents)
 		})
 	})
 }

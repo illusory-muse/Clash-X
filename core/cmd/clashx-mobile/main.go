@@ -105,7 +105,12 @@ func startCore(env, vpn unsafe.Pointer, fd int, home, path, controller, secret s
 		return fmt.Errorf("Mihomo 内核启动失败: %w", err)
 	}
 	applying = true
-	return cxcore.ApplyMobileConfig(cfg)
+	return cxcore.ApplyMobileConfig(cfg, updateSystemDNS)
+}
+
+//export Java_com_clashx_core_NativeCore_onNetworkChanged
+func Java_com_clashx_core_NativeCore_onNetworkChanged(env unsafe.Pointer, thiz unsafe.Pointer) {
+	cxcore.NotifyNetworkChanged("android")
 }
 
 //export Java_com_clashx_core_NativeCore_stop
