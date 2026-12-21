@@ -233,6 +233,8 @@ class CoreLifecycle {
         if (_needsLogin) _error = '需要登录：请打开启动日志中的登录链接';
         if (error.statusCode == 404) {
           _error = '未找到 Clash-X Web 后端，请启动 clashx-web 服务';
+        } else if (error.statusCode == null && error.message == '请求超时') {
+          _error = '连接 Clash-X 服务超时，请确认服务仍在运行且未被本机代理拦截';
         }
       }
     } else {

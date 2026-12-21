@@ -993,6 +993,26 @@ void main() {
     },
   );
 
+  testWidgets('Web startup timeout uses an actionable message', (tester) async {
+    final never = Completer<String>();
+    final api = _Api()..version = () => never.future;
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([WebCoreSession(api)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    final connecting = c.connectWeb();
+    await tester.pump(const Duration(seconds: 4));
+    await connecting;
+    expect(c.running, isFalse);
+    expect(c.webNeedsLogin, isFalse);
+    expect(c.coreError, '连接 Clash-X 服务超时，请确认服务仍在运行且未被本机代理拦截');
+    expect(c.coreError, isNot(contains('TimeoutException')));
+    await c.shutdown();
+  });
+
   group('Android', () {
     const channel = MethodChannel('com.clashx/native');
     final messenger =

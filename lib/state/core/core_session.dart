@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../models/models.dart';
@@ -38,8 +40,14 @@ abstract class CoreSession {
   Future<CoreStatus> start(VoidCallback onExit);
 
   Future<CoreStatus> checkHealth() async {
-    final version = await api.getVersion().timeout(const Duration(seconds: 3));
-    return CoreStatus(version);
+    try {
+      final version = await api.getVersion().timeout(
+        const Duration(seconds: 3),
+      );
+      return CoreStatus(version);
+    } on TimeoutException {
+      throw ApiException('请求超时');
+    }
   }
 
   Future<void> applyConfig(String yaml) => api.putConfigsPayload(yaml);
