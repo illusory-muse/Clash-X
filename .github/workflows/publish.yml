@@ -59,7 +59,7 @@ jobs:
             .conclusion == "success"'
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "PREFIX=Clash-X-${tag#v}" >> "$GITHUB_ENV"
-          git checkout --quiet --detach "$TAG"
+          git checkout --quiet --detach "$tag"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           run-id: ${{ inputs.build_run }}
