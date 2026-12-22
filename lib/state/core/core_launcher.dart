@@ -37,7 +37,6 @@ class CoreLauncher {
         ),
         mixedPort: existing.mixedPort,
         settings: settings,
-        attached: true,
         lease: native!.lease,
       );
     }
@@ -72,7 +71,7 @@ class CoreLauncher {
         mixedPort: mixedPort,
         configuredMixedPort: configuredMixedPort,
         lease: native!.lease,
-        initialYaml: yaml,
+        initial: AndroidRuntime(yaml, profile),
         settings: settings,
       );
     }

@@ -76,12 +76,12 @@ func (s *runtimeState) replace(next *config.Config, publish func() error) error 
 	if err := preflightListeners(&previous, next); err != nil {
 		return fmt.Errorf("%w: %v", errListener, err)
 	}
-	err := s.applyConfig(next)
+	err := s.handoff(&previous, next)
 	if err == nil {
 		err = verifyAndPublish(next, publish)
 	}
 	if err != nil {
-		if rollback := s.applyConfig(&previous); rollback != nil {
+		if rollback := s.handoff(next, &previous); rollback != nil {
 			recordExitProxy(nil, nil)
 			return fmt.Errorf("%w: %v", errRestoreRuntime, rollback)
 		}
@@ -173,11 +173,9 @@ func (s *runtimeState) patch(p runtimePatch, publish func() error) error {
 		if p.movesListener() {
 			listener.SetAllowLan(value.AllowLan)
 			listener.SetBindAddress(value.BindAddress)
-			listener.ReCreateHTTP(value.Port, tunnel.Tunnel)
-			listener.ReCreateSocks(value.SocksPort, tunnel.Tunnel)
-			listener.ReCreateRedir(value.RedirPort, tunnel.Tunnel)
-			listener.ReCreateTProxy(value.TProxyPort, tunnel.Tunnel)
-			listener.ReCreateMixed(value.MixedPort, tunnel.Tunnel)
+			for _, in := range requiredPorts(value) {
+				in.rebind(in.port, tunnel.Tunnel)
+			}
 		}
 		if p.Tun != nil {
 			listener.ReCreateTun(value.Tun, tunnel.Tunnel)

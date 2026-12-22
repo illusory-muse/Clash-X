@@ -94,6 +94,7 @@ jobs:
         if: matrix.target == 'source'
         shell: bash
         run: |
+          python3 -I -B scripts/test_release.py
           (cd core && go mod verify && go vet ./... && go test ./... && go test -race ./...)
           bash scripts/build_core.sh test
           bash scripts/build_core.sh test-android

@@ -92,7 +92,7 @@ func parseDecodedRuntime(raw *config.RawConfig) (*config.Config, error) {
 	if err := validateRuntime(raw, C.Path.HomeDir()); err != nil {
 		return nil, err
 	}
-	return config.ParseRawConfig(raw)
+	return parseWithListeners(raw)
 }
 
 func validateRuntime(raw *config.RawConfig, home string) error {
@@ -114,36 +114,48 @@ func validateRuntime(raw *config.RawConfig, home string) error {
 	return nil
 }
 
-// Mihomo accepts case-folded provider fields. Reject ambiguous duplicates
-// instead of validating one spelling and letting the decoder pick another.
-func providerString(provider map[string]any, key string) (string, bool) {
-	var value string
-	found := false
-	for k, item := range provider {
-		if strings.EqualFold(k, key) {
-			s, ok := item.(string)
-			if found || !ok {
-				return "", false
+type providerSource struct {
+	kind, path, url string
+}
+
+// Match Mihomo's case folding, but never let two spellings compete for a field.
+func readProviderSource(node map[string]any) (providerSource, bool) {
+	var source providerSource
+	var hasType, hasPath, hasURL, nullURL bool
+	for key, value := range node {
+		text, ok := value.(string)
+		switch {
+		case strings.EqualFold(key, "type"):
+			if !ok || hasType {
+				return providerSource{}, false
 			}
-			value, found = s, true
+			source.kind, hasType = text, true
+		case strings.EqualFold(key, "path"):
+			if !ok || hasPath {
+				return providerSource{}, false
+			}
+			source.path, hasPath = text, true
+		case strings.EqualFold(key, "url"):
+			if hasURL || (!ok && value != nil) {
+				return providerSource{}, false
+			}
+			source.url, hasURL, nullURL = text, true, value == nil
 		}
 	}
-	return value, true
+	// Mihomo ignores a single null URL on non-HTTP sources. It still counts
+	// as a field for duplicate detection, regardless of map iteration order.
+	return source, !nullURL || source.kind == "inline" || source.kind == "file"
 }
 
 func validProviderPaths(home, dir string, providers map[string]map[string]any) bool {
 	for _, provider := range providers {
-		kind, typeOK := providerString(provider, "type")
-		name, pathOK := providerString(provider, "path")
-		if !typeOK || !pathOK {
+		source, ok := readProviderSource(provider)
+		if !ok {
 			return false
 		}
-		if kind == "http" && name == "" {
-			u, ok := providerString(provider, "url")
-			if !ok {
-				return false
-			}
-			name = C.Path.GetPathByHash(dir, u)
+		name := source.path
+		if source.kind == "http" && name == "" {
+			name = C.Path.GetPathByHash(dir, source.url)
 		}
 		if !safeProviderPath(home, name) {
 			return false

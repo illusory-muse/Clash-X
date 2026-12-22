@@ -2,7 +2,7 @@
 
 基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 的开源代理客户端，支持 Windows、macOS、Linux、Android 和 Web / Docker。
 
-**[下载最新版](https://github.com/myflv/Clash-X/releases/tag/v0.5.2)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
+**[下载最新版](https://github.com/myflv/Clash-X/releases/tag/v0.5.3)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
 
 ![Clash-X 桌面端首页](docs/screenshots/v0.2.0/windows-control-light.png)
 
@@ -10,9 +10,9 @@
 
 | 平台 | 选择 |
 | --- | --- |
-| Windows x64 | [下载 ZIP](https://github.com/myflv/Clash-X/releases/download/v0.5.2/Clash-X-0.5.2-windows-amd64.zip) |
-| Android 7.0+ | [下载 ARM64 APK](https://github.com/myflv/Clash-X/releases/download/v0.5.2/Clash-X-0.5.2-android-arm64-v8a.apk)（多数手机） |
-| Linux 服务器 | `web-linux-amd64.tar.gz`，或 Docker 镜像 `ghcr.io/myflv/clash-x:0.5.2` |
+| Windows x64 | [下载 ZIP](https://github.com/myflv/Clash-X/releases/download/v0.5.3/Clash-X-0.5.3-windows-amd64.zip) |
+| Android 7.0+ | [下载 ARM64 APK](https://github.com/myflv/Clash-X/releases/download/v0.5.3/Clash-X-0.5.3-android-arm64-v8a.apk)（多数手机） |
+| Linux 服务器 | `web-linux-amd64.tar.gz`，或 Docker 镜像 `ghcr.io/myflv/clash-x:0.5.3` |
 
 macOS、Linux 桌面及其他 Android 架构请用 [v0.5.1](https://github.com/myflv/Clash-X/releases/tag/v0.5.1)，正式版仍会提供全平台包。
 

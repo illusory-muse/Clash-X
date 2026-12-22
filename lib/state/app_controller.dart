@@ -185,7 +185,7 @@ class AppController extends ChangeNotifier {
   ProfileEditSession? _editor;
   ProfileEditSession? get editorSession => _editor;
   bool get editorHasChanges => _editor?.modified ?? false;
-  bool get _protectedDraft => editorHasChanges || _editor?.saving == true;
+  bool get hasProtectedDraft => editorHasChanges || _editor?.saving == true;
   Profile? get editingProfile {
     final session = _editor;
     if (session == null) return null;
@@ -378,6 +378,11 @@ class AppController extends ChangeNotifier {
       showToast('保存设置失败：${errorText(error)}');
     }
   }
+
+  Future<bool> prepareDesktopExit(Future<bool> Function() cleanup) =>
+      _core.holdStartsDuringExit(cleanup);
+
+  Future<void> get pendingSettings => _settings.pending;
 
   Future<void> saveWindowSize(double width, double height) async {
     if (!loaded) return;
@@ -773,7 +778,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> deleteProfile(String id) async {
     final session = _editor;
-    if (session?.id == id && _protectedDraft) {
+    if (session?.id == id && hasProtectedDraft) {
       showToast('请先保存或放弃正在编辑的配置');
       return;
     }
@@ -807,7 +812,7 @@ class AppController extends ChangeNotifier {
 
   void _showEditor(ProfileEditSession session) {
     if (!supportsProfiles) return;
-    if (_protectedDraft) {
+    if (hasProtectedDraft) {
       showToast('编辑器有未保存的修改，请先保存或返回');
       return;
     }
@@ -916,7 +921,7 @@ class AppController extends ChangeNotifier {
       tab == 'proxies' || tab == 'control' || tab == 'connections';
 
   void setTab(String tab) {
-    if (activeTab == tab || _protectedDraft) return;
+    if (activeTab == tab || hasProtectedDraft) return;
     _closeMobileSearch();
     activeTab = tab;
     if (isWeb && tab == 'profiles') unawaited(_web.sync());

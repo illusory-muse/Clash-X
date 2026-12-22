@@ -16,14 +16,14 @@ import (
 	"github.com/metacubex/mihomo/constant"
 )
 
-func startControlTestCore(t *testing.T, extra string) (int, string, string) {
+func startControlTestCore(t *testing.T, extra string, reserved ...int) (int, string, string) {
 	t.Helper()
 	home := t.TempDir()
 	constant.SetHomeDir(home)
 	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
 	t.Cleanup(StopAll)
-	mixedPort := freePort(t)
-	ctrlPort := freePort(t)
+	mixedPort := freePort(t, reserved...)
+	ctrlPort := freePort(t, append(reserved, mixedPort)...)
 	ctrl := fmt.Sprintf("127.0.0.1:%d", ctrlPort)
 	data := []byte(fmt.Sprintf("mixed-port: %d\nallow-lan: false\n%s\nrules:\n  - MATCH,DIRECT\n", mixedPort, extra))
 	if err := Start(data, ctrl, "test-secret"); err != nil {

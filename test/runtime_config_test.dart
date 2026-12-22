@@ -4,8 +4,13 @@ import 'package:clashx/domain/runtime_yaml.dart';
 import 'package:clashx/utils/profile_yaml.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Profile _profile(String yaml) =>
-    Profile(id: 'test', name: 'Test', rawYaml: yaml, updatedAt: DateTime(2026));
+Profile _profile(String yaml, {String url = ''}) => Profile(
+  id: 'test',
+  name: 'Test',
+  rawYaml: yaml,
+  url: url,
+  updatedAt: DateTime(2026),
+);
 
 void main() {
   test('keeps the original routing rules and applies runtime settings', () {
@@ -423,13 +428,7 @@ rule-providers:
   custom: {type: file, behavior: domain, path: ./custom.yaml}
 rules: ['MATCH,DIRECT']
 ''';
-      final remote = Profile(
-        id: 'remote',
-        name: 'Remote',
-        url: 'https://example.invalid/',
-        rawYaml: raw,
-        updatedAt: DateTime(2026),
-      );
+      final remote = _profile(raw, url: 'https://example.invalid/');
       expect(validateProfileYaml(raw, subscription: true), isNull);
       expect(runtimeBindHost(remote), '127.0.0.1');
       expect(runtimeBindHost(_profile(raw)), '0.0.0.0');
@@ -513,6 +512,49 @@ rules: ['MATCH,DIRECT']
       ]) {
         expect(validateProfileYaml(raw), isNull);
         expect(validateProfileYaml(raw, subscription: true), isNotNull);
+      }
+    },
+  );
+
+  test(
+    'subscription providers use unambiguous case-insensitive source fields',
+    () {
+      const yaml = '''
+proxy-providers: {server: {Type: http, URL: https://example.org/list, Path: runtime.yaml}}
+rule-providers: {rules: {URL: null, TYPE: file, PATH: rules/safe.yaml}}
+''';
+      String render(String raw) => buildRuntimeConfig(
+        profile: _profile(raw, url: 'https://example.org'),
+        settings: AppSettings(),
+        isAndroid: true,
+      );
+      expect(validateProfileYaml(yaml, subscription: true), isNull);
+      final doc = tryParseYamlMap(render(yaml))!;
+      expect(doc['proxy-providers']['server'], {
+        'type': 'http',
+        'url': 'https://example.org/list',
+      });
+      expect(doc['rule-providers']['rules'], {
+        'type': 'file',
+        'path': 'rules/safe.yaml',
+      });
+      final emptyPort = yaml.replaceFirst(
+        'example.org/list',
+        'example.org:/list',
+      );
+      expect(validateProfileYaml(emptyPort, subscription: true), isNotNull);
+      final duplicateUrl = yaml.replaceFirst('URL: null', 'URL: null, url: x');
+      expect(validateProfileYaml(duplicateUrl, subscription: true), isNotNull);
+      expect(() => render(duplicateUrl), throwsFormatException);
+      for (final field in [
+        'type: file',
+        'Url: https://example.net',
+        'pAtH: foo',
+        'path: false',
+      ]) {
+        final duplicate = yaml.replaceFirst('Type: http', 'Type: http, $field');
+        expect(validateProfileYaml(duplicate, subscription: true), isNotNull);
+        expect(() => render(duplicate), throwsFormatException);
       }
     },
   );

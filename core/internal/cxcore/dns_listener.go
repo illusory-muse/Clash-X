@@ -35,17 +35,22 @@ func (s *runtimeState) stopDNS() {
 	}
 }
 
+func (l *dnsListener) matches(cfg *config.DNS) bool {
+	return cfg.Enable && l.address == cfg.Listen && l.mark == cfg.ListenRoutingMark
+}
+
 func (s *runtimeState) applyDNS(cfg *config.DNS) error {
-	if !cfg.Enable || cfg.Listen == "" {
+	if s.dns != nil && !s.dns.matches(cfg) {
 		s.stopDNS()
+	}
+	if !cfg.Enable || cfg.Listen == "" {
 		return nil
 	}
 	service := resolver.DefaultService
-	if l := s.dns; l != nil && l.address == cfg.Listen && l.mark == cfg.ListenRoutingMark {
-		l.service.Store(&service)
+	if s.dns != nil {
+		s.dns.service.Store(&service)
 		return nil
 	}
-	s.stopDNS()
 	lc := inbound.NewListenConfig()
 	lc.SetRouteMark(cfg.ListenRoutingMark)
 	tcp, err := lc.Listen(context.Background(), "tcp", cfg.Listen)

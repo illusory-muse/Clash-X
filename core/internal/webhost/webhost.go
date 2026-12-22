@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/idna"
 )
 
 const sessionCookieName = "clashx_session"
@@ -27,7 +29,7 @@ type options struct {
 	CoreAddr      string
 	CoreSecret    string
 	LoginSecret   string
-	PublicURL     string
+	PublicOrigin  string
 	Subscriptions *subscriptionService
 	Profiles      http.Handler
 }
@@ -74,6 +76,12 @@ func restrictedWebPath(value string) bool {
 	return false
 }
 
+// Match browser IDN lookup while allowing intranet hosts with underscores.
+var originIDNA = idna.New(
+	idna.MapForLookup(), idna.BidiRule(), idna.StrictDomainName(false),
+	idna.CheckHyphens(false), idna.VerifyDNSLength(true),
+)
+
 // Compare only complete HTTP origins. Always joining the port also keeps IPv6
 // brackets consistent when a browser omits the scheme's default port.
 func canonicalOrigin(raw string) string {
@@ -94,18 +102,24 @@ func canonicalOrigin(raw string) string {
 	default:
 		return ""
 	}
-	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+	portNumber, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || portNumber == 0 {
 		return ""
 	}
-	host := strings.ToLower(u.Hostname())
+	host := u.Hostname()
 	if strings.HasPrefix(u.Host, "[") || strings.Contains(host, ":") {
 		ip, err := netip.ParseAddr(host)
-		if err != nil || !ip.Is6() || !strings.HasPrefix(u.Host, "[") {
+		if err != nil || !ip.Is6() || ip.Zone() != "" || !strings.HasPrefix(u.Host, "[") {
 			return ""
 		}
 		host = ip.String()
+	} else {
+		host, err = originIDNA.ToASCII(host)
+		if err != nil || host == "" || strings.Trim(host, "abcdefghijklmnopqrstuvwxyz0123456789-._") != "" {
+			return ""
+		}
 	}
-	return u.Scheme + "://" + net.JoinHostPort(host, port)
+	return u.Scheme + "://" + net.JoinHostPort(host, strconv.FormatUint(portNumber, 10))
 }
 
 func requestOrigin(r *http.Request, public string) string {
@@ -143,7 +157,7 @@ func requestOrigin(r *http.Request, public string) string {
 // newHandler serves the Flutter web build and reverse-proxies /api/* to the
 // loopback Mihomo controller, injecting the internal controller secret.
 func newHandler(opts options) http.Handler {
-	public := canonicalOrigin(strings.TrimRight(opts.PublicURL, "/"))
+	public := opts.PublicOrigin
 	sameOrigin := func(r *http.Request) bool {
 		origins := r.Header.Values("Origin")
 		if len(origins) != 1 {

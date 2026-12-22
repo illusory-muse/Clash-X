@@ -43,7 +43,7 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](http
 **发布边界**：应用失败不等于把新文件写了再改回旧文本。先校验候选配置，确认生效后才公开新选择。订阅还要求存在可识别的规则、节点、组或提供者；错误响应不会顶替有效配置。订阅原文保留，但不接受它指定的额外入站、LAN 绑定或系统接管设置。
 
 - Go [`runtimeState`](../../core/internal/cxcore/runtime.go) 保存已确认的运行配置。重载前预检端口，应用后核对监听器与 TUN；检查或发布失败时恢复之前的配置，包括组、规则、绑定和最后生效的模式。回滚失败显式报错。模式切换不重建提供者。
-- 本机配置库 `profiles-v2.json` 单次替换原文和选择，损坏时停止写入。桌面 [`ProfileTransaction`](../../lib/state/core/profile_transaction.dart) 只在内核已接受而本机提交失败时，通过原会话补偿。Android 把暂存的配置库交给 [`ProfilePublication`](../../android/app/src/main/kotlin/com/clashx/app/ProfilePublication.kt)，由 VPN 工作线程发布；启动和读取前处理上次中断的提交。仅在没有新文件时读取旧偏好，迁移不删除旧副本，旧副本可能含有敏感信息。
+- 本机配置库 `profiles-v2.json` 单次替换原文和选择，损坏时停止写入。桌面 [`ProfileTransaction`](../../lib/state/core/profile_transaction.dart) 只在内核已接受而本机提交失败时，通过原会话补偿。Android 把暂存的配置库交给 [`ProfilePublication`](../../android/app/src/main/kotlin/com/clashx/app/ProfilePublication.kt)，由 VPN 工作线程发布；启动和读取前处理上次中断的提交。Android 私有运行快照在 YAML 之前保存服务根据配置来源生成的标记，模式变更、回滚和无人值守恢复不依赖当前界面选择。仅在没有新文件时读取旧偏好，迁移不删除旧副本，旧副本可能含有敏感信息。
 - Web 使用单一服务器版本：[`WebRuntime`](../../lib/state/features/web_runtime.dart) 对配置库 PUT 携带 `revision`，模式与 TUN 的 PATCH 携带 `If-Match`，成功读取 `ETag`。`409` 重新读取，旧页面不发补偿写入。服务器通过 [`web_commit.go`](../../core/internal/cxcore/web_commit.go) 提交 `profiles.json`；临时 `--config` 不因改名或模式切换而替换已保存的默认选择。
 
 ## 节点与实时数据

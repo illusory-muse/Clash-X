@@ -126,7 +126,7 @@ func (c *controller) guard(next http.Handler, secret, activePath string) http.Ha
 			raw := []byte(req.Payload)
 			publish := r.Context().Err
 			if req.Payload == "" {
-				data, err := readConfigPath(req.Path)
+				data, err := readConfigPath(req.Path, maxControllerBody)
 				if err != nil {
 					writeJSONError(w, r, 400, "无法读取指定配置")
 					return
@@ -189,7 +189,7 @@ func writeMutationError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-func readConfigPath(name string) ([]byte, error) {
+func readConfigPath(name string, limit int64) ([]byte, error) {
 	if name == "" {
 		name = C.Path.Config()
 	}
@@ -209,7 +209,7 @@ func readConfigPath(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return readRegularFile(root, rel, info, maxControllerBody, false)
+	return readRegularFile(root, rel, info, limit, false)
 }
 
 func saveActiveConfig(filename, payload string) error {

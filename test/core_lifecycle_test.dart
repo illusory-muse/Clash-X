@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:clashx/models/models.dart';
 import 'package:clashx/models/profile_catalog.dart';
+import 'package:clashx/services/android_vpn.dart' show AndroidRuntime;
 import 'package:clashx/services/key_value_store.dart';
 import 'package:clashx/services/mihomo_api.dart';
 import 'package:clashx/services/mihomo_stream_client.dart';
@@ -1706,17 +1707,17 @@ void main() {
 
   for (final stable in [false, true]) {
     testWidgets(
-      'rapid core exits exhaust retries and stability resets them: $stable',
+      'three core exits pause recovery even with healthy probes: $stable',
       (tester) async {
         final sessions = List.generate(
-          4,
+          5,
           (i) => _Session(mixedPort: 40001 + i, configuredMixedPort: 40001 + i),
         );
         final h = _Harness(CoreTarget.desktop, sessions);
         await h.core.start();
         await h.core.setSystemProxy(true);
         for (var i = 0; i < 3; i++) {
-          if (i == 2 && stable) {
+          if (stable) {
             for (var probe = 0; probe < 3; probe++) {
               await tester.pump(const Duration(seconds: 5));
             }
@@ -1724,20 +1725,55 @@ void main() {
           sessions[i].exit();
           await tester.pump();
           expect(h.core.systemProxyMayBeActive, isFalse);
-          await tester.pump(const Duration(seconds: 4));
+          await tester.pump(Duration(milliseconds: stable ? 800 : 1600));
+          expect(h.core.running, i < 2);
         }
-        expect(h.core.running, stable);
-        expect(h.launcher.attempts, stable ? 4 : 3);
-        if (!stable) {
-          expect(h.errors.single, contains('暂停自动重启'));
-          await tester.pump(const Duration(minutes: 1));
-          expect(h.launcher.attempts, 3);
+        expect(h.launcher.attempts, 3);
+        expect(h.errors.single, contains('暂停自动重启'));
+        await tester.pump(const Duration(minutes: 1));
+        expect(h.launcher.attempts, 3);
+        if (stable) {
+          await h.core.toggleMaster(); // Clear the previous takeover intent.
+          await h.core.toggleMaster(); // Start from the desktop power switch.
+        } else {
           await h.core.start();
         }
         expect(h.enabledPorts, [40001, 40002, 40003, 40004]);
+        sessions[3].exit();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 4));
+        expect(h.core.api, same(sessions[4].api));
         await h.core.shutdown();
       },
     );
+  }
+
+  for (final veto in [false, true]) {
+    testWidgets('quit defers a pending TUN retry until veto: $veto', (
+      tester,
+    ) async {
+      final first = _Session();
+      final next = _Session();
+      final h = _Harness(CoreTarget.desktop, [first, next]);
+      h.store.value = AppSettings(tunEnabled: true, proxyEnabled: true);
+      await h.core.start();
+      first.exit();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 790));
+      final pending = Completer<void>();
+      final quit = h.core.holdStartsDuringExit(() async {
+        await pending.future;
+        if (!veto) await h.core.shutdown();
+        return !veto;
+      });
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(h.launcher.attempts, 1);
+      pending.complete();
+      expect(await quit, !veto);
+      await tester.pump();
+      expect(h.launcher.attempts, veto ? 2 : 1);
+      await h.core.shutdown();
+    });
   }
 
   testWidgets('stop invalidates a retry even behind a slow settings write', (
@@ -2098,7 +2134,7 @@ void main() {
           api,
           mixedPort: 7890,
           lease: 'test-lease',
-          initialYaml: 'mode: rule',
+          initial: AndroidRuntime('mode: rule', null),
           settings: settings,
         );
 
@@ -2138,7 +2174,6 @@ void main() {
           mixedPort: 7890,
           lease: 'test-lease',
           settings: settings,
-          attached: true,
         );
         final h = _Harness(CoreTarget.android, [existing]);
         h.store.value = settings;
@@ -2162,7 +2197,6 @@ void main() {
           mixedPort: 7890,
           lease: 'test-lease',
           settings: AppSettings(),
-          attached: true,
         );
         final h = _Harness(CoreTarget.android, [existing]);
         final attach = h.core.start();
@@ -2213,7 +2247,7 @@ void main() {
           mixedPort: 7890,
           lease: 'test-lease',
           settings: settings,
-          initialYaml: 'mode: rule',
+          initial: AndroidRuntime('mode: rule', null),
         ),
       ]);
       h.store.value = settings;
@@ -2347,7 +2381,7 @@ void main() {
           api,
           mixedPort: 7890,
           lease: 'test-lease',
-          initialYaml: previous,
+          initial: AndroidRuntime(previous, null),
           settings: settings,
         );
         final storage = MemoryStore();

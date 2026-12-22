@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Shared release matrix, candidate file sets and draft checks (Python 3.11+)."""
+"""Shared release matrix, candidate file sets and GitHub release checks (Python 3.11+)."""
 
 import argparse
+from datetime import datetime
 from functools import cache
 import hashlib
 import json
@@ -91,9 +92,46 @@ def manifest(channel: str, run: str, artifacts: Path, signed: Path, dist: Path) 
 
 
 def check_draft(channel: str, draft: dict, dist: Path, complete: bool) -> None:
-    if (draft['draft'] is not True or draft['prerelease'] is not (channel == 'prerelease') or
-            draft['tag_name'] != f'v{version()[0]}'):
-        raise ValueError('Wrong draft, channel or tag')
+    if draft['draft'] is not True or draft.get('published_at') is not None:
+        raise ValueError('Expected an unpublished draft')
+    check_release(channel, draft, dist, complete)
+
+
+def check_fresh(pages: list, release: dict | None = None) -> None:
+    # GitHub's /latest excludes prereleases. Inspect every page, not draft order.
+    current = tuple(map(int, version()[0].split('.')))
+    for page in pages:
+        for other in page:
+            if other['draft'] or other is release:
+                continue
+            tag = re.fullmatch(r'v([0-9]+)\.([0-9]+)\.([0-9]+)', other['tag_name'])
+            if tag and tuple(map(int, tag.groups())) >= current:
+                raise ValueError('Refusing to publish an older or duplicate version')
+            if release and datetime.fromisoformat(other['published_at']) >= datetime.fromisoformat(release['published_at']):
+                raise ValueError('Refusing to push an older or ambiguous release to GHCR')
+
+
+def check_published(channel: str, release_id: str, run_id: str, created: str, pages: list, dist: Path) -> None:
+    public = [r for page in pages for r in page if r['draft'] is False]
+    matches = [r for r in public if str(r['id']) == release_id]
+    if len(matches) != 1:
+        raise ValueError('Expected the original release ID to be public')
+    release = matches[0]
+    if not release['published_at']:
+        raise ValueError('Missing publication time')
+    published_at = datetime.fromisoformat(release['published_at'])
+    if published_at <= datetime.fromisoformat(created):
+        raise ValueError('Release was already public when the publish run was created')
+    marker = f'<!-- clashx-publish-run: {run_id} -->'
+    if not (release.get('body') or '').rstrip().endswith(marker):
+        raise ValueError('Release was not published by this workflow run')
+    check_release(channel, release, dist, complete=True)
+    check_fresh(pages, release)
+
+
+def check_release(channel: str, release: dict, dist: Path, complete: bool) -> None:
+    if release['prerelease'] is not (channel == 'prerelease') or release['tag_name'] != f'v{version()[0]}':
+        raise ValueError('Wrong release channel or tag')
     expected_names = apk_names(channel) + [name for group in archive_names(channel).values() for name in group]
     sums = dist / 'SHA256SUMS.txt'
     require_files(dist, [*expected_names, sums.name])
@@ -102,9 +140,9 @@ def check_draft(channel: str, draft: dict, dist: Path, complete: bool) -> None:
     if sorted(expected) != sorted(expected_names):
         raise ValueError('Manifest does not match the release channel')
     expected[sums.name] = 'sha256:' + sha256(sums)
-    assets = {a['name']: a['digest'] for a in draft['assets'] if a['state'] == 'uploaded'}
-    if len(assets) != len(draft['assets']):
-        raise ValueError('Duplicate or unfinished draft assets')
+    assets = {a['name']: a['digest'] for a in release['assets'] if a['state'] == 'uploaded'}
+    if len(assets) != len(release['assets']):
+        raise ValueError('Duplicate or unfinished release assets')
     if not complete:
         # An interrupted upload may have left both the delta and its verified APK.
         for name in expected:
@@ -113,7 +151,7 @@ def check_draft(channel: str, draft: dict, dist: Path, complete: bool) -> None:
                 if name not in assets and not delta:
                     raise ValueError(f'Missing APK or delta for {name}')
     if not assets.items() <= expected.items() or (complete and assets != expected):
-        raise ValueError('Draft asset names or digests differ from the verified manifest')
+        raise ValueError('Release asset names or digests differ from the verified manifest')
 
 
 if __name__ == '__main__':
@@ -131,6 +169,13 @@ if __name__ == '__main__':
     draft.add_argument('json', type=Path)
     draft.add_argument('dist', type=Path)
     draft.add_argument('--complete', action='store_true')
+    commands.add_parser('fresh').add_argument('pages', type=Path)
+    published = commands.add_parser('published')
+    published.add_argument('release_id')
+    published.add_argument('run_id')
+    published.add_argument('created')
+    published.add_argument('pages', type=Path)
+    published.add_argument('dist', type=Path)
     args = parser.parse_args()
     if args.command == 'matrix':
         print(json.dumps(matrix(args.channel)))
@@ -141,3 +186,7 @@ if __name__ == '__main__':
         manifest(args.channel, args.run, args.artifacts, args.signed, args.dist)
     elif args.command == 'draft':
         check_draft(args.channel, json.loads(args.json.read_text()), args.dist, args.complete)
+    elif args.command == 'fresh':
+        check_fresh(json.loads(args.pages.read_text()))
+    elif args.command == 'published':
+        check_published(args.channel, args.release_id, args.run_id, args.created, json.loads(args.pages.read_text()), args.dist)

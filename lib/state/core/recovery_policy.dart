@@ -9,12 +9,15 @@ enum RecoveryAction { retry, waitForForeground, manual, login, superseded }
 /// A failed launch, a lost process and a failed control request are different
 /// events. The supervisor filters control failures before they get here.
 class RecoveryPolicy {
-  RecoveryPolicy(this.target);
+  RecoveryPolicy(this.target, {this.now = DateTime.now});
 
   final CoreTarget target;
+  // Unlike Linux's monotonic Stopwatch, wall time advances during suspend.
+  final DateTime Function() now;
+  final _recentExits = <DateTime>[];
+  bool get _tooManyExits => _recentExits.length >= 3;
   bool _connected = false;
   int _failedLaunches = 0;
-  int _shortLivedExits = 0;
   bool _reattach = false;
   bool _foreground = true;
   bool _needsLogin = false;
@@ -33,10 +36,8 @@ class RecoveryPolicy {
   void requestStart() {
     _needsLogin = false;
     _failedLaunches = 0;
-    _shortLivedExits = 0;
+    _recentExits.clear();
   }
-
-  void stable() => _shortLivedExits = 0;
 
   void stop() {
     _reattach = false;
@@ -55,6 +56,7 @@ class RecoveryPolicy {
     Object error, {
     required bool launch,
     required bool cleanupPending,
+    DateTime? detected,
   }) {
     if (cleanupPending) return RecoveryAction.manual;
     switch (target) {
@@ -67,12 +69,17 @@ class RecoveryPolicy {
       case CoreTarget.desktop:
         if (launch) {
           _failedLaunches++;
-        } else {
-          _shortLivedExits++;
+        } else if (error is CoreStopped) {
+          // Healthy probes reset the backoff, not the rolling exit budget.
+          final at = detected ?? now();
+          final cutoff = at.subtract(const Duration(minutes: 5));
+          _recentExits
+            ..removeWhere((exit) => !exit.isAfter(cutoff) || exit.isAfter(at))
+            ..add(at);
         }
         if (error is FormatException ||
             error is CoreStartupRejected ||
-            _shortLivedExits >= 3 ||
+            _tooManyExits ||
             _failedLaunches >= 3) {
           return RecoveryAction.manual;
         }
@@ -88,7 +95,7 @@ class RecoveryPolicy {
   }
 
   String describe(Object error) {
-    if (target == CoreTarget.desktop && _shortLivedExits >= 3) {
+    if (target == CoreTarget.desktop && _tooManyExits) {
       return '内核连续异常退出，已暂停自动重启，请检查日志后重试';
     }
     if (needsLogin) return '需要登录：请打开启动日志中的登录链接';

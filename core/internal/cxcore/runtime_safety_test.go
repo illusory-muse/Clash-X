@@ -127,6 +127,18 @@ func TestWebSubscriptionRuntimeChecksBeforeConstruction(t *testing.T) {
 		{"proxy-providers: {a: {type: http, url: 'https://provider.example/list', Path: local.yaml}}", false},
 		{"rule-providers: {a: {type: http, url: 'http://localhost/list'}}", false},
 		{"rule-providers: {a: {type: file, path: ./rules/custom.yaml}}", true},
+		{"rule-providers: {a: {TYPE: file, Path: ./rules/custom.yaml}}", true},
+		{"proxy-providers: {a: {Type: http, URL: 'https://provider.example/list'}}", true},
+		{"proxy-providers: {a: {Type: http, URL: 'https://provider.example/list', Path: local.yaml}}", false},
+		{"proxy-providers: {a: {type: inline, payload: [{type: direct, name: sample}]}}", true},
+		{"rule-providers: {a: {type: inline, payload: ['example.org']}}", true},
+		{"rule-providers: {a: {URL: null, Type: inline, behavior: domain, payload: ['example.org']}}", true},
+		{"proxy-providers: {a: {type: file, url: null, path: ./rules/custom.yaml}}", true},
+		{"proxy-providers: {a: {type: file, url: null, URL: 'https://provider.example/list', path: ./rules/custom.yaml}}", false},
+		{"proxy-providers: {a: {type: http, url: null}}", false},
+		{"rule-providers: {a: {type: file, path: ./rules/custom.yaml, Path: profiles.json}}", false},
+		{"proxy-providers: {a: {type: inline, Type: http, url: 'https://provider.example/list'}}", false},
+		{"proxy-providers: {a: {type: http, url: 'https://provider.example/list', URL: 'http://localhost/list'}}", false},
 	} {
 		raw, err := decodeRuntime([]byte(tc.yaml))
 		if err != nil || s.validSubscriptionRuntime(raw) != tc.allow {

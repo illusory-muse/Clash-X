@@ -15,12 +15,12 @@ class AndroidCoreSession extends LocalCoreSession {
     super.api, {
     required int mixedPort,
     super.configuredMixedPort,
-    this.attached = false,
     required String lease,
-    String? initialYaml,
+    AndroidRuntime? initial,
     required this.settings,
   }) : _lease = lease,
-       _initialYaml = initialYaml,
+       attached = initial == null,
+       _initial = initial,
        super(mixedPort: mixedPort);
 
   final bool attached;
@@ -29,7 +29,7 @@ class AndroidCoreSession extends LocalCoreSession {
     _lease,
     Uri.parse(api.baseUrl).authority,
   );
-  String? _initialYaml;
+  AndroidRuntime? _initial;
   final AppSettings settings;
   AndroidVpnState? _applied;
   int _probe = 0;
@@ -54,10 +54,9 @@ class AndroidCoreSession extends LocalCoreSession {
   Future<CoreStatus> start(VoidCallback onExit) async {
     if (closed) throw CoreStopped('内核服务已停止');
     if (!attached) {
-      final yaml = _initialYaml;
-      _initialYaml = null;
-      if (yaml == null || yaml.isEmpty) throw CoreException('缺少 Android 运行时配置');
-      await _bridge.startCore(secret: api.secret, yaml: yaml);
+      final runtime = _initial!;
+      _initial = null;
+      await _bridge.startCore(api.secret, runtime);
     }
     final status = await waitForRecovery();
     startupWarning = _applied?.error;
@@ -160,8 +159,8 @@ class AndroidCoreSession extends LocalCoreSession {
   @override
   Future<void> setMode(String mode) => _bridge.setMode(_epoch, mode);
 
-  Future<void> publishProfile(String yaml, String catalogPath) =>
-      _bridge.applyConfig(_epoch, yaml, catalogPath);
+  Future<void> publishProfile(AndroidRuntime runtime, String catalogPath) =>
+      _bridge.applyConfig(_epoch, runtime, catalogPath);
 }
 
 class _Starting extends CoreException {

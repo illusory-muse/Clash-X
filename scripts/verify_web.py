@@ -108,11 +108,16 @@ def verify(archive: Path, web: Path) -> None:
         home.mkdir()
         direct_yaml = 'mixed-port: 0\ntun: {enable: false}\nrules: ["MATCH,DIRECT"]\n'
         (home / 'config.yaml').write_text(direct_yaml)
-        for args, expected in [(['--help'], 0), (['unexpected'], 2)]:
-            result = subprocess.run([binary, *args], cwd=cwd, env={'HOME': str(root)},
+        rejected = root / 'invalid-home'
+        for args, expected in [(['--help'], 0), (['unexpected'], 2), (['--home', rejected], 2)]:
+            result = subprocess.run([binary, *args], cwd=cwd,
+                                    env={'HOME': str(root), 'CLASHX_PUBLIC_URL': 'https://proxy.example/?token=private-fixture'},
                                     capture_output=True, timeout=5)
-            if result.returncode != expected or b'clashx-web' not in result.stderr:
+            marker = b'INIT_ERROR: invalid public URL' if rejected in args else b'clashx-web'
+            if result.returncode != expected or marker not in result.stderr:
                 raise RuntimeError('Unexpected standalone CLI usage')
+            if rejected.exists() or b'private-fixture' in result.stdout + result.stderr:
+                raise RuntimeError('Invalid public URL touched storage or appeared in diagnostics')
         log = root / 'startup.log'
         @contextmanager
         def instance():

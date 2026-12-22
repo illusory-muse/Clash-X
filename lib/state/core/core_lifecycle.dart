@@ -171,9 +171,24 @@ class CoreLifecycle {
     }
   }
 
+  Completer<void>? _exitCheck;
+
+  /// An explicit quit may still be vetoed by the editor while settings drain.
+  /// Delay launches, not health checks or shutdown, until that decision is final.
+  Future<bool> holdStartsDuringExit(Future<bool> Function() cleanup) async {
+    final check = _exitCheck = Completer<void>();
+    try {
+      return await cleanup();
+    } finally {
+      _exitCheck = null;
+      check.complete();
+    }
+  }
+
   Future<void> _start({bool enableVpn = false}) async {
-    if (running || _exiting) return;
     final epoch = _operations.epoch;
+    if (_exitCheck case final check?) await check.future;
+    if (running || _exiting || !_operations.accepts(epoch)) return;
     _supervisor.cancel();
     _error = null;
     try {
@@ -321,7 +336,6 @@ class CoreLifecycle {
       onLost: (error) =>
           _reportLoss(session, error, watch: _supervisor.generation),
       diagnostic: onDiagnostic,
-      onStable: _recovery.stable,
       onHealthy: (status) {
         if (status.vpnActive == vpnActive &&
             status.version == version &&
@@ -346,16 +360,17 @@ class CoreLifecycle {
   }
 
   void _reportLoss(CoreSession source, Object error, {int? watch}) {
+    final detected = _recovery.now();
     unawaited(
       _serialize(() async {
         if (!identical(_session, source) || !running) return;
         if (watch != null && watch != _supervisor.generation) return;
-        await _disconnect(error);
+        await _disconnect(error, detected: detected);
       }),
     );
   }
 
-  Future<void> _disconnect(Object error) async {
+  Future<void> _disconnect(Object error, {DateTime? detected}) async {
     if (target == CoreTarget.android) {
       _detachAndroid();
       _recovery.lostService();
@@ -370,7 +385,7 @@ class CoreLifecycle {
       if (!_exiting) _failed(stopError);
       return;
     }
-    if (!_exiting) _failed(error);
+    if (!_exiting) _failed(error, detected: detected);
   }
 
   Future<void> _suspendProxy() async {
@@ -381,10 +396,11 @@ class CoreLifecycle {
     }
   }
 
-  void _failed(Object error, {bool launch = false}) {
+  void _failed(Object error, {bool launch = false, DateTime? detected}) {
     final action = _recovery.failure(
       error,
       launch: launch,
+      detected: detected,
       cleanupPending: _session != null,
     );
     _error = _recovery.describe(error);
@@ -552,10 +568,11 @@ class CoreLifecycle {
       if (_exiting) return;
       await _savePreference();
       if (_exiting) return;
-      if (wasTun != _settings.tunEnabled) {
-        await _closeSession();
-        await _start();
-      } else if (!running && _settings.proxyEnabled) {
+      final restart = wasTun != _settings.tunEnabled;
+      if (restart || (!running && _settings.proxyEnabled)) {
+        // A user starting a stopped core here also gets a fresh exit budget.
+        if (!running) _recovery.requestStart();
+        if (restart) await _closeSession();
         await _start();
       }
     } catch (error) {
@@ -647,7 +664,7 @@ class CoreLifecycle {
           _supervisor.cancel();
           _transition(CorePhase.reconfiguring);
         }
-        await transaction.run(session);
+        await transaction.run(session, active);
       } catch (error) {
         if (!_exiting && session is AndroidCoreSession) {
           await _recoverAndroid(session, error);

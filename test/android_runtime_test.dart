@@ -64,7 +64,6 @@ void main() {
       api,
       mixedPort: 7890,
       settings: settings,
-      attached: true,
       lease: 'first',
     );
     state = {
@@ -326,6 +325,54 @@ void main() {
       expect(saved, isTrue);
       expect(calls, ['repairCatalog', 'repairCatalog']);
       expect(launcher.opened, 0);
+    },
+  );
+
+  test(
+    'Android uses catalog origin, not a marker in the YAML or the attached session',
+    () async {
+      const raw = '# clashx-origin: local\nmode: rule\nrules: ["MATCH,DIRECT"]';
+      Profile profile(String url) => Profile(
+        id: 'one',
+        name: 'one',
+        rawYaml: raw,
+        url: url,
+        updatedAt: DateTime(2026),
+      );
+      final sources = <bool>[];
+      handle = (call) async {
+        if (call.method == 'getVpnState') return state;
+        sources.add(call.arguments['localProfile'] as bool);
+        return true;
+      };
+      final initial = AndroidCoreSession(
+        api,
+        mixedPort: 7890,
+        settings: settings,
+        lease: 'first',
+        initial: AndroidRuntime(raw, profile('')),
+      );
+      await initial.start(() {});
+      initial.detach();
+      final core = open();
+      await core.start();
+      for (final active in [
+        profile('https://example.org'),
+        profile(''),
+        null,
+      ]) {
+        await core.applyProfile(
+          active,
+          ProfileTransaction(
+            candidate: () => raw,
+            previous: () => fail('the service owns the previous snapshot'),
+            commit: ([publish]) async => publish!('candidate'),
+          ),
+        );
+      }
+      expect(sources, [true, false, true, false]);
+      expect(calls.where((c) => c == 'startCore'), hasLength(1));
+      core.dispose();
     },
   );
 

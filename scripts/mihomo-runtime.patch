@@ -148,3 +148,54 @@
 @@ -60,0 +61,2 @@
 +	t.ttl = nil
 +	t.tul = nil
+--- a/listener/inbound/sudoku.go
++++ b/listener/inbound/sudoku.go
+@@ -144,0 +145 @@
++	s.listeners = nil
+--- a/listener/sudoku/server.go
++++ b/listener/sudoku/server.go
+@@ -9,0 +10 @@
++	"sync/atomic"
+@@ -28 +29 @@
+-	closed    bool
++	closed    atomic.Bool
+@@ -50 +51 @@
+-	l.closed = true
++	l.closed.Store(true)
+@@ -316 +317 @@
+-				if sl.closed {
++				if sl.closed.Load() {
+--- a/listener/hysteria2_realm/server.go
++++ b/listener/hysteria2_realm/server.go
+@@ -97,0 +98 @@
++			_ = sl.Close()
+--- a/listener/tunnel/tcp.go
++++ b/listener/tunnel/tcp.go
+@@ -6,0 +7 @@
++	"sync/atomic"
+@@ -18 +19 @@
+-	closed   bool
++	closed   atomic.Bool
+@@ -33 +34 @@
+-	l.closed = true
++	l.closed.Store(true)
+@@ -48,0 +50 @@
++		_ = l.Close()
+@@ -67 +69 @@
+-				if rl.closed {
++				if rl.closed.Load() {
+--- a/listener/tunnel/udp.go
++++ b/listener/tunnel/udp.go
+@@ -6,0 +7 @@
++	"sync/atomic"
+@@ -19 +20 @@
+-	closed bool
++	closed atomic.Bool
+@@ -34 +35 @@
+-	l.closed = true
++	l.closed.Store(true)
+@@ -45,0 +47 @@
++		_ = l.Close()
+@@ -66 +68 @@
+-				if sl.closed {
++				if sl.closed.Load() {

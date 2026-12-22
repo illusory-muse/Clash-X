@@ -39,6 +39,19 @@ class AndroidVpnState {
   final Set<String> packages;
 }
 
+class AndroidRuntime {
+  AndroidRuntime(this.yaml, Profile? profile)
+    : localProfile = profile?.isSubscription == false;
+
+  final String yaml;
+  final bool localProfile;
+
+  Map<String, Object> get _arguments => {
+    'yaml': yaml,
+    'localProfile': localProfile,
+  };
+}
+
 class AndroidVpnBridge {
   AndroidVpnBridge(this.lease, this.controller);
 
@@ -127,8 +140,8 @@ class AndroidVpnBridge {
     }
   }
 
-  Future<void> startCore({required String secret, required String yaml}) =>
-      _command('startCore', {'secret': secret, 'yaml': yaml});
+  Future<void> startCore(String secret, AndroidRuntime runtime) =>
+      _command('startCore', {'secret': secret, ...runtime._arguments});
 
   Future<bool> prepareVpn(int epoch) async =>
       await _invoke<bool>('prepareVpn', {..._session, 'epoch': epoch}) == true;
@@ -152,12 +165,15 @@ class AndroidVpnBridge {
         'packages': packages,
       });
 
-  Future<void> applyConfig(int epoch, String yaml, String catalogPath) =>
-      _command('applyConfig', {
-        'epoch': epoch,
-        'yaml': yaml,
-        'catalogPath': catalogPath,
-      });
+  Future<void> applyConfig(
+    int epoch,
+    AndroidRuntime runtime,
+    String catalogPath,
+  ) => _command('applyConfig', {
+    'epoch': epoch,
+    ...runtime._arguments,
+    'catalogPath': catalogPath,
+  });
 
   Future<void> setMode(int epoch, String mode) =>
       _command('setMode', {'epoch': epoch, 'mode': mode});

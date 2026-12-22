@@ -102,6 +102,40 @@ func TestWebStartupConfigPrecedence(t *testing.T) {
 	}
 }
 
+func TestPublicOriginBeforeStartup(t *testing.T) {
+	for value, want := range map[string]string{
+		"  ": "", " http://lan:8080/ ": "http://lan:8080",
+		"https://[::1]": "https://[::1]:443", "https://Example.org/": "https://example.org:443",
+		"https://Bücher.example/": "https://xn--bcher-kva.example:443",
+	} {
+		if got, err := publicOrigin(value); err != nil || got != want {
+			t.Errorf("public origin %q: got %q, %v", value, got, err)
+		}
+	}
+	for _, value := range []string{
+		"/", "//", "console.example", "ftp://example.org", "http://:80", "https://host:0", "https://host:65536",
+		"http://host/path", "https://host?token=fixture-secret", "https://user:fixture-secret@host", "https://host#fixture-secret",
+		"https://bad]host", "http://bad<host", "https://[fe80::1%25ETH0]", "https://example..org",
+	} {
+		if got, err := publicOrigin(value); got != "" || err == nil || strings.Contains(err.Error(), "fixture-secret") {
+			t.Errorf("invalid origin accepted or leaked in diagnostics: %q", value)
+		}
+	}
+	home := filepath.Join(t.TempDir(), "not-created")
+	t.Setenv("CLASHX_PUBLIC_URL", "https://host?token=fixture-secret")
+	args := []string{"--home", home, "--config", filepath.Join(home, "absent.yaml")}
+	if code := Run(args, nil); code != 2 {
+		t.Fatalf("invalid environment URL: exit %d", code)
+	}
+	t.Setenv("CLASHX_PUBLIC_URL", "http://lan")
+	if code := Run(append(args, "--public-url", "https://host/path"), nil); code != 2 {
+		t.Fatalf("invalid flag URL: exit %d", code)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Fatal("touched home before validating public URL")
+	}
+}
+
 func TestWebStartupBoundsExplicitYAML(t *testing.T) {
 	home := t.TempDir()
 	name := filepath.Join(home, "custom.yaml")

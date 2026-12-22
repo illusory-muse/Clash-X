@@ -268,9 +268,12 @@ func TestBlockedPrivateAPIsAndCrossSiteRequests(t *testing.T) {
 }
 
 func TestCookieOriginAndTrustedForwarding(t *testing.T) {
-	const public = "https://console.example:443/"
+	public, err := publicOrigin(" https://CONSOLE.example:0443/ ")
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := newHandler(options{
-		LoginSecret: "test", PublicURL: public, Files: fstest.MapFS{},
+		LoginSecret: "test", PublicOrigin: public, Files: fstest.MapFS{},
 		Profiles: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }),
 	})
 	for _, tc := range []struct {

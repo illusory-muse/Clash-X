@@ -58,9 +58,11 @@ class _CxAppState extends State<CxApp> with WindowListener {
   bool _windowHookInstalled = false;
   Future<bool>? _exit;
   bool get _quitting => _exit != null;
+  bool _inputLocked = false;
   Future<DesktopTrayService?>? _tray;
   Future<void>? _hiding;
   Timer? _windowSizeTimer;
+  int _windowSizeRequest = 0;
   late final AppLifecycleListener _lifecycle;
 
   void _syncTheme() {
@@ -128,8 +130,10 @@ class _CxAppState extends State<CxApp> with WindowListener {
   }
 
   Future<void> _persistWindowSize() async {
+    final request = ++_windowSizeRequest;
     try {
       final size = await windowManager.getSize();
+      if (!mounted || request != _windowSizeRequest) return;
       await _controller.saveWindowSize(size.width, size.height);
     } catch (_) {}
   }
@@ -190,23 +194,39 @@ class _CxAppState extends State<CxApp> with WindowListener {
     }
   }
 
-  Future<bool> _prepareExit() => _exit ??= _cleanup().then((ok) {
-    if (!ok) _exit = null;
-    return ok;
-  });
+  Future<bool> _prepareExit() =>
+      _exit ??= _controller.prepareDesktopExit(_cleanup).then((ok) {
+        if (!ok) _exit = null;
+        return ok;
+      });
 
   Future<bool> _cleanup() async {
-    if (_controller.editorHasChanges ||
-        _controller.editorSession?.saving == true) {
+    if (!_controller.hasProtectedDraft) {
+      _windowSizeTimer?.cancel();
+      await _persistWindowSize()
+          .then((_) => _controller.pendingSettings)
+          .timeout(
+            const Duration(milliseconds: 120),
+            onTimeout: () {
+              // Don't start a late write after shutdown has begun.
+              _windowSizeRequest++;
+            },
+          );
+    }
+    // The editor can still accept input while the window size is flushing.
+    if (_controller.hasProtectedDraft) {
       await showDesktopWindow();
       _controller.showToast('请先完成保存或关闭配置编辑器');
       return false;
     }
-    _windowSizeTimer?.cancel();
-    unawaited(_persistWindowSize());
+    // No more edits can be saved once desktop proxy/core teardown starts.
+    if (!mounted) return false;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _inputLocked = true);
     try {
       await _controller.shutdown(fast: true);
     } catch (error) {
+      if (mounted) setState(() => _inputLocked = false);
       await showDesktopWindow();
       _controller.showToast('退出已取消，请重试：$error');
       return false;
@@ -262,7 +282,13 @@ class _CxAppState extends State<CxApp> with WindowListener {
         },
         child: _AppHome(controller: _controller),
       ),
-      builder: (context, dark, home) => CxMaterialApp(dark: dark, home: home!),
+      builder: (context, dark, home) => ExcludeFocus(
+        excluding: _inputLocked,
+        child: AbsorbPointer(
+          absorbing: _inputLocked,
+          child: CxMaterialApp(dark: dark, home: home!),
+        ),
+      ),
     );
   }
 }

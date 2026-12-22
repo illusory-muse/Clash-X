@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:clashx/app.dart';
+import 'package:clashx/models/models.dart' show Profile;
 import 'package:clashx/services/desktop_tray.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/core_session.dart';
@@ -14,10 +15,22 @@ import 'package:window_manager/window_manager.dart';
 
 import 'support/memory_store.dart';
 
+class _Storage extends MemoryStore {
+  Completer<void>? writing;
+
+  @override
+  Future<void> setString(String key, String value) async {
+    await writing?.future;
+    await super.setString(key, value);
+  }
+}
+
 class _Controller extends AppController {
-  _Controller() : super(storage: MemoryStore(), target: CoreTarget.desktop);
+  _Controller(_Storage storage)
+    : super(storage: storage, target: CoreTarget.desktop);
 
   int shutdowns = 0;
+  Completer<void>? stopping;
   bool visible = true;
 
   @override
@@ -27,7 +40,10 @@ class _Controller extends AppController {
   void setForeground(bool foreground) => visible = foreground;
 
   @override
-  Future<void> shutdown({bool fast = false}) async => shutdowns++;
+  Future<void> shutdown({bool fast = false}) async {
+    shutdowns++;
+    await stopping?.future;
+  }
 }
 
 class _Tray extends Fake implements DesktopTrayService {
@@ -47,6 +63,9 @@ void main() {
     TargetPlatform.linux,
     TargetPlatform.macOS,
   });
+  const macOS = TargetPlatformVariant({TargetPlatform.macOS});
+  late _Storage storage;
+  late Size size;
   late _Controller controller;
   late _Tray tray;
   late List<String> methods;
@@ -55,23 +74,33 @@ void main() {
     WidgetTester tester, {
     Completer<DesktopTrayService?>? pending,
   }) async {
+    size = const Size(1040, 720);
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1040, 720);
+    tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
-    controller = _Controller();
+    storage = _Storage();
+    controller = _Controller(storage);
     tray = _Tray();
     methods = [];
     const channel = MethodChannel('window_manager');
     final messenger = tester.binding.defaultBinaryMessenger;
     var visible = true;
+    var minimized = false;
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'isVisible') return visible;
-      if (call.method == 'isMinimized') return false;
+      methods.add(call.method);
+      if (call.method == 'isMinimized') return minimized;
+      if (call.method == 'minimize') minimized = true;
+      if (call.method == 'restore') minimized = false;
       if (call.method == 'hide') visible = false;
       if (call.method == 'show') visible = true;
-      methods.add(call.method);
       if (call.method == 'getBounds') {
-        return <String, double>{'x': 0, 'y': 0, 'width': 1040, 'height': 720};
+        return <String, double>{
+          'x': 0,
+          'y': 0,
+          'width': size.width,
+          'height': size.height,
+        };
       }
       return true;
     });
@@ -130,6 +159,8 @@ void main() {
       windowManager.listeners.single.onWindowClose();
       await tester.pump();
       expect(methods, ['minimize']);
+      await show();
+      expect(methods, ['minimize', 'isMinimized', 'restore', 'show', 'focus']);
       expect(controller.shutdowns, 0);
       expect(tray.removals, 0);
     },
@@ -153,6 +184,134 @@ void main() {
       expect(methods.where((m) => m == 'hide').length, mac ? 0 : 1);
     },
     variant: desktop,
+  );
+
+  testWidgets(
+    'quit waits for a resize write even when the current size matches',
+    (tester) async {
+      await mount(tester);
+      storage.writing = Completer();
+      size = const Size(1200, 800);
+      windowManager.listeners.single.onWindowResized();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(controller.settings.windowWidth, 1200);
+      expect(storage.values, isEmpty);
+
+      final exit = tester.binding.handleRequestAppExit();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(controller.shutdowns, 0);
+      storage.writing!.complete();
+      expect(await exit, AppExitResponse.exit);
+      expect(storage.values, isNotEmpty);
+      expect(controller.shutdowns, 1);
+    },
+    variant: macOS,
+  );
+
+  testWidgets('quit drains settings even if minimized bounds are invalid', (
+    tester,
+  ) async {
+    await mount(tester);
+    storage.writing = Completer();
+    size = const Size(1200, 800);
+    windowManager.listeners.single.onWindowResized();
+    await tester.pump(const Duration(milliseconds: 350));
+    size = Size.zero;
+    final exit = tester.binding.handleRequestAppExit();
+    await tester.pump();
+    expect(controller.shutdowns, 0);
+    storage.writing!.complete();
+    expect(await exit, AppExitResponse.exit);
+    expect(controller.settings.windowWidth, 1200);
+    expect(storage.values, isNotEmpty);
+  }, variant: macOS);
+
+  testWidgets('pending and final resize writes share one quit deadline', (
+    tester,
+  ) async {
+    await mount(tester);
+    final first = storage.writing = Completer<void>();
+    size = const Size(1200, 800);
+    windowManager.listeners.single.onWindowResize();
+    await tester.pump(const Duration(milliseconds: 350));
+    size = const Size(1300, 900);
+    windowManager.listeners.single.onWindowResize();
+    final exit = tester.binding.handleRequestAppExit();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    storage.writing = Completer();
+    first.complete();
+    await tester.pump(const Duration(milliseconds: 49));
+    expect(controller.settings.windowWidth, 1300);
+    expect(controller.shutdowns, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(controller.shutdowns, 1);
+    expect(await exit, AppExitResponse.exit);
+    storage.writing!.complete();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(methods.where((m) => m == 'getBounds'), hasLength(2));
+  }, variant: macOS);
+
+  testWidgets(
+    'typing during the quit flush protects the draft and allows a later quit',
+    (tester) async {
+      await mount(tester);
+      controller.profiles = [
+        Profile(
+          id: 'demo',
+          name: 'Fixture',
+          rawYaml: 'mode: rule',
+          updatedAt: DateTime(2026),
+        ),
+      ];
+      controller.activeProfileId = 'demo';
+      controller.openEditor('demo');
+      await tester.pumpAndSettle();
+      final field = find.byType(TextField);
+      await tester.showKeyboard(field);
+      expect(controller.editorHasChanges, isFalse);
+
+      size = const Size(1200, 800);
+      storage.writing = Completer();
+      final exit = tester.binding.handleRequestAppExit();
+      await tester.pump();
+      expect(controller.settings.windowWidth, 1200);
+      expect(controller.shutdowns, 0);
+      await tester.enterText(field, 'mode: direct');
+      storage.writing!.complete();
+      expect(await exit, AppExitResponse.cancel);
+      expect(controller.editorSession!.text, 'mode: direct');
+      expect(controller.shutdowns, 0);
+      expect(tray.removals, 0);
+      expect(methods, containsAllInOrder(['show', 'focus']));
+
+      await tester.enterText(field, 'mode: rule');
+      controller.editorSession!.saving = true;
+      methods.clear();
+      expect(
+        await tester.binding.handleRequestAppExit(),
+        AppExitResponse.cancel,
+      );
+      expect(methods, isNot(contains('getBounds')));
+      expect(controller.shutdowns, 0);
+      controller.editorSession!.saving = false;
+      controller.stopping = Completer();
+      final pendingExit = tester.binding.handleRequestAppExit();
+      await tester.pump();
+      await tester.pump();
+      final focus = tester.widget<TextField>(field).focusNode!;
+      expect(focus.canRequestFocus, isFalse);
+      expect(focus.hasFocus, isFalse);
+      controller.stopping!.completeError(StateError('proxy restore failed'));
+      expect(await pendingExit, AppExitResponse.cancel);
+      await tester.pump();
+      expect(focus.canRequestFocus, isTrue);
+      controller.stopping = null;
+      expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
+      expect(controller.shutdowns, 2);
+      expect(tray.removals, 1);
+    },
+    variant: macOS,
   );
 
   testWidgets('a close request is distinct from the explicit quit command', (

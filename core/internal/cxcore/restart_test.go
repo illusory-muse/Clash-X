@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-func freePort(t *testing.T) int {
+func freePort(t *testing.T, reserved ...int) int {
 	t.Helper()
 	for range 16 {
 		l, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -25,7 +26,10 @@ func freePort(t *testing.T) int {
 		_ = l.Close()
 		if err == nil {
 			_ = udp.Close()
-			return l.Addr().(*net.TCPAddr).Port
+			port := l.Addr().(*net.TCPAddr).Port
+			if !slices.Contains(reserved, port) {
+				return port
+			}
 		}
 	}
 	t.Fatal("could not allocate a TCP+UDP test port")

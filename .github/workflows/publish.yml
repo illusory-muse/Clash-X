@@ -47,15 +47,25 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Match build and draft to an immutable tag on main
+      - name: Match build and release to an immutable tag on main
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$CHANNEL" == prerelease || "$CHANNEL" == stable ]]
           [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$DRAFT_ID" =~ ^[1-9][0-9]*$ && "$MANIFEST_SHA256" =~ ^[a-f0-9]{64}$ ]]
-          gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/draft.json"
-          tag=$(jq -er 'select(.draft and .prerelease == (env.CHANNEL == "prerelease")) | .tag_name' "$RUNNER_TEMP/draft.json")
+          gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/release.json"
+          tag=$(jq -er 'select((.id | tostring) == env.DRAFT_ID and .prerelease == (env.CHANNEL == "prerelease")) | .tag_name' "$RUNNER_TEMP/release.json")
+          created=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          echo "PUBLISH_STARTED=$created" >> "$GITHUB_ENV"
+          if jq -e '.draft == true' "$RUNNER_TEMP/release.json" >/dev/null; then
+            echo 'RELEASE_STATE=draft' >> "$GITHUB_ENV"
+          else
+            # Only reruns may resume. Check publication against the original run time below.
+            test "$GITHUB_RUN_ATTEMPT" -gt 1
+            jq -e --arg start "$created" '.draft == false and (.published_at | fromdateiso8601) > ($start | fromdateiso8601)' "$RUNNER_TEMP/release.json" >/dev/null
+            echo 'RELEASE_STATE=published' >> "$GITHUB_ENV"
+          fi
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           commit=$(git rev-parse "refs/tags/$tag^{commit}")
           git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
@@ -63,12 +73,16 @@ jobs:
           test "v${version%+*}" = "$tag"
           git diff --exit-code "$commit" "$GITHUB_SHA" -- pubspec.yaml scripts/verify_android.py scripts/release.py .github/workflows/build.yml
           git show "$commit:docs/releases/$tag.md" > "$RUNNER_TEMP/notes.md"
+          # A queued dispatch can also predate publication. Record which run actually published.
+          printf '\n<!-- clashx-publish-run: %s -->\n' "$GITHUB_RUN_ID" >> "$RUNNER_TEMP/notes.md"
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg commit "$commit" '
             .path == ".github/workflows/build.yml" and .head_sha == $commit and
             .head_repository.full_name == env.GH_REPO and .event == "workflow_dispatch" and
             .display_title == ("Build " + env.CHANNEL + " candidate") and
             .status == "completed" and .conclusion == "success" and .run_attempt == 1'
           echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GH_REPO,,}" >> "$GITHUB_ENV"
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
           echo "PREFIX=Clash-X-${tag#v}" >> "$GITHUB_ENV"
           git checkout --quiet --detach "$commit"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -86,12 +100,12 @@ jobs:
           echo "ANDROID_ABIS=$abis" >> "$GITHUB_ENV"
           for abi in $abis; do
             file="$PREFIX-android-$abi.apk"
-            id=$(jq -r --arg name "$file.zst" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/draft.json")
+            id=$(jq -r --arg name "$file.zst" 'select(.draft) | .assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/release.json")
             if [[ -n "$id" ]]; then
               gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/$file.zst"
               zstd -qd --patch-from="$UNSIGNED/app-$abi-release.apk" "$RUNNER_TEMP/$file.zst" -o "signed/$file"
             else
-              id=$(jq -er --arg name "$file" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/draft.json")
+              id=$(jq -er --arg name "$file" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/release.json")
               gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' > "signed/$file"
             fi
           done
@@ -101,35 +115,28 @@ jobs:
           python3 -I scripts/verify_android.py "$CHANNEL" "$UNSIGNED" signed
           python3 -I scripts/release.py "$CHANNEL" manifest "$RUN_ID" artifacts signed dist
           echo "$MANIFEST_SHA256  dist/SHA256SUMS.txt" | sha256sum --check
-          python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/draft.json" dist
+          if [[ "$RELEASE_STATE" == draft ]]; then
+            python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/release.json" dist
+          fi
           for archive in dist/*.zip; do unzip -tq "$archive"; done
           for archive in dist/*.tar.gz; do tar -tzf "$archive" > /dev/null; done
-      - name: Build, smoke-test and push the verified Web image to GHCR
+      - name: Build and smoke-test the verified Web image
         shell: bash
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
         run: |
           context="$RUNNER_TEMP/clash-x-image"
           mkdir -p "$context"
           tar -xzf "dist/$PREFIX-web-linux-amd64.tar.gz" -C "$context"
           cp Dockerfile LICENSE THIRD_PARTY_NOTICES.md "$context/"
           cp -R licenses "$context/licenses"
-          image="ghcr.io/${GH_REPO,,}"
-          version="${TAG#v}"
           docker build --platform linux/amd64 --pull \
             --label "org.opencontainers.image.source=https://github.com/${GH_REPO}" \
-            --label "org.opencontainers.image.version=${version}" \
+            --label "org.opencontainers.image.version=${VERSION}" \
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
-            --tag "$image:$version" --tag "$image:latest" "$context"
+            --tag "$IMAGE:$VERSION" "$context"
           smoke_secret=$(openssl rand -hex 24)
           docker run -d --name clashx-image-smoke \
-            -e "CLASHX_SECRET=$smoke_secret" "$image:$version" >/dev/null
-          cleanup() {
-            docker rm -f clashx-image-smoke >/dev/null 2>&1 || true
-            docker logout ghcr.io >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
+            -e "CLASHX_SECRET=$smoke_secret" "$IMAGE:$VERSION" >/dev/null
+          trap 'docker rm -f clashx-image-smoke >/dev/null 2>&1 || true' EXIT
           ready=0
           for _ in $(seq 1 30); do
             if docker exec clashx-image-smoke wget -q -O /dev/null http://127.0.0.1:8080/; then
@@ -142,10 +149,8 @@ jobs:
           test "$(docker exec clashx-image-smoke id -u)" = 0
           docker exec clashx-image-smoke test -r /usr/share/licenses/Clash-X/LICENSE
           docker exec clashx-image-smoke test -s /data/config.yaml
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          docker push "$image:$version"
-          docker push "$image:latest"
       - name: Upload missing assets and publish only after verifying all GitHub digests
+        if: env.RELEASE_STATE == 'draft'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -163,7 +168,7 @@ jobs:
             fi
           done
           for abi in $ANDROID_ABIS; do
-            id=$(jq -r --arg name "$PREFIX-android-$abi.apk.zst" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/draft.json")
+            id=$(jq -r --arg name "$PREFIX-android-$abi.apk.zst" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/before.json")
             if [[ -n "$id" ]]; then gh api --method DELETE "repos/$GH_REPO/releases/assets/$id"; fi
           done
           gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/complete.json"
@@ -174,4 +179,27 @@ jobs:
             stable) flags=(--prerelease=false --latest=true) ;;
             *) exit 1 ;;
           esac
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
+            jq 'map(map({draft, tag_name}))' > "$RUNNER_TEMP/existing.json"
+          python3 -I scripts/release.py "$CHANNEL" fresh "$RUNNER_TEMP/existing.json"
           gh release edit "$TAG" --draft=false "${flags[@]}" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Verify the public release and reject stale image pushes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
+            jq --arg id "$DRAFT_ID" 'map(map(if (.id | tostring) == $id then . else {id, draft, tag_name, published_at} end))' > "$RUNNER_TEMP/releases.json"
+          python3 -I scripts/release.py "$CHANNEL" published "$DRAFT_ID" "$GITHUB_RUN_ID" "$PUBLISH_STARTED" "$RUNNER_TEMP/releases.json" dist
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$(git rev-parse HEAD)"
+      - name: Push the verified Web image to GHCR (both channels update latest)
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+          docker push "$IMAGE:latest"

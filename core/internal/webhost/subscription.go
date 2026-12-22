@@ -10,10 +10,11 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"clashx/core/internal/cxcore"
 )
 
 const (
@@ -152,20 +153,7 @@ func parseSubscriptionURL(raw string) (*url.URL, error) {
 	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) }) >= 0 {
 		return nil, errors.New("subscription URL contains whitespace")
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" {
-		return nil, errors.New("subscription URL is invalid")
-	}
-	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
-		return nil, errors.New("subscription URL scheme is not HTTP or HTTPS")
-	}
-	if port := u.Port(); port != "" {
-		n, err := strconv.Atoi(port)
-		if err != nil || n < 1 || n > 65535 {
-			return nil, errors.New("subscription URL port is invalid")
-		}
-	}
-	return u, nil
+	return cxcore.ParseSubscriptionURL(raw)
 }
 
 // Static ingress check only. Never resolve an inactive provider or make a

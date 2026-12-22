@@ -22,14 +22,15 @@ class ProfileTransaction {
     await commit(AndroidVpnBridge.repairCatalog);
   }
 
-  Future<void> run(LocalCoreSession? session) async {
+  Future<void> run(LocalCoreSession? session, Profile? active) async {
     final next = candidate();
     if (session == null) {
       await commit();
       return;
     }
     if (session is AndroidCoreSession) {
-      await commit((file) => session.publishProfile(next, file));
+      final runtime = AndroidRuntime(next, active);
+      await commit((file) => session.publishProfile(runtime, file));
       return;
     }
     final old = previous();

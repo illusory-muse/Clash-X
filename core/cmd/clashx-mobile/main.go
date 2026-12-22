@@ -83,7 +83,7 @@ func startCore(env, vpn unsafe.Pointer, fd int, home, path, controller, secret s
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		return fmt.Errorf("无法创建数据目录: %w", err)
 	}
-	raw, err := cxcore.ReadRuntimeFile(path)
+	raw, err := cxcore.ReadMobileRuntimeFile(path)
 	if err != nil {
 		return fmt.Errorf("无法读取运行时配置: %w", err)
 	}

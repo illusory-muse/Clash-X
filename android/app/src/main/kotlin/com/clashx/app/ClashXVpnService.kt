@@ -127,12 +127,12 @@ class ClashXVpnService : VpnService() {
         return File(home, if (saved.file == VpnPlan.PRIMARY) VpnPlan.ALTERNATE else VpnPlan.PRIMARY)
     }
 
-    private inline fun stage(yaml: String, apply: (File) -> Unit) {
-        require(yaml.isNotBlank())
+    private inline fun stage(yaml: String, header: String, apply: (File) -> Unit) {
         home.mkdirs()
         val candidate = File.createTempFile(".runtime-", ".tmp", home)
         try {
             candidate.outputStream().use {
+                it.write(header.toByteArray())
                 it.write(yaml.toByteArray())
                 it.fd.sync()
             }
@@ -147,12 +147,16 @@ class ClashXVpnService : VpnService() {
         config = target
     }
 
+    // The service, never a YAML field, supplies the origin. Keep it in the same
+    // atomic snapshot so mode edits, rollback and unattended restarts retain it.
+    private fun MethodCall.originHeader() = if (requireNotNull(argument<Boolean>("localProfile"))) LOCAL else SUBSCRIPTION
+
     private fun startLocal(call: MethodCall, epoch: Long) {
         requireCurrent(epoch)
         endpoint = CoreEndpoint(call.argument<String>("controller")!!, call.argument<String>("secret")!!)
         val target = writableConfig()
         val warning = CoreRuntime.current.error
-        stage(call.argument<String>("yaml")!!) { candidate ->
+        stage(requireNotNull(call.argument<String>("yaml")), call.originHeader()) { candidate ->
             CoreRuntime.current = CoreRuntime(this, epoch = epoch)
             try {
                 startNative(null, candidate, epoch)
@@ -175,13 +179,25 @@ class ClashXVpnService : VpnService() {
         // encodeRuntimeYaml emits exactly one unindented, plain mode scalar.
         val field = if (mode != null) MODE.findAll(previous).singleOrNull()
             ?: throw Failure("运行时配置缺少有效的模式") else null
-        val next = if (field == null) call.argument<String>("yaml")!!
+        val header = if (mode == null) call.originHeader() else ""
+        val next = if (field == null) requireNotNull(call.argument<String>("yaml"))
             else previous.replaceRange(field.groups[1]!!.range, mode!!)
-        if (mode != null && next == previous) return
+        val unchanged = previous.length == header.length + next.length &&
+            previous.startsWith(header) && previous.startsWith(next, header.length)
+        if (mode != null && unchanged) return
         val target = writableConfig()
-        stage(next) { candidate ->
+        stage(next, header) { candidate ->
             requireCurrent(epoch)
-            if (mode == null && next != previous) {
+            // A mode change can lengthen a full-sized snapshot without going
+            // through the native parser. Never publish an unreadable recovery file.
+            if (mode != null) {
+                val prefix = when {
+                    previous.startsWith(LOCAL) -> LOCAL.length
+                    previous.startsWith(SUBSCRIPTION) -> SUBSCRIPTION.length
+                    else -> 0
+                }
+                if (candidate.length() - prefix > MAX_YAML_BYTES) throw Failure("运行时配置过大")
+            } else if (!unchanged) {
                 val error = engine!!.reload(candidate)
                 if (!error.isNullOrEmpty()) {
                     throw Failure(if (error == ROLLBACK_FAILED) error else "配置重载失败，未应用")
@@ -472,6 +488,10 @@ class ClashXVpnService : VpnService() {
     companion object {
         private val operations = Executors.newSingleThreadExecutor()
         private val MODE = Regex("^mode: (rule|global|direct)$", RegexOption.MULTILINE)
+        // NUL is not legal YAML; input comments can't be mistaken for a service header.
+        private const val LOCAL = "\u0000CX1 local\n"
+        private const val SUBSCRIPTION = "\u0000CX1 subscription\n"
+        private const val MAX_YAML_BYTES = 16L shl 20 // cxcore.maxControllerBody, excluding the ASCII header
         private const val ROLLBACK_FAILED = "旧配置恢复失败，请重新连接内核"
         private class Lease(val client: Long, val id: String = UUID.randomUUID().toString())
         @Volatile private var owner: Lease? = null

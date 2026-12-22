@@ -2,6 +2,7 @@
 /// receives its error; later operations still run.
 class SerialExecutor {
   Future<void> _tail = Future.value();
+  Future<void> get pending => _tail;
 
   Future<T> run<T>(Future<T> Function() action) {
     final result = _tail.then((_) => action());

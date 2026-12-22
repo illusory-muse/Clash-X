@@ -324,6 +324,10 @@ func TestProfileRuntimePolicyAndStartupOverride(t *testing.T) {
 		"rules: [\"MATCH,DIRECT\"]\nproxy-providers: {test: {type: http, url: 'http://127.0.0.1/list'}}",
 		"rule-providers: {test: {type: http, url: 'http://[fec0::1]/list'}}",
 		"rule-providers: {test: {type: http, url: 'http://printer.local/list'}}",
+		"proxy-providers: {test: {type: http, url: 'https://provider.example/list', URL: 'http://localhost/list'}}",
+		"rule-providers: {test: {type: file, path: ./rules/list.yaml, Path: profiles.json}}",
+		"rule-providers: {test: {type: inline, Type: http, payload: ['example.org']}}",
+		"proxy-providers: {test: {Type: http, URL: 'http://localhost/list'}}",
 	} {
 		bad := newProfile("b")
 		bad["rawYaml"] = source

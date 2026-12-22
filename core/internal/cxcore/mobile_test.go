@@ -1,6 +1,7 @@
 package cxcore
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -8,9 +9,88 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener"
 )
+
+func TestMobileSnapshotSource(t *testing.T) {
+	directory := t.TempDir()
+	home := filepath.Join(directory, "core")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	constant.SetHomeDir(home)
+	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
+	const base = "mode: rule\nmixed-port: 7890\nrules: ['MATCH,DIRECT']\n"
+	const privileged = "authentication: ['fixture:example']\ndns: {enable: true, listen: '127.0.0.1:1053'}\n"
+	catalog := filepath.Join(directory, "profiles-v2.json")
+	for _, fd := range []int{0, 77} {
+		parse := func(snapshot string) (*config.Config, error) {
+			return ParseMobileConfig([]byte(snapshot), "127.0.0.1:9090", "test", fd)
+		}
+		for _, active := range []string{"remote", "missing", "local"} {
+			state := fmt.Sprintf(`{"version":2,"activeProfileId":%q,"profiles":[{"id":"local","url":"","rawYaml":%q},{"id":"remote","url":"https://example.org"}]}`, active, base+privileged)
+			if err := os.WriteFile(catalog, []byte(state), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := parse(base + privileged); (err == nil) != (active == "local") {
+				t.Fatalf("untagged recovery with %s profile: %v", active, err)
+			}
+		}
+		if _, err := parse(base + privileged + "allow-lan: true\n"); err == nil {
+			t.Fatal("unrelated local catalog authorized different recovery settings")
+		}
+		if _, err := parse(subscriptionSnapshot + localSnapshot + base + privileged); err == nil {
+			t.Fatal("nested origin header was accepted")
+		}
+		local, err := parse(localSnapshot + base + privileged)
+		if err != nil || len(local.Users) != 1 || local.DNS.Listen != "127.0.0.1:1053" {
+			t.Fatalf("local auth/DNS (fd=%d): %v", fd, err)
+		}
+		if _, err := parse(subscriptionSnapshot + base); err != nil {
+			t.Fatalf("sanitized subscription (fd=%d): %v", fd, err)
+		}
+		for _, field := range []string{
+			"<<: {allow-lan: true}", "port: 1080", "listeners: [{name: test, type: mixed, port: 1080}]",
+			"tunnels: ['tcp,127.0.0.1:8080,example.org:80,DIRECT']", "ntp: {enable: true}",
+			"dns: {listen: '127.0.0.1:1053'}", "authentication: ['fixture:example']", "routing-mark: 4",
+			"external-controller-pipe: test", "tls: {certificate: cert.pem}", "geo-auto-update: true",
+			"proxy-providers: {x: {Type: http, URL: 'https://example.org/list', Path: rules/other}}",
+			"rule-providers: {x: {type: file, Path: profiles.json}}",
+		} {
+			if _, err := parse(subscriptionSnapshot + "# clashx-origin: local\n" + base + field); err == nil {
+				t.Errorf("subscription (fd=%d) accepted %s", fd, field)
+			}
+		}
+	}
+}
+
+func TestMobileSnapshotSizeLimitExcludesHeader(t *testing.T) {
+	home := t.TempDir()
+	constant.SetHomeDir(home)
+	path := filepath.Join(home, "runtime.yaml")
+	constant.SetConfig(path)
+	for _, header := range []string{localSnapshot, subscriptionSnapshot} {
+		if err := os.WriteFile(path, []byte(header+"mode: rule\n#"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(path, int64(maxControllerBody+len(header))); err != nil {
+			t.Fatal(err)
+		}
+		for _, read := range []func(string) ([]byte, error){ReadMobileRuntimeFile, func(path string) ([]byte, error) {
+			return readConfigPath(path, int64(maxMobileSnapshot))
+		}} {
+			data, err := read(path)
+			if err != nil || len(data) != maxControllerBody+len(header) {
+				t.Fatalf("full framed snapshot: %d, %v", len(data), err)
+			}
+			if _, err := ParseMobileConfig(append(data, 'x'), "127.0.0.1:9090", "test", 0); !errors.Is(err, errProfilesTooLarge) {
+				t.Fatalf("oversized YAML: %v", err)
+			}
+		}
+	}
+}
 
 func TestMobileConfigUsesOnlyCurrentDescriptor(t *testing.T) {
 	home := t.TempDir()
@@ -119,10 +199,10 @@ func TestMobileServiceReloadKeepsEndpointAndPreviousConfiguration(t *testing.T) 
 		}
 		return ReloadMobileConfig(path)
 	}
-	if err := replace(fmt.Sprintf("mixed-port: %d\nmode: direct\nport: %d\ntun: {enable: true, file-descriptor: 71}\nrules: [\"MATCH,DIRECT\"]", port, mixed)); err != nil {
+	if err := replace(localSnapshot + fmt.Sprintf("mixed-port: %d\nmode: direct\nport: %d\ntun: {enable: true, file-descriptor: 71}\nrules: [\"MATCH,DIRECT\"]", port, mixed)); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"rules: [", "mixed-port: 0\nproxy-providers: {a: {path: runtime.yaml}}"} {
+	for _, bad := range []string{"rules: [", "mixed-port: 0\nproxy-providers: {a: {path: runtime.yaml}}", subscriptionSnapshot + initial + "authentication: ['fixture:example']"} {
 		if replace(bad) == nil {
 			t.Fatal("invalid reload accepted")
 		}
@@ -235,7 +315,7 @@ func TestMobileSelectionUsesEffectiveBindAddress(t *testing.T) {
 	constant.SetHomeDir(home)
 	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
 	for _, lan := range []bool{false, true} {
-		data := fmt.Sprintf("mixed-port: %d\nallow-lan: %t\nbind-address: 127.0.0.2\nmode: rule", port, lan)
+		data := localSnapshot + fmt.Sprintf("mixed-port: %d\nallow-lan: %t\nbind-address: 127.0.0.2\nmode: rule", port, lan)
 		cfg, err := ParseMobileConfig([]byte(data), "127.0.0.1:9090", "test", 0)
 		if err != nil {
 			t.Fatal(err)
@@ -268,5 +348,16 @@ func TestMobileStartDefaultAndReservedPorts(t *testing.T) {
 	}
 	if err := SelectMobileMixedPort(cfg); err != nil || cfg.General.MixedPort == port {
 		t.Fatalf("controller conflict not avoided: %v", err)
+	}
+	custom := freePort(t, port)
+	for _, host := range []string{"127.0.0.1", "0.0.0.0", "127.0.0.2"} {
+		payload := localSnapshot + fmt.Sprintf("mixed-port: %d\nlisteners: [{name: local, type: mixed, listen: %s, port: %d}]", custom, host, custom)
+		cfg, err := ParseMobileConfig([]byte(payload), controller, "test", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := SelectMobileMixedPort(cfg); err != nil || (cfg.General.MixedPort == custom) != (host == "127.0.0.2") {
+			t.Fatalf("custom listener on %s:%d, selected %d: %v", host, custom, cfg.General.MixedPort, err)
+		}
 	}
 }

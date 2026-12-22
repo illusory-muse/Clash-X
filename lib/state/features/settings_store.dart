@@ -24,6 +24,7 @@ class SettingsStore {
   }
 
   final _writes = SerialExecutor();
+  Future<void> get pending => _writes.pending;
 
   Future<void> save() {
     final snapshot = jsonEncode(value.toJson());

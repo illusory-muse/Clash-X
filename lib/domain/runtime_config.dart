@@ -105,11 +105,10 @@ void _restrictSubscription(Map<String, dynamic> config) {
     final providers = config[section];
     if (providers is! Map) continue;
     for (final provider in providers.values.whereType<Map>()) {
+      _normalizeProviderFields(provider);
       // Leave HTTP cache naming to the core, never the remote publisher.
       if (provider['type'] != 'file') {
-        provider.removeWhere(
-          (key, _) => key.toString().toLowerCase() == 'path',
-        );
+        provider.remove('path');
       } else if (!_safeProviderPath(provider['path'])) {
         throw const FormatException('订阅中的文件提供程序路径无效，请检查后作为本地配置导入');
       }
@@ -222,12 +221,42 @@ bool _nonblank(Object? value) => value is String && value.trim().isNotEmpty;
 bool _named(Object? item) =>
     item is Map && _nonblank(item['name']) && _nonblank(item['type']);
 
+// Match Mihomo's provider decoder on the expanded copy, never the original YAML.
+void _normalizeProviderFields(Map provider) {
+  for (final key in provider.keys.toList()) {
+    final field = key.toString().toLowerCase();
+    if (!const {'type', 'url', 'path'}.contains(field)) continue;
+    if (key != field && provider.containsKey(field)) {
+      throw FormatException('订阅提供程序的 $field 字段重复');
+    }
+    if (key != field) provider[field] = provider.remove(key);
+  }
+  // Mihomo ignores an unused null URL. Check after folding all keys so that
+  // `url: null` and `URL: ...` are still rejected as duplicates.
+  if (provider['url'] == null &&
+      const {'inline', 'file'}.contains(provider['type'])) {
+    provider.remove('url');
+  }
+  for (final field in const ['type', 'url', 'path']) {
+    if (provider.containsKey(field) && provider[field] is! String) {
+      throw FormatException('订阅提供程序的 $field 字段格式错误');
+    }
+  }
+}
+
+// Uri.tryParse normalizes an empty port away; the native provider policy rejects it.
+final _emptyProviderPort = RegExp(
+  r'^https?://[^/?#]*:(?:[/?#]|$)',
+  caseSensitive: false,
+);
+
 bool _validProvider(Object? value, {required bool rules}) {
   if (value is! Map) return false;
+  _normalizeProviderFields(value);
   switch (value['type']) {
     case 'http':
       final url = value['url'];
-      if (url is! String) return false;
+      if (url is! String || _emptyProviderPort.hasMatch(url)) return false;
       final uri = Uri.tryParse(url);
       return uri != null &&
           (uri.scheme == 'https' || uri.scheme == 'http') &&
