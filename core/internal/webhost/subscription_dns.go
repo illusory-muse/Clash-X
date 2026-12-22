@@ -85,16 +85,23 @@ func allowedPublicIPs(ips []net.IP) []net.IP {
 
 var fakeIPRange = netip.MustParsePrefix("198.18.0.0/15")
 
-// Never forward private resolver answers or local names to a public resolver.
-func needsPublicLookup(host string, ips []net.IP) bool {
+func publicDNSName(host string) bool {
 	name := strings.ToLower(strings.TrimSuffix(host, "."))
-	if len(ips) == 0 || !strings.Contains(name, ".") {
+	if !strings.Contains(name, ".") {
 		return false
 	}
 	for _, suffix := range []string{".local", ".localhost", ".lan", ".internal", ".home", ".home.arpa", ".onion", ".corp"} {
 		if strings.HasSuffix(name, suffix) {
 			return false
 		}
+	}
+	return true
+}
+
+// Never forward private resolver answers or local names to a public resolver.
+func needsPublicLookup(host string, ips []net.IP) bool {
+	if len(ips) == 0 || !publicDNSName(host) {
+		return false
 	}
 	for _, ip := range ips {
 		addr, ok := netip.AddrFromSlice(ip)

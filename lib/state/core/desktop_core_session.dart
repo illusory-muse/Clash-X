@@ -91,7 +91,7 @@ class DesktopCoreSession extends LocalCoreSession {
         final version = await api.getVersion().timeout(
           const Duration(seconds: 2),
         );
-        return CoreStatus(version);
+        return CoreStatus(version, mixedPort: mixedPort);
       } catch (e) {
         lastError = e;
       }

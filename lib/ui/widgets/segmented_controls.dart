@@ -134,7 +134,7 @@ class PillTabs<T> extends StatelessWidget {
     required this.items,
     required this.value,
     required this.onChanged,
-    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
   });
 
   final List<SegItem<T>> items;
@@ -150,6 +150,7 @@ class PillTabs<T> extends StatelessWidget {
           label: item.label,
           selected: item.value == value,
           padding: padding,
+          textHeight: 16 / 12,
           onTap: () => onChanged(item.value),
         ),
     ],

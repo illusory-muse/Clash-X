@@ -1,15 +1,28 @@
 package com.clashx.app
 
+import android.util.Base64
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.Proxy
+import java.net.ServerSocket
 import java.net.URL
+import java.security.SecureRandom
 
 /** Controller credentials are delivered only via private IPC, never in Intents or YAML. */
-internal class CoreEndpoint(val controller: String, val secret: String, val mixedPort: Int) {
+internal class CoreEndpoint(val controller: String, val secret: String, val mixedPort: Int? = null) {
     init {
         val port = controller.substringAfterLast(':').toIntOrNull()
         require(port != null && port in 1..65535 && controller == "127.0.0.1:$port")
-        require(secret.isNotBlank() && mixedPort in 1..65535 && mixedPort != port)
+        require(secret.isNotBlank() && (mixedPort == null || mixedPort in 1..65535 && mixedPort != port))
+    }
+
+    companion object {
+        /** No Activity exists to supply controller credentials on Always-on recovery. */
+        fun forRecovery(): CoreEndpoint {
+            val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+            val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            return CoreEndpoint("127.0.0.1:$port", Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE))
+        }
     }
 
     fun setMode(mode: String) {
@@ -41,10 +54,16 @@ internal class CoreRuntime(
     val error: String? = null,
     val epoch: Long = VpnPlan.epoch.get(),
 ) {
+    init {
+        require(endpoint == null || endpoint.mixedPort != null)
+    }
+
+    // Revoke/off and onDestroy can invalidate a snapshot from outside the worker.
+    val started: Boolean
+        get() = service?.stopping == false && endpoint != null && epoch == VpnPlan.epoch.get()
+
     fun toMap(lease: String?): Map<String, Any?> {
-        // Revoke/off can invalidate a tunnel from outside the worker. Never
-        // report the old tunnel as active during the queued transition.
-        val started = endpoint != null && epoch == VpnPlan.epoch.get()
+        val started = this.started
         return mapOf(
             "lease" to lease,
             "epoch" to epoch,
@@ -52,6 +71,7 @@ internal class CoreRuntime(
             "started" to started,
             "vpnActive" to (started && plan != null),
             "controller" to endpoint?.controller,
+            "mixedPort" to if (started) endpoint?.mixedPort else null,
             "perAppMode" to plan?.mode,
             "packages" to plan?.packages?.toList(),
             "error" to error,

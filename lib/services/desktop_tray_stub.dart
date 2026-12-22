@@ -4,5 +4,6 @@ class DesktopTrayService {
     required Future<void> Function() onQuit,
   }) async => null;
 
+  Future<bool> canHide() async => false;
   Future<void> destroy() async {}
 }

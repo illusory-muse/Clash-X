@@ -68,23 +68,18 @@ class FeedToolbar extends StatelessWidget {
       runSpacing: 8,
       children: [
         tabs,
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 274),
-          child: Row(
-            spacing: 8,
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 34,
-                  child: CxSearchField(
-                    value: search,
-                    hint: hint,
-                    onChanged: onSearch,
-                  ),
-                ),
-              ),
-              SoftButton(label: '清空', icon: LucideIcons.trash2, onTap: onClear),
-            ],
+        DesktopSearchActions(
+          value: search,
+          hint: hint,
+          onChanged: onSearch,
+          action: SoftButton(
+            label: '清空',
+            icon: LucideIcons.trash2,
+            onTap: onClear,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            iconGap: 4,
+            textWeight: FontWeight.w400,
+            textHeight: 16 / 12,
           ),
         ),
       ],

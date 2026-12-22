@@ -17,30 +17,49 @@ import java.util.concurrent.Executors
 /** Bound-only engine process. Inherits protect(fd) for JNI in the same app UID;
  * only ClashXVpnService is registered with Android as the VPN provider. */
 class EngineService : VpnService() {
+    @Volatile private var destroyed = false
+
+    private fun checkCaller() {
+        check(android.os.Binder.getCallingUid() == Process.myUid())
+    }
+
     private val bridge = object : IRuntimeEngine.Stub() {
-        override fun start(configPath: String, tun: ParcelFileDescriptor?, controller: String, secret: String): String? =
-            synchronized(lock) {
-                check(android.os.Binder.getCallingUid() == Process.myUid())
-                NativeCore.stop()
-                owner = this@EngineService
-                val home = File(filesDir, "ClashX/core")
-                val fd = tun?.use {
-                    check(it.fd > 2)
-                    it.detachFd()
-                } ?: 0
-                NativeCore.start(home.absolutePath, configPath, fd,
-                    if (fd != 0) this@EngineService else null, controller, secret)
+        override fun start(configPath: String, tun: ParcelFileDescriptor?, controller: String, secret: String): Int =
+            tun.use {
+                checkCaller()
+                synchronized(lock) {
+                    check(!destroyed)
+                    val home = File(filesDir, "ClashX/core").absolutePath
+                    if (tun != null) check(tun.fd > 2)
+                    NativeCore.stop()
+                    owner = this@EngineService
+                    // Before detach, every exception must release Binder's duplicate.
+                    // After JNI entry, only Go may close the descriptor, even on failure.
+                    val fd = tun?.detachFd() ?: 0
+                    try {
+                        NativeCore.startAndGetPort(home, configPath, fd,
+                            if (fd != 0) this@EngineService else null, controller, secret)
+                    } catch (missing: UnsatisfiedLinkError) {
+                        if (fd != 0) ParcelFileDescriptor.adoptFd(fd).close()
+                        throw missing
+                    }
+                }
             }
 
         override fun reload(configPath: String): String? = synchronized(lock) {
-            check(owner === this@EngineService)
+            checkCaller()
+            check(!destroyed && owner === this@EngineService)
             NativeCore.reload(configPath)
         }
 
-        override fun stop() = stopOwned()
+        override fun stop() {
+            checkCaller()
+            stopOwned()
+        }
 
         override fun networkChanged() = synchronized(lock) {
-            if (owner === this@EngineService) NativeCore.onNetworkChanged()
+            checkCaller()
+            if (!destroyed && owner === this@EngineService) NativeCore.onNetworkChanged()
         }
     }
 
@@ -48,6 +67,7 @@ class EngineService : VpnService() {
 
     override fun onDestroy() {
         // Loss of the supervising process also releases the duplicate TUN fd.
+        destroyed = true
         cleanup.execute { stopOwned() }
         super.onDestroy()
     }

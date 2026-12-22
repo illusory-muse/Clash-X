@@ -18,10 +18,11 @@ proxy-groups:
 rules:
   - MATCH,Proxy
 ''');
-    final settings = AppSettings(mode: 'global', mixedPort: 7899);
+    final settings = AppSettings(mode: 'global');
     final yaml = buildRuntimeConfig(
       profile: profile,
       settings: settings,
+      mixedPort: 7899,
       isAndroid: false,
     );
     expect(yaml, contains('mode: global'));
@@ -187,7 +188,7 @@ rules: ['MATCH,DIRECT']
 ''';
       final source = _profile(raw);
       expect(runtimeMixedPort(source), 3456);
-      final settings = AppSettings(mixedPort: 7890);
+      final settings = AppSettings();
       Map<String, dynamic> runtime(int? override) => tryParseYamlMap(
         buildRuntimeConfig(
           profile: source,
@@ -206,7 +207,7 @@ rules: ['MATCH,DIRECT']
       expect(explicit['port'], 3456);
       expect(explicit['socks-port'], 3456);
       expect(explicit['redir-port'], 7890);
-      expect(settings.mixedPort, 7890);
+      expect(settings.toJson(), isNot(contains('mixedPort')));
       expect(source.rawYaml, raw);
     },
   );
@@ -411,6 +412,10 @@ external-ui: custom
 external-ui-url: https://example.invalid/ui
 external-controller: 0.0.0.0:2008
 external-doh-server: /dns-query
+geox-url: {geoip: https://example.invalid/geoip.dat}
+geo-auto-update: true
+interface-name: untrusted
+routing-mark: 45
 tls: {private-key: imported}
 proxy-providers:
   remote: {type: http, url: https://example.invalid/list, path: runtime.yaml}
@@ -458,6 +463,10 @@ rules: ['MATCH,DIRECT']
             'external-ui-url',
             'external-controller',
             'external-doh-server',
+            'geox-url',
+            'geo-auto-update',
+            'interface-name',
+            'routing-mark',
             'tls',
           ]) {
             expect(config, isNot(contains(key)), reason: key);
@@ -482,6 +491,10 @@ rules: ['MATCH,DIRECT']
         ),
       )!;
       expect(local['allow-lan'], true);
+      expect(local['routing-mark'], 45);
+      expect(local['interface-name'], 'untrusted');
+      expect(local['geox-url'], contains('geoip'));
+      expect(local['geo-auto-update'], true);
       expect(local['socks-port'], 2001);
       expect(local['dns']['listen'], '0.0.0.0:2007');
       expect(local['tun']['device'], 'remote');
@@ -503,6 +516,14 @@ rules: ['MATCH,DIRECT']
       }
     },
   );
+
+  test('empty subscription sections require a usable sibling', () {
+    const provider =
+        'proxy-providers:\n  Servers: {type: http, url: https://example.invalid/sub}\n';
+    const empty = 'proxies:\nrules:\nrule-providers:\n';
+    expect(validateProfileYaml(empty, subscription: true), isNotNull);
+    expect(validateProfileYaml('$empty$provider', subscription: true), isNull);
+  });
 
   test('Android leaves process lookup to the platform default unless set', () {
     final profile = _profile('find-process-mode: off\nrules: ["MATCH,DIRECT"]');

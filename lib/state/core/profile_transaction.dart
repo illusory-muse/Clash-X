@@ -1,4 +1,5 @@
 import '../../models/models.dart';
+import '../../services/android_vpn.dart';
 import '../../services/key_value_store.dart';
 import 'android_core_session.dart';
 import 'core_session.dart';
@@ -15,6 +16,11 @@ class ProfileTransaction {
   final String Function() candidate;
   final String Function() previous;
   final ProfileCommit commit;
+
+  Future<void> repairAndroidCatalog() async {
+    candidate();
+    await commit(AndroidVpnBridge.repairCatalog);
+  }
 
   Future<void> run(LocalCoreSession? session) async {
     final next = candidate();

@@ -24,7 +24,12 @@ String windowsParameters(List<String> args) {
 class WindowsCoreProcess {
   WindowsCoreProcess._(this._handle);
 
-  final int _handle;
+  int _handle;
+
+  int get _openHandle {
+    if (_handle == 0) throw StateError('Windows 内核进程句柄已关闭');
+    return _handle;
+  }
 
   static Future<WindowsCoreProcess> start({
     required String binary,
@@ -85,9 +90,9 @@ class WindowsCoreProcess {
     }
   }
 
-  int get pid => win.GetProcessId(_handle);
+  int get pid => win.GetProcessId(_openHandle);
 
-  bool get exited => switch (win.WaitForSingleObject(_handle, 0)) {
+  bool get exited => switch (win.WaitForSingleObject(_openHandle, 0)) {
     win.WAIT_OBJECT_0 => true,
     win.WAIT_TIMEOUT => false,
     _ => throw CoreException('查询内核状态失败（Windows 错误 ${win.GetLastError()}）'),
@@ -97,12 +102,16 @@ class WindowsCoreProcess {
     if (!exited) return null;
     return using((arena) {
       final code = arena<Uint32>();
-      if (win.GetExitCodeProcess(_handle, code) == 0) {
+      if (win.GetExitCodeProcess(_openHandle, code) == 0) {
         throw CoreException('查询内核退出码失败（Windows 错误 ${win.GetLastError()}）');
       }
       return code.value;
     });
   }
 
-  void close() => win.CloseHandle(_handle);
+  void close() {
+    if (_handle == 0) return;
+    win.CloseHandle(_handle);
+    _handle = 0;
+  }
 }

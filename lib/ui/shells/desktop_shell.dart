@@ -16,8 +16,8 @@ import 'wide_content.dart';
 
 enum DesktopStyle { macos, windows, linux }
 
-void _closeWindow() {
-  if (!kIsWeb) unawaited(windowManager.close());
+void _closeWindow(BuildContext context) {
+  if (!kIsWeb) const DesktopWindowRequest.close().dispatch(context);
 }
 
 void _minimizeWindow() {
@@ -144,7 +144,6 @@ class _MacTrafficLights extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _DragArea(
-      doubleTapMaximize: true,
       child: Padding(
         padding: const EdgeInsets.only(top: 18, bottom: 18),
         child: Row(
@@ -154,7 +153,7 @@ class _MacTrafficLights extends StatelessWidget {
               color: const Color(0xFFFF5F57),
               icon: LucideIcons.x,
               tooltip: '关闭',
-              onTap: _closeWindow,
+              onTap: () => _closeWindow(context),
             ),
             const SizedBox(width: 7),
             _TrafficDot(
@@ -379,7 +378,7 @@ class _ContentArea extends StatelessWidget {
                   icon: LucideIcons.x,
                   size: 12,
                   close: true,
-                  onTap: _closeWindow,
+                  onTap: () => _closeWindow(context),
                 ),
               ],
             ),
@@ -419,7 +418,7 @@ class _ContentArea extends StatelessWidget {
                       icon: LucideIcons.x,
                       size: 10,
                       close: true,
-                      onTap: _closeWindow,
+                      onTap: () => _closeWindow(context),
                     ),
                   ],
                 ),

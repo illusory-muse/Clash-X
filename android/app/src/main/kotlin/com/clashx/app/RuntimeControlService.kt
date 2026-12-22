@@ -2,6 +2,7 @@ package com.clashx.app
 
 import android.app.Service
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -22,34 +23,43 @@ import java.util.concurrent.Executors
 class RuntimeControlService : Service() {
     private val input = Executors.newSingleThreadExecutor()
     private val channel = Messenger(Handler(Looper.getMainLooper()) { message ->
-        if (message.sendingUid == Process.myUid()) {
-            val reply = Reply(message.what, message.replyTo)
-            val data = message.data
-            input.execute {
-                try {
-                    val client = data.getLong("client")
-                    val bytes = data.getByteArray("call") ?: run {
-                        @Suppress("DEPRECATION")
-                        val fd = requireNotNull(data.getParcelable<ParcelFileDescriptor>("pipe"))
-                        DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(fd)).use { stream ->
-                            val count = data.getInt("size")
-                            require(count in 1..MAX_CALL_BYTES)
-                            ByteArray(count).also { stream.readFully(it) }
-                        }
+        val data = message.data
+        val target = message.replyTo
+        // Destruction and admission both run on the main looper. A Messenger
+        // may still have messages queued after the Activity has unbound.
+        if (message.sendingUid != Process.myUid() || target == null || input.isShutdown) {
+            runCatching { data.pipe()?.close() }
+            if (target != null && message.sendingUid == Process.myUid()) {
+                Reply(message.what, target).error("core_stopped", "内核控制连接已关闭", null)
+            }
+            return@Handler true
+        }
+        val reply = Reply(message.what, target)
+        input.execute {
+            try {
+                val bytes = data.pipe()?.let { fd ->
+                    DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(fd)).use { stream ->
+                        val count = data.getInt("size")
+                        require(count in 1..MAX_CALL_BYTES)
+                        ByteArray(count).also { stream.readFully(it) }
                     }
-                    val call = StandardMethodCodec.INSTANCE.decodeMethodCall(ByteBuffer.wrap(bytes))
-                    if (call.method == "prepareVpn") {
-                        reply.success(ClashXVpnService.mayPrepare(client, call))
-                    } else {
-                        ClashXVpnService.dispatch(applicationContext, client, call, reply)
-                    }
-                } catch (_: Exception) {
-                    reply.error("transport", "无法读取内核命令", null)
+                } ?: requireNotNull(data.getByteArray("call"))
+                val client = data.getLong("client")
+                val call = StandardMethodCodec.INSTANCE.decodeMethodCall(ByteBuffer.wrap(bytes))
+                if (call.method == "prepareVpn") {
+                    reply.success(ClashXVpnService.mayPrepare(client, call))
+                } else {
+                    ClashXVpnService.dispatch(applicationContext, client, call, reply)
                 }
+            } catch (_: Exception) {
+                reply.error("transport", "无法读取内核命令", null)
             }
         }
         true
     })
+
+    @Suppress("DEPRECATION")
+    private fun Bundle.pipe() = getParcelable<ParcelFileDescriptor>("pipe")
 
     override fun onBind(intent: Intent): IBinder = channel.binder
 

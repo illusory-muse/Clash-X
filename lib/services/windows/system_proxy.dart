@@ -1,5 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -13,6 +14,11 @@ import '../system_proxy.dart';
 class WindowsProxy extends ProxyBackend {
   WindowsProxy({this.query = _query, this.update = _update});
 
+  Future<T> _run<T>(T Function() operation) =>
+      query == _query && update == _update
+      ? Isolate.run(operation)
+      : Future.sync(operation);
+
   final ProxyValues Function() query;
   final void Function(ProxyValues) update;
   static const _service = 'LAN';
@@ -24,7 +30,7 @@ class WindowsProxy extends ProxyBackend {
 
   @override
   Future<ProxyServices> read(Set<String>? services) async => {
-    _service: query(),
+    _service: await _run(query),
   };
 
   @override
@@ -44,10 +50,10 @@ class WindowsProxy extends ProxyBackend {
   }
 
   @override
-  Future<void> write(ProxyServices expected, ProxyServices next) async {
+  Future<void> write(ProxyServices expected, ProxyServices next) => _run(() {
     checkProxyUnchanged(mapEquals(query(), expected[_service]));
     update(next[_service]!);
-  }
+  });
 
   // PAC URLs and Windows proxy strings may contain credentials. Never write
   // the journal as plaintext or fall back to an unprotected file on failure.
@@ -67,6 +73,7 @@ Uint8List _dpapi(Uint8List data, bool protect) => using((arena) {
     ..pbData = arena<Uint8>(data.length);
   input.ref.pbData.asTypedList(data.length).setAll(0, data);
   const noUI = 1; // CRYPTPROTECT_UI_FORBIDDEN; current user only.
+  win.GetLastError();
   final ok = protect
       ? win.CryptProtectData(
           input,
@@ -160,6 +167,7 @@ ProxyValues _query() => using((arena) {
   }
 
   try {
+    win.GetLastError();
     if (query(0, _perConnection, list.cast(), size) == 0) {
       throw OSError('读取系统代理失败', win.GetLastError());
     }
@@ -187,6 +195,7 @@ void _update(ProxyValues values) => using((arena) {
   options[2].value.text = (values['pac'] as String? ?? '').toNativeUtf16(
     allocator: arena,
   );
+  win.GetLastError();
   if (set(0, _perConnection, list.cast(), list.ref.size) == 0) {
     throw OSError('写入系统代理失败', win.GetLastError());
   }

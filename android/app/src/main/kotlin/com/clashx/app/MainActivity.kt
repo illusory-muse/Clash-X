@@ -29,7 +29,7 @@ class MainActivity : FlutterActivity() {
                 }
                 when (call.method) {
                     "prepareVpn" -> checkConsent(call, result) { prepareVpn(call, result) }
-                    "syncCatalog", "getCoreConnection", "getVpnState", "startCore", "setVpnEnabled",
+                    "syncCatalog", "repairCatalog", "getCoreConnection", "getVpnState", "startCore", "setVpnEnabled",
                     "refreshRules", "applyConfig", "setMode", "stopVpn" ->
                         client.send(call, result)
                     "getInstalledApps" -> loadInstalledAppsAsync(result)

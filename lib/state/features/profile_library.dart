@@ -44,6 +44,16 @@ class ProfileLibrary {
   String? get loadError => _loadError;
   _Stored _stored = (snapshot: null, legacy: null, selection: null);
   bool _committing = false;
+  bool _writesPaused = false;
+
+  void pauseWrites() {
+    if (_committing) throw CoreException('正在保存配置，请稍后再退出');
+    _writesPaused = true;
+    _session++;
+    updatingProfiles.clear();
+  }
+
+  void resumeWrites() => _writesPaused = false;
 
   final RemoteProfileCommit? commitRemote;
   final VoidCallback? onUnauthorized;
@@ -118,6 +128,7 @@ class ProfileLibrary {
 
   void _checkWritable() {
     if (sharedCore) return;
+    if (_writesPaused) throw CoreException('应用正在退出，配置未保存');
     if (_loadError case final message?) throw CoreException(message);
     try {
       // Never let an uninitialized or stale controller replace an existing library.

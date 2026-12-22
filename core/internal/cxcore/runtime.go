@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/metacubex/mihomo/config"
-	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
 	"github.com/metacubex/mihomo/tunnel"
 )
@@ -20,6 +19,7 @@ type runtimeState struct {
 	// callback must never acquire coreMu, but cannot race executor.ApplyConfig.
 	changes sync.Mutex
 	active  *config.Config
+	dns     *dnsListener
 }
 
 var (
@@ -76,9 +76,15 @@ func (s *runtimeState) replace(next *config.Config, publish func() error) error 
 	if err := preflightListeners(&previous, next); err != nil {
 		return fmt.Errorf("%w: %v", errListener, err)
 	}
-	executor.ApplyConfig(next, true)
-	if err := verifyAndPublish(next, publish); err != nil {
-		executor.ApplyConfig(&previous, true)
+	err := s.applyConfig(next)
+	if err == nil {
+		err = verifyAndPublish(next, publish)
+	}
+	if err != nil {
+		if rollback := s.applyConfig(&previous); rollback != nil {
+			recordExitProxy(nil, nil)
+			return fmt.Errorf("%w: %v", errRestoreRuntime, rollback)
+		}
 		return s.restored(&previous, err)
 	}
 	s.accept(next)

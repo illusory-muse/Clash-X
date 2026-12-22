@@ -8,19 +8,17 @@ VERSION="$(awk '/github.com\/metacubex\/mihomo v/{print $2; exit}' "$CORE_DIR/go
 LDFLAGS="-s -w -X github.com/metacubex/mihomo/constant.Version=${VERSION}"
 
 prepare_module() {
-  MK="$(mktemp -d)"
-  trap 'rm -rf "$MK"' EXIT
+  local module=github.com/metacubex/mihomo
+  # Build below the checkout so Go still stamps the revision. Never patch the
+  # module cache or the source archive's original vendor tree.
+  mkdir -p "$ROOT/core/bin"
+  MK="$(mktemp -d "$ROOT/core/bin/.build.XXXXXXXX")"
+  trap 'cd "$ROOT" && rm -rf "$MK"' EXIT
   mkdir "$MK/core"
   cp -R "$CORE_DIR"/{go.mod,go.sum,cmd,internal} "$MK/core/"
   if [[ -d "$CORE_DIR/vendor" ]]; then cp -R "$CORE_DIR/vendor" "$MK/core/"; fi
   CORE_DIR="$MK/core"
   cd "$CORE_DIR"
-}
-
-# Apply the Android-only socket policy in isolation, never in vendor or the module cache.
-prepare_android() {
-  local module=github.com/metacubex/mihomo source_dir
-  prepare_module
   if [[ -d vendor ]]; then
     source_dir="$CORE_DIR/vendor/$module"
   else
@@ -30,6 +28,11 @@ prepare_android() {
     source_dir="$CORE_DIR/mihomo"
   fi
   chmod -R u+w "$source_dir"
+  patch -s -F 0 -p1 -d "$source_dir" < "$ROOT/scripts/mihomo-runtime.patch"
+}
+
+prepare_android() {
+  prepare_module
   patch -s -F 0 -p1 -d "$source_dir" < "$ROOT/scripts/mihomo-android.patch"
   if grep -q 'DefaultSocketHook != nil' "$source_dir/component/dialer/dialer.go"; then
     echo 'Review the socket policy patch for this Mihomo version.' >&2
@@ -61,7 +64,7 @@ case "${1:-}" in
     if [[ "$OUT" != /* && ! "$OUT" =~ ^[A-Za-z]: ]]; then OUT="$ROOT/$OUT"; fi
     mkdir -p "$(dirname "$OUT")"
     echo "Building desktop core: $GOOS_TARGET/$GOARCH_TARGET -> $OUT"
-    cd "$CORE_DIR"
+    prepare_module
     CGO_ENABLED=0 GOOS="$GOOS_TARGET" GOARCH="$GOARCH_TARGET" \
       go build -tags with_gvisor -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-core
     ;;
@@ -80,11 +83,21 @@ case "${1:-}" in
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
       go build -tags 'with_gvisor cx_web' -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-web
     ;;
+  test)
+    prepare_module
+    go test -race -tags 'with_gvisor cx_runtime' "${@:2}" ./...
+    ;;
   test-android)
     prepare_android
-    go test -race -tags 'with_gvisor cmfa cx_android_dialer' ./internal/cxcore
+    go test -race -tags 'with_gvisor cmfa cx_runtime cx_android_dialer' ./internal/cxcore
     ;;
   android)
+    # Keep the three-ABI local developer build when no channel is given.
+    channel="${3-stable}"
+    if (( $# > 3 )) || [[ "$channel" != prerelease && "$channel" != stable ]]; then
+      echo 'Expected android [ndk-dir] [prerelease|stable]' >&2
+      exit 1
+    fi
     NDK_DIR="${2:-${ANDROID_NDK_HOME:-${ANDROID_NDK:-}}}"
     SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
     if [[ -z "$NDK_DIR" && -d "$SDK/ndk" ]]; then
@@ -102,11 +115,13 @@ case "${1:-}" in
     if [[ "$OUT_ROOT" != /* ]]; then OUT_ROOT="$PWD/$OUT_ROOT"; fi
     prepare_android
     build_abi arm64-v8a arm64 aarch64-linux-android24-clang
-    build_abi armeabi-v7a arm armv7a-linux-androideabi24-clang 7
-    build_abi x86_64 amd64 x86_64-linux-android24-clang
+    if [[ "$channel" == stable ]]; then
+      build_abi armeabi-v7a arm armv7a-linux-androideabi24-clang 7
+      build_abi x86_64 amd64 x86_64-linux-android24-clang
+    fi
     ;;
   *)
-    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] | android [ndk-dir] | test-android\n' "$0" >&2
+    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] | android [ndk-dir] [prerelease|stable] | test [go-test-flags] | test-android\n' "$0" >&2
     exit 1
     ;;
 esac

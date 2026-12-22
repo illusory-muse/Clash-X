@@ -206,15 +206,10 @@ func readConfigPath(name string) ([]byte, error) {
 		return nil, errInvalidProfiles
 	}
 	info, err := root.Lstat(rel)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxControllerBody {
-		return nil, errInvalidProfiles
-	}
-	file, err := root.Open(rel)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, maxControllerBody+1))
+	return readRegularFile(root, rel, info, maxControllerBody, false)
 }
 
 func saveActiveConfig(filename, payload string) error {

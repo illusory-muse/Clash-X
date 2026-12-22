@@ -69,6 +69,7 @@ void main() {
     );
     state = {
       'controller': _controller,
+      'mixedPort': 7890,
       'lease': 'first',
       'epoch': 3,
       'running': true,
@@ -83,7 +84,8 @@ void main() {
     };
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
-      if (call.method != 'getCoreConnection') {
+      if (call.method != 'getCoreConnection' &&
+          call.method != 'repairCatalog') {
         expectSync(call.arguments['lease'], 'first');
         expectSync(call.arguments['controller'], _controller);
       }
@@ -94,6 +96,43 @@ void main() {
   tearDown(() {
     session.detach();
     messenger.setMockMethodCallHandler(channel, null);
+  });
+
+  testWidgets(
+    'engine recovery updates the live port without persisting it or changing VPN',
+    (tester) async {
+      final storage = MemoryStore();
+      final store = SettingsStore(storage)..value = settings;
+      final core = CoreLifecycle(
+        target: CoreTarget.android,
+        settings: store,
+        profile: () => null,
+        launcher: _Launcher(session),
+        onChanged: () {},
+        onWebProfiles: (_) => fail('unexpected web session'),
+        onError: fail,
+      );
+      addTearDown(core.dispose);
+      await core.start();
+      expect(core.mixedPort, 7890);
+      state['mixedPort'] = 33123;
+      await tester.pump(const Duration(seconds: 5));
+      expect(core.mixedPort, 33123);
+      expect(core.vpnActive, isTrue);
+      expect(
+        jsonDecode(storage.values['cx_settings_v1']!),
+        isNot(contains('mixedPort')),
+      );
+      expect(calls, ['getVpnState', 'getVpnState']);
+      core.dispose();
+    },
+  );
+
+  test('a started Android engine must report a valid port', () async {
+    for (final port in [null, -1, 0, 65536, '7890']) {
+      state['mixedPort'] = port;
+      await expectLater(session.checkHealth(), throwsA(isA<CoreException>()));
+    }
   });
 
   testWidgets('startup retries transient native and controller states', (
@@ -194,6 +233,26 @@ void main() {
     },
   );
 
+  testWidgets('VPN consent can take longer than the IPC response timeout', (
+    tester,
+  ) async {
+    state['vpnActive'] = false;
+    await session.start(() {});
+    final consent = Completer<bool>();
+    handle = (call) async {
+      if (call.method == 'prepareVpn') return consent.future;
+      if (call.method == 'getVpnState') return state;
+      expectSync(call.method, 'setVpnEnabled');
+      state['vpnActive'] = true;
+      return true;
+    };
+    final enabling = session.switchVpn(true);
+    await tester.pump(const Duration(seconds: 40));
+    expect(calls, ['getVpnState', 'prepareVpn']);
+    consent.complete(true);
+    expect((await enabling).vpnActive, isTrue);
+  });
+
   test(
     'only explicit enable can request consent; the original epoch crosses the prompt',
     () async {
@@ -238,6 +297,37 @@ void main() {
     addTearDown(core.dispose);
     return core;
   }
+
+  test(
+    'offline Android repairs only publish with the supervisor’s approval',
+    () async {
+      final core = open();
+      var saved = false;
+      final transaction = ProfileTransaction(
+        candidate: () => 'rules: ["MATCH,DIRECT"]',
+        previous: () => fail('an inactive runtime has no rollback payload'),
+        commit: ([publish]) async {
+          await publish!('staged');
+          saved = true;
+        },
+      );
+      handle = (call) async {
+        expectSync(call.method, 'repairCatalog');
+        expectSync(call.arguments, {'catalogPath': 'staged'});
+        throw PlatformException(code: 'core_stopped', message: 'VPN 正在恢复');
+      };
+      await expectLater(
+        core.applyProfile(null, transaction),
+        throwsA(isA<CoreStopped>()),
+      );
+      expect(saved, isFalse);
+      handle = (_) async => true;
+      await core.applyProfile(null, transaction);
+      expect(saved, isTrue);
+      expect(calls, ['repairCatalog', 'repairCatalog']);
+      expect(launcher.opened, 0);
+    },
+  );
 
   testWidgets(
     'same YAML after attach does not restart VPN for a different package order',

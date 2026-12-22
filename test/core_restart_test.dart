@@ -86,7 +86,12 @@ $starterRawYaml
     final firstPid = controller.coreProcessPid;
     final subscription = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => subscription.close(force: true));
-    var reply = starterRawYaml;
+    final profilePort = await PlatformAdapter.pickFreePort(
+      udp: true,
+      excluding: port,
+    );
+    final originalSource = 'mixed-port: $profilePort\n$starterRawYaml';
+    var reply = originalSource;
     subscription.listen((request) async {
       request.response.headers.contentType = ContentType(
         'text',
@@ -102,7 +107,12 @@ $starterRawYaml
     );
     final active = controller.activeProfileId;
     final good = controller.activeProfile.rawYaml;
-    expect(good, starterRawYaml.trim());
+    expect(good, originalSource.trim());
+    expect(
+      controller.mixedPort,
+      port,
+      reason: 'A hot reload keeps the active listener',
+    );
     final file = File('${tempDir.path}/profiles-v2.json');
     final saved = await file.readAsBytes();
     if (!Platform.isWindows) expect((await file.stat()).mode & 0x3f, 0);
@@ -135,18 +145,46 @@ $starterRawYaml
       reason: 'supervisor auto-restart',
     );
     expect(controller.coreError, isNull);
-
+    expect(controller.mixedPort, profilePort);
+    final prefs = await SharedPreferences.getInstance();
     for (var round = 1; round <= 2; round++) {
       await controller.stopLocal();
       expect(controller.running, isFalse, reason: 'stopped in round $round');
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-
-      await controller.startLocal();
-      await waitFor(
-        () => controller.running,
-        reason: 'restart in round $round',
-      );
-      expect(controller.mixedPort, port);
+      final busy = round == 1
+          ? await RawDatagramSocket.bind(
+              InternetAddress.loopbackIPv4,
+              profilePort,
+              reuseAddress: false,
+            )
+          : null;
+      try {
+        await controller.startLocal();
+        await waitFor(
+          () => controller.running,
+          reason: 'restart in round $round',
+        );
+        final live = controller.mixedPort;
+        expect(live, busy == null ? equals(profilePort) : isNot(profilePort));
+        final tcp = await Socket.connect(InternetAddress.loopbackIPv4, live);
+        try {
+          tcp.add([5, 1, 0]);
+          expect(
+            await tcp
+                .expand((b) => b)
+                .take(2)
+                .toList()
+                .timeout(const Duration(seconds: 3)),
+            [5, 0],
+          );
+        } finally {
+          tcp.destroy();
+        }
+        final savedSettings =
+            jsonDecode(prefs.getString('cx_settings_v1')!) as Map;
+        expect(savedSettings, isNot(contains('mixedPort')));
+      } finally {
+        busy?.close();
+      }
       expect(controller.coreError, isNull, reason: 'no error in round $round');
       expect(controller.coreVersion, contains('v1.19'));
     }

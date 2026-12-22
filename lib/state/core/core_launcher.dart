@@ -42,12 +42,16 @@ class CoreLauncher {
       );
     }
     final configuredMixedPort = runtimeMixedPort(profile);
-    final mixedPort = await PlatformAdapter.pickFreePort(
-      preferred: configuredMixedPort,
-      fallbacks: [settings.mixedPort],
-      udp: true,
-      host: runtimeBindHost(profile),
-    );
+    final preferred = configuredMixedPort ?? defaultMixedPort;
+    // Android also starts without Flutter. The engine chooses the actual port
+    // for every native start; its recovery YAML stores only the requested one.
+    final mixedPort = android
+        ? preferred
+        : await PlatformAdapter.pickFreePort(
+            preferred: preferred,
+            udp: true,
+            host: runtimeBindHost(profile),
+          );
     final port = await PlatformAdapter.pickFreePort(excluding: mixedPort);
     final yaml = buildRuntimeConfig(
       profile: profile,

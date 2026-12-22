@@ -116,6 +116,7 @@ void main() {
       final writes = <bool>[];
       final desktop = DesktopProxy(
         () => settings,
+        activePort: () => 7890,
         write:
             ({
               required enable,
@@ -159,6 +160,7 @@ void main() {
       final writes = <bool>[];
       final desktop = DesktopProxy(
         () => settings,
+        activePort: () => 7890,
         write:
             ({
               required enable,
@@ -389,6 +391,34 @@ void main() {
       expect(mac.values['id-B']!['HTTPSProxy'], isNull);
     });
 
+    test(
+      'authentication added to a protocol leaves other restores intact',
+      () async {
+        final mac = _MacServices();
+        final original = await mac.read(null);
+        final storage = _Storage();
+        final owner = ProxyOwnership(
+          MacProxy(query: mac.read, commit: mac.commit),
+          storage,
+        );
+        await _set(owner, true);
+        mac.values['id-A']!['HTTPProxy'] = MacProxyEndpoint.authenticated;
+        mac.values['id-A']!['HTTPPort'] = 8080;
+        await _set(owner, false);
+        expect(
+          mac.values['id-A']!['HTTPProxy'],
+          MacProxyEndpoint.authenticated,
+        );
+        expect(mac.values['id-A']!['HTTPPort'], 8080);
+        expect(mac.values['id-A']!['HTTPSProxy'], isNull);
+        expect(mac.values['id-A']!['SOCKSPort'], 1080);
+        expect(mac.values['id-B'], original['id-B']);
+        expect(storage.contents, isNull);
+        await expectLater(_set(owner, true), throwsA(isA<CoreException>()));
+        expect(storage.contents, isNull);
+      },
+    );
+
     test('denied authorization never causes a blind rollback prompt', () async {
       final mac = _MacServices()..refuse = true;
       final storage = _Storage();
@@ -456,7 +486,11 @@ void main() {
           proxyEnabled: true,
           systemProxyEnabled: true,
         );
-        final proxy = DesktopProxy(() => settings, write: owner.set);
+        final proxy = DesktopProxy(
+          () => settings,
+          activePort: () => 7890,
+          write: owner.set,
+        );
         final start = proxy.restoreAfterStart();
         await Future<void>.delayed(Duration.zero);
         final exit = proxy.restoreOnExit(fast: true);

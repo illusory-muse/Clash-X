@@ -1,10 +1,17 @@
-name: Publish prerelease
+name: Publish release
+run-name: Publish ${{ inputs.channel }} from run ${{ inputs.build_run }}
 
 on:
   workflow_dispatch:
     inputs:
+      channel:
+        description: Must match the candidate and draft (stable publishes a full release)
+        required: true
+        type: choice
+        default: prerelease
+        options: [prerelease, stable]
       build_run:
-        description: Successful candidate run at the release tag
+        description: Successful candidate run at the tagged commit
         required: true
         type: string
       draft_id:
@@ -21,7 +28,7 @@ permissions:
   contents: write
   packages: write
 
-concurrency: publish-prerelease
+concurrency: publish-release
 
 jobs:
   publish:
@@ -33,7 +40,8 @@ jobs:
       RUN_ID: ${{ inputs.build_run }}
       DRAFT_ID: ${{ inputs.draft_id }}
       MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
-      ANDROID_ABIS: arm64-v8a armeabi-v7a x86_64
+      CHANNEL: ${{ inputs.channel }}
+      UNSIGNED: artifacts/artifact-${{ inputs.channel }}-${{ inputs.build_run }}-android
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -44,41 +52,44 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$RUN_ID" =~ ^[0-9]+$ && "$DRAFT_ID" =~ ^[0-9]+$ && "$MANIFEST_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CHANNEL" == prerelease || "$CHANNEL" == stable ]]
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$DRAFT_ID" =~ ^[1-9][0-9]*$ && "$MANIFEST_SHA256" =~ ^[a-f0-9]{64}$ ]]
           gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/draft.json"
-          tag=$(jq -er 'select(.draft and .prerelease) | .tag_name' "$RUNNER_TEMP/draft.json")
+          tag=$(jq -er 'select(.draft and .prerelease == (env.CHANNEL == "prerelease")) | .tag_name' "$RUNNER_TEMP/draft.json")
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           commit=$(git rev-parse "refs/tags/$tag^{commit}")
           git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
           version=$(git show "$commit:pubspec.yaml" | awk '/^version:/{print $2}')
           test "v${version%+*}" = "$tag"
-          git diff --exit-code "$commit" "$GITHUB_SHA" -- pubspec.yaml scripts/verify_android.py
+          git diff --exit-code "$commit" "$GITHUB_SHA" -- pubspec.yaml scripts/verify_android.py scripts/release.py .github/workflows/build.yml
           git show "$commit:docs/releases/$tag.md" > "$RUNNER_TEMP/notes.md"
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg commit "$commit" '
             .path == ".github/workflows/build.yml" and .head_sha == $commit and
             .head_repository.full_name == env.GH_REPO and .event == "workflow_dispatch" and
-            .conclusion == "success"'
+            .display_title == ("Build " + env.CHANNEL + " candidate") and
+            .status == "completed" and .conclusion == "success" and .run_attempt == 1'
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "PREFIX=Clash-X-${tag#v}" >> "$GITHUB_ENV"
-          git checkout --quiet --detach "$tag"
+          git checkout --quiet --detach "$commit"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           run-id: ${{ inputs.build_run }}
           github-token: ${{ github.token }}
-          pattern: artifact-*
           path: artifacts
       - name: Restore signed APKs without sending a private key to CI
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir signed dist
-          for abi in $ANDROID_ABIS; do
+          mkdir signed
+          abis=$(python3 -I scripts/release.py "$CHANNEL" unsigned "$UNSIGNED")
+          echo "ANDROID_ABIS=$abis" >> "$GITHUB_ENV"
+          for abi in $abis; do
             file="$PREFIX-android-$abi.apk"
             id=$(jq -r --arg name "$file.zst" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/draft.json")
             if [[ -n "$id" ]]; then
               gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/$file.zst"
-              zstd -qd --patch-from="artifacts/artifact-android/app-$abi-release.apk" "$RUNNER_TEMP/$file.zst" -o "signed/$file"
+              zstd -qd --patch-from="$UNSIGNED/app-$abi-release.apk" "$RUNNER_TEMP/$file.zst" -o "signed/$file"
             else
               id=$(jq -er --arg name "$file" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/draft.json")
               gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' > "signed/$file"
@@ -87,16 +98,10 @@ jobs:
       - name: Verify local manifest, Android certificates and unchanged APK payloads
         shell: bash
         run: |
-          cp "artifacts/artifact-linux/$PREFIX-linux-amd64.tar.gz" "artifacts/artifact-linux/$PREFIX-source.tar.gz" dist/
-          cp "artifacts/artifact-web/$PREFIX-web-linux-amd64.tar.gz" dist/
-          cp "artifacts/artifact-windows/$PREFIX-windows-amd64.zip" dist/
-          for arch in x64 arm64; do
-            cp "artifacts/artifact-macos-$arch/$PREFIX-macos-$arch".{zip,dmg} dist/
-          done
-          (cd dist && sha256sum *; cd ../signed && sha256sum *) | LC_ALL=C sort -k2 > SHA256SUMS.txt
-          test "$(wc -l < SHA256SUMS.txt)" -eq 11
-          echo "$MANIFEST_SHA256  SHA256SUMS.txt" | sha256sum --check
-          python3 -I scripts/verify_android.py artifacts/artifact-android signed
+          python3 -I scripts/verify_android.py "$CHANNEL" "$UNSIGNED" signed
+          python3 -I scripts/release.py "$CHANNEL" manifest "$RUN_ID" artifacts signed dist
+          echo "$MANIFEST_SHA256  dist/SHA256SUMS.txt" | sha256sum --check
+          python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/draft.json" dist
           for archive in dist/*.zip; do unzip -tq "$archive"; done
           for archive in dist/*.tar.gz; do tar -tzf "$archive" > /dev/null; done
       - name: Build, smoke-test and push the verified Web image to GHCR
@@ -107,7 +112,7 @@ jobs:
         run: |
           context="$RUNNER_TEMP/clash-x-image"
           mkdir -p "$context"
-          tar -xzf "artifacts/artifact-web/$PREFIX-web-linux-amd64.tar.gz" -C "$context"
+          tar -xzf "dist/$PREFIX-web-linux-amd64.tar.gz" -C "$context"
           cp Dockerfile LICENSE THIRD_PARTY_NOTICES.md "$context/"
           cp -R licenses "$context/licenses"
           image="ghcr.io/${GH_REPO,,}"
@@ -146,8 +151,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/before.json"
-          jq -e '.draft and .prerelease and .tag_name == env.TAG' "$RUNNER_TEMP/before.json"
-          for file in signed/* dist/* SHA256SUMS.txt; do
+          python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/before.json" dist
+          for file in dist/*; do
             name=$(basename "$file")
             digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
             existing=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest' "$RUNNER_TEMP/before.json")
@@ -161,11 +166,12 @@ jobs:
             id=$(jq -r --arg name "$PREFIX-android-$abi.apk.zst" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/draft.json")
             if [[ -n "$id" ]]; then gh api --method DELETE "repos/$GH_REPO/releases/assets/$id"; fi
           done
-          sha256sum SHA256SUMS.txt > "$RUNNER_TEMP/expected"
-          cat SHA256SUMS.txt >> "$RUNNER_TEMP/expected"
           gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/complete.json"
-          jq -e '.draft and .prerelease and .tag_name == env.TAG and (.assets | length == 12)' "$RUNNER_TEMP/complete.json"
-          jq -r '.assets[] | [(.digest | sub("^sha256:"; "")), .name] | join("  ")' "$RUNNER_TEMP/complete.json" | sort > "$RUNNER_TEMP/actual"
-          sort "$RUNNER_TEMP/expected" | diff - "$RUNNER_TEMP/actual"
-          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$(git rev-parse "refs/tags/$TAG^{commit}")"
-          gh release edit "$TAG" --draft=false --prerelease --latest=false --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
+          python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/complete.json" dist --complete
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$(git rev-parse HEAD)"
+          case "$CHANNEL" in
+            prerelease) flags=(--prerelease --latest=false) ;;
+            stable) flags=(--prerelease=false --latest=true) ;;
+            *) exit 1 ;;
+          esac
+          gh release edit "$TAG" --draft=false "${flags[@]}" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"

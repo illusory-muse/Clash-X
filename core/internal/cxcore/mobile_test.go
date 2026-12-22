@@ -2,6 +2,7 @@ package cxcore
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,10 +119,10 @@ func TestMobileServiceReloadKeepsEndpointAndPreviousConfiguration(t *testing.T) 
 		}
 		return ReloadMobileConfig(path)
 	}
-	if err := replace(fmt.Sprintf("mixed-port: %d\nmode: direct\ntun: {enable: true, file-descriptor: 71}\nrules: [\"MATCH,DIRECT\"]", mixed)); err != nil {
+	if err := replace(fmt.Sprintf("mixed-port: %d\nmode: direct\nport: %d\ntun: {enable: true, file-descriptor: 71}\nrules: [\"MATCH,DIRECT\"]", port, mixed)); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"rules: [", "mixed-port: 0\nmode: global", "mixed-port: 0\nproxy-providers: {a: {path: runtime.yaml}}"} {
+	for _, bad := range []string{"rules: [", "mixed-port: 0\nproxy-providers: {a: {path: runtime.yaml}}"} {
 		if replace(bad) == nil {
 			t.Fatal("invalid reload accepted")
 		}
@@ -137,4 +138,135 @@ func TestMobileServiceReloadKeepsEndpointAndPreviousConfiguration(t *testing.T) 
 		t.Fatal(err)
 	}
 	assertMixedBound(t, mixed)
+}
+
+func TestMobileStartReselectsPortOnlyOnNewEngine(t *testing.T) {
+	for _, protocol := range []string{"tcp", "udp"} {
+		t.Run(protocol, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "runtime.yaml")
+			constant.SetHomeDir(home)
+			constant.SetConfig(path)
+			t.Cleanup(StopAll)
+
+			tcp, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tcp.Close()
+			requested := tcp.Addr().(*net.TCPAddr).Port
+			controller := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+			release := tcp.Close
+			if protocol == "udp" {
+				udp, err := net.ListenPacket("udp4", tcp.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer udp.Close()
+				release = udp.Close
+				_ = tcp.Close()
+			}
+			profile := fmt.Sprintf("mixed-port: %d\nmode: rule\nrules: [\"MATCH,DIRECT\"]\n", requested)
+			if err := os.WriteFile(path, []byte(profile), 0600); err != nil {
+				t.Fatal(err)
+			}
+			start := func() int {
+				t.Helper()
+				data, err := ReadRuntimeFile(path)
+				if err != nil || string(data) != profile {
+					t.Fatalf("request on disk changed: %q (%v)", data, err)
+				}
+				cfg, err := ParseMobileConfig(data, controller, "test", 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := SelectMobileMixedPort(cfg); err != nil {
+					t.Fatal(err)
+				}
+				if err := ApplyMobileConfig(cfg, nil); err != nil {
+					t.Fatal(err)
+				}
+				port := listener.GetPorts().MixedPort
+				if port != cfg.General.MixedPort || port < 1 {
+					t.Fatalf("selected %d, got %d", cfg.General.MixedPort, port)
+				}
+				assertMixedBound(t, port)
+				if probe, err := net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+					_ = probe.Close()
+					t.Fatalf("missing UDP listener on %d", port)
+				}
+				return port
+			}
+			actual := start()
+			if actual == requested || actual == 7890 {
+				t.Fatalf("expected ephemeral port on %s conflict, got %d", protocol, actual)
+			}
+			if err := release(); err != nil {
+				t.Fatal(err)
+			}
+			if err := ReloadMobileConfig(path); err != nil || listener.GetPorts().MixedPort != actual {
+				t.Fatalf("reload moved live port or failed: %v", err)
+			}
+			StopAll()
+			// Simulate another process taking the obsolete allocation.
+			busy, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", actual))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer busy.Close()
+			if port := start(); port != requested {
+				t.Fatalf("restart selected %d instead of %d", port, requested)
+			}
+		})
+	}
+}
+
+func TestMobileSelectionUsesEffectiveBindAddress(t *testing.T) {
+	busy, err := net.Listen("tcp4", "127.0.0.2:0")
+	if err != nil {
+		t.Skip("second loopback address unavailable")
+	}
+	defer busy.Close()
+	port := busy.Addr().(*net.TCPAddr).Port
+	if probePort(fmt.Sprintf("127.0.0.1:%d", port), true) != nil {
+		t.Skip("loopback comparison port already occupied")
+	}
+	home := t.TempDir()
+	constant.SetHomeDir(home)
+	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
+	for _, lan := range []bool{false, true} {
+		data := fmt.Sprintf("mixed-port: %d\nallow-lan: %t\nbind-address: 127.0.0.2\nmode: rule", port, lan)
+		cfg, err := ParseMobileConfig([]byte(data), "127.0.0.1:9090", "test", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := SelectMobileMixedPort(cfg); err != nil || (cfg.General.MixedPort != port) != lan {
+			t.Fatalf("allow-lan=%t chose %d for %d: %v", lan, cfg.General.MixedPort, port, err)
+		}
+	}
+}
+
+func TestMobileStartDefaultAndReservedPorts(t *testing.T) {
+	home := t.TempDir()
+	constant.SetHomeDir(home)
+	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
+	for _, request := range []int{0, -1, 65536} {
+		cfg, err := ParseMobileConfig([]byte(fmt.Sprintf("mixed-port: %d\nmode: rule", request)), "127.0.0.1:9090", "test", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defaultFree := probePort("127.0.0.1:7890", true) == nil
+		if err := SelectMobileMixedPort(cfg); err != nil || (cfg.General.MixedPort == 7890) != defaultFree {
+			t.Fatalf("request %d chose %d, default available: %t, error: %v", request, cfg.General.MixedPort, defaultFree, err)
+		}
+	}
+	port := freePort(t)
+	controller := fmt.Sprintf("127.0.0.1:%d", port)
+	cfg, err := ParseMobileConfig([]byte(fmt.Sprintf("mixed-port: %d\nmode: rule", port)), controller, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SelectMobileMixedPort(cfg); err != nil || cfg.General.MixedPort == port {
+		t.Fatalf("controller conflict not avoided: %v", err)
+	}
 }

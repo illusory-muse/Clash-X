@@ -1,10 +1,7 @@
 package com.clashx.app
 
 import android.content.Context
-import android.util.Base64
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.security.SecureRandom
+import android.util.Log
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -12,25 +9,14 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** A committed routing policy points only at a successfully started runtime. */
 internal class VpnPlan(
-    val mixedPort: Int,
     val mode: String,
     val packages: Set<String>,
     val file: String,
 ) {
     init {
-        require(mixedPort in 1..65535 && mode in setOf("all", "whitelist", "blacklist"))
+        require(mode in setOf("all", "whitelist", "blacklist"))
         require(file == PRIMARY || file == ALTERNATE)
         require(packages.none { it.isBlank() } && (mode != "all" || packages.isEmpty()))
-    }
-
-    fun newEndpoint(): CoreEndpoint {
-        val host = InetAddress.getByName("127.0.0.1")
-        val port = ServerSocket(0, 1, host).use { first ->
-            if (first.localPort != mixedPort) first.localPort
-            else ServerSocket(0, 1, host).use { it.localPort }
-        }
-        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        return CoreEndpoint("127.0.0.1:$port", Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE), mixedPort)
     }
 
     fun save(context: Context, expected: Long) {
@@ -44,6 +30,9 @@ internal class VpnPlan(
         check(saved && epoch.get() == expected) { "无法保存 VPN 恢复设置或授权已更改" }
     }
 
+    // Only the newest OFF/revoke may bring up a replacement local engine.
+    class Disabled(val epoch: Long, val saved: Future<Boolean>)
+
     companion object {
         const val PRIMARY = "runtime.yaml"
         // Only needed if a temporary local fallback is edited while its last
@@ -52,7 +41,6 @@ internal class VpnPlan(
         private const val ENABLED = "enabled"
         private const val MODE = "mode"
         private const val PACKAGES = "packages"
-        private const val PORT = "mixedPort"
         private const val FILE = "runtime"
 
         // Revocation must not wait behind a long native start. Only this small
@@ -71,17 +59,17 @@ internal class VpnPlan(
                 .putString("revision", UUID.randomUUID().toString())
                 .putBoolean(ENABLED, plan != null)
             if (plan != null) {
-                edit.putInt(PORT, plan.mixedPort)
-                    .putString(MODE, plan.mode)
+                edit.putString(MODE, plan.mode)
                     .putStringSet(PACKAGES, plan.packages)
                     .putString(FILE, plan.file)
             }
             return edit.commit()
         }
 
-        fun disable(context: Context): Future<Boolean> {
-            epoch.incrementAndGet()
-            return storage.submit<Boolean> {
+        @Synchronized
+        fun disable(context: Context): Disabled {
+            val next = epoch.incrementAndGet()
+            val saved = storage.submit<Boolean> {
                 // Even if persistence fails, never re-enable in this process.
                 committed = null
                 loaded = true
@@ -89,21 +77,33 @@ internal class VpnPlan(
                 // removing this dedicated plan also means "do not restore".
                 write(context, null) || context.deleteSharedPreferences("vpn_plan")
             }
+            return Disabled(next, saved)
         }
 
-        fun load(context: Context): VpnPlan? = storage.submit<VpnPlan?> { read(context) }.get()
+        // A reader that observed the new epoch must also queue behind its
+        // disable. Never hold this lock while waiting for storage.
+        fun load(context: Context): VpnPlan? = synchronized(this) {
+            storage.submit<VpnPlan?> { read(context) }
+        }.get()
 
         private fun read(context: Context): VpnPlan? {
             if (loaded) return committed
             val saved = prefs(context)
-            if (saved.getBoolean(ENABLED, false)) {
-                committed = VpnPlan(
-                    saved.getInt(PORT, 0),
-                    requireNotNull(saved.getString(MODE, null)),
-                    requireNotNull(saved.getStringSet(PACKAGES, null)).toSet(),
-                    // v0.3.13 had one fixed runtime path.
-                    requireNotNull(saved.getString(FILE, PRIMARY)),
-                )
+            // Older plans also stored an allocated port. It is not a routing
+            // preference; only the successfully applied YAML supplies a request.
+            try {
+                if (saved.getBoolean(ENABLED, false)) {
+                    committed = VpnPlan(
+                        requireNotNull(saved.getString(MODE, null)),
+                        requireNotNull(saved.getStringSet(PACKAGES, null)).toSet(),
+                        // v0.3.13 had one fixed runtime path.
+                        requireNotNull(saved.getString(FILE, PRIMARY)),
+                    )
+                }
+            } catch (_: ClassCastException) {
+                Log.w("VpnPlan", "VPN 恢复设置类型无效，请手动开启")
+            } catch (_: IllegalArgumentException) {
+                Log.w("VpnPlan", "VPN 恢复设置无效，请手动开启")
             }
             loaded = true
             return committed

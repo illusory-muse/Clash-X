@@ -1,11 +1,21 @@
 name: Build release candidate
+run-name: Build ${{ inputs.channel }} candidate
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Prerelease (Android ARM64, Windows x64, Web, source) or full stable
+        required: true
+        type: choice
+        default: prerelease
+        options: [prerelease, stable]
 
 permissions:
   contents: read
 
 env:
+  CHANNEL: ${{ inputs.channel }}
   FLUTTER_VERSION: 3.35.7
   GO_VERSION: '1.26.x'
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
@@ -15,6 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.value }}
+      matrix: ${{ steps.version.outputs.matrix }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -26,6 +37,8 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
           echo "value=${version%+*}" >> "$GITHUB_OUTPUT"
           test -s "docs/releases/v${version%+*}.md"
+          matrix=$(python3 -I scripts/release.py "$CHANNEL" matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   build:
     needs: prepare
@@ -34,22 +47,7 @@ jobs:
     timeout-minutes: 55
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: android
-            runner: ubuntu-24.04
-          - target: linux
-            runner: ubuntu-22.04
-          - target: windows
-            runner: windows-2022
-          - target: macos-x64
-            runner: macos-15-intel
-            arch: amd64
-          - target: macos-arm64
-            runner: macos-15
-            arch: arm64
-          - target: web
-            runner: ubuntu-24.04
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     env:
       APP_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -82,31 +80,39 @@ jobs:
         shell: bash
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;27.1.12297006' 'ndk;27.0.12077973'
-          bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006"
-          flutter build apk --release --split-per-abi --no-pub
-          mkdir -p dist
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            apk="app-$abi-release.apk"
-            cp "build/app/outputs/flutter-apk/$apk" "dist/$apk"
-            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "dist/$apk"
+          bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006" "$CHANNEL"
+          platforms=android-arm64
+          if [[ "$CHANNEL" == stable ]]; then platforms=android-arm,android-arm64,android-x64; fi
+          flutter build apk --release --split-per-abi --target-platform="$platforms" --no-pub
+          mkdir dist
+          cp build/app/outputs/flutter-apk/*.apk dist/
+          python3 -I scripts/release.py "$CHANNEL" unsigned dist
+          for apk in dist/*.apk; do
+            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           done
-      - name: Verify Go and Flutter, then build Linux and corresponding source
-        if: matrix.target == 'linux'
+      - name: Verify Go, Android and Flutter with a real core, package source and check notices
+        if: matrix.target == 'source'
         shell: bash
         run: |
           (cd core && go mod verify && go vet ./... && go test ./... && go test -race ./...)
+          bash scripts/build_core.sh test
           bash scripts/build_core.sh test-android
-          bash scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
+          bash scripts/build_core.sh desktop linux amd64 "$RUNNER_TEMP/clashx-core"
           flutter analyze --no-pub
-          CLASHX_CORE_BIN="$PWD/core/bin/clashx-core" flutter test --no-pub --concurrency=2
+          CLASHX_CORE_BIN="$RUNNER_TEMP/clashx-core" flutter test --no-pub --concurrency=2
+          git diff --exit-code -- pubspec.lock
+          bash scripts/package_source.sh
+      - name: Build Linux desktop and its native core
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          bash scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
           flutter build linux --release --no-pub
           stage=build/linux/x64/release/bundle
           install -m 755 core/bin/clashx-core "$stage/clashx-core"
           cp -R LICENSE THIRD_PARTY_NOTICES.md licenses "$stage/"
           mkdir -p dist
           tar --transform='s,^\.,Clash-X-linux-amd64,' -C "$stage" -czf "dist/Clash-X-$APP_VERSION-linux-amd64.tar.gz" .
-          git diff --exit-code -- pubspec.lock
-          bash scripts/package_source.sh
       - name: Build Windows and its native core
         if: matrix.target == 'windows'
         shell: bash
@@ -118,7 +124,7 @@ jobs:
         shell: pwsh
         run: |
           $env:CLASHX_CORE_BIN = (Resolve-Path 'build/windows/x64/runner/Release/clashx-core.exe').Path
-          flutter test --no-pub test/windows_core_process_test.dart test/core_continuity_test.dart test/desktop_proxy_ownership_test.dart
+          flutter test --no-pub test/windows_core_process_test.dart test/core_continuity_test.dart test/desktop_proxy_ownership_test.dart test/desktop_tray_test.dart
       - name: Package Windows
         if: matrix.target == 'windows'
         shell: pwsh
@@ -146,7 +152,7 @@ jobs:
           codesign --force --sign - "$app/Contents/MacOS/clashx-core"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
-          CLASHX_CORE_BIN="$PWD/$app/Contents/MacOS/clashx-core" flutter test --no-pub test/macos_core_process_test.dart test/core_continuity_test.dart test/desktop_proxy_ownership_test.dart
+          CLASHX_CORE_BIN="$PWD/$app/Contents/MacOS/clashx-core" flutter test --no-pub test/macos_core_process_test.dart test/core_continuity_test.dart test/desktop_proxy_ownership_test.dart test/desktop_tray_test.dart
           mkdir -p dist
           dest="dist/Clash-X-$APP_VERSION-$TARGET"
           ditto -c -k --keepParent "$app" "$dest.zip"
@@ -161,7 +167,7 @@ jobs:
           python3 -I scripts/verify_web.py "dist/Clash-X-$APP_VERSION-web-linux-amd64.tar.gz" build/web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: artifact-${{ matrix.target }}
+          name: artifact-${{ inputs.channel }}-${{ github.run_id }}-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0

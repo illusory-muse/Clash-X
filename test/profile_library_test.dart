@@ -199,6 +199,7 @@ void main() {
       expect(storage.values, before);
       expect(notifications, 0);
       expect(library.load, throwsA(isA<CoreException>()));
+      expect(library.pauseWrites, throwsA(isA<CoreException>()));
       storage.release!.complete();
       await add;
       expect(storage.writes, [_snapshot]);
@@ -209,6 +210,27 @@ void main() {
       final reloaded = native(storage)..load();
       expect(reloaded.activeProfileOrNull?.name, 'new');
       expect(reloaded.profiles, hasLength(3));
+    },
+  );
+
+  test(
+    'desktop exit fences downloads and edits until a failed exit resumes',
+    () async {
+      final pending = Completer<String>();
+      fetch = (_) => pending.future;
+      final update = library.update('a');
+      library.pauseWrites();
+      await expectLater(
+        library.save(profileId: 'b', name: 'blocked'),
+        throwsA(isA<CoreException>()),
+      );
+      library.resumeWrites();
+      pending.complete(_reject);
+      expect(await update, isFalse);
+      expect(storage.writes, isEmpty);
+      expect(library.updatingProfiles, isEmpty);
+      await library.save(profileId: 'b', name: 'resumed');
+      expect(library.find('b')!.name, 'resumed');
     },
   );
 

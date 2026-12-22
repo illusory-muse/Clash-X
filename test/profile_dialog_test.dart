@@ -48,6 +48,9 @@ class _Controller extends AppController {
   bool connected = true;
 
   @override
+  int get mixedPort => 7777;
+
+  @override
   bool get running => connected;
 
   void disconnect() {
@@ -361,7 +364,6 @@ void main() {
               'mixed-port: 3456\nsecret: private-test\nexternal-controller: 127.0.0.1:9000\nrules: ["MATCH,REJECT"]',
         );
         final c = await _mount(tester, target, extraProfiles: [other]);
-        c.mixedPort = 7777;
         c.settings.mode = 'global';
         final before = Profile.encodeList(c.profiles);
         await tester.tap(_profileMenu('local'));
@@ -404,6 +406,25 @@ void main() {
         expect(c.reloads, 0);
       },
     );
+
+    testWidgets('$target back or Escape dismisses only the open profile menu', (
+      tester,
+    ) async {
+      final c = await _mount(tester, target);
+      await tester.tap(_profileMenu('test'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除'), findsOneWidget);
+      if (target == CoreTarget.android) {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('删除'), findsNothing);
+      expect(c.activeTab, 'profiles');
+      expect(c.activeProfileId, 'test');
+      expect(c.editorSession, isNull);
+    });
 
     if (target != CoreTarget.android) {
       testWidgets(

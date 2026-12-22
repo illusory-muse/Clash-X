@@ -10,8 +10,52 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/config"
+	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
+	custom "github.com/metacubex/mihomo/listener/inbound"
 )
+
+// PatchInboundListeners only logs Listen errors. Capture them synchronously
+// without rebinding unchanged listeners or probing ports owned by other apps.
+type checkedInbound struct {
+	constant.InboundListener
+	err error
+}
+
+func (l *checkedInbound) Listen(tunnel constant.Tunnel) error {
+	l.err = l.InboundListener.Listen(tunnel)
+	if l.err != nil {
+		// These multi-socket listeners retain partial binds on failure. Other
+		// types may have no underlying server until Listen succeeds.
+		switch l.InboundListener.(type) {
+		case *custom.Mixed, *custom.HTTP, *custom.Socks, *custom.Redir, *custom.TProxy, *custom.Tunnel:
+			_ = l.Close()
+		}
+	}
+	return l.err
+}
+
+func (s *runtimeState) applyConfig(cfg *config.Config) error {
+	applying := *cfg
+	dns := *cfg.DNS
+	dns.Listen = ""
+	applying.DNS = &dns
+	applying.Listeners = make(map[string]constant.InboundListener, len(cfg.Listeners))
+	for name, l := range cfg.Listeners {
+		applying.Listeners[name] = &checkedInbound{InboundListener: l}
+	}
+	executor.ApplyConfig(&applying, true)
+	for _, l := range applying.Listeners {
+		if l.(*checkedInbound).err != nil {
+			return fmt.Errorf("%w: 自定义监听器启动失败", errListener)
+		}
+	}
+	if err := s.applyDNS(cfg.DNS); err != nil {
+		return fmt.Errorf("%w: DNS 无法监听: %v", errListener, err)
+	}
+	return nil
+}
 
 func inboundAddress(g *config.General, port int) string {
 	host := "127.0.0.1"
@@ -79,11 +123,14 @@ func preflightListeners(previous, next *config.Config) error {
 			}
 		}
 	}
-	if dns := next.DNS; dns != nil && dns.Enable && dns.Listen != "" && (previous == nil || !previous.DNS.Enable || previous.DNS.Listen != dns.Listen) {
+	if dns := next.DNS; dns != nil && dns.Enable && dns.Listen != "" {
 		_, p, err := net.SplitHostPort(dns.Listen)
 		port, portErr := strconv.Atoi(p)
 		if err != nil || portErr != nil || port < 1 || port > 65535 || seen[port] {
 			return errors.New("DNS 端口无效或与代理端口冲突")
+		}
+		if previous != nil && previous.DNS.Enable && previous.DNS.Listen == dns.Listen {
+			return nil
 		}
 		if err := probePort(dns.Listen, true); err != nil {
 			return fmt.Errorf("DNS 无法监听: %w", err)

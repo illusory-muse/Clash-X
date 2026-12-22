@@ -286,10 +286,16 @@ class _ExitIpCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              RotationTransition(
-                turns: AlwaysStoppedAnimation(c.checkingExitIp ? 0.25 : 0),
-                child: Icon(LucideIcons.refreshCw, size: 12, color: cx.text3),
-              ),
+              if (c.checkingExitIp)
+                SizedBox.square(
+                  dimension: 12,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.5,
+                    color: cx.text3,
+                  ),
+                )
+              else
+                Icon(LucideIcons.refreshCw, size: 12, color: cx.text3),
             ],
           ),
           Column(

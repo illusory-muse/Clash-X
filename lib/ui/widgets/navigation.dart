@@ -9,6 +9,13 @@ const IconData cxIconLogs = LucideIcons.terminal;
 const IconData cxIconHome = LucideIcons.house;
 const IconData cxIconTools = LucideIcons.layoutGrid;
 
+class DesktopWindowRequest extends Notification {
+  const DesktopWindowRequest.close() : quit = false;
+  const DesktopWindowRequest.quit() : quit = true;
+
+  final bool quit;
+}
+
 const wideNavigation = [
   ('control', '控制', cxIconControl),
   ('proxies', '节点', cxIconProxies),
@@ -20,6 +27,7 @@ const wideNavigation = [
 /// Bottom offset for mobile FABs inside the body area, which already reserves
 /// the floating navigation bar and its spacing.
 const double mobileFabBottom = 0;
+const double mobileNavigationSpace = 84;
 
 /// Space below the tab body reserved by the shell. Keep the full screen IME
 /// inset in MediaQuery for text fields, dialogs and the full-screen editor.

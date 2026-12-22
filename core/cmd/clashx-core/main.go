@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,18 +52,9 @@ func (l *limitedLog) Write(data []byte) (int, error) {
 }
 
 func readCredential(name string) (string, error) {
-	info, err := os.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 512 || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
-		return "", fmt.Errorf("invalid controller credential file")
-	}
-	f, err := os.Open(name)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 513))
+	data, err := cxcore.ReadControllerTicket(name)
 	token := string(data)
-	if err != nil || len(token) == 0 || len(token) > 512 || strings.ContainsAny(token, " \r\n\t") {
+	if err != nil || len(token) == 0 || strings.ContainsAny(token, " \r\n\t") {
 		return "", fmt.Errorf("invalid controller credential")
 	}
 	return token, nil
@@ -98,17 +88,12 @@ func setupLogFile(path string) *os.File {
 		fmt.Fprintf(os.Stderr, "LOG_WARN: cannot open log file: %v\n", err)
 		return nil
 	}
-	if err := file.Close(); err != nil {
-		_ = root.Remove(temp)
-		return nil
-	}
+	// Publish the entry but keep writing the exclusive handle. Never reopen a
+	// path that could have been replaced after the rename.
 	if err := root.Rename(temp, name); err != nil {
+		_ = file.Close()
 		_ = root.Remove(temp)
 		fmt.Fprintln(os.Stderr, "LOG_WARN: cannot publish log file")
-		return nil
-	}
-	file, err = root.OpenFile(name, os.O_WRONLY, 0)
-	if err != nil {
 		return nil
 	}
 	logrus.StandardLogger().SetOutput(io.MultiWriter(os.Stdout, &limitedLog{file: file}))
@@ -170,6 +155,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "INIT_ERROR: home directory must be a regular directory")
 		os.Exit(2)
 	}
+	raw, err := cxcore.ReadRuntimeFile(absConfig)
+	if err != nil {
+		failInit("cannot read config: %v", err)
+	}
 	if file := setupLogFile(*logFile); file != nil {
 		defer file.Close()
 	}
@@ -188,11 +177,6 @@ func main() {
 
 	if *parentPID > 0 {
 		go watchParent(*parentPID)
-	}
-
-	raw, err := os.ReadFile(absConfig)
-	if err != nil {
-		failInit("cannot read config: %v", err)
 	}
 
 	if err := cxcore.Start(raw, *controller, secret); err != nil {

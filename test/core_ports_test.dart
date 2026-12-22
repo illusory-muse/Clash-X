@@ -1,12 +1,24 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:clashx/domain/runtime_config.dart';
 import 'package:clashx/models/models.dart';
 import 'package:clashx/services/platform_adapter.dart';
 import 'package:clashx/state/core/core_launcher.dart';
 import 'package:clashx/state/core/core_session.dart';
+import 'package:clashx/state/features/settings_store.dart';
 import 'package:clashx/utils/profile_yaml.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/memory_store.dart';
+
+Profile profileWithPort(int port) => Profile(
+  id: 'profile_port',
+  name: 'Profile Port',
+  rawYaml: 'mixed-port: $port\nrules: ["MATCH,DIRECT"]',
+  updatedAt: DateTime(2026),
+);
 
 Future<Directory> _useCoreDirectory() async {
   final dir = await Directory.systemTemp.createTemp('clashx-port-');
@@ -98,8 +110,8 @@ void main() {
         addTearDown(occupied.close);
         final session = await const CoreLauncher().prepare(
           target: CoreTarget.desktop,
-          settings: AppSettings(mixedPort: occupied.port),
-          profile: null,
+          settings: AppSettings(),
+          profile: profileWithPort(occupied.port),
           elevated: false,
         );
         addTearDown(session.close);
@@ -127,7 +139,6 @@ void main() {
         'real core uses profile mixed-port with unified-delay=${explicit ?? 'default'}',
         () async {
           final profilePort = await freePort();
-          final appPort = await freePort();
           await _useRealCoreDirectory();
           final profile = Profile(
             id: 'real',
@@ -140,7 +151,7 @@ void main() {
           );
           final session = await const CoreLauncher().prepare(
             target: CoreTarget.desktop,
-            settings: AppSettings(mixedPort: appPort),
+            settings: AppSettings(),
             profile: profile,
             elevated: false,
           );
@@ -158,77 +169,60 @@ void main() {
     }
   }
 
-  Profile profileWithPort(int port) => Profile(
-    id: 'profile_port',
-    name: 'Profile Port',
-    rawYaml: 'mixed-port: $port\nrules: ["MATCH,DIRECT"]',
-    updatedAt: DateTime(2026),
+  test(
+    'legacy mixed ports are ignored and removed on the next settings write',
+    () async {
+      final storage = MemoryStore();
+      for (final old in [31452, 'invalid', 0]) {
+        storage.values['cx_settings_v1'] = jsonEncode({
+          'mixedPort': old,
+          'darkMode': true,
+        });
+        final store = SettingsStore(storage)..load();
+        expect(store.value.darkMode, isTrue);
+        final runtime = buildRuntimeConfig(
+          profile: null,
+          settings: store.value,
+          isAndroid: false,
+        );
+        expect(tryParseYamlMap(runtime)!['mixed-port'], 7890);
+        await store.save();
+        expect(
+          jsonDecode(storage.values['cx_settings_v1']!),
+          isNot(contains('mixedPort')),
+        );
+      }
+    },
   );
 
   test(
-    'profile mixed-port leads over the app port without starting a core',
+    'a released preferred port is checked again on the next launch',
     () async {
-      final profilePort = await freePort();
-      final appPort = await freePort();
       final dir = await _useCoreDirectory();
-      final settings = AppSettings(mixedPort: appPort);
-      final session = await const CoreLauncher().prepare(
+      final occupied = await ServerSocket.bind(host, 0);
+      final requested = occupied.port;
+      final profile = profileWithPort(requested);
+      final settings = AppSettings.fromJson({'mixedPort': 12345});
+      Future<CoreSession> prepare() => const CoreLauncher().prepare(
         target: CoreTarget.desktop,
         settings: settings,
-        profile: profileWithPort(profilePort),
+        profile: profile,
         elevated: false,
       );
-      addTearDown(session.detach);
-      expect(session.mixedPort, profilePort);
-      expect(session.configuredMixedPort, profilePort);
-      expect(Uri.parse(session.api.baseUrl).port, isNot(profilePort));
-      expect(settings.mixedPort, appPort);
-      expect(await runtimePort(dir), profilePort);
-    },
-  );
-
-  test(
-    'occupied profile port falls back to the app setting before random',
-    () async {
-      final profilePort = await freePort();
-      final appPort = await freePort();
-      final occupied = await ServerSocket.bind(host, profilePort);
-      addTearDown(occupied.close);
-      final dir = await _useCoreDirectory();
-      final session = await const CoreLauncher().prepare(
-        target: CoreTarget.desktop,
-        settings: AppSettings(mixedPort: appPort),
-        profile: profileWithPort(profilePort),
-        elevated: false,
-      );
-      addTearDown(session.detach);
-      expect(session.mixedPort, appPort);
-      expect(session.configuredMixedPort, profilePort);
-      expect(await runtimePort(dir), appPort);
-    },
-  );
-
-  test(
-    'occupied profile and app ports fall back to a random free port',
-    () async {
-      final profilePort = await freePort();
-      final appPort = await freePort();
-      final profileBusy = await ServerSocket.bind(host, profilePort);
-      final appBusy = await ServerSocket.bind(host, appPort);
-      addTearDown(profileBusy.close);
-      addTearDown(appBusy.close);
-      final dir = await _useCoreDirectory();
-      final session = await const CoreLauncher().prepare(
-        target: CoreTarget.desktop,
-        settings: AppSettings(mixedPort: appPort),
-        profile: profileWithPort(profilePort),
-        elevated: false,
-      );
-      addTearDown(session.detach);
-      expect(session.mixedPort, isNot(profilePort));
-      expect(session.mixedPort, isNot(appPort));
-      expect(session.configuredMixedPort, profilePort);
-      expect(await runtimePort(dir), session.mixedPort);
+      try {
+        final first = await prepare();
+        addTearDown(first.detach);
+        expect(first.mixedPort, isNot(anyOf(requested, 12345, 7890)));
+        expect(await runtimePort(dir), first.mixedPort);
+      } finally {
+        await occupied.close();
+      }
+      final second = await prepare();
+      addTearDown(second.detach);
+      expect(second.mixedPort, requested);
+      expect(second.configuredMixedPort, requested);
+      expect(await runtimePort(dir), requested);
+      expect(settings.toJson(), isNot(contains('mixedPort')));
     },
   );
 
@@ -252,18 +246,18 @@ void main() {
       } else {
         udp.close();
       }
-      final settings = AppSettings(mixedPort: requested);
+      final settings = AppSettings();
       final session = await const CoreLauncher().prepare(
         target: CoreTarget.desktop,
         settings: settings,
-        profile: null,
+        profile: profileWithPort(requested),
         elevated: false,
       );
       addTearDown(session.detach);
       final chosen = session.mixedPort!;
       expect(chosen, busy == 'neither' ? equals(requested) : isNot(requested));
       expect(Uri.parse(session.api.baseUrl).port, isNot(chosen));
-      expect(settings.mixedPort, requested);
+      expect(session.configuredMixedPort, requested);
       expect(await runtimePort(dir), chosen);
       final tcpCheck = await ServerSocket.bind(host, chosen);
       addTearDown(tcpCheck.close);

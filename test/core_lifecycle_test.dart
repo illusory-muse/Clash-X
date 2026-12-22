@@ -80,9 +80,12 @@ class _Api extends MihomoApi {
   );
   final writes = <ProfileChange>[];
 
+  Completer<ProfileCatalog?>? pendingPoll;
   @override
-  Future<ProfileCatalog?> getProfiles({String? revision}) async =>
-      revision == catalog.revision ? null : catalog;
+  Future<ProfileCatalog?> getProfiles({String? revision}) async {
+    if (revision != null && pendingPoll != null) return pendingPoll!.future;
+    return revision == catalog.revision ? null : catalog;
+  }
 
   @override
   Future<String> putProfile(ProfileChange change, String? payload) async {
@@ -199,6 +202,7 @@ class _Streams extends MihomoStreamClient {
 
   @override
   void start({
+    required String secret,
     required Uri trafficUri,
     required Uri logsUri,
     required Uri networkUri,
@@ -214,7 +218,7 @@ class _Streams extends MihomoStreamClient {
 }
 
 class _Session extends LocalCoreSession {
-  _Session({super.mixedPort, super.configuredMixedPort, _Api? api})
+  _Session({super.mixedPort = 7890, super.configuredMixedPort, _Api? api})
     : super(api ?? _Api());
 
   late VoidCallback exit;
@@ -228,7 +232,7 @@ class _Session extends LocalCoreSession {
     starts++;
     exit = onExit;
     await starting?.future;
-    return const CoreStatus('vTest');
+    return CoreStatus('vTest', mixedPort: mixedPort);
   }
 
   @override
@@ -291,6 +295,7 @@ class _Harness {
             fast = false,
           }) async {
             writes.add((enabled: enable, fast: fast));
+            if (enable) enabledPorts.add(port);
             if (!enable && failRestore) {
               throw StateError('proxy restore failed');
             }
@@ -308,6 +313,7 @@ class _Harness {
   final phases = <CorePhase>[];
   final errors = <String>[];
   final writes = <({bool enabled, bool fast})>[];
+  final enabledPorts = <int>[];
   Completer<void>? proxyRestore;
   bool failRestore = false;
 }
@@ -519,28 +525,33 @@ void main() {
     await tester.pump();
     failed.starting!.completeError(CoreException('not ready'));
     await start;
-    expect(h.store.value.mixedPort, 7890);
+    expect(h.core.mixedPort, isNull);
     expect(failed.stops, 1);
     await h.core.start();
-    expect(h.store.value.mixedPort, 40002);
+    expect(h.core.mixedPort, 40002);
     expect(h.launcher.attempts, 2);
     await h.core.shutdown();
   });
 
-  testWidgets(
-    'profile port is adopted silently and persisted for proxy setup',
-    (tester) async {
-      final session = _Session(mixedPort: 3456, configuredMixedPort: 3456);
-      final h = _Harness(CoreTarget.desktop, [session]);
-      expect(h.store.value.mixedPort, 7890);
-      await h.core.start();
-      expect(h.core.running, isTrue);
-      expect(h.store.value.mixedPort, 3456);
-      expect(h.errors, isEmpty);
-      expect(h.writes, isEmpty);
-      await h.core.shutdown();
-    },
-  );
+  testWidgets('a ready profile port is used for system proxy but never saved', (
+    tester,
+  ) async {
+    final session = _Session(mixedPort: 3456, configuredMixedPort: 3456);
+    final h = _Harness(CoreTarget.desktop, [session]);
+    expect(h.core.mixedPort, isNull);
+    h.storage.failWrites = true;
+    await h.core.start();
+    expect(h.core.running, isTrue);
+    expect(h.core.mixedPort, 3456);
+    expect(h.errors, isEmpty);
+    expect(h.writes, isEmpty);
+    h.storage.failWrites = false;
+    await h.core.setSystemProxy(true);
+    expect(h.enabledPorts, [3456]);
+    expect(h.store.value.toJson(), isNot(contains('mixedPort')));
+    await h.core.shutdown();
+    expect(h.core.mixedPort, isNull);
+  });
 
   for (final fallback in [7890, 40002]) {
     testWidgets(
@@ -553,7 +564,7 @@ void main() {
         final h = _Harness(CoreTarget.desktop, [session]);
         await h.core.start();
         expect(h.core.running, isTrue);
-        expect(h.store.value.mixedPort, fallback);
+        expect(h.core.mixedPort, fallback);
         expect(h.errors, ['配置中的端口 3456 不可用，已自动改用 $fallback']);
         await h.core.shutdown();
       },
@@ -566,7 +577,7 @@ void main() {
     final session = _Session(mixedPort: 40002);
     final h = _Harness(CoreTarget.desktop, [session]);
     await h.core.start();
-    expect(h.store.value.mixedPort, 40002);
+    expect(h.core.mixedPort, 40002);
     expect(h.errors, ['本地端口 7890 已被占用，已自动改用 40002']);
     await h.core.shutdown();
   });
@@ -715,6 +726,121 @@ void main() {
     },
   );
 
+  testWidgets('quit cannot interrupt profile application or its rollback', (
+    tester,
+  ) async {
+    final apply = Completer<void>();
+    final rollback = Completer<void>();
+    final writes = <String>[];
+    final api = _Api()
+      ..put = (yaml) {
+        writes.add(yaml);
+        return yaml == 'next' ? apply.future : rollback.future;
+      };
+    final session = _Session(api: api);
+    final h = _Harness(CoreTarget.desktop, [session]);
+    await h.core.start();
+    await h.core.setSystemProxy(true);
+    final change = h.core.applyProfile(
+      null,
+      ProfileTransaction(
+        candidate: () => 'next',
+        previous: () => 'old',
+        commit: ([publish]) async => throw StateError('disk full'),
+      ),
+    );
+    await tester.pump();
+    for (final expected in [
+      ['next'],
+      ['next', 'old'],
+    ]) {
+      expect(writes, expected);
+      await expectLater(
+        h.core.shutdown(fast: true),
+        throwsA(isA<CoreException>()),
+      );
+      expect(session.closed, isFalse);
+      expect(h.writes.map((w) => w.enabled), [true]);
+      if (!apply.isCompleted) apply.complete();
+      await tester.pump();
+    }
+    rollback.complete();
+    await expectLater(change, throwsStateError);
+    expect(h.core.phase, CorePhase.running);
+    await h.core.shutdown();
+    expect(session.stops, 1);
+    expect(h.writes.map((w) => w.enabled), [true, false]);
+  });
+
+  testWidgets(
+    'desktop dispose lets a committed runtime roll back before closing',
+    (tester) async {
+      final disk = Completer<void>();
+      final puts = <String>[];
+      final api = _Api()..put = (value) async => puts.add(value);
+      final session = _Session(api: api);
+      final h = _Harness(CoreTarget.desktop, [session]);
+      await h.core.start();
+      final saving = h.core.applyProfile(
+        null,
+        ProfileTransaction(
+          candidate: () => 'next',
+          previous: () => 'previous',
+          commit: ([publish]) => disk.future,
+        ),
+      );
+      await tester.pump();
+      h.core.dispose();
+      await tester.pump();
+      expect(session.closed, isFalse);
+      disk.completeError(StateError('disk full'));
+      await expectLater(saving, throwsStateError);
+      await tester.pump();
+      expect(puts, ['next', 'previous']);
+      expect(session.stops, 1);
+      expect(h.core.closed, isTrue);
+    },
+  );
+
+  testWidgets('proxy restoration is reversible and fences queued mutations', (
+    tester,
+  ) async {
+    final session = _Session();
+    final h = _Harness(CoreTarget.desktop, [session]);
+    await h.core.start();
+    await h.core.setSystemProxy(true);
+    h.proxyRestore = Completer();
+    final exit = h.core.shutdown();
+    await tester.pump();
+    expect(h.core.closed, isFalse);
+    expect(h.core.busy, isTrue);
+    expect(h.core.api, same(session.api));
+    await h.core.setMode('global');
+    await h.core.start();
+    await expectLater(
+      h.core.applyProfile(
+        null,
+        ProfileTransaction(
+          candidate: () => fail('no new transaction during shutdown'),
+          previous: () => fail('no rollback needed'),
+          commit: ([publish]) async => fail('no new commit during shutdown'),
+        ),
+      ),
+      throwsA(isA<CoreStopped>()),
+    );
+    h.proxyRestore!.completeError(StateError('restore refused'));
+    await expectLater(exit, throwsStateError);
+    expect(h.store.value.mode, 'rule');
+    expect(h.core.api, same(session.api));
+    expect(h.core.phase, CorePhase.running);
+    expect(session.stops, 0);
+    await h.core.setMode('global');
+    expect(h.store.value.mode, 'global');
+    h.proxyRestore = null;
+    await h.core.shutdown();
+    expect(h.core.closed, isTrue);
+  });
+
   testWidgets(
     'failed shutdown proxy restore keeps the core alive for a safe retry',
     (tester) async {
@@ -769,6 +895,7 @@ void main() {
       final writes = <bool>[];
       final proxy = DesktopProxy(
         () => settings,
+        activePort: () => 7890,
         write:
             ({
               required enable,
@@ -795,6 +922,7 @@ void main() {
     var failDisable = true;
     final proxy = DesktopProxy(
       () => settings,
+      activePort: () => 7890,
       write:
           ({
             required enable,
@@ -1052,7 +1180,7 @@ void main() {
       addTearDown(c.dispose);
       await c.reconnect();
       expect(c.mixedPort, 40002);
-      expect(c.settings.mixedPort, 40002);
+      expect(c.settings.toJson(), isNot(contains('mixedPort')));
       c.previewProfile('active');
       expect(
         tryParseYamlMap(c.editorSession!.initialText)!['mixed-port'],
@@ -1576,6 +1704,42 @@ void main() {
     await c.shutdown();
   });
 
+  for (final stable in [false, true]) {
+    testWidgets(
+      'rapid core exits exhaust retries and stability resets them: $stable',
+      (tester) async {
+        final sessions = List.generate(
+          4,
+          (i) => _Session(mixedPort: 40001 + i, configuredMixedPort: 40001 + i),
+        );
+        final h = _Harness(CoreTarget.desktop, sessions);
+        await h.core.start();
+        await h.core.setSystemProxy(true);
+        for (var i = 0; i < 3; i++) {
+          if (i == 2 && stable) {
+            for (var probe = 0; probe < 3; probe++) {
+              await tester.pump(const Duration(seconds: 5));
+            }
+          }
+          sessions[i].exit();
+          await tester.pump();
+          expect(h.core.systemProxyMayBeActive, isFalse);
+          await tester.pump(const Duration(seconds: 4));
+        }
+        expect(h.core.running, stable);
+        expect(h.launcher.attempts, stable ? 4 : 3);
+        if (!stable) {
+          expect(h.errors.single, contains('暂停自动重启'));
+          await tester.pump(const Duration(minutes: 1));
+          expect(h.launcher.attempts, 3);
+          await h.core.start();
+        }
+        expect(h.enabledPorts, [40001, 40002, 40003, 40004]);
+        await h.core.shutdown();
+      },
+    );
+  }
+
   testWidgets('stop invalidates a retry even behind a slow settings write', (
     tester,
   ) async {
@@ -1720,6 +1884,32 @@ void main() {
       expect(c.upSpeed, 0);
       streams.traffic({'up': 20, 'down': 5});
       expect(c.upSpeed, 20);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'a Web conflict queues a fresh read behind an older in-flight poll',
+    (tester) async {
+      final api = _Api();
+      final c = _webController(api);
+      await c.connectWeb();
+      await tester.pump();
+      final old = Completer<ProfileCatalog?>();
+      api.pendingPoll = old;
+      await tester.pump(const Duration(seconds: 4));
+      api.catalog = const ProfileCatalog(
+        revision: '1',
+        activeProfileId: '',
+        profiles: [],
+      );
+      api.configs = () async => {'mode': 'direct'};
+      await c.setMode('global');
+      api.pendingPoll = null;
+      old.complete(null);
+      await tester.pump();
+      expect(c.settings.mode, 'direct');
+      expect(api.catalog.revision, '1');
       await c.shutdown();
     },
   );
@@ -1874,6 +2064,7 @@ void main() {
               'packages': packages,
               'running': started,
               if (started) 'controller': '127.0.0.1:5555',
+              if (started) 'mixedPort': 7890,
               'started': started,
               'vpnActive': vpn,
               if (rejectVpn) 'error': 'VPN failed',
@@ -1905,7 +2096,7 @@ void main() {
     AndroidCoreSession session(_Api api, AppSettings settings) =>
         AndroidCoreSession(
           api,
-          mixedPort: settings.mixedPort,
+          mixedPort: 7890,
           lease: 'test-lease',
           initialYaml: 'mode: rule',
           settings: settings,
@@ -2154,7 +2345,7 @@ void main() {
         final api = _Api();
         final native = AndroidCoreSession(
           api,
-          mixedPort: settings.mixedPort,
+          mixedPort: 7890,
           lease: 'test-lease',
           initialYaml: previous,
           settings: settings,

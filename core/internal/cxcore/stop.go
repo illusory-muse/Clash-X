@@ -3,7 +3,6 @@ package cxcore
 import (
 	"sync"
 
-	mihomoDNS "github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
 	LC "github.com/metacubex/mihomo/listener/config"
@@ -29,7 +28,6 @@ func stopListeners() {
 	listener.PatchInboundListeners(nil, tunnel.Tunnel, true)
 	listener.PatchTunnel(nil, tunnel.Tunnel)
 	mihomoNTP.ReCreateNTPService("", 0, "", nil, false)
-	mihomoDNS.ReCreateServer("", nil, nil)
 	listener.ReCreateHTTP(0, tunnel.Tunnel)
 	listener.ReCreateSocks(0, tunnel.Tunnel)
 	listener.ReCreateRedir(0, tunnel.Tunnel)

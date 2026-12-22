@@ -23,6 +23,7 @@ class AndroidVpnState {
     required this.vpnActive,
     this.error,
     this.controller,
+    this.mixedPort,
     this.perAppMode,
     this.packages = const {},
   });
@@ -33,6 +34,7 @@ class AndroidVpnState {
   final bool vpnActive;
   final String? error;
   final String? controller;
+  final int? mixedPort;
   final String? perAppMode;
   final Set<String> packages;
 }
@@ -49,12 +51,13 @@ class AndroidVpnBridge {
     Map<String, Object>? args,
   ]) async {
     try {
-      return await _channel
-          .invokeMethod<T>(method, args)
-          .timeout(
-            const Duration(seconds: 25),
-            onTimeout: () => throw CoreException('内核服务操作超时'),
-          );
+      final call = _channel.invokeMethod<T>(method, args);
+      // The Android consent dialog belongs to the user, not the IPC deadline.
+      if (method == 'prepareVpn') return await call;
+      return await call.timeout(
+        const Duration(seconds: 25),
+        onTimeout: () => throw CoreException('内核服务操作超时'),
+      );
     } on PlatformException catch (error) {
       if (error.code == 'session_superseded') throw AndroidSessionSuperseded();
       if (error.code == 'core_stopped') {
@@ -118,15 +121,14 @@ class AndroidVpnBridge {
     if (ok != true) throw CoreException('内核服务未确认操作成功');
   }
 
-  Future<void> startCore({
-    required int mixedPort,
-    required String secret,
-    required String yaml,
-  }) => _command('startCore', {
-    'mixedPort': mixedPort,
-    'secret': secret,
-    'yaml': yaml,
-  });
+  static Future<void> repairCatalog(String path) async {
+    if (await _invoke<bool>('repairCatalog', {'catalogPath': path}) != true) {
+      throw CoreException('无法确认 Android 配置库修复结果');
+    }
+  }
+
+  Future<void> startCore({required String secret, required String yaml}) =>
+      _command('startCore', {'secret': secret, 'yaml': yaml});
 
   Future<bool> prepareVpn(int epoch) async =>
       await _invoke<bool>('prepareVpn', {..._session, 'epoch': epoch}) == true;
@@ -180,6 +182,10 @@ class AndroidVpnBridge {
             (!vpnActive || started) &&
             (map['error'] == null || map['error'] is String) &&
             (!started || map['controller'] is String)) {
+      final port = map['mixedPort'];
+      if (started && (port is! int || port < 1 || port > 65535)) {
+        throw CoreException('无法读取 Android 内核监听端口');
+      }
       final mode = map['perAppMode'];
       final packages = map['packages'];
       if (vpnActive &&
@@ -195,6 +201,7 @@ class AndroidVpnBridge {
         vpnActive: vpnActive,
         error: map['error'] as String?,
         controller: started ? map['controller'] as String : null,
+        mixedPort: started ? port as int : null,
         perAppMode: vpnActive ? mode as String : null,
         packages: vpnActive
             ? Set<String>.of((packages as List).cast<String>())

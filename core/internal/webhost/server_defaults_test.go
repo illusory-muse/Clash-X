@@ -48,6 +48,18 @@ func TestEnsureWebDefaultsPreservesExplicitValues(t *testing.T) {
 	}
 }
 
+func TestEnsureWebDefaultsPreservesInheritedTun(t *testing.T) {
+	for _, raw := range []string{
+		"base: &base {tun: {enable: false}}\n<<: *base\nmode: direct\n",
+		"<<: [{tun: {enable: false}}, {mode: rule}]\n",
+		"mode: rule\ntun: null\n",
+	} {
+		if got := string(ensureWebDefaults([]byte(raw))); got != raw {
+			t.Errorf("overwrote a configured TUN: %s", got)
+		}
+	}
+}
+
 func TestDefaultWebConfigIncludesHostDefaults(t *testing.T) {
 	parsed := decodeTopLevel(t, []byte(defaultWebConfig))
 	if _, exists := parsed["find-process-mode"]; exists {
@@ -87,6 +99,20 @@ func TestWebStartupConfigPrecedence(t *testing.T) {
 	}
 	if _, err := startupConfigPath(home, ""); err == nil {
 		t.Fatal("accepted symlink as managed config")
+	}
+}
+
+func TestWebStartupBoundsExplicitYAML(t *testing.T) {
+	home := t.TempDir()
+	name := filepath.Join(home, "custom.yaml")
+	if err := os.WriteFile(name, []byte("mode: rule"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(name, (16<<20)+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := webStartup(home, name); err == nil {
+		t.Fatal("accepted oversized --config before merging Web defaults")
 	}
 }
 

@@ -4,6 +4,52 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../theme/cx_theme.dart';
 import 'buttons.dart';
 
+class DesktopSearchActions extends StatelessWidget {
+  static const _height = 30.0;
+
+  const DesktopSearchActions({
+    super.key,
+    required this.value,
+    required this.hint,
+    required this.onChanged,
+    required this.action,
+    this.fieldWidth = 192,
+    this.clearable = true,
+  });
+
+  final String value;
+  final String hint;
+  final ValueChanged<String> onChanged;
+  final Widget action;
+  final double fieldWidth;
+  final bool clearable;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: _height,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        Flexible(
+          child: SizedBox(
+            width: fieldWidth,
+            child: CxSearchField(
+              toolbar: true,
+              value: value,
+              hint: hint,
+              onChanged: onChanged,
+              clearable: clearable,
+            ),
+          ),
+        ),
+        action,
+      ],
+    ),
+  );
+}
+
 /// Search input that keeps its own controller stable across parent rebuilds.
 class CxSearchField extends StatefulWidget {
   const CxSearchField({
@@ -13,6 +59,7 @@ class CxSearchField extends StatefulWidget {
     this.hint,
     this.autofocus = false,
     this.clearable = true,
+    this.toolbar = false,
   });
 
   final String value;
@@ -20,6 +67,7 @@ class CxSearchField extends StatefulWidget {
   final String? hint;
   final bool autofocus;
   final bool clearable;
+  final bool toolbar;
 
   @override
   State<CxSearchField> createState() => _CxSearchFieldState();
@@ -55,18 +103,31 @@ class _CxSearchFieldState extends State<CxSearchField> {
       autofocus: widget.autofocus,
       onChanged: widget.onChanged,
       cursorColor: cx.accent,
-      style: context.text(size: 12, color: cx.text1, weight: FontWeight.w500),
+      textAlignVertical: widget.toolbar ? TextAlignVertical.center : null,
+      style: context.text(
+        size: 12,
+        color: cx.text1,
+        weight: FontWeight.w500,
+        height: widget.toolbar ? 16 / 12 : null,
+      ),
       decoration: InputDecoration(
         isDense: true,
+        visualDensity: widget.toolbar ? VisualDensity.standard : null,
         filled: true,
         fillColor: cx.glassCard,
         hintText: widget.hint,
-        hintStyle: context.text(size: 12, color: cx.text3),
+        hintStyle: context.text(
+          size: 12,
+          color: cx.text3,
+          height: widget.toolbar ? 16 / 12 : null,
+        ),
         prefixIcon: Padding(
-          padding: const EdgeInsets.only(left: 10, right: 6),
+          padding: EdgeInsets.only(left: 10, right: widget.toolbar ? 4 : 6),
           child: Icon(LucideIcons.search, size: 14, color: cx.text3),
         ),
-        prefixIconConstraints: const BoxConstraints(),
+        prefixIconConstraints: widget.toolbar
+            ? const BoxConstraints(minHeight: DesktopSearchActions._height)
+            : const BoxConstraints(),
         suffixIcon: !widget.clearable || widget.value.isEmpty
             ? null
             : Padding(
@@ -81,7 +142,9 @@ class _CxSearchFieldState extends State<CxSearchField> {
                 ),
               ),
         suffixIconConstraints: const BoxConstraints(),
-        contentPadding: const EdgeInsets.fromLTRB(0, 10, 12, 10),
+        contentPadding: widget.toolbar
+            ? const EdgeInsets.only(right: 10)
+            : const EdgeInsets.fromLTRB(0, 10, 12, 10),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: cx.borderSoft),

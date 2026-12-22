@@ -28,19 +28,21 @@ class WideContent extends StatelessWidget {
       'logs' => const LogsView(isMobile: false),
       _ => ControlView(controller: c, isMobile: false),
     };
-    if (profile == null || editor == null || modalEditor) return page;
+    if (modalEditor) return page;
     return CxSlideOverlay(
       overlayKey: editor,
-      overlay: GlassBlur(
-        color: context.cx.glassContent,
-        blur: 22,
-        child: ProfileEditorView(
-          controller: c,
-          profile: profile,
-          session: editor,
-          isMobile: false,
-        ),
-      ),
+      overlay: profile == null || editor == null
+          ? null
+          : GlassBlur(
+              color: context.cx.glassContent,
+              blur: 22,
+              child: ProfileEditorView(
+                controller: c,
+                profile: profile,
+                session: editor,
+                isMobile: false,
+              ),
+            ),
       child: page,
     );
   }

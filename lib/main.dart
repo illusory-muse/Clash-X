@@ -97,7 +97,7 @@ class _ActivationErrorApp extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  'Clash-X 已在运行',
+                  '无法打开 Clash-X',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
@@ -106,7 +106,7 @@ class _ActivationErrorApp extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  '暂时无法唤醒主窗口。请稍后重试，或在任务管理器中结束旧的 Clash-X 进程后再打开。',
+                  '暂时无法唤醒主窗口或访问应用数据目录。请检查目录权限，或从托盘退出旧版后重试。',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,

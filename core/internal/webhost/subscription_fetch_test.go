@@ -224,6 +224,19 @@ func TestSubscriptionFetchErrorsAndLimits(t *testing.T) {
 	_ = errorMessage(t, resp)
 }
 
+func TestStoredSubscriptionURLValidationDoesNotResolveHosts(t *testing.T) {
+	for _, u := range []string{"https://provider.example:8443/list?token=test", "https://[2606:4700:4700::1111]/list", "http://8.8.8.8/list"} {
+		if !validStoredSubscriptionURL(u, true) {
+			t.Errorf("rejected a public URL: %s", u)
+		}
+	}
+	for _, u := range []string{"http://localhost/", "https://device.lan./", "https://127.0.0.1./", "http://127.1/list", "https://[::10.0.0.1]/", "https://[fe80::3%25eth0]/"} {
+		if validStoredSubscriptionURL(u, true) || !validStoredSubscriptionURL(u, false) {
+			t.Errorf("expected only an older catalog to retain %s", u)
+		}
+	}
+}
+
 func TestSubscriptionFetchBlocksPrivateAndReservedAddresses(t *testing.T) {
 	var hits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -257,6 +270,8 @@ func TestSubscriptionFetchBlocksPrivateAndReservedAddresses(t *testing.T) {
 		{"192.0.2.10", false}, {"198.51.100.20", false}, {"203.0.113.9", false}, {"224.0.0.1", false},
 		{"255.255.255.255", false}, {"::1", false}, {"::", false}, {"fc00::1", false},
 		{"fe80::1", false}, {"ff02::1", false}, {"2001:db8::1", false}, {"::ffff:127.0.0.1", false},
+		{"::127.0.0.1", false}, {"::10.0.0.1", false}, {"fec0::1", false}, {"feff::1", false},
+		{"2001::1", false}, {"2001:0:ffff::1", false}, {"2001:4860:4860::8888", true},
 	} {
 		if got := isPublicSubscriptionIP(net.ParseIP(test.ip)); got != test.allowed {
 			t.Errorf("isPublicSubscriptionIP(%s)=%v, want %v", test.ip, got, test.allowed)

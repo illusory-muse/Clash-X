@@ -66,12 +66,15 @@ func ensureWebDefaults(raw []byte) []byte {
 		len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
 		return raw
 	}
-	content := document.Content[0].Content
-	for i := 0; i < len(content); i += 2 {
-		if content[i].Value == "tun" {
-			return raw
-		}
+	// Decoding just this field also finds a TUN block supplied by a YAML
+	// merge key. Never replace an inherited opt-out with the host default.
+	var provided struct {
+		Tun yaml.Node `yaml:"tun"`
 	}
+	if document.Decode(&provided) != nil || provided.Tun.Kind != 0 {
+		return raw
+	}
+	content := document.Content[0].Content
 	var defaults yaml.Node
 	if err := yaml.Unmarshal([]byte(defaultWebTunConfig), &defaults); err != nil {
 		panic(err)
@@ -135,10 +138,7 @@ func startupConfigPath(home, explicit string) (string, error) {
 }
 
 func webStartup(home, explicit string) (store *cxcore.WebProfiles, configPath string, fallback []byte, err error) {
-	store, err = cxcore.OpenWebProfiles(home, explicit != "", func(raw string) bool {
-		_, err := parseSubscriptionURL(raw)
-		return err == nil
-	})
+	store, err = cxcore.OpenWebProfiles(home, explicit != "", validStoredSubscriptionURL)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -149,7 +149,7 @@ func webStartup(home, explicit string) (store *cxcore.WebProfiles, configPath st
 	if err != nil {
 		return nil, "", nil, err
 	}
-	fallback, err = os.ReadFile(configPath)
+	fallback, err = cxcore.ReadRuntimeFile(configPath)
 	if err == nil && (explicit != "" || configPath != filepath.Join(home, activeConfigName)) {
 		fallback = ensureWebDefaults(fallback)
 	}
@@ -162,7 +162,7 @@ func Run(args []string, files fs.FS) int {
 	listen := flags.String("listen", envOr("CLASHX_WEB_LISTEN", ":8080"), "Web listen address (env CLASHX_WEB_LISTEN)")
 	homeFlag := flags.String("home", envOr("CLASHX_HOME", ""), "data directory (env CLASHX_HOME)")
 	configFlag := flags.String("config", envOr("CLASHX_CONFIG", ""), "Mihomo config file (env CLASHX_CONFIG)")
-	publicURL := flags.String("public-url", envOr("CLASHX_PUBLIC_URL", ""), "public base URL used in the login link (env CLASHX_PUBLIC_URL)")
+	publicURL := flags.String("public-url", envOr("CLASHX_PUBLIC_URL", ""), "public login URL and trusted reverse-proxy origin (env CLASHX_PUBLIC_URL)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -242,6 +242,7 @@ func Run(args []string, files fs.FS) int {
 		CoreAddr:    coreAddr,
 		CoreSecret:  coreSecret,
 		LoginSecret: loginSecret,
+		PublicURL:   *publicURL,
 		Profiles:    profiles,
 	})
 	server := &http.Server{

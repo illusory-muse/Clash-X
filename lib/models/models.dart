@@ -107,7 +107,6 @@ class AppSettings {
     this.proxyEnabled = false,
     this.resumeTunEnabled = false,
     this.resumeSystemProxyEnabled = false,
-    this.mixedPort = 7890,
     this.perAppProxy = false,
     this.perAppMode = 'whitelist',
     List<String>? perAppSelected,
@@ -122,7 +121,6 @@ class AppSettings {
   bool proxyEnabled;
   bool resumeTunEnabled;
   bool resumeSystemProxyEnabled;
-  int mixedPort;
   bool perAppProxy;
   String perAppMode;
   List<String> perAppSelected;
@@ -139,7 +137,6 @@ class AppSettings {
     'proxyEnabled': proxyEnabled,
     'resumeTunEnabled': resumeTunEnabled,
     'resumeSystemProxyEnabled': resumeSystemProxyEnabled,
-    'mixedPort': mixedPort,
     'perAppProxy': perAppProxy,
     'perAppMode': perAppMode,
     'perAppSelected': perAppSelected,
@@ -159,7 +156,6 @@ class AppSettings {
       resumeTunEnabled: json['resumeTunEnabled'] as bool? ?? tun,
       resumeSystemProxyEnabled:
           json['resumeSystemProxyEnabled'] as bool? ?? sys,
-      mixedPort: json['mixedPort'] as int? ?? 7890,
       perAppProxy: json['perAppProxy'] as bool? ?? false,
       perAppMode: json['perAppMode'] as String? ?? 'whitelist',
       perAppSelected: (json['perAppSelected'] as List<dynamic>? ?? [])

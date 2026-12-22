@@ -9,6 +9,8 @@ import '../system_proxy.dart';
 
 part 'proxy_preferences.dart';
 
+enum MacProxyEndpoint { authenticated }
+
 /// Use SystemConfiguration rather than `networksetup -set...`: the latter
 /// enables a proxy even when restoring an old, disabled endpoint and cannot
 /// reliably put a missing host/port back. Service IDs survive renames.

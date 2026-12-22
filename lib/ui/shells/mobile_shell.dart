@@ -85,7 +85,7 @@ class MobileShell extends StatelessWidget {
         : _buildHeader(context, c);
     final body = _buildBody(context, c, compactSearch);
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    final bodyBottom = bottomInset + 84;
+    final bodyBottom = bottomInset + mobileNavigationSpace;
     return Stack(
       children: [
         Positioned.fill(

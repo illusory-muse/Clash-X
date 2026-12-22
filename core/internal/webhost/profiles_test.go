@@ -298,6 +298,85 @@ func TestMalformedProfileLibraryAndLimits(t *testing.T) {
 	}
 }
 
+func TestProfileRuntimePolicyAndStartupOverride(t *testing.T) {
+	home := t.TempDir()
+	initial := filepath.Join(home, "config.yaml")
+	if err := os.WriteFile(initial, []byte(directYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := startProfiles(t, home, "")
+	p := newProfile("a")
+	p["rawYaml"] = "proxies:\nrules:\nproxy-providers: {ok: {type: http, url: 'https://provider.example/list'}}"
+	put := func(rev, id string, p profileJSON, payload string, status int) profileJSON {
+		t.Helper()
+		req := profileJSON{"revision": rev, "activeProfileId": id, "profile": p}
+		if payload != "" {
+			req["payload"] = payload
+		}
+		return profileAPI(t, h, "PUT", profilesPath, req, status)
+	}
+	rev := put("0", "a", p, activeYAML, 200)["revision"].(string)
+	for _, id := range []string{"", "a"} {
+		put(rev, id, nil, directYAML+"allow-lan: true\n", 400)
+		put(rev, id, nil, directYAML+"external-controller: '127.0.0.1:1'\n", 400)
+	}
+	for _, source := range []string{
+		"rules: [\"MATCH,DIRECT\"]\nproxy-providers: {test: {type: http, url: 'http://127.0.0.1/list'}}",
+		"rule-providers: {test: {type: http, url: 'http://[fec0::1]/list'}}",
+		"rule-providers: {test: {type: http, url: 'http://printer.local/list'}}",
+	} {
+		bad := newProfile("b")
+		bad["rawYaml"] = source
+		put(rev, "a", bad, "", 400)
+	}
+	profileAPI(t, h, "GET", profilesPath+"?revision="+rev, nil, 204)
+	// A local file may explicitly select LAN policy. An override session must
+	// not silently attach a subscription URL to that saved local runtime.
+	p["url"] = ""
+	put(rev, "a", p, directYAML+"allow-lan: true\nbind-address: 127.0.0.1\n", 200)
+	cxcore.StopAll()
+	h = startProfiles(t, home, initial)
+	rev = profileAPI(t, h, "GET", profilesPath, nil, 200)["revision"].(string)
+	p["url"] = "https://example.org/sub"
+	put(rev, "", p, "", 400)
+	cxcore.StopAll()
+	h = startProfiles(t, home, "")
+	if c := profileAPI(t, h, "GET", "/api/configs", nil, 200); c["allow-lan"] != true {
+		t.Fatal("saved local runtime changed during the override")
+	}
+}
+
+func TestWebPatchPreservesInheritedTunWithoutEnablingIt(t *testing.T) {
+	for _, source := range []string{
+		"base: &base {tun: {enable: false, mtu: 1400}}\n<<: *base\n",
+		"base: &base {enable: false, mtu: 1400}\ntun: *base\n",
+	} {
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(home, activeConfigName), []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h := startProfiles(t, home, "")
+		r := httptest.NewRequest("PATCH", "/api/configs", strings.NewReader(`{"tun":{"enable":false}}`))
+		r.Header.Set("Authorization", "Bearer login")
+		r.Header.Set("If-Match", `"0"`)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		cxcore.StopAll()
+		if w.Code != 204 {
+			t.Fatalf("patch: %d %s", w.Code, w.Body.String())
+		}
+		data, err := os.ReadFile(filepath.Join(home, cxcore.ProfilesFile))
+		var saved struct{ Runtime string }
+		if err != nil || json.Unmarshal(data, &saved) != nil {
+			t.Fatal("missing committed runtime")
+		}
+		tun := decodeTopLevel(t, []byte(saved.Runtime))["tun"].(map[string]any)
+		if tun["mtu"] != 1400 || tun["enable"] != false {
+			t.Errorf("lost inherited TUN: %v", tun)
+		}
+	}
+}
+
 func TestProfileApplyRollsBackModeAndListener(t *testing.T) {
 	home := t.TempDir()
 	probe, err := net.Listen("tcp4", "127.0.0.1:0")

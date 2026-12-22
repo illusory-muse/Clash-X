@@ -57,11 +57,7 @@ class AndroidCoreSession extends LocalCoreSession {
       final yaml = _initialYaml;
       _initialYaml = null;
       if (yaml == null || yaml.isEmpty) throw CoreException('缺少 Android 运行时配置');
-      await _bridge.startCore(
-        mixedPort: mixedPort!,
-        secret: api.secret,
-        yaml: yaml,
-      );
+      await _bridge.startCore(secret: api.secret, yaml: yaml);
     }
     final status = await waitForRecovery();
     startupWarning = _applied?.error;
@@ -87,7 +83,11 @@ class AndroidCoreSession extends LocalCoreSession {
     }
     _applied = state;
     _version = status.version;
-    return CoreStatus(status.version, vpnActive: state.vpnActive);
+    return CoreStatus(
+      status.version,
+      vpnActive: state.vpnActive,
+      mixedPort: state.mixedPort,
+    );
   }
 
   // One deadline covers the platform state read, the HTTP probe and retry

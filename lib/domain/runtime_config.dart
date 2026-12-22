@@ -16,6 +16,8 @@ Map<String, dynamic> _defaultTunDns() => {
   ],
 };
 
+const defaultMixedPort = 7890;
+
 int? _validMixedPort(Object? value) =>
     value is int && value > 0 && value <= 65535 ? value : null;
 
@@ -90,6 +92,10 @@ void _restrictSubscription(Map<String, dynamic> config) {
     'external-ui-name',
     'external-ui-url',
     'external-doh-server',
+    'geox-url',
+    'geo-auto-update',
+    'interface-name',
+    'routing-mark',
   ]) {
     config.remove(key);
   }
@@ -147,7 +153,7 @@ String buildRuntimeConfig({
   }
   config['mode'] = settings.mode;
   final port =
-      mixedPort ?? _validMixedPort(config['mixed-port']) ?? settings.mixedPort;
+      mixedPort ?? _validMixedPort(config['mixed-port']) ?? defaultMixedPort;
   config['mixed-port'] = port;
   // Mihomo opens the individual inbound listeners before the mixed listener.
   for (final key in ['port', 'socks-port', 'redir-port', 'tproxy-port']) {
@@ -265,7 +271,7 @@ String? _subscriptionError(Map<String, dynamic> root) {
   }
   var usable = false;
   for (final key in const ['proxies', 'proxy-groups', 'rules']) {
-    if (!root.containsKey(key)) continue;
+    if (root[key] == null) continue;
     final items = root[key];
     if (items is! List || !items.every(key == 'rules' ? _validRule : _named)) {
       return '订阅中的 $key 格式错误';
@@ -273,7 +279,7 @@ String? _subscriptionError(Map<String, dynamic> root) {
     if (items.isNotEmpty) usable = true;
   }
   for (final key in const ['proxy-providers', 'rule-providers']) {
-    if (!root.containsKey(key)) continue;
+    if (root[key] == null) continue;
     final providers = root[key];
     if (providers is! Map ||
         !providers.keys.every(_nonblank) ||

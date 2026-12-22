@@ -15,18 +15,35 @@ import (
 	"github.com/metacubex/mihomo/constant"
 )
 
-func dialMixed(t *testing.T, port int) {
-	t.Helper()
-	conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+func socksGreeting(address string) error {
+	conn, err := net.DialTimeout("tcp", address, time.Second)
 	if err != nil {
-		t.Fatalf("mixed listener %d is not reachable: %v", port, err)
+		return err
 	}
-	_ = conn.Close()
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		return err
+	}
+	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {
+		return err
+	}
+	var reply [2]byte
+	if _, err := io.ReadFull(conn, reply[:]); err != nil {
+		return err
+	}
+	if reply != [2]byte{5, 0} {
+		return fmt.Errorf("unexpected SOCKS greeting: %x", reply)
+	}
+	return nil
 }
 
-// assertMixedBound checks the socket without accepting a proxy connection:
-// Mihomo updates process-wide inbound filters on reload, which race with
-// handlers started by a TCP probe under -race.
+func dialMixed(t *testing.T, port int) {
+	t.Helper()
+	if err := socksGreeting(fmt.Sprintf("127.0.0.1:%d", port)); err != nil {
+		t.Fatalf("mixed listener %d: %v", port, err)
+	}
+}
+
 func assertMixedBound(t *testing.T, port int) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))

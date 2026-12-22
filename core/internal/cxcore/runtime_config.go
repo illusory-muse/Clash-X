@@ -2,15 +2,67 @@ package cxcore
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"go.yaml.in/yaml/v3"
 )
+
+// ReadRuntimeFile applies the controller's size limit before parsing startup YAML.
+func ReadRuntimeFile(name string) ([]byte, error) {
+	return readStartupFile(name, maxControllerBody, false)
+}
+
+// ReadControllerTicket reads the desktop launcher's private credential file.
+func ReadControllerTicket(name string) ([]byte, error) {
+	return readStartupFile(name, 512, true)
+}
+
+func readStartupFile(name string, limit int64, private bool) ([]byte, error) {
+	root, err := os.OpenRoot(filepath.Dir(name))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	base := filepath.Base(name)
+	info, err := root.Lstat(base)
+	if err != nil {
+		return nil, err
+	}
+	return readRegularFile(root, base, info, limit, private)
+}
+
+func readRegularFile(root *os.Root, name string, info os.FileInfo, limit int64, private bool) ([]byte, error) {
+	valid := func(fi os.FileInfo) bool {
+		return fi.Mode().IsRegular() && fi.Size() <= limit && (!private || runtime.GOOS == "windows" || fi.Mode().Perm()&0o077 == 0)
+	}
+	if !valid(info) {
+		return nil, errors.New("invalid startup file")
+	}
+	// A replacement FIFO must not stall startup. Check the opened object, not
+	// just its old directory entry, before reading any bytes.
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !valid(opened) || !os.SameFile(info, opened) {
+		return nil, errors.New("invalid or replaced startup file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if int64(len(data)) > limit {
+		return nil, errProfilesTooLarge
+	}
+	return data, err
+}
 
 func decodeRuntime(payload []byte) (*config.RawConfig, error) {
 	if len(payload) > maxControllerBody {
@@ -33,6 +85,10 @@ func parseRuntime(payload []byte) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseDecodedRuntime(raw)
+}
+
+func parseDecodedRuntime(raw *config.RawConfig) (*config.Config, error) {
 	if err := validateRuntime(raw, C.Path.HomeDir()); err != nil {
 		return nil, err
 	}
@@ -40,7 +96,9 @@ func parseRuntime(payload []byte) (*config.Config, error) {
 }
 
 func validateRuntime(raw *config.RawConfig, home string) error {
-	if raw.IPTables.Enable || raw.Tun.FileDescriptor != 0 || raw.NTP.WriteToSystem || raw.ExternalUI != "" {
+	// Either a path or just a name enables Mihomo's synchronous UI installer.
+	// The URL alone is populated even in an untouched DefaultRawConfig.
+	if raw.IPTables.Enable || raw.Tun.FileDescriptor != 0 || raw.NTP.WriteToSystem || raw.ExternalUI != "" || raw.ExternalUIName != "" {
 		return errInvalidProfiles
 	}
 	for _, inbound := range raw.Listeners {
@@ -50,18 +108,48 @@ func validateRuntime(raw *config.RawConfig, home string) error {
 			}
 		}
 	}
-	for _, providers := range []map[string]map[string]any{raw.ProxyProvider, raw.RuleProvider} {
-		for _, provider := range providers {
-			for key, value := range provider {
-				if strings.EqualFold(key, "path") {
-					if name, ok := value.(string); !ok || !safeProviderPath(home, name) {
-						return errInvalidProfiles
-					}
-				}
-			}
-		}
+	if !validProviderPaths(home, "proxies", raw.ProxyProvider) || !validProviderPaths(home, "rules", raw.RuleProvider) {
+		return errInvalidProfiles
 	}
 	return nil
+}
+
+// Mihomo accepts case-folded provider fields. Reject ambiguous duplicates
+// instead of validating one spelling and letting the decoder pick another.
+func providerString(provider map[string]any, key string) (string, bool) {
+	var value string
+	found := false
+	for k, item := range provider {
+		if strings.EqualFold(k, key) {
+			s, ok := item.(string)
+			if found || !ok {
+				return "", false
+			}
+			value, found = s, true
+		}
+	}
+	return value, true
+}
+
+func validProviderPaths(home, dir string, providers map[string]map[string]any) bool {
+	for _, provider := range providers {
+		kind, typeOK := providerString(provider, "type")
+		name, pathOK := providerString(provider, "path")
+		if !typeOK || !pathOK {
+			return false
+		}
+		if kind == "http" && name == "" {
+			u, ok := providerString(provider, "url")
+			if !ok {
+				return false
+			}
+			name = C.Path.GetPathByHash(dir, u)
+		}
+		if !safeProviderPath(home, name) {
+			return false
+		}
+	}
+	return true
 }
 
 // Mihomo may write provider caches on apply and later on a timer. Never let a
@@ -81,20 +169,30 @@ func safeProviderPath(home, name string) bool {
 		name = rel
 	}
 	name = filepath.Clean(name)
-	if !filepath.IsLocal(name) || name == "." {
+	if !filepath.IsLocal(name) || name == "." || strings.EqualFold(filepath.Join(home, name), C.Path.Config()) {
 		return false
 	}
+	leaf := name
 	for name != "." {
+		if runtime.GOOS == "windows" && strings.TrimRight(name, " .") != name {
+			return false // Win32 may normalize these aliases to a reserved name.
+		}
 		lower := strings.ToLower(name)
-		if strings.HasPrefix(lower, ".runtime") && strings.HasSuffix(lower, ".tmp") {
+		if strings.HasPrefix(lower, ".control-") || strings.HasPrefix(lower, ".core-log-") ||
+			strings.HasSuffix(lower, ".tmp") && (strings.HasPrefix(lower, ".runtime") || strings.HasPrefix(lower, ".cx-")) {
 			return false
 		}
 		switch lower {
-		case ProfilesFile, "config.yaml", "active.yaml", "runtime.yaml", "runtime-local.yaml", "core.log", "cache.db":
+		case ProfilesFile, "config.yaml", "active.yaml", "runtime.yaml", "runtime-local.yaml", "runtime-elevated.yaml", "core.log", "cache.db", "cache.dat", ".cache",
+			"geosite.dat", "geoip.dat", "geoip.metadb", "geoip.db", "country.mmdb", "asn.mmdb", "bundlemrs.7z":
 			return false
 		}
 		info, err := os.Lstat(filepath.Join(home, name))
-		if (err == nil && info.Mode()&os.ModeSymlink != 0) || (err != nil && !os.IsNotExist(err)) {
+		if err == nil {
+			if name == leaf && !info.Mode().IsRegular() || name != leaf && !info.IsDir() {
+				return false
+			}
+		} else if !os.IsNotExist(err) {
 			return false
 		}
 		name = filepath.Dir(name)

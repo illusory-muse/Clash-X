@@ -39,7 +39,7 @@ func attachVPN(env, vpn unsafe.Pointer) error {
 		return fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc))
 	}
 	dialer.SocketHookActive.Store(true)
-	updateSystemDNS()
+	updateSystemDNSLocked()
 	return nil
 }
 
@@ -165,6 +165,12 @@ func callResolvePackage(uid int) string {
 }
 
 func updateSystemDNS() {
+	vpnMu.RLock()
+	defer vpnMu.RUnlock()
+	updateSystemDNSLocked()
+}
+
+func updateSystemDNSLocked() {
 	if ptr := C.cx_call_system_dns(); ptr != nil {
 		raw := C.GoString(ptr)
 		C.cx_free(unsafe.Pointer(ptr))

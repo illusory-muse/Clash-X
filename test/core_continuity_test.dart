@@ -122,7 +122,7 @@ void main() {
       final api = core.api! as _ProbeApi;
       final socket = await Socket.connect(
         InternetAddress.loopbackIPv4,
-        settings.value.mixedPort,
+        core.mixedPort!,
       );
       addTearDown(socket.destroy);
       final bytes = StreamIterator(socket.expand((chunk) => chunk));
@@ -131,7 +131,7 @@ void main() {
       expect(await _read(bytes, 2), [5, 0]);
       socket.add([5, 1, 0, 1, 127, 0, 0, 1, echo.port >> 8, echo.port & 255]);
       expect((await _read(bytes, 10)).take(4), [5, 0, 0, 1]);
-      final port = settings.value.mixedPort;
+      final port = core.mixedPort!;
       final before = await File('${home.path}/runtime.yaml').readAsString();
       var commits = 0;
       Future<void> replace(String yaml) => core.applyProfile(

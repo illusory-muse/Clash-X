@@ -150,6 +150,10 @@ class _LogListState extends State<_LogList> {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.entries, widget.entries)) return;
     _indices = _indexEntries();
+    if (!_scroll.hasClients) {
+      _readingFrom = null;
+      return;
+    }
     if (_scroll.offset <= _followDistance) {
       _readingFrom = null;
       // jumpTo cancels any drag in progress, even a slow one just starting.

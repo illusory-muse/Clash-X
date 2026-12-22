@@ -3,12 +3,15 @@ import 'dart:convert';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'loopback_http.dart' if (dart.library.io) 'loopback_http_io.dart';
+
 class MihomoStreamClient {
   _LiveChannel? _traffic;
   _LiveChannel? _logs;
   _LiveChannel? _network;
 
   void start({
+    required String secret,
     required Uri trafficUri,
     required Uri logsUri,
     required Uri networkUri,
@@ -17,9 +20,9 @@ class MihomoStreamClient {
     required void Function(Map<String, dynamic> event) onNetwork,
   }) {
     stop();
-    _traffic = _LiveChannel(trafficUri, onTraffic)..connect();
-    _logs = _LiveChannel(logsUri, onLog)..connect();
-    _network = _LiveChannel(networkUri, onNetwork)..connect();
+    _traffic = _LiveChannel(trafficUri, secret, onTraffic)..connect();
+    _logs = _LiveChannel(logsUri, secret, onLog)..connect();
+    _network = _LiveChannel(networkUri, secret, onNetwork)..connect();
   }
 
   void stop() {
@@ -34,9 +37,10 @@ class MihomoStreamClient {
 
 /// A reconnect belongs to this subscription, never to its replacement.
 class _LiveChannel {
-  _LiveChannel(this.uri, this.onEvent);
+  _LiveChannel(this.uri, this.secret, this.onEvent);
 
   final Uri uri;
+  final String secret;
   final void Function(Map<String, dynamic> event) onEvent;
   WebSocketChannel? _socket;
   StreamSubscription<dynamic>? _subscription;
@@ -48,10 +52,11 @@ class _LiveChannel {
     if (_closed) return;
     _retry = null;
     try {
-      final socket = WebSocketChannel.connect(uri);
+      final socket = openControllerSocket(uri, secret);
       _socket = socket;
-      // Handshake errors also arrive through the stream's onError.
-      socket.ready.ignore();
+      socket.ready.then((_) {
+        if (identical(_socket, socket)) _failures = 0;
+      }, onError: (Object _) => _reconnect(socket));
       _subscription = socket.stream.listen(
         (frame) {
           if (identical(_socket, socket)) _decode(frame);
@@ -73,10 +78,7 @@ class _LiveChannel {
     } on FormatException {
       return;
     }
-    if (data is Map<String, dynamic>) {
-      _failures = 0;
-      onEvent(data);
-    }
+    if (data is Map<String, dynamic>) onEvent(data);
   }
 
   void _reconnect(WebSocketChannel? source) {

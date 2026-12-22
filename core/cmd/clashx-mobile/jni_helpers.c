@@ -40,6 +40,15 @@ static void cx_detach_env(JNIEnv *env, int attached) {
     (void)env;
 }
 
+// Callback threads have no Java caller to receive an exception.
+static int cx_failed(JNIEnv *env) {
+    if (!(*env)->ExceptionCheck(env)) {
+        return 0;
+    }
+    (*env)->ExceptionClear(env);
+    return 1;
+}
+
 static void cx_clear_refs(JNIEnv *env) {
     if (env != NULL && cx_vpn != NULL) {
         (*env)->DeleteGlobalRef(env, cx_vpn);
@@ -63,11 +72,11 @@ jint cx_jni_attach(void *raw_env, void *vpn) {
         return -2;
     }
     cx_vpn = (*env)->NewGlobalRef(env, (jobject)vpn);
-    if (cx_vpn == NULL) {
+    if (cx_failed(env) || cx_vpn == NULL) {
         return -3;
     }
     jclass cls = (*env)->GetObjectClass(env, cx_vpn);
-    if (cls == NULL) {
+    if (cx_failed(env) || cls == NULL) {
         cx_clear_refs(env);
         return -4;
     }
@@ -82,11 +91,8 @@ jint cx_jni_attach(void *raw_env, void *vpn) {
         cx_system_dns_method = (*env)->GetMethodID(env, cls, "systemDns", "()Ljava/lang/String;");
     }
     (*env)->DeleteLocalRef(env, cls);
-    if (cx_protect_method == NULL || cx_resolve_package_method == NULL ||
+    if (cx_failed(env) || cx_protect_method == NULL || cx_resolve_package_method == NULL ||
         cx_resolve_uid_method == NULL || cx_system_dns_method == NULL) {
-        if ((*env)->ExceptionCheck(env)) {
-            (*env)->ExceptionClear(env);
-        }
         cx_clear_refs(env);
         return -5;
     }
@@ -108,8 +114,7 @@ jboolean cx_call_protect(jint fd) {
         return JNI_FALSE;
     }
     jboolean ok = (*env)->CallBooleanMethod(env, cx_vpn, cx_protect_method, fd);
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
+    if (cx_failed(env)) {
         ok = JNI_FALSE;
     }
     cx_detach_env(env, attached);
@@ -121,7 +126,7 @@ static char *cx_copy_jstring(JNIEnv *env, jstring jstr) {
         return NULL;
     }
     const char *utf = (*env)->GetStringUTFChars(env, jstr, NULL);
-    if (utf == NULL) {
+    if (cx_failed(env) || utf == NULL) {
         return NULL;
     }
     char *copy = strdup(utf);
@@ -130,8 +135,7 @@ static char *cx_copy_jstring(JNIEnv *env, jstring jstr) {
 }
 
 static char *cx_finish_string_call(JNIEnv *env, jstring result, int attached) {
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
+    if (cx_failed(env)) {
         result = NULL;
     }
     char *copy = cx_copy_jstring(env, result);
@@ -164,13 +168,17 @@ jint cx_call_resolve_uid(jint protocol, const char *src_ip, jint src_port, const
     if (env == NULL) {
         return -1;
     }
+    // Both strings are ASCII IP literals. Do not allocate the second string
+    // while an exception from the first allocation is pending.
     jstring j_src = (*env)->NewStringUTF(env, src_ip);
-    jstring j_dst = (*env)->NewStringUTF(env, dst_ip != NULL ? dst_ip : "");
+    jstring j_dst = NULL;
+    if (!cx_failed(env) && j_src != NULL) {
+        j_dst = (*env)->NewStringUTF(env, dst_ip != NULL ? dst_ip : "");
+    }
     jint uid = -1;
-    if (j_src != NULL && j_dst != NULL) {
+    if (!cx_failed(env) && j_dst != NULL) {
         uid = (*env)->CallIntMethod(env, cx_vpn, cx_resolve_uid_method, protocol, j_src, src_port, j_dst, dst_port);
-        if ((*env)->ExceptionCheck(env)) {
-            (*env)->ExceptionClear(env);
+        if (cx_failed(env)) {
             uid = -1;
         }
     }
@@ -197,20 +205,26 @@ char *cx_call_system_dns(void) {
     return cx_finish_string_call(env, result, attached);
 }
 
-char *cx_get_string(void *raw_env, void *jstr) {
+const jchar *cx_get_string(void *raw_env, void *jstr, jsize *length) {
     JNIEnv *env = (JNIEnv *)raw_env;
     if (env == NULL || jstr == NULL) {
         return NULL;
     }
-    return cx_copy_jstring(env, (jstring)jstr);
+    *length = (*env)->GetStringLength(env, (jstring)jstr);
+    const jchar *chars = (*env)->GetStringChars(env, (jstring)jstr, NULL);
+    return cx_failed(env) ? NULL : chars;
 }
 
-void *cx_new_string(void *raw_env, const char *str) {
+void cx_release_string(void *raw_env, void *jstr, const jchar *chars) {
     JNIEnv *env = (JNIEnv *)raw_env;
-    if (env == NULL || str == NULL) {
-        return NULL;
-    }
-    return (void *)(*env)->NewStringUTF(env, str);
+    (*env)->ReleaseStringChars(env, (jstring)jstr, chars);
+}
+
+void *cx_new_string(void *raw_env, const jchar *str, jsize length) {
+    JNIEnv *env = (JNIEnv *)raw_env;
+    // Last JNI call on return to Java: propagate allocation failure rather
+    // than turning a failed reload into a null (successful) result.
+    return (void *)(*env)->NewString(env, str, length);
 }
 
 void cx_free(void *ptr) {

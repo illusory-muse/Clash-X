@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/metacubex/mihomo/listener"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -18,7 +19,8 @@ func (s *WebProfiles) persisted(next profileState, apply bool) (profileState, er
 	old := s.override
 	if old.ActiveID != "" {
 		i := next.find(old.ActiveID)
-		if i < 0 || next.Profiles[i].RawYAML != old.Profiles[old.find(old.ActiveID)].RawYAML {
+		previous := old.Profiles[old.find(old.ActiveID)]
+		if i < 0 || next.Profiles[i].runtimeChanged(previous) {
 			return profileState{}, errMissingRuntime
 		}
 	}
@@ -83,15 +85,18 @@ func (s *WebProfiles) commit(next profileState, apply bool) error {
 		return s.stage(next, false, nil)
 	}
 	return s.stage(next, true, func(publish func() error) error {
-		cfg, err := parseRuntime([]byte(next.Runtime))
+		raw, err := decodeRuntime([]byte(next.Runtime))
 		if err != nil {
 			return errInvalidProfiles
 		}
-		if i := next.find(next.ActiveID); i >= 0 && *next.Profiles[i].URL != "" {
-			g := cfg.General
-			if g.AllowLan || g.Port != 0 || g.SocksPort != 0 || g.RedirPort != 0 || g.TProxyPort != 0 || len(cfg.Listeners) > 0 || len(cfg.Tunnels) > 0 || g.ShadowSocksConfig != "" || g.VmessConfig != "" || g.TuicServer.Enable || cfg.DNS.Listen != "" {
-				return errInvalidProfiles
-			}
+		// Empty selection is also used when deleting the last profile. Neither
+		// that fallback nor a subscription can request new host privileges.
+		if !next.activeLocal() && (!s.validSubscriptionRuntime(raw) || raw.Tun.Enable != listener.GetTunConf().Enable) {
+			return errInvalidProfiles
+		}
+		cfg, err := parseDecodedRuntime(raw)
+		if err != nil {
+			return errInvalidProfiles
 		}
 		return currentController.runtime.replace(cfg, publish)
 	})
@@ -119,7 +124,7 @@ func (s *WebProfiles) patch(p runtimePatch, match string) (string, error) {
 		return next.Revision, nil
 	}
 	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(s.liveYAML), &doc); err != nil {
+	if err := yaml.Unmarshal([]byte(s.liveYAML), &doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return "", errInvalidProfiles
 	}
 	root := doc.Content[0]
@@ -128,8 +133,16 @@ func (s *WebProfiles) patch(p runtimePatch, match string) (string, error) {
 	}
 	if p.Tun != nil {
 		tun := yamlField(root, "tun")
-		if tun == nil || tun.Tag == "!!null" {
-			tun = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		if tun == nil || tun.Kind == yaml.AliasNode || tun.Tag == "!!null" {
+			// A top-level merge or alias may supply the entire TUN block.
+			// Materialize only this mapping, without editing its shared anchor.
+			var inherited struct {
+				Tun map[string]any `yaml:"tun"`
+			}
+			tun = &yaml.Node{}
+			if root.Decode(&inherited) != nil || tun.Encode(inherited.Tun) != nil {
+				return "", errInvalidProfiles
+			}
 			setYAMLField(root, "tun", tun)
 		}
 		if tun.Kind != yaml.MappingNode {

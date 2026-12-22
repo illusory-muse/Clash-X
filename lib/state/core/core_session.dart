@@ -17,10 +17,11 @@ enum CoreTarget {
 }
 
 class CoreStatus {
-  const CoreStatus(this.version, {this.vpnActive = false});
+  const CoreStatus(this.version, {this.vpnActive = false, this.mixedPort});
 
   final String version;
   final bool vpnActive;
+  final int? mixedPort;
 }
 
 /// One connection attempt owns one API client, including during startup.
@@ -44,7 +45,7 @@ abstract class CoreSession {
       final version = await api.getVersion().timeout(
         const Duration(seconds: 3),
       );
-      return CoreStatus(version);
+      return CoreStatus(version, mixedPort: mixedPort);
     } on TimeoutException {
       throw ApiException.timeout();
     }

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"path"
 	"strconv"
@@ -26,6 +27,7 @@ type options struct {
 	CoreAddr      string
 	CoreSecret    string
 	LoginSecret   string
+	PublicURL     string
 	Subscriptions *subscriptionService
 	Profiles      http.Handler
 }
@@ -72,48 +74,84 @@ func restrictedWebPath(value string) bool {
 	return false
 }
 
-func requestScheme(r *http.Request) string {
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		return "https"
+// Compare only complete HTTP origins. Always joining the port also keeps IPv6
+// brackets consistent when a browser omits the scheme's default port.
+func canonicalOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || strings.ContainsAny(raw, "?#,") || strings.HasSuffix(u.Host, ":") {
+		return ""
 	}
-	return "http"
+	port := u.Port()
+	switch u.Scheme {
+	case "http":
+		if port == "" {
+			port = "80"
+		}
+	case "https":
+		if port == "" {
+			port = "443"
+		}
+	default:
+		return ""
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if strings.HasPrefix(u.Host, "[") || strings.Contains(host, ":") {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() || !strings.HasPrefix(u.Host, "[") {
+			return ""
+		}
+		host = ip.String()
+	}
+	return u.Scheme + "://" + net.JoinHostPort(host, port)
 }
 
-func originHost(host, scheme string) string {
-	h, port, err := net.SplitHostPort(host)
-	if err != nil {
-		return strings.ToLower(host)
+func requestOrigin(r *http.Request, public string) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
 	}
-	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
-		host = h
+	direct := canonicalOrigin(scheme + "://" + r.Host)
+	protos, hosts := r.Header.Values("X-Forwarded-Proto"), r.Header.Values("X-Forwarded-Host")
+	if len(protos)+len(hosts) == 0 || len(protos) > 1 || len(hosts) > 1 {
+		return direct
 	}
-	return strings.ToLower(host)
-}
-
-func sameOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return false
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" || !strings.EqualFold(u.Scheme, requestScheme(r)) {
-		return false
-	}
-	want := originHost(u.Host, u.Scheme)
-	if want == originHost(r.Host, u.Scheme) {
-		return true
-	}
-	for _, value := range strings.Split(r.Header.Get("X-Forwarded-Host"), ",") {
-		if want == originHost(strings.TrimSpace(value), u.Scheme) {
-			return true
+	if len(protos) == 1 {
+		if !strings.EqualFold(protos[0], "http") && !strings.EqualFold(protos[0], "https") {
+			return direct
+		}
+		if r.TLS == nil {
+			scheme = strings.ToLower(protos[0])
 		}
 	}
-	return false
+	host := r.Host
+	if len(hosts) == 1 {
+		host = hosts[0]
+	}
+	// An off-box reverse proxy must match the operator's explicit public
+	// origin. A same-host TLS terminator may also preserve the original Host.
+	forwarded := canonicalOrigin(scheme + "://" + host)
+	peer, _ := netip.ParseAddrPort(r.RemoteAddr)
+	if forwarded != "" && (forwarded == public || peer.Addr().IsLoopback() && host == r.Host) {
+		return forwarded
+	}
+	return direct
 }
 
 // newHandler serves the Flutter web build and reverse-proxies /api/* to the
 // loopback Mihomo controller, injecting the internal controller secret.
 func newHandler(opts options) http.Handler {
+	public := canonicalOrigin(strings.TrimRight(opts.PublicURL, "/"))
+	sameOrigin := func(r *http.Request) bool {
+		origins := r.Header.Values("Origin")
+		if len(origins) != 1 {
+			return false
+		}
+		origin := canonicalOrigin(origins[0])
+		return origin != "" && origin == requestOrigin(r, public)
+	}
 	coreAddr := opts.CoreAddr
 	subscriptions := opts.Subscriptions
 	if subscriptions == nil {
@@ -178,17 +216,13 @@ func newHandler(opts options) http.Handler {
 			writeJSONError(w, http.StatusUnauthorized, "未登录或登录已过期，请使用启动日志中的登录链接访问")
 			return
 		}
-		if profiles || cookieAuth && !tokenAuth {
+		cookieOnly := cookieAuth && !tokenAuth
+		if profiles || cookieOnly {
 			site := r.Header.Get("Sec-Fetch-Site")
-			if (site != "" && site != "same-origin" && site != "none") || (r.Header.Get("Origin") != "" && !sameOrigin(r)) {
-				writeJSONError(w, http.StatusForbidden, "已拒绝跨站请求")
-				return
-			}
-		}
-		if cookieAuth && !tokenAuth {
 			unsafeMethod := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
 			upgrade := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
-			if (unsafeMethod || upgrade) && !sameOrigin(r) {
+			checkOrigin := (cookieOnly && (unsafeMethod || upgrade)) || r.Header.Get("Origin") != "" || len(r.Header.Values("Origin")) > 1
+			if (site != "" && site != "same-origin" && site != "none") || (checkOrigin && !sameOrigin(r)) {
 				writeJSONError(w, http.StatusForbidden, "已拒绝跨站请求")
 				return
 			}
@@ -260,7 +294,7 @@ func newHandler(opts options) http.Handler {
 			MaxAge:   int(sessionLife / time.Second),
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
-			Secure:   requestScheme(r) == "https",
+			Secure:   r.TLS != nil || strings.HasPrefix(requestOrigin(r, public), "https://"),
 		})
 		q.Del("token")
 		q.Del("secret")

@@ -1,34 +1,33 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dbus/dbus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:tray_manager/tray_manager.dart';
+import 'package:window_manager/window_manager.dart';
 
-class DesktopTrayService {
-  DesktopTrayService._();
+import 'windows/tray_icon.dart';
 
-  final _TrayListener _listener = _TrayListener();
-  static DesktopTrayService? _current;
+class DesktopTrayService with TrayListener {
+  DesktopTrayService._(this._onShow);
 
-  static bool get _isDesktop =>
-      !Platform.environment.containsKey('FLUTTER_TEST') &&
-      (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+  final Future<void> Function() _onShow;
+  bool _disposed = false;
 
   static Future<DesktopTrayService?> init({
     required Future<void> Function() onShow,
     required Future<void> Function() onQuit,
   }) async {
-    if (!_isDesktop) return null;
-    DesktopTrayService? service;
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return null;
+    final service = DesktopTrayService._(onShow);
+    final tray = TrayManager.instance;
+    tray.addListener(service);
     try {
-      service = DesktopTrayService._();
-      service._listener.onShow = onShow;
-      final tray = TrayManager.instance;
-      tray.addListener(service._listener);
-      final icon = Platform.isWindows
-          ? 'assets/icon/tray_icon.ico'
-          : 'assets/icon/tray_icon.png';
-      await tray.setIcon(icon, isTemplate: false);
-      await tray.setToolTip('Clash-X');
+      await tray.setIcon(
+        Platform.isWindows
+            ? 'assets/icon/tray_icon.ico'
+            : 'assets/icon/tray_icon.png',
+      );
       await tray.setContextMenu(
         Menu(
           items: [
@@ -46,37 +45,61 @@ class DesktopTrayService {
           ],
         ),
       );
-      _current = service;
-      return service;
-    } catch (_) {
-      if (service != null) {
-        try {
-          TrayManager.instance.removeListener(service._listener);
-        } catch (_) {}
-      }
+    } catch (error) {
+      debugPrint('托盘初始化失败：$error');
+      await service.destroy();
       return null;
+    }
+    // The Linux AppIndicator plugin has no setToolTip method.
+    if (!Platform.isLinux) {
+      try {
+        await tray.setToolTip('Clash-X');
+      } catch (error) {
+        debugPrint('无法设置托盘提示：$error');
+      }
+    }
+    return service;
+  }
+
+  Future<bool> canHide() async {
+    if (Platform.isWindows) {
+      return hasWindowsTrayIcon(await windowManager.getId());
+    }
+    if (Platform.isMacOS) return await TrayManager.instance.getBounds() != null;
+    final client = DBusClient.session();
+    try {
+      const watcher = 'org.kde.StatusNotifierWatcher';
+      if (!await client.nameHasOwner(watcher)) return false;
+      final host = DBusRemoteObject(
+        client,
+        name: watcher,
+        path: DBusObjectPath('/StatusNotifierWatcher'),
+      );
+      final registered = await host.getProperty(
+        watcher,
+        'IsStatusNotifierHostRegistered',
+        signature: DBusSignature('b'),
+      );
+      return registered.asBoolean();
+    } finally {
+      await client.close();
     }
   }
 
   Future<void> destroy() async {
-    if (_current == null) return;
-    _current = null;
+    if (_disposed) return;
+    _disposed = true;
+    final tray = TrayManager.instance;
+    tray.removeListener(this);
     try {
-      TrayManager.instance.removeListener(_listener);
-    } catch (_) {}
-    try {
-      await TrayManager.instance.destroy();
-    } catch (_) {}
+      await tray.destroy();
+    } catch (error) {
+      debugPrint('无法移除托盘图标：$error');
+    }
   }
-}
-
-class _TrayListener with TrayListener {
-  Future<void> Function()? onShow;
 
   @override
-  void onTrayIconMouseDown() {
-    unawaited(onShow?.call());
-  }
+  void onTrayIconMouseDown() => unawaited(_onShow());
 
   @override
   void onTrayIconRightMouseDown() {

@@ -23,6 +23,7 @@ class CoreSupervisor {
     required void Function(Object error) onLost,
     required ValueChanged<String>? diagnostic,
     required void Function(CoreStatus status) onHealthy,
+    required VoidCallback onStable,
   }) {
     cancel();
     var healthyChecks = 0;
@@ -57,7 +58,10 @@ class CoreSupervisor {
       if (generation != _generation) return;
       if (failures >= 2) diagnostic?.call('内核控制接口已恢复');
       failures = 0;
-      if (++healthyChecks == 3) _backoff.reset();
+      if (++healthyChecks == 3) {
+        _backoff.reset();
+        onStable();
+      }
       onHealthy(status);
     };
     _watch = Timer.periodic(const Duration(seconds: 5), (_) => probe());

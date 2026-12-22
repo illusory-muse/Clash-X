@@ -59,7 +59,11 @@ class _AdaptiveGridScrollState extends State<AdaptiveGridScroll> {
   @override
   void didUpdateWidget(AdaptiveGridScroll oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.columns == oldWidget.columns || widget.rows == 0) return;
+    if (!_controller.hasClients ||
+        widget.columns == oldWidget.columns ||
+        widget.rows == 0) {
+      return;
+    }
     // Both callers are under LayoutBuilder: correct before the viewport lays
     // out the new rows, so it never paints the previous pixel offset.
     final position = _controller.position;
@@ -75,6 +79,10 @@ class _AdaptiveGridScrollState extends State<AdaptiveGridScroll> {
     // Include the missing last gap when measuring a row from the extent.
     final stride =
         (metrics.extentTotal - grid.insets.vertical + grid.gap) / grid.rows;
+    if (!stride.isFinite || stride <= 0) {
+      _remember(null);
+      return;
+    }
     // Anchor the first card whose center is still inside the viewport.
     final firstCenter = grid.insets.top + (stride - grid.gap) / 2;
     final row = ((metrics.pixels - firstCenter) / stride).ceil().clamp(

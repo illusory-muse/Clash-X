@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
+import 'navigation.dart';
 
 Widget glassDialogBackdrop(CxColors cx) => GlassBlur(
   blur: 8,
@@ -33,7 +35,6 @@ Future<T?> showGlassDialog<T>({
   bool avoidKeyboard = false,
   double maxWidth = 420,
 }) async {
-  final cx = context.cx;
   final navigator = Navigator.of(context, rootNavigator: true);
   final route = RawDialogRoute<T>(
     barrierDismissible: true,
@@ -41,6 +42,7 @@ Future<T?> showGlassDialog<T>({
     barrierColor: Colors.transparent,
     transitionDuration: const Duration(milliseconds: 200),
     pageBuilder: (dialogContext, animation, secondaryAnimation) {
+      final cx = dialogContext.cx;
       final curved = animation.drive(CurveTween(curve: Curves.easeOutCubic));
       return Stack(
         children: [
@@ -121,7 +123,8 @@ class ToastHost extends StatefulWidget {
 }
 
 class _ToastHostState extends State<ToastHost> {
-  String? _message;
+  String _message = '';
+  bool _visible = false;
   Timer? _timer;
   int _lastId = 0;
 
@@ -143,30 +146,42 @@ class _ToastHostState extends State<ToastHost> {
     if (data == null || data.id == _lastId) return;
     _lastId = data.id;
     _timer?.cancel();
-    setState(() => _message = data.message);
+    setState(() {
+      _message = data.message;
+      _visible = true;
+    });
     _timer = Timer(const Duration(milliseconds: 2200), () {
-      if (mounted) setState(() => _message = null);
+      if (mounted) setState(() => _visible = false);
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
+    final c = widget.controller;
+    final mobile = c.isAndroid || (c.isWeb && c.previewShell == 'mobile');
+    final bottom =
+        MediaQuery.viewPaddingOf(context).bottom +
+        (mobile ? mobileNavigationSpace : 14);
     return Stack(
       children: [
         Positioned.fill(child: widget.child),
         Positioned(
           left: 16,
           right: 16,
-          bottom: 26,
+          bottom:
+              math.max(bottom, MediaQuery.viewInsetsOf(context).bottom) + 12,
           child: IgnorePointer(
             child: Center(
               child: AnimatedSlide(
-                offset: _message == null ? const Offset(0, 0.6) : Offset.zero,
+                offset: _visible ? Offset.zero : const Offset(0, 0.6),
                 duration: const Duration(milliseconds: 200),
                 curve: Curves.easeOutCubic,
                 child: AnimatedOpacity(
-                  opacity: _message == null ? 0 : 1,
+                  opacity: _visible ? 1 : 0,
+                  onEnd: () {
+                    if (!_visible) setState(() => _message = '');
+                  },
                   duration: const Duration(milliseconds: 180),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -186,7 +201,7 @@ class _ToastHostState extends State<ToastHost> {
                       ],
                     ),
                     child: Text(
-                      _message ?? '',
+                      _message,
                       style: context.text(
                         size: 12,
                         weight: FontWeight.w500,

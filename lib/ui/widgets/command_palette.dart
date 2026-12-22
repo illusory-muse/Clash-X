@@ -119,6 +119,12 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
       for (final (tab, label, _) in wideNavigation)
         _PaletteCommand('前往 $label', '导航', () => selectTab(host, c, tab)),
       _PaletteCommand('切换 浅色 / 深色外观', '外观', c.toggleTheme),
+      if (c.isDesktopNative)
+        _PaletteCommand(
+          '退出 Clash-X',
+          '应用',
+          () => const DesktopWindowRequest.quit().dispatch(host),
+        ),
     ]);
     return list;
   }

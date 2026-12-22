@@ -62,6 +62,18 @@ class _Preferences {
     >('CFNumberCreate')(nullptr, _int32, arena<Int32>()..value = value),
   );
 
+  _Ref _emptyDictionary() => _own(
+    _cf.lookupFunction<
+      _Ref Function(_Ref, IntPtr, _Ref, _Ref),
+      _Ref Function(_Ref, int, _Ref, _Ref)
+    >('CFDictionaryCreateMutable')(
+      nullptr,
+      0,
+      _cf.lookup<Uint8>('kCFTypeDictionaryKeyCallBacks').cast(),
+      _cf.lookup<Uint8>('kCFTypeDictionaryValueCallBacks').cast(),
+    ),
+  );
+
   _Ref _get(_Ref config, String key) =>
       _cf.lookupFunction<_Ref Function(_Ref, _Ref), _Ref Function(_Ref, _Ref)>(
         'CFDictionaryGetValue',
@@ -203,21 +215,26 @@ class _Preferences {
       if (ids == null && !_call('SCNetworkProtocolGetEnabled', protocol)) {
         continue;
       }
-      final config = _object('SCNetworkProtocolGetConfiguration', protocol);
-      _check(config != nullptr);
-      // Authentication belongs to Keychain/the original server, never copy it
-      // into our backup or use it with the local proxy.
-      for (final name in MacProxy._protocols) {
-        for (final field in ['User', 'Password']) {
-          checkProxyState(_get(config, '$name$field') == nullptr);
-        }
-      }
+      final existing = _object('SCNetworkProtocolGetConfiguration', protocol);
+      // A newly enabled service can have a Proxies protocol but no dictionary yet.
+      final config = existing == nullptr ? _emptyDictionary() : existing;
+      final protected = {
+        for (final name in MacProxy._protocols)
+          if (_get(config, '${name}User') != nullptr ||
+              _get(config, '${name}Password') != nullptr)
+            '${name}Proxy',
+      };
+      // Never take over authenticated endpoints. During restore, mark only
+      // the externally edited protocols as no longer ours, without reading secrets.
+      if (ids == null) checkProxyState(protected.isEmpty);
       final current = result[id] = {
         for (final key in [
           ...backend.mode,
           ...backend.endpoints.expand((group) => group),
         ])
-          key: _value(config, key),
+          key: protected.contains(key)
+              ? MacProxyEndpoint.authenticated
+              : _value(config, key),
       };
       if (next == null) continue;
       checkProxyUnchanged(mapEquals(current, expected![id]));
@@ -231,6 +248,7 @@ class _Preferences {
       for (final key in current.keys) {
         final value = next[id]![key];
         if (value == current[key]) continue;
+        checkProxyUnchanged(!protected.contains(key));
         if (value == null) {
           _cf.lookupFunction<
             Void Function(_Ref, _Ref),

@@ -35,6 +35,7 @@ class SessionTelemetry {
       if (generation == _generation) handler(event);
     };
     _streams.start(
+      secret: api.secret,
       trafficUri: api.wsUri('/traffic'),
       logsUri: api.wsUri('/logs', {'level': 'info'}),
       networkUri: api.wsUri('/cx/network'),

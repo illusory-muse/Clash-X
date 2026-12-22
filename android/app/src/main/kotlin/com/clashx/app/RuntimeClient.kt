@@ -66,7 +66,7 @@ internal class RuntimeClient(private val context: Context) : ServiceConnection {
     private fun transmit(target: Messenger, id: Int, call: MethodCall) {
         val bytes = StandardMethodCodec.INSTANCE.encodeMethodCall(call).bytes()
         if (bytes.size > RuntimeControlService.MAX_CALL_BYTES) {
-            pending.remove(id)!!.error("too_large", "运行时配置过大", null)
+            pending.remove(id)?.error("too_large", "运行时配置过大", null)
             return
         }
         val message = Message.obtain(null, id)
@@ -124,18 +124,24 @@ internal class RuntimeClient(private val context: Context) : ServiceConnection {
         remote = null
         if (bound) {
             bound = false
-            context.unbindService(this)
+            try {
+                context.unbindService(this)
+            } catch (_: IllegalArgumentException) {
+                // Android already unregistered the connection.
+            }
         }
         val abandoned = pending.values.toList()
         pending.clear()
         waiting.clear()
-        for (result in abandoned) result.error("core_stopped", "内核服务已停止", null)
+        for (result in abandoned) {
+            if (closed) result.error("session_superseded", "界面已关闭", null)
+            else result.error("core_stopped", "内核服务已停止", null)
+        }
     }
 
     fun close() {
         closed = true
         main.removeCallbacksAndMessages(null)
-        pending.clear()
         disconnected()
         writer.shutdown()
     }

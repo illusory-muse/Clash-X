@@ -80,22 +80,14 @@ func TestHotReloadPreflightsOccupiedUDP(t *testing.T) {
 	if resp, body := controlRequest(t, http.MethodPatch, base+"/configs", secret, patch); resp.StatusCode != http.StatusConflict {
 		t.Fatalf("PATCH with occupied UDP: %d %s", resp.StatusCode, body)
 	}
-	conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", mixedPort), time.Second)
-	if err != nil {
-		t.Fatalf("old mixed listener was disturbed by rejected reload: %v", err)
-	}
-	_ = conn.Close()
+	dialMixed(t, mixedPort)
 	_ = occupied.Close()
 	newPort := freePort(t)
 	next, _ := json.Marshal(map[string]int{"mixed-port": newPort})
 	if resp, body := controlRequest(t, http.MethodPatch, base+"/configs", secret, next); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("PATCH with free port: %d %s", resp.StatusCode, body)
 	}
-	conn, err = net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", newPort), time.Second)
-	if err != nil {
-		t.Fatalf("new mixed listener not reachable: %v", err)
-	}
-	_ = conn.Close()
+	dialMixed(t, newPort)
 }
 
 func TestStopAllDoesNotWaitForIncompleteConfigBody(t *testing.T) {

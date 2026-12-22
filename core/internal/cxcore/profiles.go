@@ -42,6 +42,11 @@ type webProfile struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// A URL edit is metadata only while the profile stays in the same trust class.
+func (p webProfile) runtimeChanged(old webProfile) bool {
+	return p.RawYAML != old.RawYAML || (*p.URL == "") != (*old.URL == "")
+}
+
 type profileCatalog struct {
 	Revision string       `json:"revision"`
 	ActiveID string       `json:"activeProfileId"`
@@ -66,7 +71,7 @@ type profileChange struct {
 type WebProfiles struct {
 	mu       sync.Mutex
 	home     string
-	validURL func(string) bool
+	validURL func(raw string, checkHost bool) bool
 	state    profileState
 	liveYAML string
 	override *profileState
@@ -77,7 +82,7 @@ func (s *WebProfiles) validateProfile(p *webProfile, checkSubscription bool) err
 		return errProfilesTooLarge
 	}
 	if !profileID.MatchString(p.ID) || strings.TrimSpace(p.Name) == "" || strings.IndexFunc(p.Name, unicode.IsControl) >= 0 ||
-		p.URL == nil || (*p.URL != "" && !s.validURL(*p.URL)) || p.UpdatedAt.IsZero() {
+		p.URL == nil || (*p.URL != "" && !s.validURL(*p.URL, checkSubscription)) || p.UpdatedAt.IsZero() {
 		return errInvalidProfiles
 	}
 	p.UpdatedAt = p.UpdatedAt.UTC()
@@ -96,6 +101,11 @@ func (s *WebProfiles) validateProfile(p *webProfile, checkSubscription bool) err
 
 func (c profileCatalog) find(id string) int {
 	return slices.IndexFunc(c.Profiles, func(p webProfile) bool { return p.ID == id })
+}
+
+func (c profileCatalog) activeLocal() bool {
+	i := c.find(c.ActiveID)
+	return i >= 0 && *c.Profiles[i].URL == ""
 }
 
 func (s *WebProfiles) load(data []byte) error {
@@ -120,7 +130,7 @@ func (s *WebProfiles) load(data []byte) error {
 // OpenWebProfiles never resets or overwrites an unreadable store. An explicit
 // --config takes precedence only for this session: invalidate previous clients'
 // revisions, but don't rewrite the user's library on startup.
-func OpenWebProfiles(home string, explicit bool, validURL func(string) bool) (*WebProfiles, error) {
+func OpenWebProfiles(home string, explicit bool, validURL func(raw string, checkHost bool) bool) (*WebProfiles, error) {
 	s := &WebProfiles{home: home, validURL: validURL}
 	s.state.Revision = "0"
 	s.state.Profiles = []webProfile{}
@@ -136,16 +146,11 @@ func OpenWebProfiles(home string, explicit bool, validURL func(string) bool) (*W
 		}
 		return s, nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxProfilesFile {
-		return nil, errInvalidProfiles
-	}
-	f, err := root.Open(ProfilesFile)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxProfilesFile+1))
-	if err != nil || len(data) > maxProfilesFile || s.load(data) != nil {
+	data, err := readRegularFile(root, ProfilesFile, info, maxProfilesFile, false)
+	if err != nil || s.load(data) != nil {
 		return nil, errInvalidProfiles
 	}
 	if explicit {
@@ -166,6 +171,14 @@ func (s *WebProfiles) beginOverride() {
 func (s *WebProfiles) HasRuntime() bool { return s.state.Runtime != "" }
 
 func (s *WebProfiles) Start(fallback []byte, addr, secret string) error {
+	// Validate older saved subscriptions too. An empty selection on startup
+	// may be the operator's own config.yaml with a mode/TUN patch.
+	if s.state.ActiveID != "" && !s.state.activeLocal() {
+		raw, err := decodeRuntime([]byte(s.state.Runtime))
+		if err != nil || !s.validSubscriptionRuntime(raw) {
+			return errInvalidProfiles
+		}
+	}
 	return startWithStore(fallback, addr, secret, "", s)
 }
 
@@ -178,12 +191,12 @@ func (s *WebProfiles) changed(req profileChange) (profileState, error) {
 	needsApply := *req.ActiveID != next.ActiveID
 	if p := req.Profile; p != nil {
 		i := next.find(p.ID)
-		check := i < 0 || next.Profiles[i].RawYAML != p.RawYAML || *next.Profiles[i].URL == ""
+		check := i < 0 || next.Profiles[i].RawYAML != p.RawYAML || p.URL != nil && *next.Profiles[i].URL != *p.URL
 		if err := s.validateProfile(p, check); err != nil {
 			return profileState{}, err
 		}
 		if i >= 0 {
-			if p.ID == next.ActiveID && (p.RawYAML != next.Profiles[i].RawYAML || (*p.URL == "") != (*next.Profiles[i].URL == "")) {
+			if p.ID == next.ActiveID && p.runtimeChanged(next.Profiles[i]) {
 				needsApply = true
 			}
 			next.Profiles[i] = *p

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check signed release APKs against the unsigned artifacts from a trusted CI run."""
 
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -9,7 +10,10 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
+# In isolated mode import only the helper beside this trusted script, not the APK directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release
+
 FINGERPRINT = 'b9c2980509474b1918209496e8818789fbe21f82f9f021aef9a76d54a42765f5'
 ABI_OFFSETS = {'arm64-v8a': 2000, 'armeabi-v7a': 1000, 'x86_64': 4000}
 
@@ -27,12 +31,14 @@ def payload(path: Path) -> dict[str, str]:
     return result
 
 
-def verify(unsigned: Path, signed: Path) -> None:
+def verify(channel: str, unsigned: Path, signed: Path) -> None:
+    release.unsigned_apks(channel, unsigned)
+    release.require_files(signed, release.apk_names(channel))
     tools = Path(os.environ.get('ANDROID_BUILD_TOOLS') or
                  (Path(os.environ['ANDROID_HOME']) / 'build-tools' / '36.0.0'))
-    version, build = re.search(r'^version: (\d+\.\d+\.\d+)\+(\d+)$',
-                               (ROOT / 'pubspec.yaml').read_text(), re.M).groups()
-    for abi, offset in ABI_OFFSETS.items():
+    version, build = release.version()
+    for abi in release.ABIS[channel]:
+        offset = ABI_OFFSETS[abi]
         apk = signed / f'Clash-X-{version}-android-{abi}.apk'
         certs = subprocess.check_output([tools / 'apksigner', 'verify', '--min-sdk-version',
                                        '24', '--print-certs', apk], text=True)
@@ -41,7 +47,7 @@ def verify(unsigned: Path, signed: Path) -> None:
             raise ValueError(f'{abi}: unexpected signing certificate')
         subprocess.run([tools / 'zipalign', '-c', '-P', '16', '4', apk], check=True)
         info = subprocess.check_output([tools / 'aapt', 'dump', 'badging', apk], text=True)
-        expected = f"package: name='com.clashx.app' versionCode='{int(build) + offset}' versionName='{version}'"
+        expected = f"package: name='com.clashx.app' versionCode='{build + offset}' versionName='{version}'"
         if not info.startswith(expected) or f"native-code: '{abi}'" not in info.splitlines():
             raise ValueError(f'{abi}: unexpected package, version or ABI')
         contents = payload(apk)
@@ -53,4 +59,9 @@ def verify(unsigned: Path, signed: Path) -> None:
 
 
 if __name__ == '__main__':
-    verify(Path(sys.argv[1]), Path(sys.argv[2]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('channel', choices=release.ABIS)
+    parser.add_argument('unsigned', type=Path)
+    parser.add_argument('signed', type=Path)
+    args = parser.parse_args()
+    verify(args.channel, args.unsigned, args.signed)

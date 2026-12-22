@@ -14,11 +14,14 @@ typedef SystemProxyWriter =
 class DesktopProxy {
   DesktopProxy(
     this._readSettings, {
+    required int Function() activePort,
     SystemProxyWriter write = PlatformAdapter.setSystemProxy,
-  }) : _write = write,
+  }) : _activePort = activePort,
+       _write = write,
        _checkJournal = write == PlatformAdapter.setSystemProxy;
 
   final AppSettings Function() _readSettings;
+  final int Function() _activePort;
   final SystemProxyWriter _write;
   AppSettings get _settings => _readSettings();
   Future<void>? _applying;
@@ -36,7 +39,8 @@ class DesktopProxy {
     final operation = _write(
       enable: enable,
       host: '127.0.0.1',
-      port: _settings.mixedPort,
+      // Restore is keyed by the ownership journal, even after the session died.
+      port: enable ? _activePort() : 0,
       fast: fast,
     );
     _applying = operation;

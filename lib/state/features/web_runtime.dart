@@ -27,23 +27,25 @@ class WebRuntime {
   final void Function(String) diagnostic;
   int _epoch = 0;
   bool _reading = false;
+  bool _resyncRequested = false;
   bool _readFailed = false;
 
   void disconnect() {
     _epoch++;
     _reading = false;
+    _resyncRequested = false;
     _readFailed = false;
     _profiles.disconnect(clear: !_core.reconnecting);
   }
 
-  Future<void> sync() async {
+  Future<void> sync({bool afterConflict = false}) async {
+    if (_reading) {
+      if (afterConflict) _resyncRequested = true;
+      return;
+    }
     final api = _core.api;
     final revision = _profiles.revision;
-    if (api == null ||
-        revision == null ||
-        _reading ||
-        _core.busy ||
-        _core.needsLogin) {
+    if (api == null || revision == null || _core.busy || _core.needsLogin) {
       return;
     }
     _reading = true;
@@ -79,7 +81,13 @@ class WebRuntime {
         diagnostic('服务器配置同步暂时不可用，将自动重试');
       }
     } finally {
-      if (epoch == _epoch) _reading = false;
+      if (epoch == _epoch) {
+        _reading = false;
+        if (_resyncRequested) {
+          _resyncRequested = false;
+          unawaited(sync());
+        }
+      }
     }
   }
 
@@ -104,7 +112,9 @@ class WebRuntime {
         _core.authenticationExpired();
         return;
       }
-      if (error is ApiException && error.statusCode == 409) await sync();
+      if (error is ApiException && error.statusCode == 409) {
+        await sync(afterConflict: true);
+      }
       if (epoch == _epoch && !_core.needsLogin) onError(error.toString());
     }
   }
@@ -125,7 +135,9 @@ class WebRuntime {
       if (epoch != _epoch) throw CoreException('服务已重连，请确认当前配置');
       return revision;
     } on ApiException catch (error) {
-      if (error.statusCode == 409 && epoch == _epoch) unawaited(sync());
+      if (error.statusCode == 409 && epoch == _epoch) {
+        unawaited(sync(afterConflict: true));
+      }
       rethrow;
     }
   }

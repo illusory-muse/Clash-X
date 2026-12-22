@@ -14,24 +14,21 @@ class DesktopSingleInstance {
 
   static RandomAccessFile? _lock;
   static ServerSocket? _server;
-  static File? _portFile;
+  static File? _activationFile;
 
   static bool get _isDesktop =>
       !Platform.environment.containsKey('FLUTTER_TEST') &&
       (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
-  static late Directory _directory;
-
-  static File _portFilePath() => File(p.join(_directory.path, 'desktop.port'));
-
   static Future<bool> acquirePrimary() async {
     if (!_isDesktop) return true;
     try {
-      _directory = Directory(await PlatformAdapter.appDataDir());
-      await _directory.create(recursive: true);
-      final lock = File(p.join(_directory.path, 'desktop.lock'));
+      final directory = Directory(await PlatformAdapter.appDataDir());
+      await directory.create(recursive: true);
+      final lock = File(p.join(directory.path, 'desktop.lock'));
       if (await Link(lock.path).exists()) return false;
       final raf = await lock.open(mode: FileMode.append);
+      _activationFile = File(p.join(directory.path, 'desktop.port'));
       try {
         await raf.lock(FileLock.exclusive);
       } on FileSystemException {
@@ -57,9 +54,7 @@ class DesktopSingleInstance {
     try {
       final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       _server = server;
-      final portFile = _portFilePath();
-      _portFile = portFile;
-      await PlatformAdapter.writeText(portFile.path, '${server.port}');
+      await PlatformAdapter.writeText(_activationFile!.path, '${server.port}');
       server.listen((socket) async {
         try {
           final line = await _readLine(socket, const Duration(seconds: 2));
@@ -79,8 +74,8 @@ class DesktopSingleInstance {
   }
 
   static Future<bool> activateExisting() async {
-    if (!_isDesktop) return false;
-    final portFile = _portFilePath();
+    final portFile = _activationFile;
+    if (portFile == null) return false;
     for (var attempt = 0; attempt < 50; attempt++) {
       try {
         if (await portFile.exists()) {
@@ -114,9 +109,9 @@ class DesktopSingleInstance {
   static Future<void> dispose() async {
     // Delete synchronously before the first await: desktop exit tears the
     // process down immediately after calling dispose().
-    final portFile = _portFile;
-    _portFile = null;
-    if (portFile != null) {
+    final portFile = _activationFile;
+    _activationFile = null;
+    if (_lock != null && portFile != null) {
       try {
         if (portFile.existsSync()) portFile.deleteSync();
       } catch (_) {}

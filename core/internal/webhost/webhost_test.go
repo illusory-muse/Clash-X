@@ -267,6 +267,58 @@ func TestBlockedPrivateAPIsAndCrossSiteRequests(t *testing.T) {
 	}
 }
 
+func TestCookieOriginAndTrustedForwarding(t *testing.T) {
+	const public = "https://console.example:443/"
+	h := newHandler(options{
+		LoginSecret: "test", PublicURL: public, Files: fstest.MapFS{},
+		Profiles: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }),
+	})
+	for _, tc := range []struct {
+		target, origin, forwarded, proto string
+		local, allow, secure             bool
+	}{
+		{"http://[::1]:80", "http://[::1]", "", "", false, true, false},
+		{"https://[::1]", "https://[0:0:0:0:0:0:0:1]:443", "", "", false, true, true},
+		{"http://[::1]:8080", "http://[::1]", "", "", false, false, false},
+		{"http://lan.example:8080", "http://LAN.example:8080", "", "", false, true, false},
+		{"http://lan.example", "http://lan.example/path", "", "", false, false, false},
+		{"http://lan.example", "http://user@lan.example", "", "", false, false, false},
+		{"http://lan.example", "http://other.example", "other.example", "", false, false, false},
+		{"http://lan.example", "https://lan.example", "", "https", false, false, false},
+		{"http://lan.example", "https://lan.example", "", "https", true, true, true},
+		{"http://lan.example", "https://other.example", "other.example", "https", true, false, false},
+		{"http://lan.example", "https://console.example", "console.example", "https", false, true, true},
+		{"http://console.example", "https://console.example", "", "https", false, true, true},
+		{"http://lan.example", "https://console.example", "console.example:8443", "https", false, false, false},
+		{"http://lan.example", "https://console.example", "other.example, console.example", "https", false, false, false},
+	} {
+		request := func(method, path string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(method, tc.target+path, nil)
+			if tc.local {
+				r.RemoteAddr = "[::1]:1234"
+			}
+			r.Header.Set("Origin", tc.origin)
+			if tc.forwarded != "" {
+				r.Header.Set("X-Forwarded-Host", tc.forwarded)
+			}
+			if tc.proto != "" {
+				r.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionValue("test")})
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			return w
+		}
+		if w := request("PUT", profilesPath); (w.Code == 204) != tc.allow || w.Code != 204 && w.Code != 403 {
+			t.Errorf("%+v: status %d", tc, w.Code)
+		}
+		cookies := request("GET", "/?token=test").Result().Cookies()
+		if len(cookies) != 1 || cookies[0].Secure != tc.secure {
+			t.Errorf("%+v: unexpected cookie security", tc)
+		}
+	}
+}
+
 func TestStaticFilesAndContentTypes(t *testing.T) {
 	server := httptest.NewServer(newHandler(options{
 		Files: fstest.MapFS{

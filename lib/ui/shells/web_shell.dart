@@ -239,7 +239,7 @@ class _WebGate extends StatelessWidget {
     final cx = context.cx;
     final c = controller;
     final needsLogin = c.webNeedsLogin;
-    final busy = c.connecting;
+    final busy = c.connecting && c.coreError == null;
 
     Widget body;
     if (busy) {

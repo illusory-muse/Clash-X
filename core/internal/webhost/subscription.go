@@ -83,6 +83,9 @@ func newSubscriptionServiceWithClient(client *http.Client) *subscriptionService 
 var blockedSubscriptionPrefixes = [...]netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),     // IPv4-compatible, not IPv4-mapped
+	netip.MustParsePrefix("fec0::/10"), // deprecated site-local
+	netip.MustParsePrefix("2001::/32"), // Teredo
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("2002::/16"),
 	netip.MustParsePrefix("3fff::/20"),
@@ -163,6 +166,26 @@ func parseSubscriptionURL(raw string) (*url.URL, error) {
 		}
 	}
 	return u, nil
+}
+
+// Static ingress check only. Never resolve an inactive provider or make a
+// network request while holding the profile lock. Mihomo owns provider dials;
+// unlike subscriptionService, it does not pin DNS answers or redirect targets.
+func validStoredSubscriptionURL(raw string, checkHost bool) bool {
+	u, err := parseSubscriptionURL(raw)
+	if err != nil || !checkHost {
+		// Existing profile metadata is inert. Do not make an older library
+		// unreadable merely because its subscription URL is no longer public.
+		return err == nil
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	if ip := net.ParseIP(host); ip != nil {
+		return isPublicSubscriptionIP(ip)
+	}
+	return !strings.ContainsAny(host, ":%") && strings.Trim(host, "0123456789.") != "" && publicDNSName(host)
 }
 
 func checkSubscriptionRedirect(req *http.Request, via []*http.Request) error {

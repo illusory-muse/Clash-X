@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../models/models.dart';
@@ -26,9 +29,11 @@ class _MenuPosition extends SingleChildLayoutDelegate {
     final y = below + childSize.height <= safe.bottom ? below : above;
     return Offset(
       (anchor.right + offset.dx - childSize.width)
-          .clamp(safe.left, safe.right - childSize.width)
+          .clamp(safe.left, math.max(safe.left, safe.right - childSize.width))
           .toDouble(),
-      y.clamp(safe.top, safe.bottom - childSize.height).toDouble(),
+      y
+          .clamp(safe.top, math.max(safe.top, safe.bottom - childSize.height))
+          .toDouble(),
     );
   }
 
@@ -71,22 +76,36 @@ class _ProfileMenuState extends State<_ProfileMenu> {
           info.childPaintTransform,
           Offset.zero & info.childSize,
         );
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: _dismiss,
-            ),
-            CustomSingleChildLayout(
-              delegate: _MenuPosition(
-                anchor,
-                mobile ? const Offset(4, 0) : const Offset(0, 6),
-                MediaQuery.paddingOf(context),
+        return PopScope<Object?>(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _dismiss();
+          },
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): _dismiss,
+            },
+            child: Focus(
+              autofocus: true,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _dismiss,
+                  ),
+                  CustomSingleChildLayout(
+                    delegate: _MenuPosition(
+                      anchor,
+                      mobile ? const Offset(4, 0) : const Offset(0, 6),
+                      MediaQuery.paddingOf(context),
+                    ),
+                    child: SingleChildScrollView(child: _menu(context)),
+                  ),
+                ],
               ),
-              child: SingleChildScrollView(child: _menu(context)),
             ),
-          ],
+          ),
         );
       },
       child: SoftIconButton(

@@ -13,14 +13,15 @@ import android.os.SystemClock
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** One serial owner for native start/stop, files, applied routing policy and UI leases. */
 class ClashXVpnService : VpnService() {
-    @Volatile private var stopping = false
+    @Volatile internal var stopping = false
+        private set
     private var traffic: VpnTrafficMonitor? = null
     private var tunnel: ParcelFileDescriptor? = null
     private var engine: EngineBinding? = null
@@ -108,9 +109,9 @@ class ClashXVpnService : VpnService() {
         val saved = File(home, plan.file)
         if (!saved.isFile) throw Failure("无法读取已保存的 VPN 配置，请手动开启")
         if (CoreRuntime.current.endpoint == null) {
-            endpoint = plan.newEndpoint()
+            endpoint = CoreEndpoint.forRecovery()
             config = saved
-        } else if (config != saved || endpoint.mixedPort != plan.mixedPort) {
+        } else if (config != saved) {
             throw Failure("本地配置与 VPN 恢复配置不同，请手动开启")
         }
         transition(plan, epoch, persist = false)
@@ -148,8 +149,7 @@ class ClashXVpnService : VpnService() {
 
     private fun startLocal(call: MethodCall, epoch: Long) {
         requireCurrent(epoch)
-        endpoint = CoreEndpoint(call.argument<String>("controller")!!, call.argument<String>("secret")!!,
-            call.argument<Int>("mixedPort")!!)
+        endpoint = CoreEndpoint(call.argument<String>("controller")!!, call.argument<String>("secret")!!)
         val target = writableConfig()
         val warning = CoreRuntime.current.error
         stage(call.argument<String>("yaml")!!) { candidate ->
@@ -216,7 +216,7 @@ class ClashXVpnService : VpnService() {
         if (call.method == "refreshRules" && previous == null) throw Failure("VPN 已关闭，未更新分应用代理")
         val mode = requireNotNull(call.argument<String>("perAppMode"))
         val packages = requireNotNull(call.argument<List<String>>("packages")).toSet()
-        val plan = VpnPlan(endpoint.mixedPort, mode, packages, config.name)
+        val plan = VpnPlan(mode, packages, config.name)
         if (previous != null && previous.mode == mode && previous.packages == packages) return
         if (prepare(this) != null) {
             turnOff(disable(this), stop = false)
@@ -241,42 +241,55 @@ class ClashXVpnService : VpnService() {
             if (before != null && !stopping && epoch == VpnPlan.epoch.get()) {
                 try {
                     startNative(before, config, epoch)
+                    requireCurrent(epoch)
                     CoreRuntime.current = CoreRuntime(this, endpoint, before, epoch = epoch)
                 } catch (_: Exception) {
                     reason += "；恢复原 VPN 策略失败"
                 }
             }
             if (CoreRuntime.current.plan == null) {
+                // A queued OFF/revoke owns the next epoch. Tear down only this
+                // attempt; do not start a local engine on the newer lease.
+                if (stopping || epoch != VpnPlan.epoch.get()) {
+                    stopNative()
+                    throw Failure("内核或 VPN 授权状态已更改")
+                }
                 reason += "；VPN 未开启，请手动重试"
-                fallback(reason)
+                fallback(reason, epoch)
             }
             throw Failure(reason)
         }
     }
 
-    private fun fallback(warning: String?) {
-        val epoch = VpnPlan.epoch.get()
+    private fun fallback(warning: String?, epoch: Long) {
+        requireCurrent(epoch)
         CoreRuntime.current = CoreRuntime(this, epoch = epoch)
         try {
             startNative(null, config, epoch)
+            requireCurrent(epoch)
             CoreRuntime.current = CoreRuntime(this, endpoint, error = warning, epoch = epoch)
         } catch (_: Exception) {
             stopNative()
+            requireCurrent(epoch)
             val message = (warning?.plus("；") ?: "") + "恢复本地内核失败"
             CoreRuntime.current = CoreRuntime(error = message)
             throw Failure(message)
         }
     }
 
-    private fun turnOff(disabled: Future<Boolean>, stop: Boolean) {
+    private fun turnOff(disabled: VpnPlan.Disabled, stop: Boolean) {
         try {
             if (stop) {
                 stopNative()
                 CoreRuntime.current = CoreRuntime()
-            } else if (CoreRuntime.current.plan != null) {
-                fallback(null)
-            } else if (CoreRuntime.current.endpoint != null) {
-                CoreRuntime.current = CoreRuntime(this, endpoint)
+            } else if (disabled.epoch == VpnPlan.epoch.get() && CoreRuntime.current.service === this) {
+                val current = CoreRuntime.current
+                if (current.plan != null || current.endpoint == null) {
+                    // An interrupted transition deliberately leaves no endpoint.
+                    fallback(null, disabled.epoch)
+                } else {
+                    CoreRuntime.current = CoreRuntime(this, endpoint, epoch = disabled.epoch)
+                }
             }
         } finally {
             try {
@@ -296,11 +309,16 @@ class ClashXVpnService : VpnService() {
         retry.removeCallbacksAndMessages(null)
         val old = engine
         engine = null
+        val original = tunnel
+        tunnel = null
         try {
             old?.close()
         } finally {
-            tunnel?.close()
-            tunnel = null
+            try {
+                original?.close()
+            } catch (_: IOException) {
+                // Revocation may already have closed the descriptor.
+            }
         }
     }
 
@@ -324,29 +342,39 @@ class ClashXVpnService : VpnService() {
         requireCurrent(epoch)
         failures = 0
         if (plan != null) tunnel = establishTunnel(plan)
-        launchEngine(file)
-        requireCurrent(epoch)
+        launchEngine(file, epoch)
         networkMonitor.start()
         if (plan != null) {
             notifications.startConnecting()
-            traffic = VpnTrafficMonitor(endpoint.controller, endpoint.secret) { up, down ->
-                if (!stopping && CoreRuntime.current.plan === plan) notifications.updateSpeed(up, down)
-            }.also { it.start() }
+            startTraffic(plan)
         }
     }
 
-    private fun launchEngine(file: File) {
+    private fun startTraffic(plan: VpnPlan) {
+        traffic = VpnTrafficMonitor(endpoint.controller, endpoint.secret) { up, down ->
+            if (!stopping && CoreRuntime.current.plan === plan) notifications.updateSpeed(up, down)
+        }.also { it.start() }
+    }
+
+    private fun launchEngine(file: File, epoch: Long) {
+        requireCurrent(epoch)
         val binding = EngineBinding(this) { lost -> operations.execute { recoverEngine(lost) } }
         engine = binding
         lastLaunch = SystemClock.elapsedRealtime()
-        val error = binding.start(file, tunnel, endpoint)
-        if (!error.isNullOrEmpty()) throw Failure("内核启动失败，请检查配置和端口")
+        val port = binding.start(file, tunnel, endpoint) { requireCurrent(epoch) }
+        requireCurrent(epoch)
+        if (port !in 1..65535) throw Failure("内核启动失败，请检查配置和端口")
+        endpoint = CoreEndpoint(endpoint.controller, endpoint.secret, port)
     }
 
     private fun recoverEngine(lost: EngineBinding) {
         val current = CoreRuntime.current
         if (stopping || current.service !== this || engine !== lost || current.endpoint == null) return
         if (current.epoch != VpnPlan.epoch.get()) return
+        // Don't retry an authenticated traffic stream while the controller
+        // port is no longer owned by our engine.
+        traffic?.close()
+        traffic = null
         lost.close()
         engine = null
         if (SystemClock.elapsedRealtime() - lastLaunch > 60_000) failures = 0
@@ -358,8 +386,9 @@ class ClashXVpnService : VpnService() {
         }
         // Keep the OS-owned VPN network and original descriptor throughout a
         // short engine restart. A retry cannot resurrect a revoked session.
-        CoreRuntime.current = CoreRuntime(this, plan = current.plan, epoch = current.epoch)
-        scheduleEngine(current)
+        val recovering = CoreRuntime(this, plan = current.plan, epoch = current.epoch)
+        CoreRuntime.current = recovering
+        scheduleEngine(recovering)
     }
 
     private fun scheduleEngine(current: CoreRuntime) {
@@ -372,11 +401,11 @@ class ClashXVpnService : VpnService() {
         val delay = 800L shl failures++
         retry.postDelayed({
             operations.execute {
-                if (stopping || CoreRuntime.current.service !== this || current.epoch != VpnPlan.epoch.get()) return@execute
+                if (stopping || CoreRuntime.current !== current || current.epoch != VpnPlan.epoch.get()) return@execute
                 try {
-                    launchEngine(config)
-                    requireCurrent(current.epoch)
-                    CoreRuntime.current = current
+                    launchEngine(config, current.epoch)
+                    startTraffic(requireNotNull(current.plan))
+                    CoreRuntime.current = CoreRuntime(this, endpoint, current.plan, epoch = current.epoch)
                 } catch (_: Exception) {
                     engine?.close()
                     engine = null
@@ -429,9 +458,10 @@ class ClashXVpnService : VpnService() {
         stopping = true
         notifications.hide()
         operations.execute {
-            if (CoreRuntime.current.service === this) {
+            try {
                 stopNative()
-                CoreRuntime.current = CoreRuntime()
+            } finally {
+                if (CoreRuntime.current.service === this) CoreRuntime.current = CoreRuntime()
             }
         }
         super.onDestroy()
@@ -445,6 +475,7 @@ class ClashXVpnService : VpnService() {
         private const val ROLLBACK_FAILED = "旧配置恢复失败，请重新连接内核"
         private class Lease(val client: Long, val id: String = UUID.randomUUID().toString())
         @Volatile private var owner: Lease? = null
+        @Volatile private var latestClient = 0L
 
         const val ACTION_START_CORE = "com.clashx.app.action.START_CORE"
         const val ACTION_VPN_ON = "com.clashx.app.action.VPN_ON"
@@ -456,15 +487,15 @@ class ClashXVpnService : VpnService() {
 
         internal fun mayPrepare(client: Long, call: MethodCall): Boolean {
             val state = CoreRuntime.current
-            return owns(client, call) && state.endpoint != null && state.plan == null &&
-                state.endpoint.controller == call.argument<String>("controller") &&
-                call.argument<Number>("epoch")?.toLong() == VpnPlan.epoch.get()
+            return owns(client, call) && state.started && state.plan == null &&
+                state.endpoint?.controller == call.argument<String>("controller") &&
+                call.argument<Number>("epoch")?.toLong() == state.epoch
         }
 
         private fun disable(context: Context) = VpnPlan.disable(context.applicationContext)
 
-        private fun Future<Boolean>.getChecked() {
-            if (!runCatching { get() }.getOrDefault(false)) {
+        private fun VpnPlan.Disabled.getChecked() {
+            if (!runCatching { saved.get() }.getOrDefault(false)) {
                 throw Failure("无法保存 VPN 关闭状态，请重试")
             }
         }
@@ -479,7 +510,8 @@ class ClashXVpnService : VpnService() {
         internal fun dispatch(context: Context, client: Long, call: MethodCall, result: MethodChannel.Result) {
             val method = call.method
             val attach = method == "getCoreConnection"
-            val lease = if (attach && client >= (owner?.client ?: 0)) {
+            if (attach || method == "syncCatalog") latestClient = maxOf(latestClient, client)
+            val lease = if (attach && client == latestClient) {
                 Lease(client).also { owner = it }
             } else null
             val off = method == "stopVpn" || method == "setVpnEnabled" && call.argument<Boolean>("enabled") == false
@@ -493,6 +525,13 @@ class ClashXVpnService : VpnService() {
                 try {
                     if (method == "syncCatalog") {
                         ProfilePublication(context).recover()
+                        result.success(true)
+                    } else if (method == "repairCatalog") {
+                        if (client != latestClient) superseded()
+                        if (CoreRuntime.current.service != null) throw Failure("内核已启动或正在恢复，请重新连接后修改配置")
+                        if (VpnPlan.load(context) != null) throw Failure("已保存 VPN 恢复设置，请先重新连接或关闭 VPN 再修改配置")
+                        if (client != latestClient) superseded()
+                        ProfilePublication(context).repair(requireNotNull(call.argument<String>("catalogPath")))
                         result.success(true)
                     } else if (attach) {
                         if (lease == null || owner !== lease) superseded()
@@ -539,13 +578,14 @@ class ClashXVpnService : VpnService() {
                 }
             }
             if (owner !== lease) superseded()
-            val endpoint = CoreRuntime.current.endpoint
-            if (CoreRuntime.current.service != null && endpoint == null) throw Failure("内核正在恢复", "core_stopped")
+            val state = CoreRuntime.current
+            if (state.service != null && !state.started) throw Failure("内核正在恢复", "core_stopped")
+            val endpoint = state.endpoint
             return mapOf("lease" to lease.id, "controller" to endpoint?.controller,
                 "secret" to endpoint?.secret, "mixedPort" to endpoint?.mixedPort)
         }
 
-        private fun command(context: Context, call: MethodCall, disabled: Future<Boolean>?) {
+        private fun command(context: Context, call: MethodCall, disabled: VpnPlan.Disabled?) {
             val state = CoreRuntime.current
             val method = call.method
             if (state.endpoint != null && state.endpoint.controller != call.argument<String>("controller")) {
@@ -573,7 +613,7 @@ class ClashXVpnService : VpnService() {
                     service.turnOff(disabled, stop = method == "stopVpn")
                     return
                 }
-                if (state.endpoint == null) throw Failure("内核正在恢复")
+                if (!state.started) throw Failure("内核正在恢复")
                 val epoch = call.argument<Number>("epoch")?.toLong() ?: throw Failure("缺少内核操作版本")
                 service.requireCurrent(epoch)
                 when (method) {

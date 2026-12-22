@@ -212,7 +212,8 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
                     a.packageName.toLowerCase().contains(q),
               )
               .toList();
-    final selectedCount = c.settings.perAppSelected.length;
+    final selected = c.settings.perAppSelected.toSet();
+    final selectedCount = selected.length;
     final desc = mode == 'all'
         ? '所有应用均按当前出站规则分流'
         : mode == 'whitelist'
@@ -324,9 +325,7 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
                     itemCount: filtered.length,
                     itemBuilder: (context, i) => _AppRow(
                       app: filtered[i],
-                      selected: c.settings.perAppSelected.contains(
-                        filtered[i].packageName,
-                      ),
+                      selected: selected.contains(filtered[i].packageName),
                       tint: _tintFor(filtered[i].packageName),
                       first: i == 0,
                       onTap: () => c.togglePerApp(filtered[i].packageName),
@@ -370,11 +369,12 @@ class _AppRow extends StatelessWidget {
     if (RegExp(r'^[A-Za-z]').hasMatch(name)) {
       final parts = name.split(RegExp(r'\s+'));
       if (parts.length >= 2) {
-        return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+        return '${parts[0].characters.first}${parts[1].characters.first}'
+            .toUpperCase();
       }
-      return name.substring(0, name.length >= 2 ? 2 : 1).toUpperCase();
+      return name.characters.take(2).toString().toUpperCase();
     }
-    return name.substring(0, 1);
+    return name.characters.first;
   }
 
   @override
@@ -416,6 +416,8 @@ class _AppRow extends StatelessWidget {
                       fit: BoxFit.contain,
                       gaplessPlayback: true,
                       filterQuality: FilterQuality.medium,
+                      errorBuilder: (_, _, _) =>
+                          Icon(LucideIcons.box, size: 18, color: cx.text3),
                     ),
             ),
             const SizedBox(width: 12),

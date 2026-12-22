@@ -221,27 +221,23 @@ class ProxiesView extends StatelessWidget {
         children: [
           Expanded(child: groups),
           const SizedBox(width: 8),
-          SizedBox(
-            width: 160,
-            height: 34,
-            child: CxSearchField(
-              value: c.proxySearch,
-              hint: '筛选节点',
-              clearable: false,
-              onChanged: c.setProxySearch,
+          DesktopSearchActions(
+            value: c.proxySearch,
+            hint: '筛选节点',
+            fieldWidth: 160,
+            clearable: false,
+            onChanged: c.setProxySearch,
+            action: SoftIconButton(
+              icon: LucideIcons.arrowUpDown,
+              size: 36,
+              radius: 12,
+              iconSize: 14,
+              bg: cx.glassCard,
+              border: Border.all(color: cx.borderSoft),
+              active: c.proxySortLatency,
+              tooltip: '按延迟排序',
+              onTap: c.toggleProxySort,
             ),
-          ),
-          const SizedBox(width: 8),
-          SoftIconButton(
-            icon: LucideIcons.arrowUpDown,
-            size: 32,
-            radius: 12,
-            iconSize: 14,
-            bg: cx.glassCard,
-            border: Border.all(color: cx.borderSoft),
-            active: c.proxySortLatency,
-            tooltip: '按延迟排序',
-            onTap: c.toggleProxySort,
           ),
         ],
       );

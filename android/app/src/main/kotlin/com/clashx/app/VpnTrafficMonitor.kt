@@ -58,7 +58,12 @@ internal class VpnTrafficMonitor(
 
     override fun close() {
         closed = true
-        connection?.disconnect()
-        executor.shutdownNow()
+        try {
+            connection?.disconnect()
+        } catch (_: RuntimeException) {
+            // Losing a controller stream must not prevent engine recovery.
+        } finally {
+            executor.shutdownNow()
+        }
     }
 }

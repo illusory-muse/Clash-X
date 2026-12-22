@@ -203,7 +203,12 @@ class AppController extends ChangeNotifier {
   bool get connecting => _core.busy;
   String? get coreError => _core.error;
   String get coreVersion => _core.version;
-  int mixedPort = 7890;
+  int _webMixedPort = defaultMixedPort;
+  int get mixedPort => isWeb
+      ? _webMixedPort
+      : _core.mixedPort ??
+            runtimeMixedPort(activeProfileOrNull) ??
+            defaultMixedPort;
   bool _unifiedDelay = false;
   bool get unifiedDelay => _unifiedDelay;
   String lanIp = '—';
@@ -328,7 +333,6 @@ class AppController extends ChangeNotifier {
       await _storage.load().timeout(const Duration(seconds: 15));
       if (_closed) return;
       _settings.load();
-      mixedPort = settings.mixedPort;
       if (isWeb) {
         previewShell = _queryParam('shell');
       } else {
@@ -442,7 +446,6 @@ class AppController extends ChangeNotifier {
     }
     if (_core.phase == CorePhase.running && api != null && _api == null) {
       _api = api;
-      mixedPort = settings.mixedPort;
       _unifiedDelay = !isWeb && runtimeUnifiedDelay(activeProfileOrNull);
       logs.addSystem(
         'Mihomo 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})',
@@ -496,7 +499,9 @@ class AppController extends ChangeNotifier {
 
   void _syncMixedPort(Object? value) {
     // On Web, zero means the shared server deliberately disabled this listener.
-    if (value is int && (value > 0 || isWeb && value == 0)) mixedPort = value;
+    if (isWeb && value is int && value >= 0 && value <= 65535) {
+      _webMixedPort = value;
+    }
   }
 
   Future<void> fetchConfigs({bool silent = false}) async {
@@ -703,9 +708,14 @@ class AppController extends ChangeNotifier {
   Future<void> selectProfile(String id) => _profiles.select(id);
 
   String _runtimeYaml(Profile? profile, {bool active = false}) {
+    // Android pins the listener in Go. Its recovery file must contain the
+    // requested port rather than the temporary one shown in the preview.
     final useLivePort =
         isWeb ||
-        running && (active || profile != null && profile.id == activeProfileId);
+        running &&
+            (active
+                ? isDesktopNative
+                : profile != null && profile.id == activeProfileId);
     return buildRuntimeConfig(
       profile: profile,
       settings: settings,
@@ -926,8 +936,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> shutdown({bool fast = false}) async {
+    if (isDesktopNative) _profiles.pauseWrites();
     _perAppApplyTimer?.cancel();
-    await _core.shutdown(fast: fast);
+    try {
+      await _core.shutdown(fast: fast);
+    } catch (_) {
+      if (isDesktopNative) _profiles.resumeWrites();
+      rethrow;
+    }
     _stopSession();
   }
 

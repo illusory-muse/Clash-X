@@ -1,9 +1,13 @@
 package cxcore
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 
+	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener"
@@ -36,6 +40,56 @@ func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	return config.ParseRawConfig(raw)
 }
 
+// SelectMobileMixedPort runs only for a new engine, including VPN recovery.
+// The reusable YAML always contains the request, never this choice. Apply still
+// checks all listeners before and after Mihomo takes ownership of the sockets.
+func SelectMobileMixedPort(cfg *config.Config) error {
+	g := cfg.General
+	if err := normalizeBind(g); err != nil {
+		return err
+	}
+	if g.MixedPort < 1 || g.MixedPort > 65535 {
+		g.MixedPort = 7890
+	}
+	// These listeners have not bound their sockets yet.
+	reserved := map[int]bool{g.Port: true, g.SocksPort: true, g.RedirPort: true, g.TProxyPort: true}
+	reserve := func(address string) {
+		_, port, _ := net.SplitHostPort(address)
+		n, _ := strconv.Atoi(port)
+		reserved[n] = true
+	}
+	reserve(cfg.Controller.ExternalController)
+	if dns := cfg.DNS; dns != nil && dns.Enable {
+		reserve(dns.Listen)
+	}
+	if !reserved[g.MixedPort] && probePort(inboundAddress(g, g.MixedPort), true) == nil {
+		return nil
+	}
+
+	// Ask the OS for an ephemeral TCP port and hold it while checking UDP on
+	// the same address. Do not fall back through other preferences or 7890.
+	lc := inbound.NewListenConfig()
+	ctx := context.Background()
+	for range 16 {
+		tcp, err := lc.Listen(ctx, "tcp", inboundAddress(g, 0))
+		if err != nil {
+			return err
+		}
+		port := tcp.Addr().(*net.TCPAddr).Port
+		if !reserved[port] {
+			udp, err := lc.ListenPacket(ctx, "udp", inboundAddress(g, port))
+			if err == nil {
+				_ = udp.Close()
+				_ = tcp.Close()
+				g.MixedPort = port
+				return nil
+			}
+		}
+		_ = tcp.Close()
+	}
+	return errors.New("找不到可用的 TCP/UDP 混合代理端口")
+}
+
 // ApplyMobileConfig checks the listener after the synchronous apply. Mihomo
 // logs TUN initialization errors and disables the listener without returning an error.
 func ApplyMobileConfig(cfg *config.Config, networkHook func()) error {
@@ -61,8 +115,14 @@ func ReloadMobileConfig(name string) error {
 	if err != nil {
 		return errors.New("配置无效，已保留原配置")
 	}
-	if cfg.General.MixedPort != active.General.MixedPort {
-		return errors.New("热更新不能更换当前代理端口")
+	// Publish the new request for the next real start, but do not move a live
+	// listener. Mirror the runtime YAML builder for duplicate managed ports.
+	g := cfg.General
+	g.MixedPort = active.General.MixedPort
+	for _, port := range []*int{&g.Port, &g.SocksPort, &g.RedirPort, &g.TProxyPort} {
+		if *port == g.MixedPort {
+			*port = 0
+		}
 	}
 	// ReCreateTun compares its input against LastTunConf, not the options
 	// normalized inside the running adapter. An exact match reuses the fd.

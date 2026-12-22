@@ -6,7 +6,6 @@ import (
 	"net"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/metacubex/mihomo/constant"
 )
@@ -62,11 +61,7 @@ func TestMixedListenerConflictAndRecovery(t *testing.T) {
 					t.Fatalf("retry with the same ports: %v", err)
 				}
 				waitVersion(t, ctrlPort, "test")
-				conn, err := net.DialTimeout("tcp4", address, time.Second)
-				if err != nil {
-					t.Fatal(err)
-				}
-				_ = conn.Close()
+				dialMixed(t, mixedPort)
 			})
 		}
 	}
@@ -111,9 +106,7 @@ func TestIPv6LoopbackBindAndSnapshot(t *testing.T) {
 	if err != nil || addr != fmt.Sprintf("[::1]:%d", port) {
 		t.Fatal("bad IPv6 listener snapshot")
 	}
-	conn, err := net.DialTimeout("tcp6", addr, time.Second)
-	if err != nil {
+	if err := socksGreeting(addr); err != nil {
 		t.Fatal(err)
 	}
-	_ = conn.Close()
 }

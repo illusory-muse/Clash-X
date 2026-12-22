@@ -27,10 +27,22 @@ internal class ProfilePublication(context: Context) {
         if (interrupted) check(pending.delete())
     }
 
-    fun publish(stagedPath: String, candidate: File, target: File) {
+    private fun stagedCatalog(stagedPath: String): File {
         val staged = File(stagedPath).canonicalFile
         require(staged.name == catalog.name && staged.parentFile?.parentFile == directory.canonicalFile)
         require(staged.parentFile!!.name.startsWith(".catalog-") && staged.isFile && staged.length() in 1..(64L shl 20))
+        return staged
+    }
+
+    /** A rejected local start has no live YAML to reload or roll back. */
+    fun repair(stagedPath: String) {
+        val staged = stagedCatalog(stagedPath)
+        recover()
+        Os.rename(staged.path, catalog.path)
+    }
+
+    fun publish(stagedPath: String, candidate: File, target: File) {
+        val staged = stagedCatalog(stagedPath)
         require(target.parentFile == home && target.name in setOf(VpnPlan.PRIMARY, VpnPlan.ALTERNATE))
         recover()
         val previous = backup(target)

@@ -30,25 +30,36 @@ bool get isDesktopNative =>
 Future<void> showDesktopWindow() async {
   try {
     await windowManager.show();
-    await windowManager.restore();
     await windowManager.focus();
   } catch (_) {}
 }
 
 class CxApp extends StatefulWidget {
-  const CxApp({super.key});
+  const CxApp({
+    super.key,
+    this.createController = AppController.new,
+    this.initTray = DesktopTrayService.init,
+  });
+
+  final AppController Function() createController;
+  final Future<DesktopTrayService?> Function({
+    required Future<void> Function() onShow,
+    required Future<void> Function() onQuit,
+  })
+  initTray;
 
   @override
   State<CxApp> createState() => _CxAppState();
 }
 
 class _CxAppState extends State<CxApp> with WindowListener {
-  final AppController _controller = AppController();
+  late final AppController _controller = widget.createController();
   final ValueNotifier<bool> _dark = ValueNotifier<bool>(false);
   bool _windowHookInstalled = false;
   Future<bool>? _exit;
   bool get _quitting => _exit != null;
-  DesktopTrayService? _tray;
+  Future<DesktopTrayService?>? _tray;
+  Future<void>? _hiding;
   Timer? _windowSizeTimer;
   late final AppLifecycleListener _lifecycle;
 
@@ -61,15 +72,11 @@ class _CxAppState extends State<CxApp> with WindowListener {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(
-      onResume: () => _controller.setForeground(true),
-      onShow: () => _controller.setForeground(true),
+      onResume: _windowVisible,
+      onShow: _windowVisible,
       onHide: () => _controller.setForeground(false),
       onPause: () => _controller.setForeground(false),
-      onExitRequested: isDesktopNative
-          ? () async => await _prepareExit()
-                ? AppExitResponse.exit
-                : AppExitResponse.cancel
-          : null,
+      onExitRequested: isDesktopNative ? _onExitRequested : null,
     );
     _controller.addListener(_syncTheme);
     unawaited(
@@ -83,20 +90,15 @@ class _CxAppState extends State<CxApp> with WindowListener {
       _windowHookInstalled = true;
       unawaited(windowManager.setPreventClose(true));
       windowManager.addListener(this);
-      unawaited(_initTray());
+      _tray = widget.initTray(onShow: showDesktopWindow, onQuit: _quitApp);
     }
   }
 
-  Future<void> _initTray() async {
-    final tray = await DesktopTrayService.init(
-      onShow: showDesktopWindow,
-      onQuit: _quitApp,
-    );
-    if (!mounted || _quitting) {
-      await tray?.destroy();
-      return;
-    }
-    _tray = tray;
+  Future<void> _destroyTray() async {
+    final pending = _tray;
+    _tray = null;
+    final service = await pending;
+    await service?.destroy();
   }
 
   Future<void> _restoreWindowSize() async {
@@ -141,27 +143,51 @@ class _CxAppState extends State<CxApp> with WindowListener {
   @override
   void onWindowMinimize() => _controller.setForeground(false);
 
-  @override
-  void onWindowRestore() => _controller.setForeground(true);
+  void _windowVisible() => _controller.setForeground(true);
 
   @override
-  void onWindowFocus() => _controller.setForeground(true);
+  void onWindowRestore() => _windowVisible();
 
   @override
-  void onWindowClose() {
-    if (_quitting) return;
-    if (_tray != null) {
-      unawaited(_hideToTray());
-      return;
+  void onWindowFocus() => _windowVisible();
+
+  @override
+  void onWindowClose() => unawaited(_closeWindow());
+
+  Future<AppExitResponse> _onExitRequested() async {
+    // Flutter can consume WM_CLOSE / delete-event before window_manager.
+    // On macOS this callback is application termination (e.g. Cmd+Q).
+    if (defaultTargetPlatform != TargetPlatform.macOS && !_quitting) {
+      await _closeWindow();
+      return AppExitResponse.cancel;
     }
-    unawaited(_quitApp());
+    return await _prepareExit() ? AppExitResponse.exit : AppExitResponse.cancel;
   }
 
+  Future<void> _closeWindow() =>
+      _hiding ??= _hideToTray().whenComplete(() => _hiding = null);
+
   Future<void> _hideToTray() async {
+    if (_quitting) return;
     try {
-      await windowManager.hide();
-      _controller.setForeground(false);
-    } catch (_) {}
+      final tray = await _tray?.timeout(const Duration(seconds: 2));
+      if (!mounted || _quitting || !await windowManager.isVisible()) return;
+      if (tray != null &&
+          await tray.canHide().timeout(const Duration(seconds: 1))) {
+        if (!mounted || _quitting) return;
+        await windowManager.hide();
+        _controller.setForeground(false);
+        return;
+      }
+    } catch (error) {
+      debugPrint('无法隐藏到托盘：$error');
+    }
+    if (!mounted || _quitting) return;
+    try {
+      await windowManager.minimize();
+    } catch (error) {
+      _controller.showToast('无法最小化窗口：$error');
+    }
   }
 
   Future<bool> _prepareExit() => _exit ??= _cleanup().then((ok) {
@@ -186,7 +212,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
       return false;
     }
     try {
-      await _tray?.destroy().timeout(const Duration(milliseconds: 250));
+      await _destroyTray().timeout(const Duration(milliseconds: 250));
     } catch (_) {}
     try {
       await windowManager
@@ -214,7 +240,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
       windowManager.removeListener(this);
     }
     _windowSizeTimer?.cancel();
-    unawaited(_tray?.destroy());
+    unawaited(_destroyTray());
     _dark.dispose();
     _controller.dispose();
     super.dispose();
@@ -224,7 +250,18 @@ class _CxAppState extends State<CxApp> with WindowListener {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<bool>(
       valueListenable: _dark,
-      child: _AppHome(controller: _controller),
+      child: NotificationListener<DesktopWindowRequest>(
+        onNotification: (request) {
+          if (!isDesktopNative) return false;
+          if (request.quit) {
+            unawaited(_quitApp());
+          } else {
+            onWindowClose();
+          }
+          return true;
+        },
+        child: _AppHome(controller: _controller),
+      ),
       builder: (context, dark, home) => CxMaterialApp(dark: dark, home: home!),
     );
   }
@@ -305,11 +342,18 @@ class _LoadingScreen extends StatelessWidget {
             textAlign: TextAlign.center,
             style: context.text(size: 11, color: cx.text3),
           ),
-          if (error != null)
+          if (error != null) ...[
             TextButton(
               onPressed: controller.initialize,
               child: const Text('重试'),
             ),
+            if (controller.isDesktopNative)
+              TextButton(
+                onPressed: () =>
+                    const DesktopWindowRequest.quit().dispatch(context),
+                child: const Text('退出 Clash-X'),
+              ),
+          ],
         ],
       ),
     );

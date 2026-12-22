@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.RemoteException
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -13,9 +14,11 @@ import java.util.concurrent.TimeUnit
 /** This binding belongs to one native process generation. Only the VPN worker
  * may open/close it. Callbacks on Android's main looper never wait for Go. */
 internal class EngineBinding(
-    private val context: Context,
+    context: Context,
     private val onLost: (EngineBinding) -> Unit,
 ) : ServiceConnection, AutoCloseable {
+    // Cleanup runs on the VPN worker and can outlive the service's onDestroy.
+    private val context = context.applicationContext
     private val ready = CompletableFuture<IRuntimeEngine>()
     private var bound = false
     @Volatile private var closed = false
@@ -23,10 +26,11 @@ internal class EngineBinding(
         private set
     private lateinit var remote: IRuntimeEngine
 
-    fun start(file: File, tunnel: ParcelFileDescriptor?, endpoint: CoreEndpoint): String? {
+    fun start(file: File, tunnel: ParcelFileDescriptor?, endpoint: CoreEndpoint, beforeStart: () -> Unit): Int {
         bound = context.bindService(Intent(context, EngineService::class.java), this, Context.BIND_AUTO_CREATE)
         check(bound)
         remote = ready.get(8, TimeUnit.SECONDS)
+        beforeStart()
         return remote.start(file.absolutePath, tunnel, endpoint.controller, endpoint.secret)
     }
 
@@ -49,13 +53,21 @@ internal class EngineBinding(
     }
 
     override fun close() {
+        if (closed) return
         closed = true
         try {
             if (!lost && ::remote.isInitialized) remote.stop()
-        } catch (_: android.os.DeadObjectException) {
-            // The process can disappear before onServiceDisconnected arrives.
+        } catch (_: RemoteException) {
+            // Even when Binder cannot acknowledge stop, release this generation.
         } finally {
-            if (bound) context.unbindService(this)
+            if (bound) {
+                bound = false
+                try {
+                    context.unbindService(this)
+                } catch (_: IllegalArgumentException) {
+                    // Android already unregistered the connection.
+                }
+            }
         }
     }
 }

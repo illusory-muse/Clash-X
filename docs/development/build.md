@@ -9,11 +9,11 @@ flutter doctor -v
 flutter pub get --enforce-lockfile
 ```
 
-若锁文件与 Flutter 内置依赖不匹配，先核对 SDK，不要在发布构建中直接升级依赖。下列脚本使用 Bash。完整构建环境、打包路径和签名检查见 [`build.yml`](../../.github/workflows/build.yml)。
+若锁文件与 Flutter 内置依赖不匹配，先核对 SDK，不要在发布构建中直接升级依赖。下列脚本使用 Bash、`patch` 和 Python 3.11+。所有平台均在临时副本中应用[内核并发与监听补丁](../../scripts/mihomo-runtime.patch)，不改写模块缓存和分发的 `vendor`。直接执行 `go build` 不包含这些修复，请使用 `scripts/build_core.sh`。候选构建默认选 `prerelease`（Android ARM64、Windows x64、Web 和源码），只有显式选 `stable` 才打全平台包。两者的验证要求相同，见[发布流程](release.md)和 [`build.yml`](../../.github/workflows/build.yml)。
 
 ## Linux 桌面与回归测试
 
-CI 使用 Ubuntu 22.04 x64。安装 Flutter 和 Go 后准备 GTK、托盘依赖和编译工具：
+两个渠道都在 Ubuntu 24.04 上单独执行回归测试和源码打包。测试使用临时 Linux 内核，不依赖 Linux 桌面包。只有正式版在 Ubuntu 22.04 x64 构建 Linux 桌面。要在本地运行桌面端，安装 Flutter 和 Go 后准备 GTK、托盘依赖和编译工具：
 
 ```bash
 sudo apt-get update
@@ -26,6 +26,7 @@ flutter run -d linux --no-pub
 
 ```bash
 (cd core && go mod verify && go vet ./... && go test ./... && go test -race ./...)
+bash scripts/build_core.sh test
 bash scripts/build_core.sh test-android
 flutter analyze --no-pub
 CLASHX_CORE_BIN="$PWD/core/bin/clashx-core" flutter test --no-pub --concurrency=2
@@ -74,11 +75,23 @@ CI 使用 Ubuntu 24.04 x64、JDK 21、Android SDK 和 `patch`。Go 交叉编译�
 ```bash
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
   'ndk;27.1.12297006' 'ndk;27.0.12077973' 'build-tools;36.0.0'
-bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006"
-flutter build apk --release --split-per-abi --no-pub
 ```
 
-[`build_core.sh`](../../scripts/build_core.sh) 在临时模块中应用 [Android 适配补丁](../../scripts/mihomo-android.patch)，不改写 Go 模块缓存或分发的 vendor。三份 `libclashx_core.so` 输出到 `android/app/src/main/jniLibs/`。修改 Go、JNI 或补丁后需要重新生成。
+预发布版只构建 ARM64 手机包。**保留 `--split-per-abi`**，确保 `arm64-v8a` 的 `versionCode` 仍为构建号加 2000：
+
+```bash
+bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006" prerelease
+flutter build apk --release --split-per-abi --target-platform=android-arm64 --no-pub
+```
+
+正式版构建全部三个 ABI（`arm64-v8a`、`armeabi-v7a`、`x86_64`）：
+
+```bash
+bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006" stable
+flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64,android-x64 --no-pub
+```
+
+[`build_core.sh`](../../scripts/build_core.sh) 在临时模块中应用 [Android 适配补丁](../../scripts/mihomo-android.patch)，不改写 Go 模块缓存或分发的 vendor。输出到 `android/app/src/main/jniLibs/<ABI>/libclashx_core.so`。为兼容本地开发，省略第三个参数仍构建三个 ABI。修改 Go、JNI 或补丁后需要重新生成；切换渠道时使用干净的构建和 JNI 输出目录，不要混入旧包。
 
 `build/app/outputs/flutter-apk/` 下的发布 APK **未签名**。调试可用 `flutter run -d <设备ID> --no-pub`；测试设备不要和使用不同证书的正式安装共用包名及数据。需要分发时请使用自己的证书，见[发布流程](release.md)。
 
@@ -99,7 +112,7 @@ python3 -I scripts/verify_android_runtime.py --serial emulator-5584 --avd CXChec
 ```bash
 flutter build web --release --no-pub --no-web-resources-cdn --pwa-strategy=none
 bash scripts/package_web.sh
-python3 -I scripts/verify_web.py dist/Clash-X-0.5.1-web-linux-amd64.tar.gz build/web
+python3 -I scripts/verify_web.py dist/Clash-X-0.5.2-web-linux-amd64.tar.gz build/web
 ```
 
 只需要可执行文件时，第二条命令可换成 `bash scripts/build_core.sh web build/web core/bin/clashx-web`。脚本将静态构建复制到临时 Go 模块，使用 Python 3 将 [`assets/fonts/web/`](../../assets/fonts/web/) 中的 Roboto 和 Droid Sans Fallback 写入这份副本的字体清单，再用 `with_gvisor cx_web` 和 `go:embed` 编译。这样中文界面不依赖字体 CDN，也不增加桌面和手机端的字体负担。桌面内核不包含 Web 资源，直接跑 `flutter run -d web-server` 也不会提供同源 API。
@@ -112,13 +125,13 @@ python3 -I scripts/verify_web.py dist/Clash-X-0.5.1-web-linux-amd64.tar.gz build
 
 ```bash
 context="$(mktemp -d)"
-tar -xzf dist/Clash-X-0.5.1-web-linux-amd64.tar.gz -C "$context"
+tar -xzf dist/Clash-X-0.5.2-web-linux-amd64.tar.gz -C "$context"
 cp Dockerfile LICENSE THIRD_PARTY_NOTICES.md "$context/"
 cp -R licenses "$context/"
-docker build --platform linux/amd64 -t clash-x:0.5.1 "$context"
+docker build --platform linux/amd64 -t clash-x:0.5.2 "$context"
 ```
 
-发布工作流会从候选 `artifact-web` 取出程序，使用相同 Dockerfile 构建，先以临时数据目录启动镜像、用健康检查请求确认首页并核对 UID 0 与 `/data/config.yaml`，再推送 `ghcr.io/myflv/clash-x:0.5.1` 与 `:latest`。镜像内不写入 `CLASHX_SECRET`、订阅、用户配置或签名材料。运行与持久化见 [Web 指南](../guide/web.md#docker)。
+两个渠道的发布工作流都会从已核验的 Web 候选包取出程序，使用相同 Dockerfile 构建，先以临时数据目录启动镜像、用健康检查请求确认首页并核对 UID 0 与 `/data/config.yaml`，再推送 `ghcr.io/myflv/clash-x:X.Y.Z` 与 `:latest`。镜像内不写入 `CLASHX_SECRET`、订阅、用户配置或签名材料。运行与持久化见 [Web 指南](../guide/web.md#docker)。
 
 ## 图标和分发文件
 

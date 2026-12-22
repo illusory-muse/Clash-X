@@ -13,7 +13,6 @@ import (
 	"github.com/metacubex/chi"
 	"github.com/metacubex/http"
 	"github.com/metacubex/mihomo/config"
-	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
 	"github.com/sirupsen/logrus"
@@ -124,10 +123,18 @@ func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath s
 	if err != nil {
 		return fmt.Errorf("控制端口监听失败: %w", err)
 	}
-	executor.ApplyConfig(cfg, true)
+	ctrl := &controller{
+		web: web, mobile: mobile, runtime: runtimeState{active: cfg},
+		done: make(chan struct{}),
+	}
+	err = ctrl.runtime.applyConfig(cfg)
 	// A Web host with no TUN device must still expose the console for repair.
-	if err := checkListeners(cfg, web == nil); err != nil {
+	if err == nil {
+		err = checkListeners(cfg, web == nil)
+	}
+	if err != nil {
 		_ = ln.Close()
+		ctrl.runtime.stopDNS()
 		stopListeners()
 		return err
 	}
@@ -140,11 +147,7 @@ func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath s
 		AllowOrigins: c.Cors.AllowOrigins, AllowPrivateNetwork: c.Cors.AllowPrivateNetwork,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	ctrl := &controller{
-		web: web, mobile: mobile, runtime: runtimeState{active: cfg},
-		cancel: cancel,
-		done:   make(chan struct{}),
-	}
+	ctrl.cancel = cancel
 	ctrl.server = &http.Server{
 		Handler:           withStreamLifetime(ctx, ctrl.guard(router, c.Secret, activePath)),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second,
@@ -192,5 +195,6 @@ func stopController() {
 	}
 	// Serve can start after Close; wait for it to release its listener too.
 	<-currentController.done
+	currentController.runtime.stopDNS()
 	currentController = nil
 }

@@ -7,14 +7,15 @@ object NativeCore {
         System.loadLibrary("clashx_core")
     }
 
-    external fun start(
+    /** Actual mixed port after listener verification, or zero on failure. */
+    external fun startAndGetPort(
         homeDir: String,
         configPath: String,
         fd: Int,
         vpn: VpnService?,
         controller: String,
         secret: String,
-    ): String?
+    ): Int
 
     external fun reload(configPath: String): String?
 

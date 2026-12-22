@@ -161,6 +161,9 @@ void main() {
           running.close();
         }
       }
+      running.close();
+      expect(() => running.pid, throwsStateError);
+      expect(() => running.exited, throwsStateError);
       await config.writeAsString('bad: [');
       final failed = await start();
       try {

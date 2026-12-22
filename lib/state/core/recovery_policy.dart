@@ -14,6 +14,7 @@ class RecoveryPolicy {
   final CoreTarget target;
   bool _connected = false;
   int _failedLaunches = 0;
+  int _shortLivedExits = 0;
   bool _reattach = false;
   bool _foreground = true;
   bool _needsLogin = false;
@@ -24,13 +25,24 @@ class RecoveryPolicy {
   bool get waitingForService => _reattach && _foreground;
 
   void setForeground(bool value) => _foreground = value;
-  void expireLogin() => _needsLogin = true;
+  void expireLogin() {
+    _needsLogin = true;
+    _connected = false;
+  }
+
   void requestStart() {
     _needsLogin = false;
     _failedLaunches = 0;
+    _shortLivedExits = 0;
   }
 
-  void stop() => _reattach = false;
+  void stable() => _shortLivedExits = 0;
+
+  void stop() {
+    _reattach = false;
+    _connected = false;
+  }
+
   void lostService() => _reattach = true;
 
   void connected() {
@@ -53,9 +65,14 @@ class RecoveryPolicy {
             ? RecoveryAction.retry
             : RecoveryAction.waitForForeground;
       case CoreTarget.desktop:
-        if (launch) _failedLaunches++;
+        if (launch) {
+          _failedLaunches++;
+        } else {
+          _shortLivedExits++;
+        }
         if (error is FormatException ||
             error is CoreStartupRejected ||
+            _shortLivedExits >= 3 ||
             _failedLaunches >= 3) {
           return RecoveryAction.manual;
         }
@@ -71,6 +88,9 @@ class RecoveryPolicy {
   }
 
   String describe(Object error) {
+    if (target == CoreTarget.desktop && _shortLivedExits >= 3) {
+      return '内核连续异常退出，已暂停自动重启，请检查日志后重试';
+    }
     if (needsLogin) return '需要登录：请打开启动日志中的登录链接';
     if (target == CoreTarget.web && error is ApiException) {
       if (error.statusCode == 404) {
