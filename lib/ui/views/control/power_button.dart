@@ -1,16 +1,16 @@
 part of '../control_view.dart';
 
-class _PowerFab extends StatefulWidget {
-  const _PowerFab({required this.controller, required this.size});
+class _VpnFab extends StatefulWidget {
+  const _VpnFab({required this.controller});
 
   final AppController controller;
-  final double size;
 
   @override
-  State<_PowerFab> createState() => _PowerFabState();
+  State<_VpnFab> createState() => _VpnFabState();
 }
 
-class _PowerFabState extends State<_PowerFab> {
+class _VpnFabState extends State<_VpnFab> {
+  static const _size = 48.0;
   bool _hover = false;
   bool _pressed = false;
 
@@ -25,8 +25,8 @@ class _PowerFabState extends State<_PowerFab> {
     final fg = highlight ? Colors.white : cx.text3;
     final icon = busy
         ? SizedBox(
-            width: widget.size * 0.4,
-            height: widget.size * 0.4,
+            width: _size * 0.4,
+            height: _size * 0.4,
             child: CircularProgressIndicator(
               strokeWidth: 2,
               valueColor: AlwaysStoppedAnimation(fg),
@@ -34,14 +34,14 @@ class _PowerFabState extends State<_PowerFab> {
           )
         : Icon(
             on ? LucideIcons.power : LucideIcons.play,
-            size: widget.size * 0.4,
+            size: _size * 0.4,
             color: fg,
           );
     final tooltip = busy
         ? '处理中...'
         : on
-        ? (c.isAndroid ? '断开 VPN' : '关闭代理')
-        : (c.isAndroid ? '连接 VPN' : '开启代理');
+        ? '断开 VPN'
+        : '连接 VPN';
     return Tooltip(
       message: tooltip,
       child: MouseRegion(
@@ -58,8 +58,8 @@ class _PowerFabState extends State<_PowerFab> {
             duration: const Duration(milliseconds: 150),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
-              width: widget.size,
-              height: widget.size,
+              width: _size,
+              height: _size,
               decoration: BoxDecoration(
                 color: bg,
                 shape: BoxShape.circle,

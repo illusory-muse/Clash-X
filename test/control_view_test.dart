@@ -1,5 +1,6 @@
 import 'package:clashx/models/models.dart';
 import 'package:clashx/state/app_controller.dart';
+import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/shells/desktop_shell.dart';
 import 'package:clashx/ui/shells/web_shell.dart';
@@ -7,11 +8,14 @@ import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/views/control_view.dart';
 import 'package:clashx/ui/widgets/app_logo.dart';
 import 'package:clashx/ui/widgets/glass_card.dart';
+import 'package:clashx/ui/widgets/segmented_controls.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class _TrafficController extends AppController {
+  _TrafficController({super.target});
   @override
   bool get running => true;
 
@@ -88,6 +92,45 @@ void main() {
     expect(CxColors.dark.text2, const Color(0xFFCBD5E1));
     expect(CxColors.dark.text3, const Color(0xFF8B9BB0));
   });
+
+  for (final (target, mobile) in [
+    (CoreTarget.desktop, false),
+    (CoreTarget.web, false),
+    (CoreTarget.web, true),
+    (CoreTarget.android, true),
+  ]) {
+    testWidgets(
+      '$target home (mobile: $mobile) only shows the VPN FAB on Android',
+      (tester) async {
+        final c = _TrafficController(target: target)..loaded = true;
+        addTearDown(c.dispose);
+        try {
+          await _pumpHome(tester, mobile: mobile, controller: c);
+          if (target == CoreTarget.android) {
+            expect(find.byTooltip('连接 VPN').hitTestable(), findsOneWidget);
+            expect(
+              tester.getSize(find.byTooltip('连接 VPN')),
+              const Size.square(48),
+            );
+          } else {
+            expect(find.byIcon(LucideIcons.play), findsNothing);
+            expect(find.byIcon(LucideIcons.power), findsNothing);
+          }
+          if (!mobile) {
+            final switches = tester.widgetList<MacSwitch>(
+              find.byType(MacSwitch),
+            );
+            expect(switches.map((s) => s.onChanged != null), [
+              true,
+              target == CoreTarget.desktop,
+            ]);
+          }
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+    );
+  }
 
   testWidgets(
     'narrow Web window reflows navigation, speeds and traffic totals',

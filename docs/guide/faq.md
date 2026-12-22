@@ -16,14 +16,14 @@
 从[项目发布页](https://github.com/myflv/Clash-X/releases)下载相同版本的 `SHA256SUMS.txt`，将本地文件的 SHA-256 与对应文件名那一行逐字比较。不一致时不要运行。下列命令中的文件名按实际下载内容替换：
 
 ```powershell
-Get-FileHash .\Clash-X-0.5.0-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\Clash-X-0.5.1-windows-amd64.zip -Algorithm SHA256
 ```
 
 ```bash
 # Linux
-sha256sum Clash-X-0.5.0-linux-amd64.tar.gz
+sha256sum Clash-X-0.5.1-linux-amd64.tar.gz
 # macOS
-shasum -a 256 Clash-X-0.5.0-macos-arm64.dmg
+shasum -a 256 Clash-X-0.5.1-macos-arm64.dmg
 ```
 
 Windows 未使用 Authenticode 签名，macOS 使用临时签名且未经 Apple 公证。来源无法确认时不要关闭系统安全保护。Android 发布证书 SHA-256：
@@ -32,9 +32,11 @@ Windows 未使用 Authenticode 签名，macOS 使用临时签名且未经 Apple 
 B9:C2:98:05:09:47:4B:19:18:20:94:96:E8:81:87:89:FB:E2:1F:82:F9:F0:21:AE:F9:A7:6D:54:A4:27:65:F5
 ```
 
-## 电源关着，为什么还有节点和日志？
+## 没开代理，为什么还有节点和日志？
 
-桌面和 Android 打开应用时会启动本地内核，没配置时使用直连。电源键控制流量接管，并不用于退出程序。桌面关闭窗口后若托盘可用，代理仍会运行；需要完全停止时选托盘里的「退出 Clash-X」。Android 只在 VPN 接管期间保留前台通知，系统可能回收未启用 VPN 的后台服务。
+桌面和 Android 打开应用时就会启动本地内核，没配置时使用直连。桌面端用「虚拟网卡」和「系统代理」分别控制流量接管，Android 用首页右下角的电源键连接或断开 VPN。
+
+桌面关闭窗口后若托盘可用，代理仍会运行；需要完全停止时选托盘里的「退出 Clash-X」。Android 只在 VPN 接管期间保留前台通知，系统可能回收未启用 VPN 的后台服务。
 
 ## 开了代理还是连不上？
 

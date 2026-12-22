@@ -45,47 +45,22 @@ class ControlView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return isMobile
-        ? LayoutBuilder(builder: _buildMobile)
-        : _buildDesktop(context);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Desktop / Web
-  // ---------------------------------------------------------------------------
-
-  Widget _buildDesktop(BuildContext context) {
+    if (isMobile) return LayoutBuilder(builder: _buildMobile);
     final c = controller;
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 86),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!c.running && c.coreError != null && !c.connecting) ...[
-                  _ErrorBanner(controller: c),
-                  const SizedBox(height: 14),
-                ],
-                const _DesktopHero(),
-                const SizedBox(height: 14),
-                const _DesktopControls(),
-                const SizedBox(height: 14),
-                const _ProfileStrip(isMobile: false),
-                const SizedBox(height: 14),
-                const _BottomStrip(),
-              ],
-            ),
-          ),
-        ),
-        if (!c.isWeb)
-          Positioned(
-            right: 20,
-            bottom: 20,
-            child: _PowerFab(controller: c, size: 44),
-          ),
-      ],
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: [
+          if (!c.running && c.coreError != null && !c.connecting)
+            _ErrorBanner(controller: c),
+          const _DesktopHero(),
+          const _DesktopControls(),
+          const _ProfileStrip(isMobile: false),
+          const _BottomStrip(),
+        ],
+      ),
     );
   }
 
@@ -100,56 +75,56 @@ class ControlView extends StatelessWidget {
     final compact = bounds.maxHeight < 576;
     final gap = compact ? 10.0 : 12.0;
     return Stack(
+      fit: StackFit.expand,
       children: [
-        Positioned.fill(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!c.running && c.coreError != null && !c.connecting) ...[
-                  _ErrorBanner(controller: c, compact: true),
-                  const SizedBox(height: 10),
-                ],
-                _MobileHeroChart(height: compact ? 104 : 108),
-                SizedBox(height: gap),
-                _CardRow(
-                  minHeight: compact ? 235 : 251,
-                  spacing: gap,
-                  stackWhenNarrow: false,
-                  children: [
-                    Column(
-                      spacing: gap,
-                      children: [
-                        const Expanded(child: _ModeCard(mobileBento: true)),
-                        const _LanIpCard(mobile: true),
-                      ],
-                    ),
-                    Column(
-                      spacing: gap,
-                      children: [
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: compact ? 84 : 91,
-                          ),
-                          child: const _ExitIpCard(),
-                        ),
-                        const Expanded(child: _MobileTrafficCard()),
-                      ],
-                    ),
-                  ],
-                ),
-                SizedBox(height: gap),
-                const _ProfileStrip(isMobile: true),
+        SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(16, 4, 16, c.isAndroid ? 84 : 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!c.running && c.coreError != null && !c.connecting) ...[
+                _ErrorBanner(controller: c, compact: true),
+                const SizedBox(height: 10),
               ],
-            ),
+              _MobileHeroChart(height: compact ? 104 : 108),
+              SizedBox(height: gap),
+              _CardRow(
+                minHeight: compact ? 235 : 251,
+                spacing: gap,
+                stackWhenNarrow: false,
+                children: [
+                  Column(
+                    spacing: gap,
+                    children: [
+                      const Expanded(child: _ModeCard(mobileBento: true)),
+                      const _LanIpCard(mobile: true),
+                    ],
+                  ),
+                  Column(
+                    spacing: gap,
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: compact ? 84 : 91,
+                        ),
+                        child: const _ExitIpCard(),
+                      ),
+                      const Expanded(child: _MobileTrafficCard()),
+                    ],
+                  ),
+                ],
+              ),
+              SizedBox(height: gap),
+              const _ProfileStrip(isMobile: true),
+            ],
           ),
         ),
-        Positioned(
-          right: 16,
-          bottom: mobileFabBottom,
-          child: _PowerFab(controller: c, size: 48),
-        ),
+        if (c.isAndroid)
+          Positioned(
+            right: 16,
+            bottom: mobileFabBottom,
+            child: _VpnFab(controller: c),
+          ),
       ],
     );
   }

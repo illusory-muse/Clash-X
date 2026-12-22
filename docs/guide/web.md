@@ -6,10 +6,10 @@ Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接�
 
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.5.0-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.5.1-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.5.0-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.5.1-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 
@@ -35,7 +35,7 @@ tar -xzf Clash-X-0.5.0-web-linux-amd64.tar.gz
 
 ## Docker
 
-可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.5.0`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
+可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.5.1`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
 
 **容器默认直接以 `root`（UID 0）运行。** 这样做是为了让 `cap_add: NET_ADMIN` 真正提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 创建虚拟网卡（TUN）。Docker 不会给这里的非 root 进程授予有效能力。仍不需要 `privileged: true`。将容器直接作为宿主机的代理/虚拟网卡来用、避免在宿主机安装客户端，正是这套配置的用途；`network_mode: host` 会让 TUN 的路由和 DNS 变更直接作用于宿主机，请确认服务器有可用的恢复方式。
 
@@ -44,7 +44,7 @@ tar -xzf Clash-X-0.5.0-web-linux-amd64.tar.gz
 ```yaml
 services:
   clash-x:
-    image: ghcr.io/myflv/clash-x:0.5.0
+    image: ghcr.io/myflv/clash-x:0.5.1
     restart: unless-stopped
     network_mode: host
     cap_add:
@@ -75,7 +75,7 @@ docker compose logs -f
 - Web 控制台会监听在指定端口；不要直接暴露到公网，远程访问请放在 HTTPS 反向代理后并限制来源。不要在日志或仓库中公开登录链接和 `CLASHX_SECRET`。
 - 未设置 `tun` 时默认启用虚拟网卡。`find-process-mode` 由 Mihomo 按需处理，不再默认设为 `always`。已有配置中显式设置的值仍然生效。
 - 如果完全不使用 TUN，首次启动前可在 `config.yaml` 写 `tun: {enable: false}`，去掉 `network_mode: host`、`cap_add` 和 `devices`，改用端口映射，例如 `-p 127.0.0.1:7080:8080`。已有运行配置时以实际启动来源为准。
-- 镜像健康检查请求容器内 `http://127.0.0.1:8080/`。本地构建方法见[构建说明](../development/build.md)。
+- 镜像健康检查通过容器内的 `127.0.0.1` 访问首页，端口跟随 `CLASHX_WEB_LISTEN`（默认 `8080`）。本地构建方法见[构建说明](../development/build.md)。
 
 ## 远程访问
 
