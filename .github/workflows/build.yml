@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  CHANNEL: ${{ inputs.channel }}
+  RELEASE_CHANNEL: ${{ inputs.channel }}
   FLUTTER_VERSION: 3.35.7
   GO_VERSION: '1.26.x'
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
@@ -37,7 +37,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
           echo "value=${version%+*}" >> "$GITHUB_OUTPUT"
           test -s "docs/releases/v${version%+*}.md"
-          matrix=$(python3 -I scripts/release.py "$CHANNEL" matrix)
+          matrix=$(python3 -I scripts/release.py "$RELEASE_CHANNEL" matrix)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   build:
@@ -80,13 +80,13 @@ jobs:
         shell: bash
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;27.1.12297006' 'ndk;27.0.12077973'
-          bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006" "$CHANNEL"
+          bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006" "$RELEASE_CHANNEL"
           platforms=android-arm64
-          if [[ "$CHANNEL" == stable ]]; then platforms=android-arm,android-arm64,android-x64; fi
+          if [[ "$RELEASE_CHANNEL" == stable ]]; then platforms=android-arm,android-arm64,android-x64; fi
           flutter build apk --release --split-per-abi --target-platform="$platforms" --no-pub
           mkdir dist
           cp build/app/outputs/flutter-apk/*.apk dist/
-          python3 -I scripts/release.py "$CHANNEL" unsigned dist
+          python3 -I scripts/release.py "$RELEASE_CHANNEL" unsigned dist
           for apk in dist/*.apk; do
             "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           done
