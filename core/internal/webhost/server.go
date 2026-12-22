@@ -1,12 +1,14 @@
 package webhost
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -59,7 +61,8 @@ const defaultWebTunConfig = `tun:
 // Only supply a missing TUN block. In particular, process lookup is up to Mihomo.
 func ensureWebDefaults(raw []byte) []byte {
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil ||
+	d := yaml.NewDecoder(bytes.NewReader(raw))
+	if d.Decode(&document) != nil || d.Decode(new(yaml.Node)) != io.EOF ||
 		len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
 		return raw
 	}
@@ -69,7 +72,16 @@ func ensureWebDefaults(raw []byte) []byte {
 			return raw
 		}
 	}
-	return append(raw, "\n"+defaultWebTunConfig...)
+	var defaults yaml.Node
+	if err := yaml.Unmarshal([]byte(defaultWebTunConfig), &defaults); err != nil {
+		panic(err)
+	}
+	document.Content[0].Content = append(content, defaults.Content[0].Content...)
+	merged, err := yaml.Marshal(&document)
+	if err != nil {
+		return raw
+	}
+	return merged
 }
 
 func randomToken(byteLen int) string {
@@ -101,10 +113,23 @@ func startupConfigPath(home, explicit string) (string, error) {
 		return "", err
 	}
 	initial := filepath.Join(home, "config.yaml")
-	if _, err := os.Stat(initial); os.IsNotExist(err) {
-		if err := os.WriteFile(initial, []byte(defaultWebConfig), 0o600); err != nil {
+	info, err := os.Lstat(initial)
+	if os.IsNotExist(err) {
+		file, err := os.OpenFile(initial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
 			return "", err
 		}
+		_, err = file.WriteString(defaultWebConfig)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return "", err
+		}
+	} else if err != nil {
+		return "", err
+	} else if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s 不是普通文件", initial)
 	}
 	return initial, nil
 }
@@ -201,11 +226,7 @@ func Run(args []string, files fs.FS) int {
 	} else {
 		constant.SetConfig(configPath)
 	}
-	var activePath string
-	if *configFlag == "" {
-		activePath = filepath.Join(absHome, activeConfigName)
-	}
-	if err := profiles.Start(raw, coreAddr, coreSecret, activePath); err != nil {
+	if err := profiles.Start(raw, coreAddr, coreSecret); err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: %v\n", err)
 		return 2
 	}
@@ -225,8 +246,8 @@ func Run(args []string, files fs.FS) int {
 	})
 	server := &http.Server{
 		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 45 * time.Second,
+		IdleTimeout: 120 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -278,6 +299,7 @@ func Run(args []string, files fs.FS) int {
 		deadline, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if err := server.Shutdown(deadline); err != nil {
+			_ = server.Close()
 			fmt.Fprintf(os.Stderr, "Web 服务关闭失败: %v\n", err)
 			return 1
 		}

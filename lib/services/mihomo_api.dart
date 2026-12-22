@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../models/models.dart';
 import '../models/profile_catalog.dart';
 import 'dio_errors.dart';
+import 'loopback_http.dart' if (dart.library.io) 'loopback_http_io.dart';
 
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode}) : isTimeout = false;
@@ -27,9 +28,11 @@ class MihomoApi {
         receiveTimeout: const Duration(seconds: 12),
         sendTimeout: const Duration(seconds: 8),
         headers: {if (secret.isNotEmpty) 'Authorization': 'Bearer $secret'},
-        validateStatus: (status) => status != null && status < 400,
+        validateStatus: (status) =>
+            status != null && status >= 200 && status < 300,
       ),
     );
+    if (secret.isNotEmpty) useLoopbackTransport(_dio);
     _dio.interceptors.add(
       InterceptorsWrapper(
         onError: (error, handler) {
@@ -113,8 +116,9 @@ class MihomoApi {
   Future<Map<String, dynamic>> getConfigs() async {
     try {
       final res = await _dio.get('/configs');
+      if (res.data is! Map) throw ApiException('内核配置响应格式不正确');
       return Map<String, dynamic>.from(res.data as Map);
-    } catch (e) {
+    } on DioException catch (e) {
       _fail(e, '获取内核配置失败');
     }
   }
@@ -127,13 +131,27 @@ class MihomoApi {
     }
   }
 
-  /// Custom Clash-X endpoint: works in CMFA/embed builds where PATCH /configs
-  /// is disabled.
-  Future<void> cxSetMode(String mode) async {
+  Future<String> patchRuntime(
+    Map<String, dynamic> patch, {
+    required String revision,
+  }) async {
     try {
-      await _dio.post('/cx/mode', data: {'mode': mode});
-    } catch (e) {
-      _fail(e, '切换模式失败');
+      final response = await _dio.patch(
+        '/configs',
+        data: patch,
+        options: Options(
+          headers: {'If-Match': '"$revision"'},
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+      final tag = response.headers.value('etag');
+      final match = tag == null
+          ? null
+          : RegExp(r'^"([A-Za-z0-9_-]{1,128})"$').firstMatch(tag);
+      if (match == null) throw ApiException('服务未确认设置版本，请刷新后重试');
+      return match[1]!;
+    } on DioException catch (error) {
+      _fail(error, '服务器设置未保存');
     }
   }
 

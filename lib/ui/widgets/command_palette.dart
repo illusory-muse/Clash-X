@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../models/models.dart' show routingModes;
+import '../../models/models.dart' show Profile, routingModes;
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
+import '../views/profiles/profile_editor_dismissal.dart';
 import '../views/profiles_view.dart'
     show showAddProfileModal, showEditProfileModal;
 import 'buttons.dart';
@@ -32,7 +33,16 @@ class CommandPaletteDialog extends StatefulWidget {
 
 class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   final TextEditingController _input = TextEditingController();
+  late final ProfileEditSession? _editor;
+  late final Profile? _profile;
   String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _editor = widget.controller.editorSession;
+    _profile = widget.controller.activeProfileOrNull;
+  }
 
   @override
   void dispose() {
@@ -44,6 +54,9 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     final c = widget.controller;
     if (!c.supportsProfiles) return [];
     final host = widget.hostContext;
+    final profile = _profile;
+    bool currentProfile() =>
+        c.supportsProfiles && c.activeProfileOrNull == profile;
     final list = <_PaletteCommand>[];
 
     if (!c.isWeb) {
@@ -82,27 +95,29 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     }
     list.addAll([
       _PaletteCommand('检查出口 IP', '核心', () => c.checkExitIp()),
-      if (c.activeProfileOrNull != null) ...[
+      if (profile != null) ...[
         _PaletteCommand(
           '编辑配置',
           '配置',
-          () => showEditProfileModal(host, c, c.activeProfile),
+          () => showEditProfileModal(host, c, profile),
         ),
         _PaletteCommand(
           '预览配置',
           '配置',
-          () => c.previewProfile(c.activeProfile.id),
-        ),
-        if (c.activeProfile.isSubscription)
-          _PaletteCommand(
-            '更新当前订阅',
-            '配置',
-            () => c.updateProfile(c.activeProfile.id),
+          () => dismissProfileEditor(
+            host,
+            c,
+            _editor,
+            canProceed: currentProfile,
+            afterClose: () => c.previewProfile(profile.id),
           ),
+        ),
+        if (profile.isSubscription)
+          _PaletteCommand('更新当前订阅', '配置', () => c.updateProfile(profile.id)),
       ],
       _PaletteCommand('添加订阅...', '配置', () => showAddProfileModal(host, c)),
       for (final (tab, label, _) in wideNavigation)
-        _PaletteCommand('前往 $label', '导航', () => c.setTab(tab)),
+        _PaletteCommand('前往 $label', '导航', () => selectTab(host, c, tab)),
       _PaletteCommand('切换 浅色 / 深色外观', '外观', c.toggleTheme),
     ]);
     return list;
@@ -122,11 +137,22 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   }
 
   void _execute(_PaletteCommand cmd) {
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
     final c = widget.controller;
     final host = widget.hostContext;
     Navigator.of(context).pop();
+    // Never retarget a command to a different editor or to a newly selected
+    // profile while the palette was open (or while its route was popping).
     Future<void>.microtask(() {
-      if (host.mounted && c.supportsProfiles) cmd.run();
+      if (!host.mounted ||
+          !isEditorHostCurrent(host, c) ||
+          !c.supportsProfiles ||
+          _editor != c.editorSession ||
+          _editor?.saving == true ||
+          _profile != c.activeProfileOrNull) {
+        return;
+      }
+      cmd.run();
     });
   }
 
@@ -151,7 +177,9 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                   style: context.text(size: 13, weight: FontWeight.w500),
                   onChanged: (v) => setState(() => _query = v),
                   onSubmitted: (_) {
-                    if (results.isNotEmpty) _execute(results.first);
+                    // The IME can submit before the latest query is painted.
+                    final current = _filtered();
+                    if (current.isNotEmpty) _execute(current.first);
                   },
                   decoration: InputDecoration(
                     isCollapsed: true,
@@ -163,7 +191,11 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
               ),
               const SizedBox(width: 8),
               GestureDetector(
-                onTap: () => Navigator.of(context).pop(),
+                onTap: () {
+                  if (ModalRoute.isCurrentOf(context) == true) {
+                    Navigator.of(context).pop();
+                  }
+                },
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,

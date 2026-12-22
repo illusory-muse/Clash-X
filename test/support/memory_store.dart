@@ -11,6 +11,15 @@ class MemoryStore implements KeyValueStore {
   String? getString(String key) => values[key];
 
   @override
+  Future<void> replaceProfiles(
+    String snapshot, [
+    PublishStagedProfile? publish,
+  ]) async {
+    await publish?.call('test-catalog');
+    await setString(KeyValueStore.profileLibraryKey, snapshot);
+  }
+
+  @override
   Future<void> setString(String key, String value) async {
     if (key == rejectOnce) {
       rejectOnce = null;

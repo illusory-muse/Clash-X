@@ -15,6 +15,7 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
+	"github.com/metacubex/mihomo/listener"
 	"github.com/sirupsen/logrus"
 
 	"clashx/core/internal/netrefresh"
@@ -34,6 +35,8 @@ type controller struct {
 	network           *netrefresh.Coordinator
 	stopNetworkEvents func()
 	web               *WebProfiles
+	runtime           runtimeState
+	mobile            bool
 }
 
 // Server.Close excludes hijacked connections. Only take ownership after a
@@ -59,7 +62,7 @@ func (w *streamWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func withStreamLifetime(ctx context.Context, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Upgrade") != "websocket" {
+		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -89,24 +92,18 @@ func startWithStore(data []byte, addr, secret, activePath string, web *WebProfil
 	if strings.TrimSpace(secret) == "" {
 		return errors.New("控制 API 密钥不能为空")
 	}
-	var cfg *config.Config
-	var err error
-	if web != nil && web.state.Runtime != "" {
-		cfg, err = web.parseRuntime(web.state.Runtime)
-		if err != nil {
-			return errors.New("无法加载配置库中的运行时配置")
+	if web != nil {
+		if web.HasRuntime() {
+			data = []byte(web.state.Runtime)
 		}
-	} else {
-		cfg, err = config.Parse(data)
-		if err != nil {
-			return err
-		}
+		web.liveYAML = string(data)
+	}
+	cfg, err := parseRuntime(data)
+	if err != nil {
+		return fmt.Errorf("无法加载内核运行配置: %w", err)
 	}
 	cfg.Controller.ExternalController = addr
 	cfg.Controller.Secret = secret
-	if web != nil {
-		web.running = cfg
-	}
 	return startCore(cfg, false, nil, activePath, web)
 }
 
@@ -116,7 +113,10 @@ func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath s
 	if currentController != nil {
 		return errors.New("内核已在运行")
 	}
-	if err := checkMixedUDP(cfg.General); err != nil {
+	if err := normalizeBind(cfg.General); err != nil {
+		return err
+	}
+	if err := preflightListeners(nil, cfg); err != nil {
 		return err
 	}
 	c := cfg.Controller
@@ -125,10 +125,14 @@ func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath s
 		return fmt.Errorf("控制端口监听失败: %w", err)
 	}
 	executor.ApplyConfig(cfg, true)
-	if err := checkListeners(cfg, mobile); err != nil {
+	// A Web host with no TUN device must still expose the console for repair.
+	if err := checkListeners(cfg, web == nil); err != nil {
 		_ = ln.Close()
 		stopListeners()
 		return err
+	}
+	if web != nil && cfg.General.Tun.Enable && !listener.GetTunConf().Enable {
+		logrus.Warn("TUN 未就绪，已保留 Web 控制台供修复；未将失败写入配置库")
 	}
 	recordExitProxy(cfg.General, cfg.Users)
 	RegisterRoutes()
@@ -137,16 +141,19 @@ func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath s
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	ctrl := &controller{
-		web: web,
-		server: &http.Server{
-			Handler:           withStreamLifetime(ctx, withCoreRequestGuard(router, activePath)),
-			ReadHeaderTimeout: 10 * time.Second,
-		},
+		web: web, mobile: mobile, runtime: runtimeState{active: cfg},
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
+	ctrl.server = &http.Server{
+		Handler:           withStreamLifetime(ctx, ctrl.guard(router, c.Secret, activePath)),
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
 	ctrl.network = netrefresh.NewCoordinator(netrefresh.Options{
 		OnRefresh: func(reason string) {
+			ctrl.runtime.changes.Lock()
+			defer ctrl.runtime.changes.Unlock()
 			refreshNetworkState(reason, networkHook)
 		},
 	})

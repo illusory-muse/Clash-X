@@ -119,3 +119,14 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
+
+func TestPrivateAnswersNeverReachPublicDNS(t *testing.T) {
+	for _, tc := range []struct{ name, ip string }{{"intranet.example", "192.168.0.22"}, {"office.example", "fd00::1"}, {"nas.local", "198.18.0.1"}, {"printer", "198.18.0.2"}, {"internal.host.lan.", "198.19.0.1"}} {
+		lookup := &subscriptionLookup{system: func(context.Context, string) ([]net.IPAddr, error) {
+			return []net.IPAddr{{IP: net.ParseIP(tc.ip)}}, nil
+		}, endpoints: []dohEndpoint{{base: "https://unused.invalid", client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { t.Fatal("private name leaked to DoH"); return nil, nil })}}}}
+		if _, err := lookup.resolve(context.Background(), tc.name); !errors.Is(err, errSubscriptionBlocked) {
+			t.Fatalf("private answer accepted for %s", tc.name)
+		}
+	}
+}

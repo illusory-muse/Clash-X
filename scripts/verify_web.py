@@ -189,10 +189,21 @@ rules: ["MATCH,DIRECT"]
             commit(port, headers, first['revision'], 'p_1', 409, payload=profile)
             rev = commit(port, headers, rev, 'p_1', payload=profile)
             commit(port, peer, rev, 'p_1', 400, payload='rules: [')
+            commit(port, peer, rev, 'p_1', 400,
+                   profile=dict(original, rawYaml='{"code":403,"message":"expired"}'), payload=direct_yaml)
             api_request(port, endpoint + '?revision=' + quote(rev), 204, peer)
+            old = {**peer, 'If-Match': f'"{rev}"'}
+            result, _ = api_request(port, '/api/configs', 204, old, 'PATCH', '{"mode":"global"}')
+            rev = catalog(port, headers)['revision']
+            if result.get('ETag') != f'"{rev}"' or result['ETag'] == old['If-Match']:
+                raise RuntimeError('Changing mode did not advance the server revision')
+            api_request(port, '/api/configs', 409, old, 'PATCH', '{"mode":"direct"}')
             if (home / 'profiles.json').stat().st_mode & 0o077:
                 raise RuntimeError('Profile file is readable by other users')
         with instance() as (port, _):
+            _, runtime = api_request(port, '/api/configs', headers=headers)
+            if json.loads(runtime)['mode'] != 'global':
+                raise RuntimeError('Server lost committed mode across restart')
             saved = catalog(port, headers)
             if saved != dict(revision=rev, activeProfileId='p_1', profiles=[other, original]):
                 raise RuntimeError('Profile selection, original YAML or metadata lost on restart')

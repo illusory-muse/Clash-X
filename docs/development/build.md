@@ -22,10 +22,10 @@ bash scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
 flutter run -d linux --no-pub
 ```
 
-启动时优先使用 `CLASHX_CORE_BIN`，其次检查应用同目录的内核，再查找源码树下的 `core/bin`。调试前退出旧版，避免只唤起单实例窗口。回归测试需要可用的 C 编译器和真实内核，否则部分集成测试将跳过。
+正式包只从安装位置查找内核；调试和测试可用 `CLASHX_CORE_BIN` 指定构建产物，或从项目根目录使用 `core/bin`。调试前退出旧版，避免只唤起单实例窗口。回归测试需要可用的 C 编译器和真实内核，否则部分集成测试将跳过。
 
 ```bash
-(cd core && go vet ./... && go test -race ./...)
+(cd core && go mod verify && go vet ./... && go test ./... && go test -race ./...)
 bash scripts/build_core.sh test-android
 flutter analyze --no-pub
 CLASHX_CORE_BIN="$PWD/core/bin/clashx-core" flutter test --no-pub --concurrency=2
@@ -82,6 +82,16 @@ flutter build apk --release --split-per-abi --no-pub
 
 `build/app/outputs/flutter-apk/` 下的发布 APK **未签名**。调试可用 `flutter run -d <设备ID> --no-pub`；测试设备不要和使用不同证书的正式安装共用包名及数据。需要分发时请使用自己的证书，见[发布流程](release.md)。
 
+### Android 故障注入（仅限专用模拟器）
+
+用测试证书安装到名称以 `CXCheck` 开头的独立 AVD，启用测试 VPN，选择 `MATCH,DIRECT` 且不需要认证的配置。脚本只访问模拟器回环地址，**会主动让指定的测试进程崩溃**。测试 `ui` 时打开界面，测试 `engine` 和 `vpn` 前先划掉最近任务；每次确认设备序列号、AVD 名和混合端口。不要用于日常设备。
+
+```bash
+python3 -I scripts/verify_android_runtime.py --serial emulator-5584 --avd CXCheck --port 7890 --crash-test-process ui
+```
+
+`ui` 要求原连接继续收发；`engine` 要求同一 VPN 网络上重新建立 SOCKS 连接；`vpn` 允许系统重建网络但必须在 30 秒内恢复转发。另验系统撤权、主动关闭、长时待机和离线恢复，见[平台注意事项](platforms.md)。
+
 ## Web 单文件（Linux amd64）
 
 在干净的构建目录中生成页面，避免夹带无关文件。以下命令在 Linux x64 上构建并运行完整验证，使用 Python 3.11+：
@@ -89,7 +99,7 @@ flutter build apk --release --split-per-abi --no-pub
 ```bash
 flutter build web --release --no-pub --no-web-resources-cdn --pwa-strategy=none
 bash scripts/package_web.sh
-python3 -I scripts/verify_web.py dist/Clash-X-0.3.13-web-linux-amd64.tar.gz build/web
+python3 -I scripts/verify_web.py dist/Clash-X-0.5.0-web-linux-amd64.tar.gz build/web
 ```
 
 只需要可执行文件时，第二条命令可换成 `bash scripts/build_core.sh web build/web core/bin/clashx-web`。脚本将静态构建复制到临时 Go 模块，使用 Python 3 将 [`assets/fonts/web/`](../../assets/fonts/web/) 中的 Roboto 和 Droid Sans Fallback 写入这份副本的字体清单，再用 `with_gvisor cx_web` 和 `go:embed` 编译。这样中文界面不依赖字体 CDN，也不增加桌面和手机端的字体负担。桌面内核不包含 Web 资源，直接跑 `flutter run -d web-server` 也不会提供同源 API。
@@ -102,13 +112,13 @@ python3 -I scripts/verify_web.py dist/Clash-X-0.3.13-web-linux-amd64.tar.gz buil
 
 ```bash
 context="$(mktemp -d)"
-tar -xzf dist/Clash-X-0.3.13-web-linux-amd64.tar.gz -C "$context"
+tar -xzf dist/Clash-X-0.5.0-web-linux-amd64.tar.gz -C "$context"
 cp Dockerfile LICENSE THIRD_PARTY_NOTICES.md "$context/"
 cp -R licenses "$context/"
-docker build --platform linux/amd64 -t clash-x:0.3.13 "$context"
+docker build --platform linux/amd64 -t clash-x:0.5.0 "$context"
 ```
 
-发布工作流会从候选 `artifact-web` 取出程序，使用相同 Dockerfile 构建，先以临时数据目录启动镜像、用健康检查请求确认首页并核对 UID 0 与 `/data/config.yaml`，再推送 `ghcr.io/myflv/clash-x:0.3.13` 与 `:latest`。镜像内不写入 `CLASHX_SECRET`、订阅、用户配置或签名材料。运行与持久化见 [Web 指南](../guide/web.md#docker)。
+发布工作流会从候选 `artifact-web` 取出程序，使用相同 Dockerfile 构建，先以临时数据目录启动镜像、用健康检查请求确认首页并核对 UID 0 与 `/data/config.yaml`，再推送 `ghcr.io/myflv/clash-x:0.5.0` 与 `:latest`。镜像内不写入 `CLASHX_SECRET`、订阅、用户配置或签名材料。运行与持久化见 [Web 指南](../guide/web.md#docker)。
 
 ## 图标和分发文件
 

@@ -30,7 +30,18 @@
         </activity>
 
         <service
+            android:name=".EngineService"
+            android:process=":engine"
+            android:exported="false" />
+
+        <service
+            android:name=".RuntimeControlService"
+            android:process=":vpn"
+            android:exported="false" />
+
+        <service
             android:name=".ClashXVpnService"
+            android:process=":vpn"
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:exported="false"
             android:foregroundServiceType="specialUse">

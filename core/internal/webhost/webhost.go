@@ -12,12 +12,14 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const sessionCookieName = "clashx_session"
 
-const sessionLabel = "clashx-web-session-v1"
+const sessionLife = 30 * 24 * time.Hour
 
 type options struct {
 	Files         fs.FS
@@ -29,9 +31,20 @@ type options struct {
 }
 
 func sessionValue(loginSecret string) string {
+	return sessionUntil(loginSecret, time.Now().Add(sessionLife).Unix())
+}
+
+func sessionUntil(loginSecret string, expiry int64) string {
+	until := strconv.FormatInt(expiry, 10)
 	mac := hmac.New(sha256.New, []byte(loginSecret))
-	_, _ = mac.Write([]byte(sessionLabel))
-	return hex.EncodeToString(mac.Sum(nil))
+	_, _ = mac.Write([]byte("clashx-web-session-v2:" + until))
+	return until + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
+func validSession(value, secret string) bool {
+	part, _, ok := strings.Cut(value, ".")
+	until, err := strconv.ParseInt(part, 10, 64)
+	return ok && err == nil && until > time.Now().Unix() && constEq(value, sessionUntil(secret, until))
 }
 
 func constEq(a, b string) bool {
@@ -101,7 +114,6 @@ func sameOrigin(r *http.Request) bool {
 // newHandler serves the Flutter web build and reverse-proxies /api/* to the
 // loopback Mihomo controller, injecting the internal controller secret.
 func newHandler(opts options) http.Handler {
-	session := sessionValue(opts.LoginSecret)
 	coreAddr := opts.CoreAddr
 	subscriptions := opts.Subscriptions
 	if subscriptions == nil {
@@ -110,7 +122,7 @@ func newHandler(opts options) http.Handler {
 
 	cookieAuthorized := func(r *http.Request) bool {
 		c, err := r.Cookie(sessionCookieName)
-		return err == nil && constEq(c.Value, session)
+		return err == nil && validSession(c.Value, opts.LoginSecret)
 	}
 	tokenAuthorized := func(r *http.Request) bool {
 		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
@@ -166,6 +178,13 @@ func newHandler(opts options) http.Handler {
 			writeJSONError(w, http.StatusUnauthorized, "未登录或登录已过期，请使用启动日志中的登录链接访问")
 			return
 		}
+		if profiles || cookieAuth && !tokenAuth {
+			site := r.Header.Get("Sec-Fetch-Site")
+			if (site != "" && site != "same-origin" && site != "none") || (r.Header.Get("Origin") != "" && !sameOrigin(r)) {
+				writeJSONError(w, http.StatusForbidden, "已拒绝跨站请求")
+				return
+			}
+		}
 		if cookieAuth && !tokenAuth {
 			unsafeMethod := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
 			upgrade := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
@@ -175,13 +194,6 @@ func newHandler(opts options) http.Handler {
 			}
 		}
 		if profiles {
-			// Unlike public telemetry, even GET can disclose subscription tokens.
-			// Same-origin browser GETs do not necessarily carry an Origin header.
-			site := r.Header.Get("Sec-Fetch-Site")
-			if (site != "" && site != "same-origin" && site != "none") || (r.Header.Get("Origin") != "" && !sameOrigin(r)) {
-				writeJSONError(w, http.StatusForbidden, "已拒绝跨站请求")
-				return
-			}
 			if opts.Profiles == nil {
 				writeJSONError(w, http.StatusServiceUnavailable, "配置库不可用")
 				return
@@ -235,15 +247,17 @@ func newHandler(opts options) http.Handler {
 			staticHandler.ServeHTTP(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		if !constEq(candidate, opts.LoginSecret) {
 			http.Error(w, "登录链接无效或密钥不正确，请查看 Clash-X 启动日志中的最新登录链接。", http.StatusUnauthorized)
 			return
 		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     sessionCookieName,
-			Value:    session,
+			Value:    sessionValue(opts.LoginSecret),
 			Path:     "/",
-			MaxAge:   30 * 24 * 3600,
+			MaxAge:   int(sessionLife / time.Second),
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
 			Secure:   requestScheme(r) == "https",

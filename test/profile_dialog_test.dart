@@ -5,6 +5,7 @@ import 'package:clashx/domain/runtime_config.dart';
 import 'package:clashx/models/models.dart';
 import 'package:clashx/models/profile_catalog.dart';
 import 'package:clashx/services/profile_file_picker.dart';
+import 'package:clashx/services/key_value_store.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/theme/cx_theme.dart';
@@ -64,14 +65,15 @@ class _Controller extends AppController {
 
   @override
   Future<String> commitWebProfile(ProfileChange change, Profile? active) async {
-    if (change.apply) await applyActiveProfile();
+    if (change.apply) await applyActiveProfile(active, ([publish]) async {});
     return '${int.parse(change.revision) + 1}';
   }
 
   @override
-  Future<void> applyActiveProfile() async {
+  Future<void> applyActiveProfile(Profile? active, ProfileCommit commit) async {
     reloads++;
     await applying?.future;
+    await commit();
   }
 
   @override
@@ -114,6 +116,16 @@ Future<_Controller> _mount(
     ..loaded = true;
   if (target == CoreTarget.web) c.seedWebProfiles();
   addTearDown(c.dispose);
+  await _showShell(tester, c, target, dark: dark);
+  return c;
+}
+
+Future<void> _showShell(
+  WidgetTester tester,
+  AppController c,
+  CoreTarget target, {
+  bool dark = false,
+}) async {
   final shell = switch (target) {
     CoreTarget.android => const MobileShell(),
     CoreTarget.desktop => const DesktopShell(style: DesktopStyle.windows),
@@ -129,7 +141,6 @@ Future<_Controller> _mount(
     ),
   );
   await tester.pumpAndSettle();
-  return c;
 }
 
 Future<void> _openPalette(WidgetTester tester, AppController c) async {
@@ -142,11 +153,35 @@ Future<void> _openPalette(WidgetTester tester, AppController c) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _paletteCommand(
+  WidgetTester tester,
+  AppController c,
+  String name,
+) async {
+  await _openPalette(tester, c);
+  await tester.enterText(find.byType(TextField).last, name);
+  await tester.pumpAndSettle();
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+  await tester.pumpAndSettle();
+}
+
 Future<void> _editFromPalette(WidgetTester tester, AppController c) async {
   await _openPalette(tester, c);
   await tester.enterText(find.byType(TextField).last, '编辑');
   await tester.pumpAndSettle();
   await _tap(tester, '编辑配置');
+}
+
+Future<void> _back(WidgetTester tester, CoreTarget target) async {
+  switch (target) {
+    case CoreTarget.android:
+      await tester.binding.handlePopRoute();
+    case CoreTarget.desktop:
+      await tester.tap(find.text('返回'));
+    case CoreTarget.web:
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  }
+  await tester.pumpAndSettle();
 }
 
 Finder _profileMenu(String id) => find.descendant(
@@ -628,20 +663,125 @@ void main() {
     );
   }
 
-  testWidgets('the YAML editor protects the submitted text during a reload', (
+  for (final target in CoreTarget.values) {
+    testWidgets('$target back protects only modified YAML', (tester) async {
+      final c = await _mount(tester, target);
+      c.openEditor('test');
+      await tester.pumpAndSettle();
+      final editor = c.editorSession;
+      await tester.enterText(find.byType(TextField), _replacement);
+      await _back(tester, target);
+      expect(find.text('放弃未保存的修改？'), findsOneWidget);
+      expect(c.editorSession, same(editor));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileDialog), findsNothing);
+      expect(find.text(_replacement), findsOneWidget);
+
+      switch (target) {
+        case CoreTarget.android:
+          await tester.tap(find.byTooltip('返回'));
+        case CoreTarget.desktop:
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        case CoreTarget.web:
+          await tester.tapAt(const Offset(5, 5));
+      }
+      await tester.pumpAndSettle();
+      await _tap(tester, '放弃修改');
+      expect(c.editorSession, isNull);
+      expect(c.activeProfile.rawYaml, _raw);
+      expect(c.reloads, 0);
+
+      c.openEditor('test');
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), _replacement);
+      await tester.enterText(find.byType(TextField), _raw);
+      await _back(tester, target);
+      expect(c.editorSession, isNull);
+      expect(find.byType(ProfileDialog), findsNothing);
+    });
+
+    testWidgets('$target cannot dismiss or replace a saving editor', (
+      tester,
+    ) async {
+      final c = await _mount(tester, target);
+      c.openEditor('test');
+      await tester.pumpAndSettle();
+      final editor = c.editorSession!;
+      await tester.enterText(find.byType(TextField), _replacement);
+      final pending = c.applying = Completer<void>();
+      await tester.tap(find.text('保存'));
+      await tester.pump();
+      expect(editor.saving, isTrue);
+      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
+      await tester.tap(find.text('保存中...'));
+      await _back(tester, target);
+      if (target == CoreTarget.web) await tester.tapAt(const Offset(5, 5));
+      if (target == CoreTarget.desktop) await tester.tap(find.text('日志'));
+      await tester.binding.handlePopRoute();
+      c.closeEditor(discard: true);
+      c.setTab('logs');
+      c.previewProfile('test');
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileDialog), findsNothing);
+      expect(c.editorSession, same(editor));
+      expect(c.activeTab, 'profiles');
+      expect(c.reloads, 1);
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(c.activeProfile.rawYaml, _replacement);
+      expect(c.editorSession, isNull);
+      expect(c.reloads, 1);
+    });
+  }
+
+  testWidgets('a Web save survives editor remount, failure and retry', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.web);
+    c.openEditor('test');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), _replacement);
+    final pending = c.applying = Completer<void>();
+    await _tap(tester, '保存');
+    await _showShell(tester, c, CoreTarget.desktop);
+    expect(find.text('保存中...'), findsOneWidget);
+    expect(find.text(_replacement), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
+    await _paletteCommand(tester, c, '前往 日志');
+    expect(c.activeTab, 'profiles');
+    expect(find.byType(ProfileDialog), findsNothing);
+    pending.completeError(const FormatException('无法加载配置'));
+    await tester.pumpAndSettle();
+    expect(c.editorHasChanges, isTrue);
+    expect(c.activeProfile.rawYaml, _raw);
+    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
+    c.applying = null;
+    await _tap(tester, '保存');
+    expect(c.editorSession, isNull);
+    expect(c.activeProfile.rawYaml, _replacement);
+    expect(c.reloads, 2);
+  });
+
+  testWidgets('a late text change stays editable after the submitted save', (
     tester,
   ) async {
     final c = await _mount(tester, CoreTarget.desktop);
-    c.openEditor(c.activeProfileId);
+    c.openEditor('test', rawDraft: _replacement);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), _replacement);
-    c.applying = Completer<void>();
-    await _tap(tester, '保存');
-    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
-    c.applying!.complete();
+    final pending = c.applying = Completer<void>();
+    await tester.tap(find.text('保存'));
+    tester.widget<TextField>(find.byType(TextField)).controller!.text = _raw;
+    await tester.pump();
+    pending.complete();
     await tester.pumpAndSettle();
     expect(c.activeProfile.rawYaml, _replacement);
+    expect(c.editorHasChanges, isTrue);
+    expect(find.text(_raw), findsOneWidget);
+    await _tap(tester, '保存');
+    expect(c.activeProfile.rawYaml, _raw);
     expect(c.editorSession, isNull);
+    expect(c.reloads, 2);
   });
 
   testWidgets(
@@ -667,6 +807,150 @@ void main() {
       expect(c.reloads, 1);
     },
   );
+
+  testWidgets(
+    'Ctrl/Cmd K and Escape target the topmost dialog, then the YAML editor',
+    (tester) async {
+      final c = await _mount(tester, CoreTarget.desktop);
+      await tester.pumpWidget(
+        CxMaterialApp(
+          dark: false,
+          home: AppScope(
+            controller: c,
+            child: const Material(child: AdaptiveShell()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      c.openEditor('test');
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), _replacement);
+      final modifier = defaultTargetPlatform == TargetPlatform.macOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      Future<void> shortcut() async {
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(modifier);
+        await tester.pumpAndSettle();
+      }
+
+      await shortcut();
+      expect(find.byType(CommandPaletteDialog), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(CommandPaletteDialog), findsNothing);
+      expect(find.byType(ProfileDialog), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('放弃修改'), findsOneWidget);
+      await shortcut();
+      expect(find.byType(CommandPaletteDialog), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileDialog), findsNothing);
+      expect(find.text(_replacement), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await _tap(tester, '放弃修改');
+      expect(c.editorSession, isNull);
+      await shortcut();
+      expect(find.byType(CommandPaletteDialog), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+    }),
+  );
+
+  testWidgets('sidebar and palette navigate only after confirmation', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.desktop);
+    c.openEditor('test', rawDraft: _replacement);
+    final editor = c.editorSession!;
+    await tester.pumpAndSettle();
+    c.setTab('logs');
+    c.closeEditor();
+    c.openEditor('test');
+    await c.deleteProfile('test');
+    expect(c.activeProfile.id, 'test');
+    expect(c.editorSession, same(editor));
+    expect(c.activeTab, 'profiles');
+    await _tap(tester, '日志');
+    expect(c.activeTab, 'profiles');
+    await _tap(tester, '取消');
+    expect(find.text(_replacement), findsOneWidget);
+    await _paletteCommand(tester, c, '前往 日志');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(c.editorSession, same(editor));
+    expect(c.activeTab, 'profiles');
+    await _paletteCommand(tester, c, '预览配置');
+    await _tap(tester, '放弃修改');
+    expect(c.editorSession?.readOnly, isTrue);
+    await _tap(tester, '日志');
+    expect(c.editorSession, isNull);
+    expect(c.activeTab, 'logs');
+    c.openEditor('test', rawDraft: _replacement);
+    await tester.pumpAndSettle();
+    await _paletteCommand(tester, c, '前往 日志');
+    await _tap(tester, '放弃修改');
+    expect(c.activeTab, 'logs');
+    expect(c.editorSession, isNull);
+    expect(c.activeProfile.rawYaml, _raw);
+    expect(c.reloads, 0);
+  });
+
+  testWidgets('a repeated or stale confirmation cannot discard a newer draft', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.web);
+    c.openEditor('test', rawDraft: _replacement);
+    await tester.pumpAndSettle();
+    final outside = tester
+        .widget<GestureDetector>(
+          find.byKey(const ValueKey('web-editor-barrier')),
+        )
+        .onTap!;
+    outside();
+    outside();
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileDialog), findsOneWidget);
+    c.closeEditor(discard: true);
+    c.openEditor('test', rawDraft: 'rules: []');
+    await tester.pumpAndSettle();
+    await _tap(tester, '放弃修改');
+    expect(find.byType(ProfileDialog), findsNothing);
+    expect(find.text('rules: []'), findsOneWidget);
+    expect(c.editorHasChanges, isTrue);
+    expect(c.reloads, 0);
+  });
+
+  testWidgets('a stale palette cannot act on a new editor or profile', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.desktop);
+    c.openEditor('test');
+    await tester.pumpAndSettle();
+    await _openPalette(tester, c);
+    c.openEditor('test', rawDraft: _replacement);
+    await tester.enterText(find.byType(TextField).last, '前往');
+    await tester.pumpAndSettle();
+    await _tap(tester, '前往 日志');
+    expect(c.activeTab, 'profiles');
+    expect(find.byType(ProfileDialog), findsNothing);
+    expect(find.text(_replacement), findsOneWidget);
+
+    await _openPalette(tester, c);
+    await tester.enterText(find.byType(TextField).last, '预览');
+    await tester.pumpAndSettle();
+    c.profiles = [];
+    await _tap(tester, '预览配置');
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ProfileDialog), findsNothing);
+    expect(find.text(_replacement), findsOneWidget);
+  });
 
   testWidgets('a palette upload cannot discard unsaved YAML', (tester) async {
     final c = await _mount(tester, CoreTarget.desktop);
@@ -813,7 +1097,7 @@ void main() {
   );
 
   testWidgets(
-    'editing an inactive card never selects it and backing out clears the file draft',
+    'backing out of an inactive profile requires discarding the uploaded draft',
     (tester) async {
       final c = await _mount(
         tester,
@@ -839,6 +1123,8 @@ void main() {
       expect(find.text(_replacement), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      expect(c.editorHasChanges, isTrue);
+      await _tap(tester, '放弃修改');
       expect(c.editorSession, isNull);
       expect(c.profiles.last.rawYaml, 'mode: rule');
       expect(c.profiles.last.name, '备用 2');

@@ -36,28 +36,58 @@ class Profile {
     'updatedAt': updatedAt.toIso8601String(),
   };
 
-  static Profile fromJson(Map<String, dynamic> json) => Profile(
-    id: json['id'] as String? ?? 'p_${DateTime.now().millisecondsSinceEpoch}',
-    name: json['name'] as String? ?? '未命名',
-    url: json['url'] as String? ?? '',
-    rawYaml: json['rawYaml'] as String? ?? '',
-    updatedAt:
-        DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? DateTime.now(),
-  );
-
-  static String encodeList(List<Profile> profiles) =>
-      jsonEncode(profiles.map((p) => p.toJson()).toList());
-
-  static List<Profile> decodeList(String raw) {
-    try {
-      final list = jsonDecode(raw) as List<dynamic>;
-      return list
-          .whereType<Map>()
-          .map((e) => Profile.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-    } catch (_) {
-      return [];
+  static Profile fromJson(Map<String, dynamic> json) {
+    if (json
+        case {
+          'id': String id,
+          'name': String name,
+          'url': String url,
+          'rawYaml': String raw,
+          'updatedAt': String timestamp,
+        }
+        when id.trim().isNotEmpty &&
+            name.trim().isNotEmpty &&
+            raw.trim().isNotEmpty) {
+      final updated = DateTime.tryParse(timestamp);
+      if (updated != null) {
+        return Profile(
+          id: id,
+          name: name,
+          url: url,
+          rawYaml: raw,
+          updatedAt: updated,
+        );
+      }
     }
+    throw const FormatException('配置记录格式错误');
+  }
+
+  static String encodeList(List<Profile> profiles) => jsonEncode(profiles);
+
+  /// Recovery view of legacy records. A library must also check [recover]'s
+  /// damage flag before allowing edits; a partial list is never a clean store.
+  static List<Profile> decodeList(String raw) {
+    final result = recover(jsonDecode(raw));
+    if (result.damaged && result.profiles.isEmpty) {
+      throw const FormatException('配置列表损坏');
+    }
+    return result.profiles;
+  }
+
+  static ({List<Profile> profiles, bool damaged}) recover(Object? entries) {
+    if (entries is! List) throw const FormatException('配置列表格式错误');
+    final profiles = <Profile>[];
+    final ids = <String>{};
+    for (final entry in entries) {
+      if (entry is! Map<String, dynamic>) continue;
+      try {
+        final profile = fromJson(entry);
+        if (ids.add(profile.id)) profiles.add(profile);
+      } on FormatException {
+        // Keep other readable records available for manual recovery.
+      }
+    }
+    return (profiles: profiles, damaged: profiles.length != entries.length);
   }
 }
 
@@ -297,6 +327,16 @@ class CoreException implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// The platform confirmed that the native core is no longer running.
+class CoreStopped extends CoreException {
+  CoreStopped(super.message);
+}
+
+/// Startup cannot succeed by retrying the same executable and configuration.
+class CoreStartupRejected extends CoreException {
+  CoreStartupRejected(super.message);
 }
 
 class InstalledApp {

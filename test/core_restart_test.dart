@@ -2,6 +2,7 @@
 library;
 
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:clashx/services/platform_adapter.dart';
 import 'package:clashx/state/app_controller.dart';
@@ -41,7 +42,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
 
-    final controller = AppController();
+    // Keep the real core and supervisor, but do not probe external exit-IP services.
+    final controller = AppController()..setForeground(false);
     addTearDown(() async {
       await controller.shutdown();
       controller.dispose();
@@ -75,13 +77,54 @@ proxies:
 $starterRawYaml
 ''',
     );
+    await controller.fetchProxies();
     await waitFor(
       () => controller.proxyGroups.isNotEmpty,
       reason: 'profile applied to running core',
     );
 
-    // The supervisor restarts the core automatically if it crashes.
     final firstPid = controller.coreProcessPid;
+    final subscription = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => subscription.close(force: true));
+    var reply = starterRawYaml;
+    subscription.listen((request) async {
+      request.response.headers.contentType = ContentType(
+        'text',
+        'plain',
+        charset: 'utf-8',
+      );
+      request.response.write(reply);
+      await request.response.close();
+    });
+    await controller.addUrlProfile(
+      name: 'Fixture',
+      url: 'http://127.0.0.1:${subscription.port}/sub',
+    );
+    final active = controller.activeProfileId;
+    final good = controller.activeProfile.rawYaml;
+    expect(good, starterRawYaml.trim());
+    final file = File('${tempDir.path}/profiles-v2.json');
+    final saved = await file.readAsBytes();
+    if (!Platform.isWindows) expect((await file.stat()).mode & 0x3f, 0);
+    reply = jsonEncode({'code': 403, 'message': 'expired'});
+    expect(await controller.updateProfile(active), isFalse);
+    expect(controller.activeProfile.rawYaml, good);
+    expect(await file.readAsBytes(), saved);
+    expect(controller.coreProcessPid, firstPid);
+    await controller.fetchProxies();
+    expect(controller.proxyGroups.map((group) => group.name), contains('默认代理'));
+    if (Platform.isLinux) {
+      final args = (await File(
+        '/proc/$firstPid/cmdline',
+      ).readAsString()).split('\x00');
+      expect(args, isNot(contains('--secret')));
+      expect(args, contains('--secret-file'));
+      expect(
+        await File(args[args.indexOf('--secret-file') + 1]).exists(),
+        isFalse,
+      );
+    }
+    // The supervisor restarts the core automatically if it crashes.
     expect(firstPid, isNotNull);
     Process.killPid(firstPid!, ProcessSignal.sigkill);
     await waitFor(

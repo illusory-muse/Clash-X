@@ -27,15 +27,6 @@ class CoreLauncher {
       );
     }
     final android = target == CoreTarget.android;
-    final data = await PlatformAdapter.appDataDir();
-    final regularHome = p.join(data, 'core');
-    final separate = elevated && !PlatformAdapter.elevatedUsesSameHome;
-    final home = separate ? p.join(data, 'core-elevated') : regularHome;
-    final path = separate
-        ? p.join(data, 'runtime-elevated.yaml')
-        : p.join(home, 'runtime.yaml');
-    await PlatformAdapter.ensureDir(home);
-
     final native = android ? await AndroidVpnBridge.connection() : null;
     final existing = native?.connection;
     if (existing != null) {
@@ -45,10 +36,9 @@ class CoreLauncher {
           secret: existing.secret,
         ),
         mixedPort: existing.mixedPort,
-        runtimePath: path,
         settings: settings,
         attached: true,
-        vpnRequested: native!.requested,
+        lease: native!.lease,
       );
     }
     final configuredMixedPort = runtimeMixedPort(profile);
@@ -65,25 +55,33 @@ class CoreLauncher {
       isAndroid: android,
       mixedPort: mixedPort,
     );
-    await PlatformAdapter.writeText(path, yaml);
     final random = Random.secure();
     final secret = List.generate(
       24,
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
-    final api = MihomoApi(baseUrl: 'http://127.0.0.1:$port', secret: secret);
+    MihomoApi connect() =>
+        MihomoApi(baseUrl: 'http://127.0.0.1:$port', secret: secret);
     if (android) {
       return AndroidCoreSession(
-        api,
+        connect(),
         mixedPort: mixedPort,
         configuredMixedPort: configuredMixedPort,
-        vpnRequested: native!.requested,
-        runtimePath: path,
+        lease: native!.lease,
+        initialYaml: yaml,
         settings: settings,
       );
     }
+    final data = await PlatformAdapter.appDataDir();
+    final regularHome = p.join(data, 'core');
+    final separate = elevated && !PlatformAdapter.elevatedUsesSameHome;
+    final home = separate ? p.join(data, 'core-elevated') : regularHome;
+    final path = separate
+        ? p.join(data, 'runtime-elevated.yaml')
+        : p.join(home, 'runtime.yaml');
+    await PlatformAdapter.writeText(path, yaml);
     return DesktopCoreSession(
-      api,
+      connect(),
       mixedPort: mixedPort,
       configuredMixedPort: configuredMixedPort,
       home: home,

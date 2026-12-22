@@ -7,6 +7,7 @@ import '../views/connections_view.dart';
 import '../app_scope.dart';
 import '../views/control_view.dart';
 import '../views/logs_view.dart';
+import '../views/profiles/profile_editor_dismissal.dart';
 import '../views/profiles/profile_editor_view.dart';
 import '../views/profiles_view.dart';
 import '../views/proxies_view.dart';
@@ -21,7 +22,8 @@ class MobileShell extends StatelessWidget {
     final cx = context.cx;
     final c = AppScope.of(context);
     final profile = c.editingProfile;
-    final editing = profile != null;
+    final editor = c.editorSession;
+    final editing = profile != null && editor != null;
     final currentTab = _currentMobileTab(c);
     final toolSubpage =
         c.activeTab == 'connections' ||
@@ -34,7 +36,7 @@ class MobileShell extends StatelessWidget {
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (editing) {
-          c.closeEditor();
+          dismissProfileEditor(context, c, editor);
           return;
         }
         if (c.mobileSearchOpen) {
@@ -52,13 +54,13 @@ class MobileShell extends StatelessWidget {
         body: SafeArea(
           bottom: false,
           child: CxPageSwitcher(
-            pageKey: c.editorSession ?? 'shell',
+            pageKey: editor ?? 'shell',
             order: editing ? 100 : 0,
             child: editing
                 ? ProfileEditorView(
                     controller: c,
                     profile: profile,
-                    session: c.editorSession!,
+                    session: editor,
                     isMobile: true,
                   )
                 : _buildShellContent(context, c, currentTab),
@@ -108,7 +110,7 @@ class MobileShell extends StatelessWidget {
           child: _MobileBottomNav(
             key: const ValueKey('mobile-bottom-nav'),
             currentTab: currentTab,
-            onSelect: c.setTab,
+            onSelect: (tab) => selectTab(context, c, tab),
           ),
         ),
       ],

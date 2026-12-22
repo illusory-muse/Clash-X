@@ -6,6 +6,7 @@ import '../../theme/cx_theme.dart';
 import '../../utils/format.dart';
 import '../app_scope.dart';
 import '../widgets/app_logo.dart';
+import '../views/profiles/profile_editor_dismissal.dart';
 import '../views/profiles/web_profile_editor_modal.dart';
 import '../widgets/common.dart';
 import 'wide_content.dart';
@@ -29,7 +30,7 @@ class WebShell extends StatelessWidget {
             icon: icon,
             label: label,
             active: c.activeTab == tab,
-            onTap: () => c.setTab(tab),
+            onTap: () => selectTab(context, c, tab),
           ),
       ],
     );
@@ -136,7 +137,9 @@ class WebShell extends StatelessWidget {
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1120),
-                    child: const SizedBox.expand(child: WideContent()),
+                    child: const SizedBox.expand(
+                      child: WideContent(modalEditor: true),
+                    ),
                   ),
                 ),
         ),

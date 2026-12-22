@@ -1,34 +1,39 @@
 package com.clashx.app
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
-import android.os.ResultReceiver
-import com.clashx.core.NativeCore
+import android.system.Os
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.io.FileInputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
+import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** The same service runs a local core or a foreground VPN, never both. */
+/** One serial owner for native start/stop, files, applied routing policy and UI leases. */
 class ClashXVpnService : VpnService() {
-    @Volatile
-    private var stopping = false
-
+    @Volatile private var stopping = false
     private var traffic: VpnTrafficMonitor? = null
+    private var tunnel: ParcelFileDescriptor? = null
+    private var engine: EngineBinding? = null
+    private val retry = Handler(Looper.getMainLooper())
+    private var failures = 0
+    private var lastLaunch = 0L
     private val networkRefreshQueued = AtomicBoolean(false)
     private lateinit var notifications: VpnNotificationController
     private lateinit var networkMonitor: NetworkChangeMonitor
-
     private val home by lazy { File(filesDir, "ClashX/core") }
-    private val config by lazy { File(home, "runtime.yaml") }
+    private val publication by lazy { ProfilePublication(this) }
+    private lateinit var config: File
     private lateinit var endpoint: CoreEndpoint
-    private lateinit var plan: VpnPlan
 
     override fun onCreate() {
         super.onCreate()
@@ -38,124 +43,249 @@ class ClashXVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Android starts an Always-on VPN with SERVICE_INTERFACE or an empty intent.
-        // A sticky service restart after process death can also have a null intent.
+        // Sticky process restart, Always-on and empty system intents all use
+        // the last committed policy. A Flutter launch only carries a ticket.
         val action = intent?.action ?: SERVICE_INTERFACE
         val restore = action == SERVICE_INTERFACE
-        val startVpn = restore || action == ACTION_VPN_ON
-        @Suppress("DEPRECATION")
-        val receiver = intent?.getParcelableExtra<ResultReceiver>(CoreCommandResult.EXTRA)
-        if (startVpn) {
+        val foreground = restore || action == ACTION_VPN_ON
+        if (foreground) {
             try {
                 notifications.startConnecting()
-            } catch (e: RuntimeException) {
-                CoreCommandResult.complete(receiver, "无法启动 VPN 前台服务：${e.message}")
-                // A failed startForeground must clear this FGS launch timeout.
+            } catch (_: RuntimeException) {
+                if (intent != null) CoreCommandResult.deliver(intent, null)
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
         }
+        if (!restore && intent != null && CoreCommandResult.deliver(intent, this)) {
+            return if (foreground) START_STICKY else START_NOT_STICKY
+        }
+        val epoch = VpnPlan.epoch.get()
         operations.execute {
-            val error = try {
-                when {
-                    stopping -> "内核服务已停止"
-                    restore -> restoreVpn()
-                    else -> executeCommand(action, requireNotNull(intent))
-                }
-            } catch (failure: LinkageError) {
-                val message = "加载原生内核失败：${failure.message}"
-                CoreRuntime.current = CoreRuntime(error = message)
-                message
-            }
-            if (!stopping && !CoreRuntime.current.running) {
-                notifications.hide()
-                stopSelf(startId)
-            }
-            CoreCommandResult.complete(receiver, error)
-        }
-        return if (startVpn) START_STICKY else START_NOT_STICKY
-    }
-
-    private fun restoreVpn(): String? {
-        if (CoreRuntime.current.vpnActive) return null
-        val saved = VpnPlan.load(this)
-        if (saved == null || !config.isFile || prepare(this) != null) {
-            notifications.hide()
-            return "没有可恢复的 VPN 配置或授权"
-        }
-        plan = saved
-        if (!CoreRuntime.current.running) {
             try {
-                endpoint = saved.newEndpoint()
-            } catch (e: java.io.IOException) {
-                CoreRuntime.current = CoreRuntime(error = "分配本地控制端口失败")
-                return CoreRuntime.current.error
+                if (restore && !stopping && epoch == VpnPlan.epoch.get() && CoreRuntime.current.plan == null) {
+                    val plan = VpnPlan.load(this)
+                    if (plan != null) restore(plan, epoch)
+                }
+            } catch (error: Exception) {
+                warn((error as? Failure)?.message ?: "恢复 VPN 失败，请重新连接")
+            } catch (_: LinkageError) {
+                warn("加载原生内核失败")
+            } finally {
+                settle(startId)
             }
         }
-        return restart(true)
+        return if (foreground) START_STICKY else START_NOT_STICKY
     }
 
-    private fun executeCommand(action: String, intent: Intent): String? {
-        val controller = intent.getStringExtra(EXTRA_CONTROLLER)
-        val current = CoreRuntime.current
-        if (current.endpoint != null && current.endpoint.controller != controller) {
-            return "内核会话已更换，请重新连接"
+    private fun settle(startId: Int? = null) {
+        if (stopping) return
+        val state = CoreRuntime.current
+        if (state.service !== this || state.plan == null) notifications.hide()
+        if (state.service !== this) {
+            if (startId == null) stopSelf() else stopSelf(startId)
         }
-        when (action) {
-            ACTION_STOP -> {
-                VpnPlan.disable(this)
+    }
+
+    private fun warn(message: String) {
+        val state = CoreRuntime.current
+        if (state.service == null || state.service === this) {
+            CoreRuntime.current = CoreRuntime(state.service, state.endpoint, state.plan, message, state.epoch)
+        }
+    }
+
+    private fun requireCurrent(epoch: Long) {
+        if (stopping || epoch != VpnPlan.epoch.get()) throw Failure("内核或 VPN 授权状态已更改")
+    }
+
+    private fun restore(plan: VpnPlan, epoch: Long) {
+        requireCurrent(epoch)
+        if (prepare(this) != null) {
+            turnOff(disable(this), stop = false)
+            throw Failure("VPN 授权已撤销，请手动开启")
+        }
+        publication.recover()
+        val saved = File(home, plan.file)
+        if (!saved.isFile) throw Failure("无法读取已保存的 VPN 配置，请手动开启")
+        if (CoreRuntime.current.endpoint == null) {
+            endpoint = plan.newEndpoint()
+            config = saved
+        } else if (config != saved || endpoint.mixedPort != plan.mixedPort) {
+            throw Failure("本地配置与 VPN 恢复配置不同，请手动开启")
+        }
+        transition(plan, epoch, persist = false)
+    }
+
+    // A temporary local fallback must not publish a different YAML over the
+    // snapshot still referenced by Android's Always-on recovery intent.
+    private fun writableConfig(): File {
+        val saved = VpnPlan.load(this)
+        if (CoreRuntime.current.plan != null || saved == null) {
+            return if (::config.isInitialized) config else File(home, VpnPlan.PRIMARY)
+        }
+        return File(home, if (saved.file == VpnPlan.PRIMARY) VpnPlan.ALTERNATE else VpnPlan.PRIMARY)
+    }
+
+    private inline fun stage(yaml: String, apply: (File) -> Unit) {
+        require(yaml.isNotBlank())
+        home.mkdirs()
+        val candidate = File.createTempFile(".runtime-", ".tmp", home)
+        try {
+            candidate.outputStream().use {
+                it.write(yaml.toByteArray())
+                it.fd.sync()
+            }
+            apply(candidate)
+        } finally {
+            candidate.delete()
+        }
+    }
+
+    private fun publish(candidate: File, target: File) {
+        Os.rename(candidate.absolutePath, target.absolutePath)
+        config = target
+    }
+
+    private fun startLocal(call: MethodCall, epoch: Long) {
+        requireCurrent(epoch)
+        endpoint = CoreEndpoint(call.argument<String>("controller")!!, call.argument<String>("secret")!!,
+            call.argument<Int>("mixedPort")!!)
+        val target = writableConfig()
+        val warning = CoreRuntime.current.error
+        stage(call.argument<String>("yaml")!!) { candidate ->
+            CoreRuntime.current = CoreRuntime(this, epoch = epoch)
+            try {
+                startNative(null, candidate, epoch)
+                requireCurrent(epoch)
+                publish(candidate, target)
+                CoreRuntime.current = CoreRuntime(this, endpoint, error = warning, epoch = epoch)
+            } catch (failure: Exception) {
+                stopNative()
+                CoreRuntime.current = CoreRuntime(error = "启动本地内核失败")
+                throw failure
+            }
+        }
+    }
+
+    /** Hot changes never replace the tunnel or apply Flutter's next profile
+     * during a mode-only update. Go rolls a rejected live reload back itself. */
+    private fun mutate(call: MethodCall, epoch: Long) {
+        val previous = config.readText()
+        val mode = if (call.method == "setMode") call.argument<String>("mode")!! else null
+        // encodeRuntimeYaml emits exactly one unindented, plain mode scalar.
+        val field = if (mode != null) MODE.findAll(previous).singleOrNull()
+            ?: throw Failure("运行时配置缺少有效的模式") else null
+        val next = if (field == null) call.argument<String>("yaml")!!
+            else previous.replaceRange(field.groups[1]!!.range, mode!!)
+        if (mode != null && next == previous) return
+        val target = writableConfig()
+        stage(next) { candidate ->
+            requireCurrent(epoch)
+            if (mode == null && next != previous) {
+                val error = engine!!.reload(candidate)
+                if (!error.isNullOrEmpty()) {
+                    throw Failure(if (error == ROLLBACK_FAILED) error else "配置重载失败，未应用")
+                }
+            }
+            try {
+                if (mode != null) endpoint.setMode(mode)
+                requireCurrent(epoch)
+                if (mode != null) publish(candidate, target) else {
+                    publication.publish(requireNotNull(call.argument<String>("catalogPath")), candidate, target)
+                    config = target
+                }
+            } catch (cause: Exception) {
+                try {
+                    if (field != null) endpoint.setMode(field.groupValues[1])
+                    else check(engine!!.reload(config).isNullOrEmpty())
+                } catch (_: Exception) {
+                    throw Failure(ROLLBACK_FAILED)
+                }
+                val detail = when (cause) {
+                    is android.system.ErrnoException -> "系统错误 ${cause.errno}"
+                    is IllegalArgumentException -> "暂存文件无效"
+                    else -> "请检查存储空间和权限"
+                }
+                throw Failure(if (mode != null) "切换模式失败" else "保存运行时配置失败：$detail")
+            }
+        }
+    }
+
+    private fun switchPlan(call: MethodCall, epoch: Long) {
+        val previous = CoreRuntime.current.plan
+        if (call.method == "refreshRules" && previous == null) throw Failure("VPN 已关闭，未更新分应用代理")
+        val mode = requireNotNull(call.argument<String>("perAppMode"))
+        val packages = requireNotNull(call.argument<List<String>>("packages")).toSet()
+        val plan = VpnPlan(endpoint.mixedPort, mode, packages, config.name)
+        if (previous != null && previous.mode == mode && previous.packages == packages) return
+        if (prepare(this) != null) {
+            turnOff(disable(this), stop = false)
+            throw Failure("VPN 授权已撤销，请手动开启")
+        }
+        transition(plan, epoch, persist = true)
+    }
+
+    /** Change only the VPN shell. Failed edits first restore the exact old
+     * policy; never widen a failed whitelist to all applications. */
+    private fun transition(plan: VpnPlan, epoch: Long, persist: Boolean) {
+        requireCurrent(epoch)
+        val before = CoreRuntime.current.plan
+        CoreRuntime.current = CoreRuntime(this, epoch = epoch)
+        try {
+            startNative(plan, config, epoch)
+            if (persist) plan.save(this, epoch)
+            requireCurrent(epoch)
+            CoreRuntime.current = CoreRuntime(this, endpoint, plan, epoch = epoch)
+        } catch (_: Exception) {
+            var reason = "VPN 启动或保存失败"
+            if (before != null && !stopping && epoch == VpnPlan.epoch.get()) {
+                try {
+                    startNative(before, config, epoch)
+                    CoreRuntime.current = CoreRuntime(this, endpoint, before, epoch = epoch)
+                } catch (_: Exception) {
+                    reason += "；恢复原 VPN 策略失败"
+                }
+            }
+            if (CoreRuntime.current.plan == null) {
+                reason += "；VPN 未开启，请手动重试"
+                fallback(reason)
+            }
+            throw Failure(reason)
+        }
+    }
+
+    private fun fallback(warning: String?) {
+        val epoch = VpnPlan.epoch.get()
+        CoreRuntime.current = CoreRuntime(this, epoch = epoch)
+        try {
+            startNative(null, config, epoch)
+            CoreRuntime.current = CoreRuntime(this, endpoint, error = warning, epoch = epoch)
+        } catch (_: Exception) {
+            stopNative()
+            val message = (warning?.plus("；") ?: "") + "恢复本地内核失败"
+            CoreRuntime.current = CoreRuntime(error = message)
+            throw Failure(message)
+        }
+    }
+
+    private fun turnOff(disabled: Future<Boolean>, stop: Boolean) {
+        try {
+            if (stop) {
                 stopNative()
                 CoreRuntime.current = CoreRuntime()
-                return null
+            } else if (CoreRuntime.current.plan != null) {
+                fallback(null)
+            } else if (CoreRuntime.current.endpoint != null) {
+                CoreRuntime.current = CoreRuntime(this, endpoint)
             }
-            ACTION_START_CORE -> {
-                if (current.vpnActive) return "VPN 正在运行，请重新连接"
-                endpoint = CoreEndpoint(
-                    requireNotNull(controller),
-                    requireNotNull(intent.getStringExtra(EXTRA_SECRET)),
-                    intent.getIntExtra(EXTRA_MIXED_PORT, 0),
-                )
-            }
-            ACTION_VPN_ON -> {
-                if (current.endpoint == null) return "内核服务已停止"
-                plan = VpnPlan(
-                    endpoint.mixedPort,
-                    requireNotNull(intent.getStringExtra(EXTRA_PER_APP_MODE)),
-                    requireNotNull(intent.getStringArrayListExtra(EXTRA_PACKAGES)),
-                )
-            }
-            ACTION_VPN_OFF -> {
-                VpnPlan.disable(this)
-                if (!current.running) return null
-            }
-            else -> return "未知内核操作"
-        }
-        return restart(action == ACTION_VPN_ON)
-    }
-
-    private fun restart(useVpn: Boolean): String? {
-        CoreRuntime.current = CoreRuntime(running = true)
-        try {
-            startNative(useVpn)
-            if (useVpn) plan.save(this)
-            return null
-        } catch (failure: Exception) {
-            var message = failure.message ?: failure.toString()
-            if (useVpn) {
-                try {
-                    // Report the VPN error to this command only. The replacement
-                    // local core must remain healthy on subsequent status polls.
-                    startNative(false)
-                    return message
-                } catch (rollback: Exception) {
-                    message += "；恢复本地内核失败：${rollback.message}"
-                }
-            }
-            stopNative()
-            CoreRuntime.current = CoreRuntime(error = message)
-            return message
         } finally {
-            if (!stopping && !CoreRuntime.current.vpnActive) notifications.hide()
+            try {
+                disabled.getChecked()
+            } catch (failure: Failure) {
+                // The Activity might be gone before it can display the error.
+                warn(requireNotNull(failure.message))
+                throw failure
+            }
         }
     }
 
@@ -163,145 +293,143 @@ class ClashXVpnService : VpnService() {
         networkMonitor.stop()
         traffic?.close()
         traffic = null
-        NativeCore.stop()
+        retry.removeCallbacksAndMessages(null)
+        val old = engine
+        engine = null
+        try {
+            old?.close()
+        } finally {
+            tunnel?.close()
+            tunnel = null
+        }
     }
 
     private fun notifyNetworkChanged() {
-        if (stopping || !CoreRuntime.current.running) return
-        if (!networkRefreshQueued.compareAndSet(false, true)) return
+        if (stopping || !networkRefreshQueued.compareAndSet(false, true)) return
         operations.execute {
             networkRefreshQueued.set(false)
-            if (!stopping && CoreRuntime.current.running) {
-                NativeCore.onNetworkChanged()
-            }
-        }
-    }
-
-    /** Called from Go via JNI while the VPN TUN is active (CMFA resolver). */
-    @Suppress("unused")
-    fun resolvePackage(uid: Int): String {
-        if (uid <= 0) return ""
-        return try {
-            packageManager.getPackagesForUid(uid)?.firstOrNull().orEmpty()
-        } catch (_: Throwable) {
-            ""
-        }
-    }
-
-    /** Called from Go via JNI while the VPN TUN is active (CMFA resolver). */
-    @Suppress("unused")
-    fun resolveUid(protocol: Int, sourceIp: String, sourcePort: Int, targetIp: String, targetPort: Int): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1
-        if (sourceIp.isBlank() || targetIp.isBlank()) return -1
-        return try {
-            val cm = getSystemService(ConnectivityManager::class.java) ?: return -1
-            val source = InetSocketAddress(InetAddress.getByName(sourceIp), sourcePort)
-            val target = InetSocketAddress(InetAddress.getByName(targetIp), targetPort)
-            cm.getConnectionOwnerUid(protocol, source, target)
-        } catch (_: Throwable) {
-            -1
-        }
-    }
-
-    /** Underlying (non-VPN) system DNS servers for mihomo's `system` resolver. */
-    @Suppress("unused")
-    fun systemDns(): String {
-        return try {
-            val cm = getSystemService(ConnectivityManager::class.java) ?: return ""
-            val servers = LinkedHashSet<String>()
-            for (network in cm.allNetworks) {
-                val caps = cm.getNetworkCapabilities(network) ?: continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                val props = cm.getLinkProperties(network) ?: continue
-                for (addr in props.dnsServers) {
-                    val host = addr.hostAddress ?: continue
-                    if (host.isBlank() || host == "::1" || host.startsWith("127.")) continue
-                    servers.add(host)
+            if (!stopping && CoreRuntime.current.service === this && CoreRuntime.current.endpoint != null) {
+                try {
+                    engine?.networkChanged()
+                } catch (_: android.os.RemoteException) {
+                    // The binding's disconnect callback owns recovery.
                 }
             }
-            servers.joinToString(",")
-        } catch (_: Throwable) {
-            ""
         }
     }
 
-    private fun startNative(useVpn: Boolean) {
+    private fun startNative(plan: VpnPlan?, file: File, epoch: Long) {
+        requireCurrent(epoch)
         stopNative()
-        val fd = if (useVpn) establishTunnel() else 0
-        val error = NativeCore.start(
-            home.absolutePath,
-            config.absolutePath,
-            fd,
-            if (useVpn) this else null,
-            endpoint.controller,
-            endpoint.secret,
-        )
-        if (!error.isNullOrEmpty()) throw IllegalStateException(error)
-        val snapshot = CoreRuntime(running = true, endpoint = endpoint, vpnActive = useVpn)
-        CoreRuntime.current = snapshot
+        requireCurrent(epoch)
+        failures = 0
+        if (plan != null) tunnel = establishTunnel(plan)
+        launchEngine(file)
+        requireCurrent(epoch)
         networkMonitor.start()
-        if (useVpn) {
-            // Re-assert foreground after native success: an earlier queued OFF
-            // command may have hidden the notification while this ON waited.
+        if (plan != null) {
             notifications.startConnecting()
             traffic = VpnTrafficMonitor(endpoint.controller, endpoint.secret) { up, down ->
-                if (!stopping && CoreRuntime.current === snapshot) notifications.updateSpeed(up, down)
+                if (!stopping && CoreRuntime.current.plan === plan) notifications.updateSpeed(up, down)
             }.also { it.start() }
         }
     }
 
-    private fun establishTunnel(): Int {
+    private fun launchEngine(file: File) {
+        val binding = EngineBinding(this) { lost -> operations.execute { recoverEngine(lost) } }
+        engine = binding
+        lastLaunch = SystemClock.elapsedRealtime()
+        val error = binding.start(file, tunnel, endpoint)
+        if (!error.isNullOrEmpty()) throw Failure("内核启动失败，请检查配置和端口")
+    }
+
+    private fun recoverEngine(lost: EngineBinding) {
+        val current = CoreRuntime.current
+        if (stopping || current.service !== this || engine !== lost || current.endpoint == null) return
+        if (current.epoch != VpnPlan.epoch.get()) return
+        lost.close()
+        engine = null
+        if (SystemClock.elapsedRealtime() - lastLaunch > 60_000) failures = 0
+        if (current.plan == null) {
+            stopNative()
+            CoreRuntime.current = CoreRuntime(error = "本地内核已退出")
+            settle()
+            return
+        }
+        // Keep the OS-owned VPN network and original descriptor throughout a
+        // short engine restart. A retry cannot resurrect a revoked session.
+        CoreRuntime.current = CoreRuntime(this, plan = current.plan, epoch = current.epoch)
+        scheduleEngine(current)
+    }
+
+    private fun scheduleEngine(current: CoreRuntime) {
+        if (failures >= 3) {
+            stopNative()
+            CoreRuntime.current = CoreRuntime(error = "内核恢复失败，请手动重试")
+            settle()
+            return
+        }
+        val delay = 800L shl failures++
+        retry.postDelayed({
+            operations.execute {
+                if (stopping || CoreRuntime.current.service !== this || current.epoch != VpnPlan.epoch.get()) return@execute
+                try {
+                    launchEngine(config)
+                    requireCurrent(current.epoch)
+                    CoreRuntime.current = current
+                } catch (_: Exception) {
+                    engine?.close()
+                    engine = null
+                    if (!stopping && current.epoch == VpnPlan.epoch.get()) scheduleEngine(current)
+                }
+            }
+        }, delay)
+    }
+
+    private fun establishTunnel(plan: VpnPlan): ParcelFileDescriptor {
         val builder = Builder()
             .setSession("Clash-X")
             .setMtu(9000)
-            // Must match mihomo/sing-tun's derived inet4-address
-            // (dns.fake-ip-range 198.18.0.1/16 -> 198.18.0.1/30) and the
-            // DNS server address inside that subnet. A mismatched TUN
-            // subnet makes the stack drop packets / DNS replies.
+            // Must match the fixed fake-IP subnet used by mihomo/sing-tun.
             .addAddress("198.18.0.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("198.18.0.2")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
         builder.setBlocking(false)
         if (plan.mode == "whitelist") builder.addAllowedApplication(packageName)
         if (plan.mode != "all") {
             for (pkg in plan.packages) {
                 if (pkg == packageName) continue
                 try {
-                    if (plan.mode == "whitelist") {
-                        builder.addAllowedApplication(pkg)
-                    } else {
-                        builder.addDisallowedApplication(pkg)
-                    }
+                    if (plan.mode == "whitelist") builder.addAllowedApplication(pkg)
+                    else builder.addDisallowedApplication(pkg)
                 } catch (_: PackageManager.NameNotFoundException) {
                     // The selected app may have been uninstalled since the last launch.
                 }
             }
         }
-        val tunnel = builder.establish() ?: throw IllegalStateException("系统拒绝了 VPN 连接")
-        return tunnel.use {
-            check(it.fd > 2) { "VPN 文件描述符分配异常: fd=${it.fd}" }
-            it.detachFd()
-        }
+        return builder.establish() ?: throw Failure("系统拒绝了 VPN 连接")
     }
 
     override fun onRevoke() {
+        val disabled = disable(this)
         operations.execute {
-            VpnPlan.disable(this)
-            if (!stopping && CoreRuntime.current.vpnActive) restart(false)
+            try {
+                if (!stopping && CoreRuntime.current.service === this) turnOff(disabled, stop = false)
+                else disabled.getChecked()
+            } catch (error: Exception) {
+                warn((error as? Failure)?.message ?: "撤销 VPN 授权后恢复失败")
+            } finally {
+                settle()
+            }
         }
     }
 
     override fun onDestroy() {
         stopping = true
         notifications.hide()
-        // Native startup may still be parsing providers. Queue teardown ahead
-        // of the next service's commands without blocking Android's main thread.
         operations.execute {
-            if (CoreRuntime.current.running) {
+            if (CoreRuntime.current.service === this) {
                 stopNative()
                 CoreRuntime.current = CoreRuntime()
             }
@@ -309,33 +437,158 @@ class ClashXVpnService : VpnService() {
         super.onDestroy()
     }
 
+    private class Failure(message: String, val code: String = "core_command_failed") : Exception(message)
+
     companion object {
         private val operations = Executors.newSingleThreadExecutor()
-
-        // Keep descriptors 0/1/2 occupied for the lifetime of this process.
-        // sing-tun uses 0 as the sentinel for a missing VPN descriptor.
-        private val stdioKeepAlive = List(3) { FileInputStream("/dev/null") }
+        private val MODE = Regex("^mode: (rule|global|direct)$", RegexOption.MULTILINE)
+        private const val ROLLBACK_FAILED = "旧配置恢复失败，请重新连接内核"
+        private class Lease(val client: Long, val id: String = UUID.randomUUID().toString())
+        @Volatile private var owner: Lease? = null
 
         const val ACTION_START_CORE = "com.clashx.app.action.START_CORE"
         const val ACTION_VPN_ON = "com.clashx.app.action.VPN_ON"
-        const val ACTION_VPN_OFF = "com.clashx.app.action.VPN_OFF"
-        const val ACTION_STOP = "com.clashx.app.action.STOP_VPN"
-        internal fun connection(context: android.content.Context, reply: (Map<String, Any?>) -> Unit) {
-            operations.execute {
-                val endpoint = CoreRuntime.current.endpoint
-                reply(mapOf(
-                    "controller" to endpoint?.controller,
-                    "secret" to endpoint?.secret,
-                    "mixedPort" to endpoint?.mixedPort,
-                    "requested" to VpnPlan.requested(context),
-                ))
+
+        private fun owns(client: Long, call: MethodCall): Boolean {
+            val lease = owner ?: return false
+            return client == lease.client && lease.id == call.argument<String>("lease")
+        }
+
+        internal fun mayPrepare(client: Long, call: MethodCall): Boolean {
+            val state = CoreRuntime.current
+            return owns(client, call) && state.endpoint != null && state.plan == null &&
+                state.endpoint.controller == call.argument<String>("controller") &&
+                call.argument<Number>("epoch")?.toLong() == VpnPlan.epoch.get()
+        }
+
+        private fun disable(context: Context) = VpnPlan.disable(context.applicationContext)
+
+        private fun Future<Boolean>.getChecked() {
+            if (!runCatching { get() }.getOrDefault(false)) {
+                throw Failure("无法保存 VPN 关闭状态，请重试")
             }
         }
 
-        const val EXTRA_MIXED_PORT = "mixedPort"
-        const val EXTRA_CONTROLLER = "controller"
-        const val EXTRA_SECRET = "secret"
-        const val EXTRA_PER_APP_MODE = "perAppMode"
-        const val EXTRA_PACKAGES = "packages"
+        private fun superseded(): Nothing = throw Failure("Android 内核已由其他界面接管", "session_superseded")
+
+        /** Fence the old UI before its next OFF can touch durable intent. The
+         * queue completes already admitted work (including OFF) before returning
+         * an endpoint to a new UI. Never hold this lock while calling Android,
+         * running Go, waiting for disk, or replying to a client. */
+        @Synchronized
+        internal fun dispatch(context: Context, client: Long, call: MethodCall, result: MethodChannel.Result) {
+            val method = call.method
+            val attach = method == "getCoreConnection"
+            val lease = if (attach && client >= (owner?.client ?: 0)) {
+                Lease(client).also { owner = it }
+            } else null
+            val off = method == "stopVpn" || method == "setVpnEnabled" && call.argument<Boolean>("enabled") == false
+            val address = CoreRuntime.current.endpoint?.controller
+            val disabled = if (off && owns(client, call) &&
+                (address == null || address == call.argument<String>("controller")) &&
+                (method == "stopVpn" || call.argument<Number>("epoch")?.toLong() == VpnPlan.epoch.get())) {
+                disable(context)
+            } else null
+            operations.execute {
+                try {
+                    if (method == "syncCatalog") {
+                        ProfilePublication(context).recover()
+                        result.success(true)
+                    } else if (attach) {
+                        if (lease == null || owner !== lease) superseded()
+                        result.success(attach(context, lease))
+                    } else {
+                        if (owner == null) throw Failure("内核服务已停止", "core_stopped")
+                        if (disabled == null && !owns(client, call)) superseded()
+                        if (off && disabled == null) throw Failure("内核或 VPN 授权状态已更改")
+                        if (method == "getVpnState") {
+                            result.success(CoreRuntime.current.toMap(owner?.id))
+                        } else {
+                            command(context, call, disabled)
+                            result.success(true)
+                        }
+                    }
+                } catch (error: Failure) {
+                    result.error(error.code, error.message, null)
+                } catch (_: Exception) {
+                    result.error("core_command_failed", "内核操作失败，请检查配置和存储空间", null)
+                } catch (_: LinkageError) {
+                    result.error("core_command_failed", "加载原生内核失败", null)
+                }
+            }
+        }
+
+        private fun attach(context: Context, lease: Lease): Map<String, Any?> {
+            if (CoreRuntime.current.service == null) {
+                ProfilePublication(context).recover()
+                val epoch = VpnPlan.epoch.get()
+                val plan = VpnPlan.load(context)
+                if (plan != null) {
+                    var service: ClashXVpnService? = null
+                    try {
+                        service = CoreCommandResult.start(context, true)
+                        service.restore(plan, epoch)
+                    } catch (error: Exception) {
+                        if (CoreRuntime.current.service == null) {
+                            CoreRuntime.current = CoreRuntime(error = (error as? Failure)?.message
+                                ?: "自动恢复 VPN 失败，请手动开启")
+                        }
+                    } finally {
+                        service?.settle()
+                    }
+                }
+            }
+            if (owner !== lease) superseded()
+            val endpoint = CoreRuntime.current.endpoint
+            if (CoreRuntime.current.service != null && endpoint == null) throw Failure("内核正在恢复", "core_stopped")
+            return mapOf("lease" to lease.id, "controller" to endpoint?.controller,
+                "secret" to endpoint?.secret, "mixedPort" to endpoint?.mixedPort)
+        }
+
+        private fun command(context: Context, call: MethodCall, disabled: Future<Boolean>?) {
+            val state = CoreRuntime.current
+            val method = call.method
+            if (state.endpoint != null && state.endpoint.controller != call.argument<String>("controller")) {
+                throw Failure("内核会话已更换", "core_stopped")
+            }
+            if (method == "startCore") {
+                if (state.service != null) throw Failure("内核已经启动，请重新连接", "core_stopped")
+                val epoch = VpnPlan.epoch.get()
+                val service = CoreCommandResult.start(context, false)
+                try {
+                    service.startLocal(call, epoch)
+                } finally {
+                    service.settle()
+                }
+                return
+            }
+            val service = state.service
+            if (service == null || service.stopping) {
+                disabled?.getChecked()
+                if (method == "stopVpn" && disabled != null) return
+                throw Failure("内核服务已停止", "core_stopped")
+            }
+            try {
+                if (disabled != null) {
+                    service.turnOff(disabled, stop = method == "stopVpn")
+                    return
+                }
+                if (state.endpoint == null) throw Failure("内核正在恢复")
+                val epoch = call.argument<Number>("epoch")?.toLong() ?: throw Failure("缺少内核操作版本")
+                service.requireCurrent(epoch)
+                when (method) {
+                    "applyConfig", "setMode" -> service.mutate(call, epoch)
+                    "refreshRules" -> service.switchPlan(call, epoch)
+                    "setVpnEnabled" -> {
+                        require(call.argument<Boolean>("enabled") == true)
+                        if (CoreCommandResult.start(context, true) !== service) throw Failure("内核会话已更换", "core_stopped")
+                        service.switchPlan(call, epoch)
+                    }
+                    else -> throw Failure("未知内核操作")
+                }
+            } finally {
+                service.settle()
+            }
+        }
     }
 }

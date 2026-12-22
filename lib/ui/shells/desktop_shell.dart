@@ -9,6 +9,7 @@ import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 import '../../utils/format.dart';
 import '../app_scope.dart';
+import '../views/profiles/profile_editor_dismissal.dart';
 import '../widgets/app_logo.dart';
 import '../widgets/common.dart';
 import 'wide_content.dart';
@@ -46,23 +47,26 @@ class DesktopShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     final sidebarWidth = style == DesktopStyle.windows ? 72.0 : 74.0;
+    // Linux software GL can present just the backdrop during a full-pane
+    // filter pass. These two panes sit over a smooth, static mesh only.
+    Widget pane(Color color, double blur, Widget child) =>
+        !kIsWeb && style == DesktopStyle.linux
+        ? ColoredBox(color: color, child: child)
+        : GlassBlur(color: color, blur: blur, child: child);
+
     return Row(
       children: [
         SizedBox(
           width: sidebarWidth - 1,
-          child: GlassBlur(
-            color: context.cx.glassSidebar,
-            blur: 32,
-            child: _Sidebar(style: style, controller: c),
+          child: pane(
+            context.cx.glassSidebar,
+            32,
+            _Sidebar(style: style, controller: c),
           ),
         ),
         Container(width: 1, color: context.cx.borderSoft),
         Expanded(
-          child: GlassBlur(
-            color: context.cx.glassContent,
-            blur: 22,
-            child: _ContentArea(style: style),
-          ),
+          child: pane(context.cx.glassContent, 22, _ContentArea(style: style)),
         ),
       ],
     );
@@ -104,7 +108,7 @@ class _Sidebar extends StatelessWidget {
                     label: label,
                     active: c.activeTab == tab,
                     style: style,
-                    onTap: () => c.setTab(tab),
+                    onTap: () => selectTab(context, c, tab),
                   ),
               ],
             ),

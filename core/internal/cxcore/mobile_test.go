@@ -47,7 +47,7 @@ rules: ["MATCH,DIRECT"]
 }
 
 func TestMobileRejectsEmptyAndNonMappingConfig(t *testing.T) {
-	for _, data := range []string{"", "  ", "# not a config\n", "null", "~", "{}", "[]", "rules: ["} {
+	for _, data := range []string{"", "  ", "# not a config\n", "null", "~", "{}", "[]", "rules: [", "mode: rule\n---\nmode: direct", "proxy-providers: {bad: {path: runtime-local.yaml}}"} {
 		if _, err := ParseMobileConfig([]byte(data), "127.0.0.1:9090", "test", 0); err == nil {
 			t.Errorf("accepted %q", data)
 		}
@@ -91,4 +91,50 @@ func TestMobileTunFailureIsReportedAndLocalCoreCanRecover(t *testing.T) {
 		t.Fatal("controller accepted an invalid secret")
 	}
 	waitVersion(t, port, "test")
+}
+
+func TestMobileServiceReloadKeepsEndpointAndPreviousConfiguration(t *testing.T) {
+	home := t.TempDir()
+	constant.SetHomeDir(home)
+	path := filepath.Join(home, "candidate.yaml")
+	constant.SetConfig(path)
+	port, mixed := freePort(t), freePort(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	initial := fmt.Sprintf("mixed-port: %d\nmode: rule\nrules: [\"MATCH,DIRECT\"]\n", mixed)
+	cfg, err := ParseMobileConfig([]byte(initial), addr, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyMobileConfig(cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(StopAll)
+	waitVersion(t, port, "test")
+	owner := currentController
+	replace := func(data string) error {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return ReloadMobileConfig(path)
+	}
+	if err := replace(fmt.Sprintf("mixed-port: %d\nmode: direct\ntun: {enable: true, file-descriptor: 71}\nrules: [\"MATCH,DIRECT\"]", mixed)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"rules: [", "mixed-port: 0\nmode: global", "mixed-port: 0\nproxy-providers: {a: {path: runtime.yaml}}"} {
+		if replace(bad) == nil {
+			t.Fatal("invalid reload accepted")
+		}
+	}
+	if resp, _ := controlRequest(t, "PATCH", "http://"+addr+"/configs", "test", []byte(`{"mode":"global"}`)); resp.StatusCode != 403 {
+		t.Fatal("direct config command accepted on Android")
+	}
+	if currentController != owner || listener.GetTunConf().Enable || owner.runtime.active.General.Mode.String() != "direct" || listener.GetPorts().MixedPort != mixed {
+		t.Fatal("mobile service or accepted runtime was lost")
+	}
+	waitVersion(t, port, "test")
+	if err := replace(initial); err != nil {
+		t.Fatal(err)
+	}
+	assertMixedBound(t, mixed)
 }

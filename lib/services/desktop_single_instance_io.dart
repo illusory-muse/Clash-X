@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'platform_adapter_io.dart';
+
 /// Ensures only one desktop instance runs. A second launch asks the primary
 /// instance to show its window and then exits.
 class DesktopSingleInstance {
@@ -18,16 +20,18 @@ class DesktopSingleInstance {
       !Platform.environment.containsKey('FLUTTER_TEST') &&
       (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
-  static File _lockFile() =>
-      File(p.join(Directory.systemTemp.path, 'clashx_desktop.lock'));
+  static late Directory _directory;
 
-  static File _portFilePath() =>
-      File(p.join(Directory.systemTemp.path, 'clashx_desktop.port'));
+  static File _portFilePath() => File(p.join(_directory.path, 'desktop.port'));
 
   static Future<bool> acquirePrimary() async {
     if (!_isDesktop) return true;
     try {
-      final raf = await _lockFile().open(mode: FileMode.append);
+      _directory = Directory(await PlatformAdapter.appDataDir());
+      await _directory.create(recursive: true);
+      final lock = File(p.join(_directory.path, 'desktop.lock'));
+      if (await Link(lock.path).exists()) return false;
+      final raf = await lock.open(mode: FileMode.append);
       try {
         await raf.lock(FileLock.exclusive);
       } on FileSystemException {
@@ -36,8 +40,8 @@ class DesktopSingleInstance {
       }
       _lock = raf;
       return true;
-    } catch (_) {
-      return true;
+    } on FileSystemException {
+      return false;
     }
   }
 
@@ -55,7 +59,7 @@ class DesktopSingleInstance {
       _server = server;
       final portFile = _portFilePath();
       _portFile = portFile;
-      await portFile.writeAsString('${server.port}', flush: true);
+      await PlatformAdapter.writeText(portFile.path, '${server.port}');
       server.listen((socket) async {
         try {
           final line = await _readLine(socket, const Duration(seconds: 2));

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../models/models.dart';
 import '../../services/key_value_store.dart';
+import '../../utils/serial_executor.dart';
 
 class SettingsStore {
   SettingsStore(this._storage);
@@ -22,5 +23,10 @@ class SettingsStore {
     }
   }
 
-  Future<void> save() => _storage.setString(_key, jsonEncode(value.toJson()));
+  final _writes = SerialExecutor();
+
+  Future<void> save() {
+    final snapshot = jsonEncode(value.toJson());
+    return _writes.run(() => _storage.setString(_key, snapshot));
+  }
 }

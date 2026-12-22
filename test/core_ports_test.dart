@@ -63,7 +63,7 @@ void main() {
           'controller': address,
           'secret': 'test-only',
           'mixedPort': 31891,
-          'requested': true,
+          'lease': 'test-lease',
         };
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));

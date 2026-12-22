@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -45,7 +46,8 @@ class _CxAppState extends State<CxApp> with WindowListener {
   final AppController _controller = AppController();
   final ValueNotifier<bool> _dark = ValueNotifier<bool>(false);
   bool _windowHookInstalled = false;
-  bool _quitting = false;
+  Future<bool>? _exit;
+  bool get _quitting => _exit != null;
   DesktopTrayService? _tray;
   Timer? _windowSizeTimer;
   late final AppLifecycleListener _lifecycle;
@@ -60,7 +62,14 @@ class _CxAppState extends State<CxApp> with WindowListener {
     super.initState();
     _lifecycle = AppLifecycleListener(
       onResume: () => _controller.setForeground(true),
+      onShow: () => _controller.setForeground(true),
+      onHide: () => _controller.setForeground(false),
       onPause: () => _controller.setForeground(false),
+      onExitRequested: isDesktopNative
+          ? () async => await _prepareExit()
+                ? AppExitResponse.exit
+                : AppExitResponse.cancel
+          : null,
     );
     _controller.addListener(_syncTheme);
     unawaited(
@@ -130,6 +139,15 @@ class _CxAppState extends State<CxApp> with WindowListener {
   void onWindowResized() => _scheduleWindowSizeSave();
 
   @override
+  void onWindowMinimize() => _controller.setForeground(false);
+
+  @override
+  void onWindowRestore() => _controller.setForeground(true);
+
+  @override
+  void onWindowFocus() => _controller.setForeground(true);
+
+  @override
   void onWindowClose() {
     if (_quitting) return;
     if (_tray != null) {
@@ -142,24 +160,30 @@ class _CxAppState extends State<CxApp> with WindowListener {
   Future<void> _hideToTray() async {
     try {
       await windowManager.hide();
+      _controller.setForeground(false);
     } catch (_) {}
   }
 
-  Future<void> _quitApp() async {
-    if (_quitting) return;
-    _quitting = true;
+  Future<bool> _prepareExit() => _exit ??= _cleanup().then((ok) {
+    if (!ok) _exit = null;
+    return ok;
+  });
+
+  Future<bool> _cleanup() async {
+    if (_controller.editorHasChanges ||
+        _controller.editorSession?.saving == true) {
+      await showDesktopWindow();
+      _controller.showToast('请先完成保存或关闭配置编辑器');
+      return false;
+    }
     _windowSizeTimer?.cancel();
     unawaited(_persistWindowSize());
     try {
       await _controller.shutdown(fast: true);
     } catch (error) {
-      if (_controller.systemProxyMayBeActive) {
-        _quitting = false;
-        await showDesktopWindow();
-        _controller.showToast('无法还原系统代理，已取消退出：$error');
-        return;
-      }
-      debugPrint('Desktop cleanup failed: $error');
+      await showDesktopWindow();
+      _controller.showToast('退出已取消，请重试：$error');
+      return false;
     }
     try {
       await _tray?.destroy().timeout(const Duration(milliseconds: 250));
@@ -169,11 +193,16 @@ class _CxAppState extends State<CxApp> with WindowListener {
           .setPreventClose(false)
           .timeout(const Duration(milliseconds: 120));
     } catch (_) {}
-    unawaited(windowManager.destroy());
     // Never await cleanup before exit: releasing the Windows single-instance
     // file lock can block indefinitely and keep the process alive. The OS
     // releases the lock/handle when the process exits.
     unawaited(DesktopSingleInstance.dispose());
+    return true;
+  }
+
+  Future<void> _quitApp() async {
+    if (_quitting || !await _prepareExit()) return;
+    unawaited(windowManager.destroy());
     PlatformAdapter.forceExit();
   }
 
@@ -241,7 +270,7 @@ class _AppHome extends StatelessWidget {
               child: MeshBackground(
                 dark: dark,
                 child: c.loaded
-                    ? const _AdaptiveShell()
+                    ? const AdaptiveShell()
                     : const _LoadingScreen(),
               ),
             ),
@@ -258,6 +287,8 @@ class _LoadingScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
+    final controller = AppScope.of(context);
+    final error = controller.initializationError;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -270,24 +301,31 @@ class _LoadingScreen extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '正在准备 Mihomo 内核...',
+            error ?? '正在准备 Mihomo 内核...',
+            textAlign: TextAlign.center,
             style: context.text(size: 11, color: cx.text3),
           ),
+          if (error != null)
+            TextButton(
+              onPressed: controller.initialize,
+              child: const Text('重试'),
+            ),
         ],
       ),
     );
   }
 }
 
-class _AdaptiveShell extends StatefulWidget {
-  const _AdaptiveShell();
+class AdaptiveShell extends StatefulWidget {
+  const AdaptiveShell({super.key});
 
   @override
-  State<_AdaptiveShell> createState() => _AdaptiveShellState();
+  State<AdaptiveShell> createState() => _AdaptiveShellState();
 }
 
-class _AdaptiveShellState extends State<_AdaptiveShell> {
+class _AdaptiveShellState extends State<AdaptiveShell> {
   final FocusNode _focusNode = FocusNode(debugLabel: 'cx-shortcuts');
+  bool _paletteOpen = false;
 
   @override
   void dispose() {
@@ -299,14 +337,29 @@ class _AdaptiveShellState extends State<_AdaptiveShell> {
     BuildContext context,
     AppController c,
   ) async {
-    if (!c.supportsProfiles) return;
-    await showGlassDialog<void>(
-      context: context,
-      controller: c,
-      maxWidth: 460,
-      builder: (_) => CommandPaletteDialog(controller: c, hostContext: context),
-    );
-    if (mounted) _focusNode.requestFocus();
+    if (!c.supportsProfiles ||
+        c.editorSession?.saving == true ||
+        _paletteOpen ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _paletteOpen = true;
+    try {
+      await showGlassDialog<void>(
+        context: context,
+        controller: c,
+        maxWidth: 460,
+        builder: (_) =>
+            CommandPaletteDialog(controller: c, hostContext: context),
+      );
+    } finally {
+      _paletteOpen = false;
+    }
+    if (context.mounted &&
+        c.editorSession == null &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      _focusNode.requestFocus();
+    }
   }
 
   @override

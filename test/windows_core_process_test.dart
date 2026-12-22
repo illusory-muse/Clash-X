@@ -93,6 +93,8 @@ void main() {
       final token = base64Url.encode(
         List.generate(24, (_) => random.nextInt(256)),
       );
+      final ticket = File('${directory.path}\\credential');
+      await PlatformAdapter.writeText(ticket.path, token);
       Future<WindowsCoreProcess> start() => WindowsCoreProcess.start(
         binary: binary,
         directory: directory.path,
@@ -100,7 +102,7 @@ void main() {
           homeDir: directory.path,
           configPath: config.path,
           controller: address,
-          secret: token,
+          secretFile: ticket.path,
         ),
         elevated: false,
       );

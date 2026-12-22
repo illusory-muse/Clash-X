@@ -25,3 +25,36 @@ func TestLogFileRejectsSymlink(t *testing.T) {
 		t.Fatalf("victim changed: %q, %v", data, err)
 	}
 }
+
+func TestPrivateBoundedCoreLog(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old")
+	name := filepath.Join(dir, "core.log")
+	if err := os.WriteFile(old, []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(old, name); err != nil {
+		t.Skip("links unavailable")
+	}
+	file := setupLogFile(name)
+	if file == nil {
+		t.Fatal("no log file")
+	}
+	defer file.Close()
+	out := limitedLog{file: file}
+	if _, err := out.Write(make([]byte, maxLogBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.Write([]byte("latest")); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := file.Stat(); err != nil || info.Mode().Perm() != 0600 || info.Size() != 6 {
+		t.Fatal("incorrect rotation or permissions")
+	}
+	if data, err := os.ReadFile(old); err != nil || string(data) != "keep" {
+		t.Fatal("modified unrelated hard link")
+	}
+	if _, err := readCredential(old); err == nil {
+		t.Fatal("accepted world readable credential")
+	}
+}

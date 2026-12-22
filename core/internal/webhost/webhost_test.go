@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 func TestLoginCookieAndProxy(t *testing.T) {
@@ -70,7 +71,7 @@ func TestLoginCookieAndProxy(t *testing.T) {
 	if len(cookies) != 1 || cookies[0].Name != sessionCookieName || !cookies[0].HttpOnly {
 		t.Fatalf("unexpected cookies: %+v", cookies)
 	}
-	if cookies[0].Value != sessionValue("login-secret") {
+	if !validSession(cookies[0].Value, "login-secret") {
 		t.Fatalf("unexpected cookie value")
 	}
 	_ = resp.Body.Close()
@@ -297,5 +298,23 @@ func TestStaticFilesAndContentTypes(t *testing.T) {
 	}
 	if got := loginURL("https://example.test/", "a+b &c#d"); got != "https://example.test/?token=a%2Bb+%26c%23d" {
 		t.Fatalf("unexpected login url %q", got)
+	}
+}
+
+func TestSessionExpiryAndCrossSiteRead(t *testing.T) {
+	handler := newHandler(options{Files: fstest.MapFS{}, LoginSecret: "test"})
+	expired := sessionUntil("test", time.Now().Add(-time.Second).Unix())
+	for _, tc := range []struct {
+		value, site string
+		status      int
+	}{{expired, "same-origin", 401}, {sessionValue("test"), "cross-site", 403}, {sessionValue("test"), "same-site", 403}} {
+		req := httptest.NewRequest("GET", "/api/configs", nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: tc.value})
+		req.Header.Set("Sec-Fetch-Site", tc.site)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != tc.status {
+			t.Fatalf("got %d, expected %d", response.Code, tc.status)
+		}
 	}
 }

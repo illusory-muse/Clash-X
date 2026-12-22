@@ -17,7 +17,7 @@ import (
 	"github.com/metacubex/http"
 	"github.com/metacubex/mihomo/component/auth"
 	"github.com/metacubex/mihomo/config"
-	"github.com/metacubex/mihomo/hub/executor"
+
 	"golang.org/x/net/proxy"
 )
 
@@ -51,14 +51,24 @@ func recordExitProxy(g *config.General, users []auth.AuthUser) {
 	})
 }
 
-func updateExitProxyFromExecutor(users []auth.AuthUser, replaceUsers bool) {
-	if !replaceUsers {
-		users = nil
-		if old := exitProxy.Load(); old != nil {
-			users = old.users
+func localProxyHost(host string) bool {
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if v, ok := a.(*net.IPNet); ok && v.IP.Equal(ip) {
+			return true
 		}
 	}
-	recordExitProxy(executor.GetGeneral(), users)
+	return false
 }
 
 func exitProxyDialAddress(s *exitProxySnapshot) (network, address string, httpMode bool, authInfo *proxy.Auth, err error) {
@@ -73,7 +83,7 @@ func exitProxyDialAddress(s *exitProxySnapshot) (network, address string, httpMo
 	default:
 		return "", "", false, nil, fmt.Errorf("内核未开启本地代理端口，无法探测出口")
 	}
-	host := s.bindAddress
+	host := strings.Trim(s.bindAddress, "[]")
 	if !s.allowLan || host == "" || host == "localhost" {
 		host = "127.0.0.1"
 	} else {
@@ -191,18 +201,15 @@ func detectExitIP(ctx context.Context, direct bool) (*exitIPResponse, error) {
 	if !direct {
 		snapshot := exitProxy.Load()
 		if snapshot == nil {
-			snapshot = &exitProxySnapshot{}
-			if general := executor.GetGeneral(); general != nil {
-				snapshot.bindAddress = general.BindAddress
-				snapshot.allowLan = general.AllowLan
-				snapshot.mixedPort = general.MixedPort
-				snapshot.socksPort = general.SocksPort
-				snapshot.httpPort = general.Port
-			}
+			return nil, fmt.Errorf("代理监听未就绪")
 		}
 		network, address, httpMode, authInfo, err := exitProxyDialAddress(snapshot)
 		if err != nil {
 			return nil, err
+		}
+		host, _, err := net.SplitHostPort(address)
+		if err != nil || !localProxyHost(host) {
+			return nil, fmt.Errorf("代理地址不是本机监听地址")
 		}
 		if httpMode {
 			proxyURL := &url.URL{Scheme: "http", Host: address}

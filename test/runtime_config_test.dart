@@ -385,14 +385,124 @@ rules: ["MATCH,DIRECT"]
     },
   );
 
-  test('Android mode writes only replace the top-level scalar', () {
-    const raw =
-        'name: 场景\nsub: {mode: global}\nmode: rule # mode\nentry: "001"\n';
-    expect(runtimeWithMode(raw, 'direct'), raw.replaceFirst('rule', 'direct'));
-    for (final invalid in ['', 'null', '# empty', 'mode: []', 'rules: []']) {
-      expect(() => runtimeWithMode(invalid, 'rule'), throwsFormatException);
-    }
-  });
+  test(
+    'downloaded source keeps rules, providers and DNS but not inbound or privileged settings',
+    () {
+      const raw = '''
+<<: {allow-lan: true, bind-address: '0.0.0.0', socks-port: 2001}
+mixed-port: 7899
+port: 2000
+redir-port: 2002
+tproxy-port: 2003
+ss-config: example
+vmess-config: example
+authentication: ['someone:example']
+skip-auth-prefixes: [0.0.0.0/0]
+listeners: [{name: imported, type: http, port: 2004}]
+tunnels: ['tcp,0.0.0.0:2005,example.invalid:443,DIRECT']
+tuic-server: {enable: true, listen: ':2006'}
+iptables: {enable: true}
+ntp: {enable: true, write-to-system: true}
+tun: {enable: true, file-descriptor: 42, auto-route: false, device: remote}
+dns:
+  <<: {listen: '0.0.0.0:2007'}
+  nameserver: ['192.0.2.1']
+external-ui: custom
+external-ui-url: https://example.invalid/ui
+external-controller: 0.0.0.0:2008
+external-doh-server: /dns-query
+tls: {private-key: imported}
+proxy-providers:
+  remote: {type: http, url: https://example.invalid/list, path: runtime.yaml}
+rule-providers:
+  custom: {type: file, behavior: domain, path: ./custom.yaml}
+rules: ['MATCH,DIRECT']
+''';
+      final remote = Profile(
+        id: 'remote',
+        name: 'Remote',
+        url: 'https://example.invalid/',
+        rawYaml: raw,
+        updatedAt: DateTime(2026),
+      );
+      expect(validateProfileYaml(raw, subscription: true), isNull);
+      expect(runtimeBindHost(remote), '127.0.0.1');
+      expect(runtimeBindHost(_profile(raw)), '0.0.0.0');
+      for (final android in [false, true]) {
+        for (final tun in [false, true]) {
+          final config = tryParseYamlMap(
+            buildRuntimeConfig(
+              profile: remote,
+              settings: AppSettings(tunEnabled: tun),
+              isAndroid: android,
+            ),
+          )!;
+          expect(config['allow-lan'], isFalse);
+          expect(config['mixed-port'], 7899);
+          for (final key in [
+            'bind-address',
+            'port',
+            'socks-port',
+            'redir-port',
+            'tproxy-port',
+            'ss-config',
+            'vmess-config',
+            'authentication',
+            'skip-auth-prefixes',
+            'listeners',
+            'tunnels',
+            'tuic-server',
+            'iptables',
+            'ntp',
+            'external-ui',
+            'external-ui-url',
+            'external-controller',
+            'external-doh-server',
+            'tls',
+          ]) {
+            expect(config, isNot(contains(key)), reason: key);
+          }
+          expect(config['dns'], isNot(contains('listen')));
+          expect(config['dns']['nameserver'], ['192.0.2.1']);
+          expect(config['tun'], isNot(contains('device')));
+          expect(config['tun'], isNot(contains('file-descriptor')));
+          expect(config['tun']['enable'], tun && !android);
+          if (tun && !android) expect(config['tun']['auto-route'], true);
+          expect(config['proxy-providers']['remote'], isNot(contains('path')));
+          expect(config['rule-providers']['custom']['path'], './custom.yaml');
+          expect(config['rules'], ['MATCH,DIRECT']);
+          expect(remote.rawYaml, raw);
+        }
+      }
+      final local = tryParseYamlMap(
+        buildRuntimeConfig(
+          profile: _profile(raw),
+          settings: AppSettings(),
+          isAndroid: false,
+        ),
+      )!;
+      expect(local['allow-lan'], true);
+      expect(local['socks-port'], 2001);
+      expect(local['dns']['listen'], '0.0.0.0:2007');
+      expect(local['tun']['device'], 'remote');
+      expect(local['tun']['enable'], isFalse);
+    },
+  );
+
+  test(
+    'local edits stay flexible while subscription ingress requires a routing section',
+    () {
+      for (final raw in [
+        'mode: rule',
+        'rules: []',
+        'tun: {enable: true}',
+        'dns: {enable: false}',
+      ]) {
+        expect(validateProfileYaml(raw), isNull);
+        expect(validateProfileYaml(raw, subscription: true), isNotNull);
+      }
+    },
+  );
 
   test('Android leaves process lookup to the platform default unless set', () {
     final profile = _profile('find-process-mode: off\nrules: ["MATCH,DIRECT"]');

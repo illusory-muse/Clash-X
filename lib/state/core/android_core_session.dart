@@ -2,175 +2,168 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../../domain/runtime_config.dart';
 import '../../models/models.dart';
 import '../../services/android_vpn.dart';
-import '../../services/platform_adapter.dart';
-import '../../utils/format.dart';
+import '../../services/mihomo_api.dart' show ApiException;
 import 'core_session.dart';
 
-class AndroidCoreSession extends CoreSession {
+export '../../services/android_vpn.dart' show AndroidSessionSuperseded;
+
+/// The Activity has a lease on a service, not ownership of its runtime file.
+class AndroidCoreSession extends LocalCoreSession {
   AndroidCoreSession(
     super.api, {
     required int mixedPort,
     super.configuredMixedPort,
     this.attached = false,
-    this.vpnRequested,
-    required this.runtimePath,
+    required String lease,
+    String? initialYaml,
     required this.settings,
-  }) : super(mixedPort: mixedPort);
+  }) : _lease = lease,
+       _initialYaml = initialYaml,
+       super(mixedPort: mixedPort);
 
   final bool attached;
-  final bool? vpnRequested;
-  String get _controller => Uri.parse(api.baseUrl).authority;
-  final String runtimePath;
+  final String _lease;
+  late final _bridge = AndroidVpnBridge(
+    _lease,
+    Uri.parse(api.baseUrl).authority,
+  );
+  String? _initialYaml;
   final AppSettings settings;
-  String? _appliedMode;
-  List<String> _appliedPackages = const [];
+  AndroidVpnState? _applied;
+  int _probe = 0;
   String _version = '';
+  String? startupWarning;
 
-  bool get rulesCurrent =>
-      _appliedMode == settings.effectivePerAppMode &&
-      (_appliedMode == 'all' ||
-          listEquals(_appliedPackages, settings.perAppSelected));
+  bool get rulesCurrent {
+    final applied = _applied;
+    return applied != null &&
+        applied.perAppMode == settings.effectivePerAppMode &&
+        (applied.perAppMode == 'all' ||
+            setEquals(applied.packages, settings.perAppSelected.toSet()));
+  }
+
+  int get _epoch {
+    final state = _applied;
+    if (closed || state == null) throw CoreStopped('内核服务已停止');
+    return state.epoch;
+  }
 
   @override
   Future<CoreStatus> start(VoidCallback onExit) async {
-    if (attached) return waitForRecovery();
-    await _startLocal();
-    return _waitReady(false);
+    if (closed) throw CoreStopped('内核服务已停止');
+    if (!attached) {
+      final yaml = _initialYaml;
+      _initialYaml = null;
+      if (yaml == null || yaml.isEmpty) throw CoreException('缺少 Android 运行时配置');
+      await _bridge.startCore(
+        mixedPort: mixedPort!,
+        secret: api.secret,
+        yaml: yaml,
+      );
+    }
+    final status = await waitForRecovery();
+    startupWarning = _applied?.error;
+    return status;
   }
 
-  Future<void> _startLocal() => AndroidVpnBridge.startCore(
-    mixedPort: mixedPort!,
-    controller: _controller,
-    secret: api.secret,
-  );
-
   @override
-  Future<void> stop({required bool fast}) =>
-      AndroidVpnBridge.stopVpn(_controller);
+  Future<void> stop({required bool fast}) => _bridge.stopVpn();
 
   @override
   Future<CoreStatus> checkHealth() async {
-    final state = await AndroidVpnBridge.getState();
-    if (!state.running) throw CoreStopped(state.error ?? '内核服务已停止');
-    if (!state.started) throw CoreException('内核服务正在启动');
-    if (state.controller != _controller) throw CoreStopped('内核会话已更换');
+    if (closed) throw CoreStopped('内核服务已停止');
+    final probe = ++_probe;
+    final state = await _bridge.getState();
+    if (closed || !state.running) throw CoreStopped(state.error ?? '内核服务已停止');
+    if (!state.started) throw _Starting();
+    if (state.controller != _bridge.controller) throw CoreStopped('内核会话已更换');
     final status = await super.checkHealth();
+    if (closed) throw CoreStopped('内核服务已停止');
+    // A supervisor timeout doesn't cancel an outstanding platform read.
+    if (probe != _probe || state.epoch < (_applied?.epoch ?? 0)) {
+      throw _Starting();
+    }
+    _applied = state;
     _version = status.version;
     return CoreStatus(status.version, vpnActive: state.vpnActive);
   }
 
-  // The service acknowledges the native operation. Its HTTP listener may
-  // become reachable slightly later, independently of command completion.
-  Future<CoreStatus> waitForRecovery() => _waitReady(null);
-
-  Future<CoreStatus> _waitReady(bool? expectVpn) async {
-    final elapsed = Stopwatch()..start();
-    while (!closed) {
-      try {
-        final status = await checkHealth();
-        if (expectVpn != null && status.vpnActive != expectVpn) {
-          throw CoreException(expectVpn ? 'VPN 未成功开启' : 'VPN 未成功关闭');
+  // One deadline covers the platform state read, the HTTP probe and retry
+  // delays. An inaccessible listener is not permission to restart forwarding.
+  Future<CoreStatus> waitForRecovery() async {
+    var expired = false;
+    Future<CoreStatus> poll() async {
+      while (!closed && !expired) {
+        try {
+          return await checkHealth();
+        } on _Starting {
+          // The service has not yet committed the new endpoint.
+        } on ApiException {
+          // The controller can start accepting requests slightly later.
+        } on TimeoutException {
+          // Keep retrying within the same deadline.
         }
-        return status;
-      } on CoreException {
-        rethrow;
-      } catch (_) {
-        if (elapsed.elapsed >= const Duration(seconds: 25)) rethrow;
-        await Future<void>.delayed(const Duration(milliseconds: 200));
+        if (!closed && !expired) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
       }
+      throw CoreStopped('内核服务已停止');
     }
-    throw CoreStopped('内核服务已停止');
+
+    return poll().timeout(
+      const Duration(seconds: 25),
+      onTimeout: () {
+        expired = true;
+        throw CoreException('等待 Android 内核就绪超时');
+      },
+    );
   }
 
+  // Only an explicit user action may display Android consent UI. Keep the
+  // original epoch through the prompt: a concurrent revocation must win.
   Future<CoreStatus> switchVpn(bool enable) async {
-    if (enable && !await AndroidVpnBridge.prepareVpn()) {
+    final epoch = _epoch;
+    if (enable && !await _bridge.prepareVpn(epoch)) {
       throw CoreException('需要授予 VPN 权限才能开启');
     }
     if (closed) throw CoreStopped('内核服务已停止');
-    await _setVpn(enable);
-    // The native command completed even if the Activity detached while it ran.
-    // Report that result so persisted intent can follow the service state.
-    if (closed) return CoreStatus(_version, vpnActive: enable);
-    return _waitReady(enable);
-  }
-
-  Future<void> _setVpn(bool enable) async {
     final mode = settings.effectivePerAppMode;
     final packages = enable && mode != 'all'
         ? List<String>.of(settings.perAppSelected)
         : const <String>[];
-    await AndroidVpnBridge.setVpnEnabled(
-      enable,
-      controller: _controller,
-      perAppMode: mode,
-      packages: packages,
-    );
-    _appliedMode = enable ? mode : null;
-    _appliedPackages = packages;
+    await _bridge.setVpnEnabled(enable, epoch, mode, packages);
+    // The command is acknowledged only after the native transition and
+    // durable recovery intent both succeeded, even if Flutter detached.
+    if (closed) return CoreStatus(_version, vpnActive: enable);
+    final status = await waitForRecovery();
+    if (status.vpnActive != enable) {
+      throw CoreException(enable ? 'VPN 未成功开启' : 'VPN 未成功关闭');
+    }
+    return status;
   }
 
-  Future<String> _readRuntime() async {
-    final yaml = await PlatformAdapter.readText(runtimePath);
-    if (yaml == null) throw CoreException('无法读取当前运行时配置');
-    if (closed) throw CoreStopped('内核服务已停止');
-    return yaml;
+  Future<CoreStatus> refreshRules() async {
+    final epoch = _epoch;
+    final mode = settings.effectivePerAppMode;
+    if (_applied!.vpnActive && !rulesCurrent) {
+      await _bridge.refreshRules(
+        epoch,
+        mode,
+        mode == 'all' ? const [] : List<String>.of(settings.perAppSelected),
+      );
+    }
+    return waitForRecovery();
   }
 
   @override
-  Future<void> setMode(String mode) async {
-    final previous = await _readRuntime();
-    await PlatformAdapter.writeText(
-      runtimePath,
-      runtimeWithMode(previous, mode),
-    );
-    try {
-      await api.cxSetMode(mode);
-    } catch (_) {
-      await PlatformAdapter.writeText(runtimePath, previous);
-      rethrow;
-    }
-  }
+  Future<void> setMode(String mode) => _bridge.setMode(_epoch, mode);
 
-  @override
-  Future<void> applyConfig(String yaml) async {
-    final previous = await _readRuntime();
-    if (previous == yaml) return;
-    final state = await AndroidVpnBridge.getState();
-    if (closed || !state.running) throw CoreStopped('内核服务已停止');
-    if (state.controller != _controller) throw CoreStopped('内核会话已更换');
-    await PlatformAdapter.writeText(runtimePath, yaml);
-    try {
-      await _reload(state.vpnActive);
-    } catch (error) {
-      await PlatformAdapter.writeText(runtimePath, previous);
-      if (!closed) {
-        try {
-          await _startLocal();
-          if (state.vpnActive) {
-            await _reload(true);
-          } else {
-            await _waitReady(false);
-          }
-        } catch (rollback) {
-          throw CoreException(
-            '${errorText(error)}；恢复配置失败：${errorText(rollback)}',
-          );
-        }
-      }
-      rethrow;
-    }
-  }
+  Future<void> publishProfile(String yaml, String catalogPath) =>
+      _bridge.applyConfig(_epoch, yaml, catalogPath);
+}
 
-  Future<void> _reload(bool vpn) async {
-    if (closed) throw CoreStopped('内核服务已停止');
-    if (vpn) {
-      await _setVpn(true);
-    } else {
-      await _startLocal();
-    }
-    await _waitReady(vpn);
-  }
+class _Starting extends CoreException {
+  _Starting() : super('内核服务正在启动');
 }

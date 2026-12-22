@@ -25,7 +25,7 @@ func openDataRoot(dir string) (*os.Root, error) {
 	if dir == "" {
 		return nil, errors.New("empty data directory")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	return openExistingRoot(dir)
@@ -67,6 +67,9 @@ func writeRootFileAtomic(root *os.Root, name string, reader io.Reader, perm fs.F
 	}
 	copyErr := func() error {
 		if _, err := io.Copy(out, reader); err != nil {
+			return err
+		}
+		if err := out.Sync(); err != nil {
 			return err
 		}
 		return out.Close()
@@ -162,7 +165,7 @@ func ensureRootDir(root *os.Root, rel string) error {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return root.Mkdir(native, 0o755)
+	return root.Mkdir(native, 0o700)
 }
 
 func copyMissing(src, dst *os.Root, rel string, depth int) error {
@@ -188,6 +191,22 @@ func copyMissing(src, dst *os.Root, rel string, depth int) error {
 		if entry.Type()&os.ModeSymlink != 0 {
 			continue
 		}
+		lower := strings.ToLower(name)
+		if depth == 0 {
+			if entry.IsDir() {
+				switch lower {
+				case "proxy_providers", "rule_providers", "providers", "rules", "proxies":
+				default:
+					continue
+				}
+			} else {
+				switch lower {
+				case "geoip.metadb", "geoip.dat", "geosite.dat", "country.mmdb", "asn.mmdb", "cache.db", "cache.dat":
+				default:
+					continue
+				}
+			}
+		}
 		if entry.IsDir() {
 			if err := ensureRootDir(dst, child); err != nil {
 				// An existing symlink or non-directory destination is skipped
@@ -205,8 +224,7 @@ func copyMissing(src, dst *os.Root, rel string, depth int) error {
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		lower := strings.ToLower(name)
-		if lower == "runtime.yaml" || lower == "core.log" || strings.HasSuffix(lower, ".tmp") {
+		if lower == "runtime.yaml" || lower == "active.yaml" || lower == "profiles.json" || lower == "config.yaml" || lower == "core.log" || strings.HasSuffix(lower, ".tmp") {
 			continue
 		}
 		if info, statErr := dst.Lstat(filepath.FromSlash(child)); statErr == nil {
@@ -231,7 +249,7 @@ func copyMissing(src, dst *os.Root, rel string, depth int) error {
 		}
 		// A source file could be replaced between ReadDir and Open; Root keeps
 		// both the source and destination inside their respective directories.
-		copyErr := writeRootFileAtomic(dst, child, in, 0o644)
+		copyErr := writeRootFileAtomic(dst, child, in, 0o600)
 		_ = in.Close()
 		keep(copyErr)
 	}

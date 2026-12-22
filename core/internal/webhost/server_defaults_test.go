@@ -89,3 +89,12 @@ func TestWebStartupConfigPrecedence(t *testing.T) {
 		t.Fatal("accepted symlink as managed config")
 	}
 }
+
+func TestDefaultsPreserveFlowAndTerminatedDocuments(t *testing.T) {
+	for _, raw := range []string{"{mixed-port: 0, mode: direct}", "---\nmixed-port: 0\nmode: direct\n...\n"} {
+		parsed := decodeTopLevel(t, ensureWebDefaults([]byte(raw)))
+		if parsed["mixed-port"] != 0 || parsed["mode"] != "direct" || parsed["tun"].(map[string]any)["enable"] != true {
+			t.Fatal("invalid merged defaults")
+		}
+	}
+}

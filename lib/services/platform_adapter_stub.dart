@@ -18,11 +18,9 @@ class PlatformAdapter {
 
   static Future<String> appDataDir() async => '';
 
-  static Future<void> ensureDir(String path) async {}
-
   static Future<void> writeText(String path, String content) async {}
 
-  static Future<String?> readText(String path) async => null;
+  static Future<void> releaseBootstrap(String controller) async {}
 
   static Future<void> setSystemProxy({
     required bool enable,

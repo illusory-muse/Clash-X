@@ -144,9 +144,13 @@ class ConnectionFeed extends ChangeNotifier {
     _invalidate();
   }
 
-  void reset() {
+  void pause() {
     _epoch++;
     _fetching = false;
+  }
+
+  void reset() {
+    pause();
     _resolvedTypes = const {};
     if (_items.isNotEmpty) _replace(const []);
   }

@@ -3,6 +3,8 @@
 package cxcore
 
 import (
+	"sync/atomic"
+
 	"github.com/metacubex/mihomo/log"
 	tun "github.com/metacubex/sing-tun"
 	"github.com/metacubex/sing/common/control"
@@ -23,9 +25,9 @@ func startPlatformNetworkEvents(notify func(string)) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	initial := true
+	var ready atomic.Bool
 	monitor.RegisterCallback(func(_ *control.Interface, _ int) {
-		if !initial {
+		if ready.Load() {
 			notify("system")
 		}
 	})
@@ -36,7 +38,7 @@ func startPlatformNetworkEvents(notify func(string)) (func(), error) {
 		_ = raw.Close()
 		return nil, err
 	}
-	initial = false
+	ready.Store(true)
 	return func() {
 		_ = monitor.Close()
 		_ = raw.Close()

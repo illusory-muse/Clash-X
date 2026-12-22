@@ -5,8 +5,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../theme/cx_theme.dart';
-import '../../../utils/format.dart';
 import '../../widgets/common.dart';
+import 'profile_editor_dismissal.dart';
 
 class ProfileEditorView extends StatefulWidget {
   const ProfileEditorView({
@@ -31,11 +31,17 @@ class ProfileEditorView extends StatefulWidget {
 class _ProfileEditorViewState extends State<ProfileEditorView> {
   late final _session = widget.session;
   bool get _preview => _session.readOnly;
-  late final _text = TextEditingController(text: _session.initialText);
+  bool get _saving => _session.saving;
+  late final _text = TextEditingController(text: _session.text);
   late final _focus = FocusNode(
     onKeyEvent: widget.controller.isAndroid ? _handleEnter : null,
   );
-  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_preview) _text.addListener(() => _session.textChanged(_text.text));
+  }
 
   KeyEventResult _handleEnter(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent ||
@@ -73,23 +79,13 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     super.dispose();
   }
 
-  Future<void> _save() async {
-    if (_saving || _session != widget.controller.editorSession) return;
-    setState(() => _saving = true);
-    final c = widget.controller;
-    try {
-      await c.saveProfile(
-        profileId: widget.profile.id,
-        expectedRawYaml: _session.original,
-        rawYaml: _text.text,
-      );
-      if (!mounted || _session != c.editorSession) return;
-      c.closeEditor();
-    } catch (e) {
-      if (!mounted) return;
-      c.showToast(errorText(e));
-    } finally {
-      if (mounted) setState(() => _saving = false);
+  void _dismiss() {
+    if (mounted) dismissProfileEditor(context, widget.controller, _session);
+  }
+
+  void _save() {
+    if (mounted && isEditorHostCurrent(context, widget.controller)) {
+      widget.controller.saveEditor(_session);
     }
   }
 
@@ -116,7 +112,6 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
           textInputAction: TextInputAction.newline,
           autocorrect: false,
           enableIMEPersonalizedLearning: false,
-          onChanged: _preview ? null : _session.textChanged,
           maxLines: null,
           expands: true,
           textAlignVertical: TextAlignVertical.top,
@@ -152,13 +147,13 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
                 radius: 999,
                 bg: cx.glassSubtle,
                 tooltip: '返回',
-                onTap: c.closeEditor,
+                onTap: _saving ? null : _dismiss,
               )
             else
               SoftButton(
                 label: '返回',
                 icon: LucideIcons.arrowLeft,
-                onTap: c.closeEditor,
+                onTap: _saving ? null : _dismiss,
                 height: 32,
                 bg: cx.glassCard,
               ),
@@ -188,9 +183,30 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
       ],
     );
     if (!mobile) {
-      return Padding(
-        padding: EdgeInsets.all(widget.dialog ? 16 : 20),
-        child: content,
+      // Own focus without focusing the text field, so Escape still reaches
+      // the editor after cancelling a dialog or leaving the field.
+      return PopScope<Object?>(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _dismiss();
+        },
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(
+              LogicalKeyboardKey.escape,
+              includeRepeats: false,
+            ): _dismiss,
+          },
+          child: FocusScope(
+            child: Focus(
+              autofocus: ModalRoute.isCurrentOf(context) == true,
+              child: Padding(
+                padding: EdgeInsets.all(widget.dialog ? 16 : 20),
+                child: content,
+              ),
+            ),
+          ),
+        ),
       );
     }
     return AnimatedPadding(

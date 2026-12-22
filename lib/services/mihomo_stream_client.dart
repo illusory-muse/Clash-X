@@ -42,22 +42,26 @@ class _LiveChannel {
   StreamSubscription<dynamic>? _subscription;
   Timer? _retry;
   bool _closed = false;
+  int _failures = 0;
 
   void connect() {
     if (_closed) return;
+    _retry = null;
     try {
       final socket = WebSocketChannel.connect(uri);
       _socket = socket;
       // Handshake errors also arrive through the stream's onError.
       socket.ready.ignore();
       _subscription = socket.stream.listen(
-        _decode,
-        onDone: _reconnect,
-        onError: (Object _) => _reconnect(),
+        (frame) {
+          if (identical(_socket, socket)) _decode(frame);
+        },
+        onDone: () => _reconnect(socket),
+        onError: (Object _) => _reconnect(socket),
         cancelOnError: true,
       );
     } on Exception {
-      _reconnect();
+      _reconnect(_socket);
     }
   }
 
@@ -69,19 +73,30 @@ class _LiveChannel {
     } on FormatException {
       return;
     }
-    if (data is Map<String, dynamic>) onEvent(data);
+    if (data is Map<String, dynamic>) {
+      _failures = 0;
+      onEvent(data);
+    }
   }
 
-  void _reconnect() {
-    if (_closed) return;
-    _retry?.cancel();
-    _retry = Timer(const Duration(milliseconds: 1500), connect);
+  void _reconnect(WebSocketChannel? source) {
+    if (_closed || !identical(_socket, source) || _retry != null) return;
+    _disconnect();
+    _retry = Timer(Duration(milliseconds: 1500 << _failures), connect);
+    if (_failures < 4) _failures++;
+  }
+
+  void _disconnect() {
+    final socket = _socket;
+    _socket = null;
+    _subscription?.cancel().ignore();
+    _subscription = null;
+    socket?.sink.close().ignore();
   }
 
   void close() {
     _closed = true;
     _retry?.cancel();
-    _subscription?.cancel().ignore();
-    _socket?.sink.close().ignore();
+    _disconnect();
   }
 }

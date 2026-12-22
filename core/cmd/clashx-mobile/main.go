@@ -108,6 +108,19 @@ func startCore(env, vpn unsafe.Pointer, fd int, home, path, controller, secret s
 	return cxcore.ApplyMobileConfig(cfg, updateSystemDNS)
 }
 
+//export Java_com_clashx_core_NativeCore_reload
+func Java_com_clashx_core_NativeCore_reload(env unsafe.Pointer, thiz unsafe.Pointer, pathJ unsafe.Pointer) unsafe.Pointer {
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	if !coreRunning {
+		return javaString(env, "内核服务已停止")
+	}
+	if err := cxcore.ReloadMobileConfig(goString(env, pathJ)); err != nil {
+		return javaString(env, err.Error())
+	}
+	return nil
+}
+
 //export Java_com_clashx_core_NativeCore_onNetworkChanged
 func Java_com_clashx_core_NativeCore_onNetworkChanged(env unsafe.Pointer, thiz unsafe.Pointer) {
 	cxcore.NotifyNetworkChanged("android")

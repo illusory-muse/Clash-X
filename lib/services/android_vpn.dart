@@ -2,6 +2,11 @@ import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 
+/// Another Activity owns this service now. Do not try to acquire it back.
+class AndroidSessionSuperseded extends CoreStopped {
+  AndroidSessionSuperseded() : super('Android 内核已由其他界面接管');
+}
+
 class AndroidConnection {
   const AndroidConnection(this.controller, this.secret, this.mixedPort);
 
@@ -12,53 +17,68 @@ class AndroidConnection {
 
 class AndroidVpnState {
   const AndroidVpnState({
+    required this.epoch,
     required this.running,
     required this.started,
     required this.vpnActive,
     this.error,
     this.controller,
+    this.perAppMode,
+    this.packages = const {},
   });
 
+  final int epoch;
   final bool running;
   final bool started;
   final bool vpnActive;
   final String? error;
   final String? controller;
+  final String? perAppMode;
+  final Set<String> packages;
 }
 
 class AndroidVpnBridge {
+  AndroidVpnBridge(this.lease, this.controller);
+
   static const MethodChannel _channel = MethodChannel('com.clashx/native');
+  final String lease;
+  final String controller;
 
-  static Future<bool> prepareVpn() async {
-    final result = await _channel.invokeMethod<bool>('prepareVpn');
-    return result ?? false;
-  }
-
-  static Future<void> _command(String method, Map<String, Object> args) async {
+  static Future<T?> _invoke<T>(
+    String method, [
+    Map<String, Object>? args,
+  ]) async {
     try {
-      final completed = await _channel
-          .invokeMethod<bool>(method, args)
+      return await _channel
+          .invokeMethod<T>(method, args)
           .timeout(
             const Duration(seconds: 25),
             onTimeout: () => throw CoreException('内核服务操作超时'),
           );
-      if (completed != true) throw CoreException('内核服务未确认操作成功');
     } on PlatformException catch (error) {
+      if (error.code == 'session_superseded') throw AndroidSessionSuperseded();
+      if (error.code == 'core_stopped') {
+        throw CoreStopped(error.message ?? '内核服务已停止');
+      }
       throw CoreException(error.message ?? error.code);
     }
   }
 
-  static Future<({AndroidConnection? connection, bool? requested})>
+  static Future<void> syncCatalog() async {
+    if (await _invoke<bool>('syncCatalog') != true) {
+      throw CoreException('无法确认 Android 配置库状态');
+    }
+  }
+
+  static Future<({AndroidConnection? connection, String lease})>
   connection() async {
-    final map = await _channel
-        .invokeMapMethod<String, dynamic>('getCoreConnection')
-        .timeout(const Duration(seconds: 25));
-    if (map == null || map['requested'] != null && map['requested'] is! bool) {
+    final map = await _invoke<Map>('getCoreConnection');
+    final lease = map?['lease'];
+    if (lease is! String || lease.isEmpty) {
       throw CoreException('无法确认 Android 内核会话');
     }
-    final requested = map['requested'] as bool?;
     if (map case {'controller': null, 'secret': null, 'mixedPort': null}) {
-      return (connection: null, requested: requested);
+      return (connection: null, lease: lease);
     }
     if (map
         case {
@@ -72,7 +92,7 @@ class AndroidVpnBridge {
             _validController(controller)) {
       return (
         connection: AndroidConnection(controller, secret, mixedPort),
-        requested: requested,
+        lease: lease,
       );
     }
     throw CoreException('Android 内核控制地址无效');
@@ -85,49 +105,100 @@ class AndroidVpnBridge {
     return port != null && port > 0 && port <= 65535 && parts.last == '$port';
   }
 
-  static Future<void> startCore({
+  Map<String, Object> get _session => {
+    'lease': lease,
+    'controller': controller,
+  };
+
+  Future<void> _command(
+    String method, [
+    Map<String, Object> args = const {},
+  ]) async {
+    final ok = await _invoke<bool>(method, {..._session, ...args});
+    if (ok != true) throw CoreException('内核服务未确认操作成功');
+  }
+
+  Future<void> startCore({
     required int mixedPort,
-    required String controller,
     required String secret,
+    required String yaml,
   }) => _command('startCore', {
     'mixedPort': mixedPort,
-    'controller': controller,
     'secret': secret,
+    'yaml': yaml,
   });
 
-  static Future<void> setVpnEnabled(
-    bool enabled, {
-    required String controller,
-    required String perAppMode,
-    required List<String> packages,
-  }) => _command('setVpnEnabled', {
-    'controller': controller,
+  Future<bool> prepareVpn(int epoch) async =>
+      await _invoke<bool>('prepareVpn', {..._session, 'epoch': epoch}) == true;
+
+  Future<void> setVpnEnabled(
+    bool enabled,
+    int epoch,
+    String mode,
+    List<String> packages,
+  ) => _command('setVpnEnabled', {
     'enabled': enabled,
-    'perAppMode': perAppMode,
+    'epoch': epoch,
+    'perAppMode': mode,
     'packages': packages,
   });
 
-  static Future<void> stopVpn(String controller) =>
-      _command('stopVpn', {'controller': controller});
+  Future<void> refreshRules(int epoch, String mode, List<String> packages) =>
+      _command('refreshRules', {
+        'epoch': epoch,
+        'perAppMode': mode,
+        'packages': packages,
+      });
 
-  static Future<AndroidVpnState> getState() async {
-    final map = await _channel.invokeMapMethod<String, dynamic>('getVpnState');
+  Future<void> applyConfig(int epoch, String yaml, String catalogPath) =>
+      _command('applyConfig', {
+        'epoch': epoch,
+        'yaml': yaml,
+        'catalogPath': catalogPath,
+      });
+
+  Future<void> setMode(int epoch, String mode) =>
+      _command('setMode', {'epoch': epoch, 'mode': mode});
+
+  Future<void> stopVpn() => _command('stopVpn');
+
+  Future<AndroidVpnState> getState() async {
+    final map = await _invoke<Map>('getVpnState', _session);
+    if (map?['lease'] is String && map!['lease'] != lease) {
+      throw AndroidSessionSuperseded();
+    }
     if (map
         case {
+          'lease': String _,
+          'epoch': int epoch,
           'running': bool running,
           'started': bool started,
           'vpnActive': bool vpnActive,
         }
-        when (!started || running) &&
+        when epoch >= 0 &&
+            (!started || running) &&
             (!vpnActive || started) &&
             (map['error'] == null || map['error'] is String) &&
             (!started || map['controller'] is String)) {
+      final mode = map['perAppMode'];
+      final packages = map['packages'];
+      if (vpnActive &&
+          (!const {'all', 'whitelist', 'blacklist'}.contains(mode) ||
+              packages is! List ||
+              packages.any((p) => p is! String))) {
+        throw CoreException('无法读取 Android 分应用代理策略');
+      }
       return AndroidVpnState(
+        epoch: epoch,
         running: running,
         started: started,
         vpnActive: vpnActive,
         error: map['error'] as String?,
         controller: started ? map['controller'] as String : null,
+        perAppMode: vpnActive ? mode as String : null,
+        packages: vpnActive
+            ? Set<String>.of((packages as List).cast<String>())
+            : const {},
       );
     }
     throw CoreException('无法读取 Android 内核状态');

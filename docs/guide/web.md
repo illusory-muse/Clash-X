@@ -6,10 +6,10 @@ Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接�
 
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.3.13-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.5.0-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.3.13-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.5.0-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 
@@ -31,11 +31,11 @@ tar -xzf Clash-X-0.3.13-web-linux-amd64.tar.gz
 | `CLASHX_CONFIG` | `--config` | 指定时始终从该文件启动，不改写它。未指定时恢复服务端配置库的运行配置；没有时读取 `active.yaml` 或 `config.yaml`。 |
 | `CLASHX_PUBLIC_URL` | `--public-url` | 用于生成登录链接。反向代理后填写外部 HTTPS 地址，例如 `https://proxy.example.org`。 |
 
-**配置存储**：名称、订阅地址、原文、更新时间、当前选择及运行配置保存在数据目录的 `profiles.json`。更换设备或清除浏览器数据不会丢失服务端配置。多个设备同时编辑发生冲突时，重新打开最新内容后再保存。
+**配置存储**：名称、订阅地址、原文、更新时间、当前选择及运行配置保存在数据目录的 `profiles.json`。更换设备或清除浏览器数据不会丢失服务端配置。模式和虚拟网卡开关也由服务保存。多个设备同时编辑发生冲突时，重新打开最新内容后再保存。使用 `--config` 临时启动时，改名和切换模式不会改掉下次常规启动的默认配置。
 
 ## Docker
 
-可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.3.13`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
+可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.5.0`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
 
 **容器默认直接以 `root`（UID 0）运行。** 这样做是为了让 `cap_add: NET_ADMIN` 真正提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 创建虚拟网卡（TUN）。Docker 不会给这里的非 root 进程授予有效能力。仍不需要 `privileged: true`。将容器直接作为宿主机的代理/虚拟网卡来用、避免在宿主机安装客户端，正是这套配置的用途；`network_mode: host` 会让 TUN 的路由和 DNS 变更直接作用于宿主机，请确认服务器有可用的恢复方式。
 
@@ -44,7 +44,7 @@ tar -xzf Clash-X-0.3.13-web-linux-amd64.tar.gz
 ```yaml
 services:
   clash-x:
-    image: ghcr.io/myflv/clash-x:0.3.13
+    image: ghcr.io/myflv/clash-x:0.5.0
     restart: unless-stopped
     network_mode: host
     cap_add:

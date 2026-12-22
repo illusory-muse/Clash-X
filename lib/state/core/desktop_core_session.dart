@@ -6,7 +6,7 @@ import '../../services/platform_adapter.dart';
 import '../../utils/format.dart';
 import 'core_session.dart';
 
-class DesktopCoreSession extends CoreSession {
+class DesktopCoreSession extends LocalCoreSession {
   DesktopCoreSession(
     super.api, {
     required int mixedPort,
@@ -39,19 +39,31 @@ class DesktopCoreSession extends CoreSession {
       seedHome: seedHome,
       onExit: onExit,
     );
-    await _launch;
-    final status = await _waitForApi();
+    final CoreStatus status;
+    try {
+      await _launch;
+    } on CoreException catch (error) {
+      throw CoreStartupRejected(error.message);
+    }
+    try {
+      status = await _waitForApi();
+    } finally {
+      await PlatformAdapter.releaseBootstrap(_controller);
+    }
     await _waitForListeners();
     _checkProcess();
     return status;
   }
 
-  void _checkProcess() {
+  void _checkProcess({bool starting = false}) {
     final code = PlatformAdapter.coreExitCode(_controller);
     if (code != null) {
-      throw CoreStopped(
-        PlatformAdapter.coreStartupError(_controller) ?? '内核已退出（退出码 $code）',
-      );
+      final message =
+          PlatformAdapter.coreStartupError(_controller) ?? '内核已退出（退出码 $code）';
+      if (starting && (code == 2 || code == 64)) {
+        throw CoreStartupRejected(message);
+      }
+      throw CoreStopped(message);
     }
   }
 
@@ -74,7 +86,7 @@ class DesktopCoreSession extends CoreSession {
     final elapsed = Stopwatch()..start();
     Object? lastError;
     while (!closed && elapsed.elapsed < timeout) {
-      _checkProcess();
+      _checkProcess(starting: true);
       try {
         final version = await api.getVersion().timeout(
           const Duration(seconds: 2),
@@ -98,7 +110,7 @@ class DesktopCoreSession extends CoreSession {
     Object? lastError;
     var mixedReady = false;
     while (!closed && elapsed.elapsed < const Duration(seconds: 8)) {
-      _checkProcess();
+      _checkProcess(starting: true);
       try {
         final configs = await api.getConfigs().timeout(
           const Duration(seconds: 2),

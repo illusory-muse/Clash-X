@@ -1,0 +1,6 @@
+// The Web library is always read and committed through the hosted catalog.
+abstract class NativeProfileFile {
+  static Future<NativeProfileFile?> open(int maxBytes) async => null;
+  String? get current;
+  Future<void> replace(String next, Future<void> Function(String)? publish);
+}

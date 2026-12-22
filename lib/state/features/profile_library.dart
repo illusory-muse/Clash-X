@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../../domain/runtime_config.dart';
@@ -6,66 +8,136 @@ import '../../models/profile_catalog.dart';
 import '../../services/key_value_store.dart';
 import '../../services/subscription.dart';
 import '../../utils/format.dart';
-import '../serial_executor.dart';
+import '../../utils/serial_executor.dart';
 
 typedef RemoteProfileCommit =
     Future<String> Function(ProfileChange change, Profile? active);
+
+/// The core owns serialization and any session-specific runtime rollback. It
+/// calls [commit] after accepting [active], before releasing its operation queue.
+typedef ApplyActiveProfile =
+    Future<void> Function(Profile? active, ProfileCommit commit);
+
+typedef _Stored = ({String? snapshot, String? legacy, String? selection});
 
 /// Downloads may overlap. Changes to the library, the persisted selection and
 /// the running core are committed in order, without replacing newer edits.
 class ProfileLibrary {
   ProfileLibrary({
     required KeyValueStore storage,
-    required Future<void> Function() applyActiveProfile,
+    required ApplyActiveProfile applyActiveProfile,
     required VoidCallback onChanged,
     required void Function(String message) onToast,
     this.commitRemote,
-    Future<String> Function(String) fetch = SubscriptionFetcher.fetch,
+    this.onUnauthorized,
+    Future<String> Function(String)? fetch,
   }) : _storage = storage,
        _applyActiveProfile = applyActiveProfile,
        _onChanged = onChanged,
        _onToast = onToast,
        _fetch = fetch;
 
-  static const _profilesKey = 'cx_profiles_v1';
-  static const _activeProfileKey = 'cx_active_profile_v1';
+  static const _legacyProfiles = 'cx_profiles_v1';
+  static const _legacySelection = 'cx_active_profile_v1';
+  static const _damaged = '本地配置库损坏或无法读取，已暂停写入。请备份并修复原始数据后重新加载';
+  String? _loadError;
+  String? get loadError => _loadError;
+  _Stored _stored = (snapshot: null, legacy: null, selection: null);
+  bool _committing = false;
 
   final RemoteProfileCommit? commitRemote;
+  final VoidCallback? onUnauthorized;
   bool get sharedCore => commitRemote != null;
   String? _revision;
   String? get revision => _revision;
   int _session = 0;
   final KeyValueStore _storage;
-  final Future<void> Function() _applyActiveProfile;
+  final ApplyActiveProfile _applyActiveProfile;
   final VoidCallback _onChanged;
   final void Function(String message) _onToast;
-  final Future<String> Function(String) _fetch;
+  final Future<String> Function(String)? _fetch;
   final _changes = SerialExecutor();
 
-  List<Profile> profiles = [];
+  List<Profile> profiles = const [];
   String activeProfileId = '';
   final Set<String> updatingProfiles = {};
 
-  Profile? _selected(List<Profile> list, String id) =>
-      list.where((profile) => profile.id == id).firstOrNull ??
-      (sharedCore ? null : list.firstOrNull);
+  Profile? get activeProfileOrNull => find(activeProfileId);
 
-  Profile? get activeProfileOrNull => _selected(profiles, activeProfileId);
+  _Stored _read() {
+    final snapshot = _storage.getString(KeyValueStore.profileLibraryKey);
+    return (
+      snapshot: snapshot,
+      legacy: snapshot == null ? _storage.getString(_legacyProfiles) : null,
+      selection: snapshot == null ? _storage.getString(_legacySelection) : null,
+    );
+  }
 
+  /// No migration writes on startup. Only the absence of a snapshot allows a
+  /// legacy read; a damaged v2 must not resurrect stale or deleted profiles.
   void load() {
     if (sharedCore) return;
-    profiles = Profile.decodeList(_storage.getString(_profilesKey) ?? '');
-    activeProfileId = _storage.getString(_activeProfileKey) ?? '';
-    activeProfileId = activeProfileOrNull?.id ?? '';
+    if (_committing) throw CoreException('正在保存配置，请稍后重试');
+    _session++;
+    updatingProfiles.clear();
+    _loadError = _damaged;
+    try {
+      final data = _read();
+      final Object? entries;
+      final Object? selection;
+      var damaged = false;
+      if (data.snapshot case final raw?) {
+        final document = jsonDecode(raw);
+        if (document is! Map) throw const FormatException();
+        damaged = document['version'] != 2 || document.length != 3;
+        entries = document['profiles'];
+        selection = document['activeProfileId'];
+      } else {
+        entries = data.legacy == null ? const [] : jsonDecode(data.legacy!);
+        selection = data.selection ?? '';
+      }
+      final result = Profile.recover(entries);
+      final id = selection is String ? selection : '';
+      final validSelection =
+          selection is String &&
+          (result.profiles.isEmpty
+              ? id.isEmpty
+              : result.profiles.any((p) => p.id == id));
+      profiles = List.unmodifiable(result.profiles);
+      activeProfileId = validSelection ? id : '';
+      if (damaged || result.damaged || !validSelection) {
+        throw const FormatException();
+      }
+      _stored = data;
+      _loadError = null;
+    } catch (_) {
+      // Do not leak YAML, subscription credentials, or parser excerpts.
+      throw CoreException(_damaged);
+    }
+  }
+
+  void _checkWritable() {
+    if (sharedCore) return;
+    if (_loadError case final message?) throw CoreException(message);
+    try {
+      // Never let an uninitialized or stale controller replace an existing library.
+      if (_read() == _stored) return;
+      _loadError = '本地配置库已更改，请重新加载后重试';
+    } catch (_) {
+      _loadError = _damaged;
+    }
+    throw CoreException(_loadError!);
   }
 
   void connect(ProfileCatalog catalog) {
+    if (!sharedCore) throw StateError('本地配置库不支持远程目录');
     _session++;
     updatingProfiles.clear();
     _install(catalog);
   }
 
   void disconnect({required bool clear}) {
+    if (!sharedCore) return;
     _session++;
     updatingProfiles.clear();
     _revision = null;
@@ -77,8 +149,16 @@ class ProfileLibrary {
 
   void _install(ProfileCatalog catalog) {
     _revision = catalog.revision;
-    profiles = catalog.profiles;
+    profiles = List.unmodifiable(catalog.profiles);
     activeProfileId = catalog.activeProfileId;
+  }
+
+  /// A revision-checked runtime PATCH changes no catalog entries. The caller
+  /// checks the connection generation before acknowledging the response.
+  bool advanceRevision(String expectedRevision, String nextRevision) {
+    if (_revision != expectedRevision || nextRevision.isEmpty) return false;
+    _revision = nextRevision;
+    return true;
   }
 
   Future<bool> acceptRemote(ProfileCatalog catalog, String expectedRevision) {
@@ -100,14 +180,13 @@ class ProfileLibrary {
     Profile? changed,
     String? deleteId,
   }) async {
-    final previous = profiles;
-    final previousId = activeProfileId;
-    final selectionChanged = previousId != nextId;
-    final active = _selected(next, nextId);
+    final previous = activeProfileOrNull;
+    final active = next.where((p) => p.id == nextId).firstOrNull;
     final needsApply =
         reapply ||
-        selectionChanged ||
-        activeProfileOrNull?.rawYaml != active?.rawYaml;
+        sharedCore && activeProfileId != nextId ||
+        previous?.rawYaml != active?.rawYaml ||
+        previous?.isSubscription != active?.isSubscription;
     final remote = commitRemote;
     if (remote != null) {
       final session = _session;
@@ -121,51 +200,54 @@ class ProfileLibrary {
         apply: needsApply,
       );
       final saved = await remote(change, active);
-      if (session != _session) throw CoreException('服务已重连，请确认当前配置');
-      _revision = saved;
-      profiles = next;
+      if (session != _session || !advanceRevision(revision, saved)) {
+        throw CoreException('服务或配置已更改，请确认当前配置');
+      }
+      profiles = List.unmodifiable(next);
       activeProfileId = nextId;
       _onChanged();
       return;
     }
-    final listChanged = !identical(previous, next);
 
-    Future<void> persist(List<Profile> list, String id) async {
-      if (listChanged) {
-        await _storage.setString(_profilesKey, Profile.encodeList(list));
-      }
-      if (selectionChanged) await _storage.setString(_activeProfileKey, id);
+    _checkWritable();
+    if (next.isEmpty ? nextId.isNotEmpty : active == null) {
+      throw CoreException('当前配置不存在');
+    }
+    final staged = List<Profile>.unmodifiable(next);
+    final snapshot = jsonEncode({
+      'version': 2,
+      'activeProfileId': nextId,
+      'profiles': staged,
+    });
+    if (exceedsUtf8Limit(snapshot, KeyValueStore.maxLibraryBytes)) {
+      throw CoreException('本地配置库过大（最大 64 MB）');
     }
 
-    var applying = false;
-    try {
-      await persist(next, nextId);
-      profiles = next;
+    var canCommit = true;
+    var committed = false;
+    Future<void> commit([PublishStagedProfile? publish]) async {
+      if (!canCommit) throw StateError('配置事务已结束');
+      canCommit = false;
+      _checkWritable();
+      await _storage.replaceProfiles(snapshot, publish);
+      _stored = (snapshot: snapshot, legacy: null, selection: null);
+      profiles = staged;
       activeProfileId = nextId;
-      applying = needsApply;
-      if (applying) await _applyActiveProfile();
-    } catch (error) {
-      profiles = previous;
-      activeProfileId = previousId;
-      final failures = <String>[];
-      try {
-        await persist(previous, previousId);
-      } catch (e) {
-        failures.add('恢复已保存的配置失败：${errorText(e)}');
+      committed = true;
+    }
+
+    _committing = true;
+    try {
+      if (needsApply) {
+        await _applyActiveProfile(active, commit);
+        if (!committed) throw CoreException('配置尚未保存');
+      } else {
+        await commit();
       }
-      if (applying) {
-        try {
-          await _applyActiveProfile();
-        } catch (e) {
-          failures.add('恢复内核配置失败：${errorText(e)}');
-        }
-      }
-      if (failures.isNotEmpty) {
-        throw CoreException([errorText(error), ...failures].join('；'));
-      }
-      rethrow;
     } finally {
-      _onChanged();
+      canCommit = false;
+      _committing = false;
+      if (committed) _onChanged();
     }
   }
 
@@ -217,8 +299,11 @@ class ProfileLibrary {
     final nextUrl = url == null
         ? old.url
         : SubscriptionFetcher.validateUrl(url);
-    if (rawYaml != null) {
-      final error = validateProfileYaml(rawYaml);
+    if (rawYaml != null && rawYaml != old.rawYaml) {
+      final error = validateProfileYaml(
+        rawYaml,
+        subscription: old.isSubscription,
+      );
       if (error != null) throw FormatException(error);
     }
     final reapply =
@@ -259,15 +344,33 @@ class ProfileLibrary {
     );
   }
 
+  Future<String> _download(String url) async {
+    _checkWritable();
+    final session = _session;
+    final trimmed = SubscriptionFetcher.validateUrl(url);
+    try {
+      if (_fetch case final fetch?) {
+        return SubscriptionFetcher.validateBody(await fetch(trimmed));
+      }
+      return await (sharedCore
+          ? SubscriptionFetcher.fetchFromServer(trimmed)
+          : SubscriptionFetcher.fetch(trimmed));
+    } on SubscriptionFetchException catch (error) {
+      if (sharedCore && session == _session && error.statusCode == 401) {
+        onUnauthorized?.call();
+      }
+      rethrow;
+    }
+  }
+
   Future<void> addUrl({required String name, required String url}) async {
     final session = _session;
-    final raw = await _fetch(url);
+    final raw = await _download(url);
     if (session != _session) throw CoreException('服务已重连，请重新添加订阅');
     final trimmed = url.trim();
-    final host = Uri.tryParse(trimmed)?.host ?? '';
+    final host = Uri.parse(trimmed).host;
     final customName = name.trim();
-    final fallback = host.isEmpty ? '订阅配置' : host;
-    await _add(customName.isEmpty ? fallback : customName, raw, trimmed);
+    await _add(customName.isEmpty ? host : customName, raw, trimmed);
   }
 
   Future<void> addLocal({required String name, required String content}) async {
@@ -278,8 +381,12 @@ class ProfileLibrary {
 
   Future<void> _add(String name, String raw, String url) => _enqueue(() async {
     final now = DateTime.now();
+    var serial = now.microsecondsSinceEpoch;
+    while (find('p_$serial') != null) {
+      serial++;
+    }
     final profile = Profile(
-      id: 'p_${now.microsecondsSinceEpoch}',
+      id: 'p_$serial',
       name: name,
       url: url,
       rawYaml: raw,
@@ -301,7 +408,7 @@ class ProfileLibrary {
     try {
       return await _refresh(profile);
     } catch (e) {
-      _onToast('更新失败：${errorText(e)}');
+      if (session == _session) _onToast('更新失败：${errorText(e)}');
       return false;
     } finally {
       if (session == _session) {
@@ -313,7 +420,7 @@ class ProfileLibrary {
 
   Future<bool> _refresh(Profile source) async {
     final session = _session;
-    final raw = await _fetch(source.url);
+    final raw = await _download(source.url);
     return _changes.run(() async {
       if (session != _session) return false;
       final current = find(source.id);
@@ -361,7 +468,7 @@ class ProfileLibrary {
         }
       }
     }
-    if (firstError != null) {
+    if (firstError != null && session == _session) {
       _onToast('已更新 $success 个订阅，$failed 个失败：$firstError');
     }
   }

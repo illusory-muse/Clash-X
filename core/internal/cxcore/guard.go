@@ -2,60 +2,21 @@ package cxcore
 
 import (
 	"bytes"
-	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
+	"unicode/utf8"
 
 	"github.com/metacubex/http"
-	"github.com/metacubex/mihomo/adapter/inbound"
-	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/hub/executor"
-	"github.com/metacubex/mihomo/listener"
-	"github.com/metacubex/mihomo/tunnel"
 )
 
 const maxControllerBody = 16 << 20
 
-type statusCapture struct {
-	http.ResponseWriter
-	status int
-	body   bytes.Buffer
-}
-
-func (w *statusCapture) WriteHeader(code int) {
-	if w.status == 0 {
-		w.status = code
-	}
-}
-
-func (w *statusCapture) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	return w.body.Write(p)
-}
-
-func (w *statusCapture) commit() {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	w.ResponseWriter.WriteHeader(w.status)
-	if w.body.Len() > 0 {
-		_, _ = w.ResponseWriter.Write(w.body.Bytes())
-	}
-}
-
-// Read-only telemetry streams can last indefinitely. They must not hold the
-// lifecycle read lock, or shutdown/restart waits on the stream that only the
-// controller teardown would end. Mutating requests never take this path.
 func isReadOnlyStream(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
@@ -65,87 +26,195 @@ func isReadOnlyStream(r *http.Request) bool {
 		return true
 	case "/connections":
 		return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	}
+	return false
+}
+
+// The upstream router also authenticates requests, but it runs *after* our
+// control-plane middleware. No body read, path lookup or lock may precede this.
+func authorized(r *http.Request, secret string) bool {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if r.Method == http.MethodGet && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		if v := r.URL.Query().Get("token"); v != "" {
+			token, ok = v, true
+		}
+	}
+	return ok && secret != "" && subtle.ConstantTimeCompare([]byte(token), []byte(secret)) == 1
+}
+
+func (c *controller) guard(next http.Handler, secret, activePath string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r, secret) {
+			writeJSONError(w, r, http.StatusUnauthorized, "未授权")
+			return
+		}
+		endpoint := path.Clean("/" + r.URL.Path)
+		if endpoint == "/cx/shutdown" && (c.web != nil || c.mobile) {
+			writeJSONError(w, r, http.StatusForbidden, "内核由宿主服务管理")
+			return
+		}
+		if endpoint == "/restart" || endpoint == "/upgrade" || strings.HasPrefix(endpoint, "/upgrade/") || strings.HasPrefix(endpoint, "/restart/") || endpoint == "/configs/geo" {
+			writeJSONError(w, r, http.StatusForbidden, "内核由应用管理")
+			return
+		}
+		if isReadOnlyStream(r) || (r.Method == http.MethodGet && endpoint == "/cx/exit-ip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		change := r.Method == http.MethodPatch || r.Method == http.MethodPut || r.Method == http.MethodPost
+		var body []byte
+		if change {
+			limit := int64(64 << 10)
+			if endpoint == "/configs" && r.Method == http.MethodPut {
+				limit = maxControllerBody
+			}
+			var err error
+			body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+			if err != nil {
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					writeJSONError(w, r, http.StatusRequestEntityTooLarge, "配置请求过大")
+				} else {
+					writeJSONError(w, r, http.StatusBadRequest, "无法读取请求")
+				}
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		mutate := change && (endpoint == "/configs" || endpoint == "/cx/mode")
+		if mutate {
+			coreMu.Lock()
+			defer coreMu.Unlock()
+		} else {
+			coreMu.RLock()
+			defer coreMu.RUnlock()
+		}
+		if currentController != c || r.Context().Err() != nil {
+			writeJSONError(w, r, http.StatusServiceUnavailable, "内核已停止或会话已更换")
+			return
+		}
+		if !mutate {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if endpoint == "/cx/mode" {
+			if c.web != nil {
+				writeJSONError(w, r, http.StatusForbidden, "请通过配置接口修改模式")
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if c.mobile {
+			writeJSONError(w, r, http.StatusForbidden, "Android 配置由 VPN 服务管理")
+			return
+		}
+		switch r.Method {
+		case http.MethodPut:
+			if c.web != nil {
+				writeJSONError(w, r, http.StatusConflict, "请通过服务器配置库切换配置")
+				return
+			}
+			var req struct {
+				Path    string `json:"path"`
+				Payload string `json:"payload"`
+			}
+			if decodeObject(body, &req) != nil || req.Path != "" && req.Payload != "" {
+				writeJSONError(w, r, 400, "配置请求格式错误")
+				return
+			}
+			raw := []byte(req.Payload)
+			publish := r.Context().Err
+			if req.Payload == "" {
+				data, err := readConfigPath(req.Path)
+				if err != nil {
+					writeJSONError(w, r, 400, "无法读取指定配置")
+					return
+				}
+				raw = data
+			} else if activePath != "" {
+				publish = func() error {
+					if err := r.Context().Err(); err != nil {
+						return err
+					}
+					return saveActiveConfig(activePath, req.Payload)
+				}
+			}
+			cfg, err := parseRuntime(raw)
+			if err != nil {
+				writeJSONError(w, r, 400, "配置无效，未应用")
+				return
+			}
+			if err = c.runtime.replace(cfg, publish); err != nil {
+				writeMutationError(w, r, err)
+				return
+			}
+		case http.MethodPatch:
+			var patch runtimePatch
+			if decodeObject(body, &patch) != nil || !patch.valid() {
+				writeJSONError(w, r, 400, "不支持的配置变更")
+				return
+			}
+			if c.web != nil {
+				revision, err := c.web.patch(patch, r.Header.Get("If-Match"))
+				if err != nil {
+					writeMutationError(w, r, err)
+					return
+				}
+				w.Header().Set("ETag", `"`+revision+`"`)
+			} else if err := c.runtime.patch(patch, r.Context().Err); err != nil {
+				writeMutationError(w, r, err)
+				return
+			}
+		default:
+			writeJSONError(w, r, http.StatusMethodNotAllowed, "不支持的请求方法")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+func writeMutationError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, errRestoreRuntime):
+		writeJSONError(w, r, 500, errRestoreRuntime.Error())
+	case errors.Is(err, errPublish):
+		writeJSONError(w, r, 500, "无法保存配置，已恢复上次配置")
+	case errors.Is(err, errRevision):
+		writeJSONError(w, r, 409, errRevision.Error())
+	case errors.Is(err, errListener):
+		writeJSONError(w, r, 409, "配置已恢复，"+err.Error())
 	default:
-		return false
+		writeJSONError(w, r, 400, "不支持的配置变更")
 	}
 }
 
-type configMutationPlan struct {
-	payload     string
-	replacement *config.Config
-	target      *config.General
-}
-
-// Serializes ordinary controller mutations with Start/StopAll.
-func withCoreRequestGuard(next http.Handler, activePath string) http.Handler {
-	var mutations sync.Mutex
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isReadOnlyStream(r) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		coreMu.RLock()
-		defer coreMu.RUnlock()
-		if currentController == nil {
-			writeJSONError(w, r, http.StatusServiceUnavailable, "内核正在停止或尚未启动")
-			return
-		}
-		web := currentController.web
-		if !isConfigMutation(r) && !(web != nil && r.Method == http.MethodPost && path.Clean("/"+r.URL.Path) == "/cx/mode") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// Web profile commits share this lock with legacy configuration writes.
-		mu := &mutations
-		if web != nil {
-			mu = &web.mu
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if web != nil && r.Method == http.MethodPut && web.state.Revision != "0" {
-			writeJSONError(w, r, http.StatusConflict, "服务器已启用配置库，请通过配置库切换配置")
-			return
-		}
-		if r.Method == http.MethodPost || r.Body == nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-		current := executor.GetGeneral()
-		plan, status, err := preflightConfigMutation(r, current)
-		if err != nil {
-			writeJSONError(w, r, status, err.Error())
-			return
-		}
-		captured := &statusCapture{ResponseWriter: w}
-		next.ServeHTTP(captured, r)
-		if captured.status < 200 || captured.status >= 300 {
-			captured.commit()
-			return
-		}
-		if plan.target != nil && plan.target.MixedPort != 0 {
-			if err := mixedListenerReady(plan.target); err != nil {
-				restoreMixedListener(current)
-				updateExitProxyFromExecutor(nil, false)
-				writeJSONError(w, r, http.StatusConflict, "配置已恢复，混合代理端口未就绪："+err.Error())
-				return
-			}
-		}
-		if plan.replacement != nil {
-			if web != nil {
-				web.running = plan.replacement
-			}
-			updateExitProxyFromExecutor(plan.replacement.Users, true)
-		} else {
-			updateExitProxyFromExecutor(nil, false)
-		}
-		if activePath != "" && plan.payload != "" {
-			if err := saveActiveConfig(activePath, plan.payload); err != nil {
-				writeJSONError(w, r, http.StatusInternalServerError, "配置已应用但无法保存，重启后将恢复上次配置，请检查数据目录权限和空间")
-				return
-			}
-		}
-		captured.commit()
-	})
+func readConfigPath(name string) ([]byte, error) {
+	if name == "" {
+		name = C.Path.Config()
+	}
+	if !filepath.IsAbs(name) || !C.Path.IsSafePath(name) {
+		return nil, errInvalidProfiles
+	}
+	root, err := openExistingRoot(C.Path.HomeDir())
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	rel, err := filepath.Rel(C.Path.HomeDir(), name)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, errInvalidProfiles
+	}
+	info, err := root.Lstat(rel)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxControllerBody {
+		return nil, errInvalidProfiles
+	}
+	file, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, maxControllerBody+1))
 }
 
 func saveActiveConfig(filename, payload string) error {
@@ -157,127 +226,20 @@ func saveActiveConfig(filename, payload string) error {
 	return writeRootFileAtomic(root, filepath.Base(filename), strings.NewReader(payload), 0o600)
 }
 
-func restoreMixedListener(previous *config.General) {
-	if previous == nil {
-		return
-	}
-	listener.SetAllowLan(previous.AllowLan)
-	listener.SetBindAddress(previous.BindAddress)
-	listener.ReCreateMixed(previous.MixedPort, tunnel.Tunnel)
-}
+func asText(v any) string { s, _ := v.(string); return s }
 
-func checkMixedAvailable(g *config.General) error {
-	if g.MixedPort == 0 {
-		return nil
+func decodeObject(body []byte, dest any) error {
+	data := bytes.TrimSpace(body)
+	if len(data) == 0 || data[0] != '{' || !utf8.Valid(data) {
+		return errInvalidProfiles
 	}
-	if err := checkMixedUDP(g); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dest); err != nil {
 		return err
 	}
-	probe, err := inbound.NewListenConfig().Listen(context.Background(), "tcp", mixedAddress(g))
-	if err != nil {
-		return fmt.Errorf("混合代理 TCP 端口 %d 无法监听：%w", g.MixedPort, err)
-	}
-	return probe.Close()
-}
-
-func preflightReplacement(current, target *config.General) error {
-	if target.MixedPort != 0 && (current == nil || target.MixedPort != current.MixedPort) {
-		return checkMixedAvailable(target)
+	if dec.Decode(new(any)) != io.EOF {
+		return errInvalidProfiles
 	}
 	return nil
-}
-
-func parsePathConfig(rawPath string) (*config.Config, bool) {
-	path := rawPath
-	if path == "" {
-		path = C.Path.Config()
-	} else if !filepath.IsAbs(path) || !C.Path.IsSafePath(path) {
-		// Let the controller handler produce its normal validation error.
-		return nil, false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
-		return nil, false
-	}
-	cfg, err := config.Parse(data)
-	if err != nil {
-		return nil, false
-	}
-	return cfg, true
-}
-
-func isConfigMutation(r *http.Request) bool {
-	return (r.Method == http.MethodPut || r.Method == http.MethodPatch) && path.Clean("/"+r.URL.Path) == "/configs"
-}
-
-// Mihomo's ReCreateMixed can leave a closed TCP listener behind after a bind
-// failure. Hot reloads get the same TCP/UDP precheck as startup whenever the
-// listener moves to a different port. Same-port bind changes are verified
-// after apply and rolled back if the new address cannot listen.
-func preflightConfigMutation(r *http.Request, current *config.General) (configMutationPlan, int, error) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxControllerBody+1))
-	_ = r.Body.Close()
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	r.ContentLength = int64(len(body))
-	if err != nil {
-		return configMutationPlan{}, http.StatusBadRequest, err
-	}
-	if len(body) > maxControllerBody {
-		return configMutationPlan{}, http.StatusRequestEntityTooLarge, errors.New("配置请求过大")
-	}
-	switch r.Method {
-	case http.MethodPut:
-		var req struct {
-			Path    string `json:"path"`
-			Payload string `json:"payload"`
-		}
-		if err := json.Unmarshal(body, &req); err != nil {
-			return configMutationPlan{}, http.StatusBadRequest, errors.New("请求格式错误")
-		}
-		var cfg *config.Config
-		if req.Payload != "" {
-			cfg, err = config.Parse([]byte(req.Payload))
-			if err != nil {
-				return configMutationPlan{}, http.StatusBadRequest, err
-			}
-		} else {
-			cfg, _ = parsePathConfig(req.Path)
-		}
-		if cfg == nil {
-			return configMutationPlan{}, 0, nil
-		}
-		plan := configMutationPlan{payload: req.Payload, replacement: cfg, target: cfg.General}
-		if err := preflightReplacement(current, cfg.General); err != nil {
-			return plan, http.StatusConflict, err
-		}
-		return plan, 0, nil
-	case http.MethodPatch:
-		var req struct {
-			MixedPort   *int    `json:"mixed-port"`
-			AllowLan    *bool   `json:"allow-lan"`
-			BindAddress *string `json:"bind-address"`
-		}
-		if err := json.Unmarshal(body, &req); err != nil {
-			return configMutationPlan{}, 0, nil
-		}
-		var expected config.General
-		if current != nil {
-			expected = *current
-		}
-		if req.MixedPort != nil {
-			expected.MixedPort = *req.MixedPort
-		}
-		if req.AllowLan != nil {
-			expected.AllowLan = *req.AllowLan
-		}
-		if req.BindAddress != nil {
-			expected.BindAddress = *req.BindAddress
-		}
-		plan := configMutationPlan{target: &expected}
-		if err := preflightReplacement(current, &expected); err != nil {
-			return plan, http.StatusConflict, err
-		}
-		return plan, 0, nil
-	}
-	return configMutationPlan{}, 0, nil
 }

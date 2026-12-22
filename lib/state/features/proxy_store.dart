@@ -6,7 +6,7 @@ import '../../models/models.dart';
 import '../../services/mihomo_api.dart';
 import '../../domain/proxy_parser.dart';
 import '../../utils/format.dart';
-import '../serial_executor.dart';
+import '../../utils/serial_executor.dart';
 
 class ProxyStore {
   ProxyStore({
@@ -264,13 +264,17 @@ class ProxyStore {
     }
   }
 
-  void invalidate() {
+  void pause() {
     _epoch++;
     _selections = SerialExecutor();
     _selecting = false;
     _fetching = false;
-    outboundTypes = const {};
     _pendingLatency.clear();
+  }
+
+  void invalidate() {
+    pause();
+    outboundTypes = const {};
     _lastPollRevision = null;
   }
 

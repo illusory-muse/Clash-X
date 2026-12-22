@@ -1,13 +1,16 @@
 package main
 
 import (
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -16,6 +19,56 @@ import (
 	"github.com/metacubex/mihomo/constant"
 	"github.com/sirupsen/logrus"
 )
+
+const maxLogBytes = 4 << 20
+
+type limitedLog struct {
+	mu   sync.Mutex
+	file *os.File
+	used int
+}
+
+func (l *limitedLog) Write(data []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	size := len(data)
+	if len(data) > maxLogBytes {
+		data = data[:maxLogBytes]
+	}
+	if l.used+len(data) > maxLogBytes {
+		if err := l.file.Truncate(0); err != nil {
+			return 0, err
+		}
+		if _, err := l.file.Seek(0, io.SeekStart); err != nil {
+			return 0, err
+		}
+		l.used = 0
+	}
+	n, err := l.file.Write(data)
+	l.used += n
+	if err != nil {
+		return n, err
+	}
+	return size, nil
+}
+
+func readCredential(name string) (string, error) {
+	info, err := os.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 512 || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+		return "", fmt.Errorf("invalid controller credential file")
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 513))
+	token := string(data)
+	if err != nil || len(token) == 0 || len(token) > 512 || strings.ContainsAny(token, " \r\n\t") {
+		return "", fmt.Errorf("invalid controller credential")
+	}
+	return token, nil
+}
 
 func setupLogFile(path string) *os.File {
 	if path == "" {
@@ -38,12 +91,27 @@ func setupLogFile(path string) *os.File {
 		fmt.Fprintln(os.Stderr, "LOG_WARN: log path is not a regular file")
 		return nil
 	}
-	file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	// Replace, don't truncate: the old file may also have a hard link.
+	temp := ".core-log-" + rand.Text()
+	file, err := root.OpenFile(temp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "LOG_WARN: cannot open log file: %v\n", err)
 		return nil
 	}
-	logrus.StandardLogger().SetOutput(io.MultiWriter(os.Stdout, file))
+	if err := file.Close(); err != nil {
+		_ = root.Remove(temp)
+		return nil
+	}
+	if err := root.Rename(temp, name); err != nil {
+		_ = root.Remove(temp)
+		fmt.Fprintln(os.Stderr, "LOG_WARN: cannot publish log file")
+		return nil
+	}
+	file, err = root.OpenFile(name, os.O_WRONLY, 0)
+	if err != nil {
+		return nil
+	}
+	logrus.StandardLogger().SetOutput(io.MultiWriter(os.Stdout, &limitedLog{file: file}))
 	return file
 }
 
@@ -69,18 +137,19 @@ func main() {
 	home := flag.String("home", "", "mihomo home directory")
 	configPath := flag.String("config", "", "runtime configuration file")
 	controller := flag.String("controller", "127.0.0.1:9090", "external controller listen address")
-	secret := flag.String("secret", "", "external controller secret")
+	secretFile := flag.String("secret-file", "", "private controller credential file")
 	parentPID := flag.Int("parent-pid", 0, "exit when this process disappears")
 	seedHome := flag.String("seed-home", "", "copy missing cache/geodata files from this home directory")
 	logFile := flag.String("log-file", "", "write logs to this file (in addition to stdout)")
 	flag.Parse()
 
 	if *home == "" || *configPath == "" {
-		fmt.Fprintln(os.Stderr, "usage: clashx-core --home <dir> --config <file> --controller <addr> --secret <secret>")
+		fmt.Fprintln(os.Stderr, "usage: clashx-core --home <dir> --config <file> --controller <addr> --secret-file <file>")
 		os.Exit(64)
 	}
-	if strings.TrimSpace(*secret) == "" {
-		fmt.Fprintln(os.Stderr, "INIT_ERROR: --secret must not be empty")
+	secret, err := readCredential(*secretFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "INIT_ERROR: 无法读取控制凭据")
 		os.Exit(2)
 	}
 	absHome, err := filepath.Abs(*home)
@@ -93,7 +162,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: invalid config path: %v\n", err)
 		os.Exit(2)
 	}
-	if err := os.MkdirAll(absHome, 0o755); err != nil {
+	if err := os.MkdirAll(absHome, 0o700); err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot create home directory: %v\n", err)
 		os.Exit(2)
 	}
@@ -126,7 +195,7 @@ func main() {
 		failInit("cannot read config: %v", err)
 	}
 
-	if err := cxcore.Start(raw, *controller, *secret); err != nil {
+	if err := cxcore.Start(raw, *controller, secret); err != nil {
 		failInit("%v", err)
 	}
 

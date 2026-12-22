@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart' show CoreException;
+import 'linux/system_proxy.dart';
 import 'macos/core_process.dart';
+import 'macos/system_proxy.dart';
+import 'private_file_io.dart';
+import 'system_proxy.dart';
 import 'windows/core_process.dart';
 import 'windows/system_proxy.dart';
 
@@ -22,6 +26,7 @@ class _CoreProc {
   int? get exitCode => windows?.exitCode ?? _exitCode;
   int? get pid => windows?.pid ?? mac?.pid ?? process?.pid;
   bool exiting = false;
+  Directory? bootstrap;
   final List<String> output = [];
 
   void addLine(String line) {
@@ -50,10 +55,12 @@ class PlatformAdapter {
     final exeName = Platform.isWindows ? 'clashx-core.exe' : 'clashx-core';
     final candidates = <String>[];
 
-    const definePath = String.fromEnvironment('CLASHX_CORE_BIN');
-    if (definePath.isNotEmpty) candidates.add(definePath);
-    final envPath = Platform.environment['CLASHX_CORE_BIN'];
-    if (envPath != null && envPath.isNotEmpty) candidates.add(envPath);
+    if (!kReleaseMode) {
+      const definePath = String.fromEnvironment('CLASHX_CORE_BIN');
+      if (definePath.isNotEmpty) candidates.add(definePath);
+      final envPath = Platform.environment['CLASHX_CORE_BIN'];
+      if (envPath != null && envPath.isNotEmpty) candidates.add(envPath);
+    }
 
     final exeDir = File(Platform.resolvedExecutable).parent;
     candidates.add(p.join(exeDir.path, exeName));
@@ -65,23 +72,16 @@ class PlatformAdapter {
       candidates.add(p.join(exeDir.path, '..', 'share', 'clashx', exeName));
     }
 
-    void addAncestors(Directory? start) {
-      var cursor = start;
-      for (var i = 0; i < 7 && cursor != null; i++) {
-        candidates.add(p.join(cursor.path, 'core', 'bin', exeName));
-        final parent = cursor.parent.path;
-        cursor = parent == cursor.path ? null : Directory(parent);
-      }
+    if (!kReleaseMode) {
+      candidates.add(p.join(Directory.current.path, 'core', 'bin', exeName));
     }
-
-    try {
-      addAncestors(Directory.current);
-    } catch (_) {}
-    addAncestors(exeDir);
 
     for (final path in candidates) {
       final file = File(path);
-      if (await file.exists()) return file.absolute.path;
+      if (await FileSystemEntity.type(file.path, followLinks: false) ==
+          FileSystemEntityType.file) {
+        return file.absolute.path;
+      }
     }
     return null;
   }
@@ -187,36 +187,14 @@ class PlatformAdapter {
     return p.join(dir.path, 'ClashX');
   }
 
-  static Future<void> ensureDir(String path) async {
-    await Directory(path).create(recursive: true);
-  }
-
-  static Future<void> writeText(String path, String content) async {
-    final file = File(path);
-    await file.parent.create(recursive: true);
-    final staging = await file.parent.createTemp('.runtime-');
-    try {
-      final next = File(p.join(staging.path, 'config.yaml'));
-      await next.writeAsString(content, flush: true);
-      await next.rename(file.path);
-    } finally {
-      await staging.delete(recursive: true);
-    }
-  }
-
-  static Future<String?> readText(String path) async {
-    try {
-      return await File(path).readAsString();
-    } catch (_) {
-      return null;
-    }
-  }
+  static Future<void> writeText(String path, String content) =>
+      writePrivateFile(File(path), utf8.encode(content));
 
   static List<String> coreArguments({
     required String homeDir,
     required String configPath,
     required String controller,
-    required String secret,
+    required String secretFile,
     String seedHome = '',
   }) => <String>[
     '--home',
@@ -225,8 +203,8 @@ class PlatformAdapter {
     configPath,
     '--controller',
     controller,
-    '--secret',
-    secret,
+    '--secret-file',
+    secretFile,
     '--parent-pid',
     '$pid',
     '--log-file',
@@ -245,25 +223,44 @@ class PlatformAdapter {
   }) async {
     final binary = await findCoreBinary();
     if (binary == null) {
-      throw Exception('找不到内核程序 clashx-core，请先构建内核或重新安装 Clash-X');
+      throw CoreException('找不到内核程序 clashx-core，请先构建内核或重新安装 Clash-X');
     }
     await Directory(homeDir).create(recursive: true);
-    final args = coreArguments(
-      homeDir: homeDir,
-      configPath: configPath,
-      controller: controller,
-      secret: secret,
-      seedHome: seedHome,
-    );
-    final workDir = File(binary).parent.path;
-    // Process.start / Process.run need a valid current directory. If the app
-    // was launched from a folder that has since been replaced or removed (or
-    // an Explorer launch left an unusable cwd), getcwd() fails and starting
-    // the core would throw PathNotFoundException. Anchor to the binary folder.
+    final temp = await File(configPath).parent.createTemp('.control-');
     try {
-      Directory.current = workDir;
-    } catch (_) {}
+      final ticket = File(p.join(temp.path, 'credential'));
+      await writePrivateFile(ticket, utf8.encode(secret));
+      final args = coreArguments(
+        homeDir: homeDir,
+        configPath: configPath,
+        controller: controller,
+        secretFile: ticket.path,
+        seedHome: seedHome,
+      );
+      await _spawn(binary, args, controller, elevated, onExit);
+      _procs[controller]!.bootstrap = temp;
+    } catch (_) {
+      await removeStaging(temp);
+      rethrow;
+    }
+  }
 
+  static Future<void> releaseBootstrap(String controller) async {
+    final entry = _procs[controller];
+    if (entry?.bootstrap case final temp?) {
+      entry!.bootstrap = null;
+      await removeStaging(temp);
+    }
+  }
+
+  static Future<void> _spawn(
+    String binary,
+    List<String> args,
+    String controller,
+    bool elevated,
+    void Function() onExit,
+  ) async {
+    final workDir = File(binary).parent.path;
     if (!elevated) {
       final Process proc;
       try {
@@ -274,7 +271,7 @@ class PlatformAdapter {
           runInShell: false,
         );
       } on ProcessException catch (e) {
-        throw Exception('启动内核失败：${e.message}');
+        throw CoreException('启动内核失败：${e.message}');
       }
       _trackProcess(controller, proc, false, onExit);
       return;
@@ -308,7 +305,7 @@ class PlatformAdapter {
           runInShell: false,
         );
       } on ProcessException catch (e) {
-        throw Exception('无法请求管理员权限（需要 pkexec）：${e.message}');
+        throw CoreException('无法请求管理员权限（需要 pkexec）：${e.message}');
       }
       final entry = _trackProcess(controller, proc, true, onExit);
       await Future<void>.delayed(const Duration(milliseconds: 800));
@@ -385,6 +382,7 @@ class PlatformAdapter {
     final entry = _procs[controller];
     if (entry == null) return;
     entry.exiting = true;
+    await releaseBootstrap(controller);
     final windows = entry.windows;
     final mac = entry.mac;
     if (entry.exitCode == null && (mac == null || !await mac.exited)) {
@@ -485,93 +483,32 @@ class PlatformAdapter {
       final code = await proc.exitCode.timeout(timeout);
       return ProcessResult(proc.pid, code, await outFuture, await errFuture);
     } on TimeoutException {
-      try {
-        proc.kill();
-      } catch (_) {}
+      // Do not let an overdue setter complete after the rollback starts.
+      proc.kill(ProcessSignal.sigkill);
+      await proc.exitCode;
       rethrow;
     }
   }
 
-  static Future<ProcessResult> _mustRun(
-    String executable,
-    List<String> args,
-    String action, {
-    Duration timeout = const Duration(seconds: 6),
-  }) async {
-    final ProcessResult result;
-    try {
-      result = await _runProcessTimed(executable, args, timeout);
-    } on ProcessException catch (e) {
-      throw Exception('$action 失败：${e.message}');
-    } on TimeoutException {
-      throw Exception('$action 超时');
-    }
-    if (result.exitCode != 0) {
-      final msg = '${result.stderr}'.trim().isNotEmpty
-          ? '${result.stderr}'.trim()
-          : '${result.stdout}'.trim();
-      throw Exception(msg.isNotEmpty ? '$action 失败：$msg' : '$action 失败');
-    }
-    return result;
-  }
+  static final _proxy = ProxyOwnership(
+    Platform.isWindows
+        ? WindowsProxy()
+        : Platform.isMacOS
+        ? MacProxy()
+        : LinuxProxy(_gsettings),
+    Platform.isWindows
+        ? WindowsProxy.storage(appDataDir)
+        : FileProxyStorage(appDataDir),
+  );
 
-  static Future<void> _setMacProxy(bool enable, String host, int port) async {
-    final list = await _mustRun('networksetup', [
-      '-listallnetworkservices',
-    ], '读取网络服务列表');
-    final lines = '${list.stdout}'
-        .split('\n')
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .skip(1)
-        .where((e) => !e.startsWith('*'))
-        .toList();
-    if (lines.isEmpty) {
-      throw Exception('未找到可用的网络服务');
-    }
-    final commands = <String>[];
-    for (final service in lines) {
-      final q = macShellQuote(service);
-      for (final protocol in [
-        'webproxy',
-        'securewebproxy',
-        'socksfirewallproxy',
-      ]) {
-        commands.add(
-          enable
-              ? 'networksetup -set$protocol $q $host $port'
-              : 'networksetup -set${protocol}state $q off',
-        );
-      }
-    }
-    final script = macAdminScript("set -e; ${commands.join('; ')}");
-    final ProcessResult res;
-    try {
-      res = await Process.run('/usr/bin/osascript', ['-e', script]);
-    } on ProcessException catch (e) {
-      throw Exception('设置系统代理失败：${e.message}');
-    }
-    if (res.exitCode != 0) {
-      final msg = '${res.stderr}'.trim();
-      throw Exception(msg.isNotEmpty ? '设置系统代理失败：$msg' : '设置系统代理被取消');
-    }
-  }
-
-  static Future<void> _setLinuxProxy(bool enable, String host, int port) async {
-    Future<void> gset(List<String> args) async {
-      await _mustRun('gsettings', ['set', ...args], '设置系统代理');
-    }
-
-    if (enable) {
-      for (final protocol in ['http', 'https', 'socks']) {
-        final schema = 'org.gnome.system.proxy.$protocol';
-        await gset([schema, 'host', host]);
-        await gset([schema, 'port', '$port']);
-      }
-      await gset(['org.gnome.system.proxy', 'mode', 'manual']);
-    } else {
-      await gset(['org.gnome.system.proxy', 'mode', 'none']);
-    }
+  static Future<String> _gsettings(List<String> args) async {
+    final result = await _runProcessTimed(
+      'gsettings',
+      args,
+      const Duration(seconds: 3),
+    );
+    if (result.exitCode != 0) throw CoreException('读写 GNOME 系统代理失败');
+    return result.stdout as String;
   }
 
   static Future<void> setSystemProxy({
@@ -580,18 +517,15 @@ class PlatformAdapter {
     required int port,
     bool fast = false,
   }) async {
-    if (Platform.isWindows) {
-      await setWindowsProxy(enable, '$host:$port', fast: fast);
+    // Flutter tests must inject a writer/backend, never access the user's
+    // proxy settings, recovery file or authorization prompt.
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      if (enable) throw StateError('Tests must inject a system proxy writer');
       return;
     }
-    if (Platform.isMacOS) {
-      await _setMacProxy(enable, host, port);
-      return;
+    if (!Platform.isWindows && !Platform.isMacOS && !Platform.isLinux) {
+      throw CoreException('当前平台不支持设置系统代理');
     }
-    if (Platform.isLinux) {
-      await _setLinuxProxy(enable, host, port);
-      return;
-    }
-    throw Exception('当前平台不支持设置系统代理');
+    await _proxy.set(enable: enable, host: host, port: port, fast: fast);
   }
 }

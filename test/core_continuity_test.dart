@@ -10,6 +10,7 @@ import 'package:clashx/state/core/core_launcher.dart';
 import 'package:clashx/state/core/core_lifecycle.dart';
 import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/state/core/desktop_core_session.dart';
+import 'package:clashx/state/core/profile_transaction.dart';
 import 'package:clashx/state/features/settings_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -130,6 +131,37 @@ void main() {
       expect(await _read(bytes, 2), [5, 0]);
       socket.add([5, 1, 0, 1, 127, 0, 0, 1, echo.port >> 8, echo.port & 255]);
       expect((await _read(bytes, 10)).take(4), [5, 0, 0, 1]);
+      final port = settings.value.mixedPort;
+      final before = await File('${home.path}/runtime.yaml').readAsString();
+      var commits = 0;
+      Future<void> replace(String yaml) => core.applyProfile(
+        null,
+        ProfileTransaction(
+          candidate: () => yaml,
+          previous: () => before,
+          commit: ([publish]) async {
+            expect(publish, isNull);
+            commits++;
+            throw const FileSystemException('simulated disk full');
+          },
+        ),
+      );
+      final conflict = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(conflict.close);
+      final candidate =
+          'mixed-port: $port\nmode: direct\ntun: {enable: false}\nproxy-groups: [{name: temporary, type: select, proxies: [DIRECT]}]\nrules: ["MATCH,DIRECT"]\n';
+      await expectLater(
+        replace('${candidate}port: ${conflict.port}\n'),
+        throwsA(isA<ApiException>()),
+      );
+      expect(commits, 0);
+      await expectLater(
+        replace(candidate),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(commits, 1);
+      expect((await api.getConfigs())['mode'], 'rule');
+      expect((await api.getProxies()).containsKey('temporary'), isFalse);
       for (var sample = 0; sample < 6; sample++) {
         api.offline = sample > 0 && sample < 5;
         if (sample > 0) core.setForeground(true);

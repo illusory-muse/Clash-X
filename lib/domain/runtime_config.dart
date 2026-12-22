@@ -1,4 +1,4 @@
-import 'package:yaml/yaml.dart';
+import 'dart:convert';
 
 import '../models/models.dart';
 import '../utils/profile_yaml.dart';
@@ -39,7 +39,9 @@ Map<String, dynamic> _mergeTunDns(
 
 /// Address Mihomo will actually bind for the mixed listener.
 String runtimeBindHost(Profile? profile) {
-  if (profile == null || !profile.allowLan) return '127.0.0.1';
+  if (profile == null || profile.isSubscription || !profile.allowLan) {
+    return '127.0.0.1';
+  }
   final raw = profile.bindAddress;
   if (raw == 'localhost') return '127.0.0.1';
   if (raw == null || raw.trim().isEmpty || raw.trim() == '*') {
@@ -58,6 +60,67 @@ bool? runtimeTunEnabled(Map<String, dynamic> config) {
   return tun is Map ? tun['enable'] == true : null;
 }
 
+// Only local YAML can opt into new inbound services or privileged changes.
+// Keep the original subscription intact for editing and sanitize the expanded
+// document, including inherited fields, on every application and preview.
+void _restrictSubscription(Map<String, dynamic> config) {
+  config['allow-lan'] = false;
+  for (final key in const [
+    'bind-address',
+    'port',
+    'socks-port',
+    'redir-port',
+    'tproxy-port',
+    'ss-config',
+    'vmess-config',
+    'listeners',
+    'tunnels',
+    'tuic-server',
+    'authentication',
+    'skip-auth-prefixes',
+    'lan-allowed-ips',
+    'lan-disallowed-ips',
+    'tun',
+    'iptables',
+    'ntp',
+    'tls',
+    'external-controller-cors',
+    'external-controller-routing-mark',
+    'external-ui',
+    'external-ui-name',
+    'external-ui-url',
+    'external-doh-server',
+  ]) {
+    config.remove(key);
+  }
+  final dns = config['dns'];
+  if (dns is Map) dns.remove('listen');
+  for (final section in const ['proxy-providers', 'rule-providers']) {
+    final providers = config[section];
+    if (providers is! Map) continue;
+    for (final provider in providers.values.whereType<Map>()) {
+      // Leave HTTP cache naming to the core, never the remote publisher.
+      if (provider['type'] != 'file') {
+        provider.removeWhere(
+          (key, _) => key.toString().toLowerCase() == 'path',
+        );
+      } else if (!_safeProviderPath(provider['path'])) {
+        throw const FormatException('订阅中的文件提供程序路径无效，请检查后作为本地配置导入');
+      }
+    }
+  }
+}
+
+bool _safeProviderPath(Object? path) {
+  if (path is! String || path.trim().isEmpty || path.contains(':')) {
+    return false;
+  }
+  final parts = path.replaceAll(r'\', '/').split('/');
+  return parts.first.isNotEmpty &&
+      !parts.contains('..') &&
+      parts.last.trim().toLowerCase() != 'runtime.yaml';
+}
+
 /// Generates the YAML submitted to the core without mutating the source profile.
 String buildRuntimeConfig({
   required Profile? profile,
@@ -71,6 +134,7 @@ String buildRuntimeConfig({
         }
       : tryParseYamlMap(profile.rawYaml);
   if (config == null || config.isEmpty) throw const FormatException('配置文件内容为空');
+  if (profile?.isSubscription == true) _restrictSubscription(config);
   // The local controller address and credentials are assigned in memory.
   for (final key in [
     'external-controller',
@@ -129,25 +193,96 @@ String buildRuntimeConfig({
   return encodeRuntimeYaml(config);
 }
 
-/// Android's mode endpoint changes only the mode, not the active profile.
-String runtimeWithMode(String current, String mode) {
-  final root = loadYamlNode(current);
-  final field = root is YamlMap ? root.nodes['mode'] : null;
-  if (field is! YamlScalar || field.value is! String) {
-    throw const FormatException('运行时配置缺少有效的模式');
-  }
-  return current.replaceRange(
-    field.span.start.offset,
-    field.span.end.offset,
-    mode,
-  );
-}
+const maxProfileBytes = 4 << 20;
 
-String? validateProfileYaml(String source) {
+// A UTF-16 code unit is at most three UTF-8 bytes. Only count near the limit.
+bool exceedsUtf8Limit(String value, int limit) =>
+    value.length > limit ||
+    value.length > limit ~/ 3 && utf8.encode(value).length > limit;
+
+String? validateProfileYaml(String source, {bool subscription = false}) {
+  if (exceedsUtf8Limit(source, maxProfileBytes)) return '配置内容过大（最大 4 MB）';
   try {
     final root = tryParseYamlMap(source);
-    return root == null || root.isEmpty ? '配置内容不能为空' : null;
+    if (root == null || root.isEmpty) return '配置内容不能为空';
+    return subscription ? _subscriptionError(root) : null;
   } on FormatException catch (e) {
     return e.message;
   }
+}
+
+bool _nonblank(Object? value) => value is String && value.trim().isNotEmpty;
+
+bool _named(Object? item) =>
+    item is Map && _nonblank(item['name']) && _nonblank(item['type']);
+
+bool _validProvider(Object? value, {required bool rules}) {
+  if (value is! Map) return false;
+  switch (value['type']) {
+    case 'http':
+      final url = value['url'];
+      if (url is! String) return false;
+      final uri = Uri.tryParse(url);
+      return uri != null &&
+          (uri.scheme == 'https' || uri.scheme == 'http') &&
+          uri.host.isNotEmpty &&
+          uri.port > 0 &&
+          uri.port <= 65535;
+    case 'file':
+      return _safeProviderPath(value['path']);
+    case 'inline':
+      final items = value['payload'];
+      return items is List &&
+          items.isNotEmpty &&
+          items.every(rules ? _nonblank : _named);
+    default:
+      return false;
+  }
+}
+
+bool _validRule(Object? rule) {
+  if (rule is! String) return false;
+  final comma = rule.indexOf(',');
+  if (comma <= 0 || rule.substring(comma + 1).trim().isEmpty) return false;
+  final kind = rule.substring(0, comma).trim().toUpperCase();
+  final second = rule.indexOf(',', comma + 1);
+  if (kind == 'MATCH') {
+    return second == -1 || rule.substring(comma + 1, second).trim().isNotEmpty;
+  }
+  return kind.isNotEmpty &&
+      second > comma + 1 &&
+      rule.substring(comma + 1, second).trim().isNotEmpty &&
+      rule.substring(second + 1).trim().isNotEmpty;
+}
+
+// Validate the document *before* replacing even an inactive subscription.
+// This is an ingress check, not a second implementation of Mihomo's parser:
+// provider fetching and full protocol/target resolution belong to the core.
+String? _subscriptionError(Map<String, dynamic> root) {
+  const envelope = {'error', 'errors', 'message', 'code', 'status', 'success'};
+  if (root.keys.any((key) => envelope.contains(key.toLowerCase()))) {
+    return '订阅服务返回了状态或错误信息，请检查链接和有效期';
+  }
+  var usable = false;
+  for (final key in const ['proxies', 'proxy-groups', 'rules']) {
+    if (!root.containsKey(key)) continue;
+    final items = root[key];
+    if (items is! List || !items.every(key == 'rules' ? _validRule : _named)) {
+      return '订阅中的 $key 格式错误';
+    }
+    if (items.isNotEmpty) usable = true;
+  }
+  for (final key in const ['proxy-providers', 'rule-providers']) {
+    if (!root.containsKey(key)) continue;
+    final providers = root[key];
+    if (providers is! Map ||
+        !providers.keys.every(_nonblank) ||
+        !providers.values.every(
+          (p) => _validProvider(p, rules: key == 'rule-providers'),
+        )) {
+      return '订阅中的 $key 格式错误';
+    }
+    if (providers.isNotEmpty) usable = true;
+  }
+  return usable ? null : '订阅中没有节点、代理组、提供程序或规则';
 }

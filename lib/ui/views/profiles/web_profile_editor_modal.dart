@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../theme/cx_theme.dart';
 import '../../widgets/dialogs.dart';
+import 'profile_editor_dismissal.dart';
 import 'profile_editor_view.dart';
 
 /// Web configuration preview/YAML editor is a centered modal instead of the
@@ -47,55 +47,48 @@ class _WebProfileEditorModalState extends State<WebProfileEditorModal>
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = widget.controller;
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): c.closeEditor,
-      },
-      child: Focus(
-        autofocus: true,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final width = (constraints.maxWidth - 48).clamp(280.0, 760.0);
-            final height = (constraints.maxHeight - 64).clamp(260.0, 620.0);
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                FadeTransition(
-                  opacity: _curve,
-                  child: GestureDetector(
-                    key: const ValueKey('web-editor-barrier'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: c.closeEditor,
-                    child: glassDialogBackdrop(cx),
-                  ),
-                ),
-                Center(
-                  child: FadeTransition(
-                    opacity: _curve,
-                    child: ScaleTransition(
-                      scale: Tween<double>(begin: 0.96, end: 1).animate(_curve),
-                      child: Container(
-                        key: const ValueKey('web-editor-dialog'),
-                        width: width,
-                        height: height,
-                        decoration: glassDialogDecoration(cx),
-                        clipBehavior: Clip.antiAlias,
-                        child: ProfileEditorView(
-                          controller: c,
-                          profile: widget.profile,
-                          session: widget.session,
-                          isMobile: false,
-                          dialog: true,
-                        ),
-                      ),
+    final session = widget.session;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - 48).clamp(280.0, 760.0);
+        final height = (constraints.maxHeight - 64).clamp(260.0, 620.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            FadeTransition(
+              opacity: _curve,
+              child: GestureDetector(
+                key: const ValueKey('web-editor-barrier'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => dismissProfileEditor(context, c, session),
+                child: glassDialogBackdrop(cx),
+              ),
+            ),
+            Center(
+              child: FadeTransition(
+                opacity: _curve,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.96, end: 1).animate(_curve),
+                  child: Container(
+                    key: const ValueKey('web-editor-dialog'),
+                    width: width,
+                    height: height,
+                    decoration: glassDialogDecoration(cx),
+                    clipBehavior: Clip.antiAlias,
+                    child: ProfileEditorView(
+                      controller: c,
+                      profile: widget.profile,
+                      session: session,
+                      isMobile: false,
+                      dialog: true,
                     ),
                   ),
                 ),
-              ],
-            );
-          },
-        ),
-      ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

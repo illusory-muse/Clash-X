@@ -16,6 +16,8 @@ object NativeCore {
         secret: String,
     ): String?
 
+    external fun reload(configPath: String): String?
+
     external fun stop()
 
     external fun onNetworkChanged()

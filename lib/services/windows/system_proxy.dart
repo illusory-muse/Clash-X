@@ -1,73 +1,197 @@
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:flutter/foundation.dart';
-import 'package:win32/win32.dart'
-    show HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RegSetKeyValue;
+import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
+import 'package:win32/win32.dart' as win;
 
-const _internetSettings =
-    r'Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+import '../system_proxy.dart';
 
-// No await between writing ProxyServer and ProxyEnable. A later disable must
-// never be overtaken by an earlier enable, even when WinINet is slow.
-Future<void> setWindowsProxy(
-  bool enabled,
-  String server, {
-  required bool fast,
-}) async {
-  using((arena) {
-    final path = _internetSettings.toNativeUtf16(allocator: arena);
-    void write(String name, int type, Pointer data, int bytes) {
-      final status = RegSetKeyValue(
-        HKEY_CURRENT_USER.toSigned(32),
-        path,
-        name.toNativeUtf16(allocator: arena),
-        type,
-        data,
-        bytes,
+/// WinINet's default LAN connection, not WinHTTP or a dial-up/VPN profile.
+/// ProxyEnable/ProxyServer alone cannot suspend or restore PAC and WPAD.
+class WindowsProxy extends ProxyBackend {
+  WindowsProxy({this.query = _query, this.update = _update});
+
+  final ProxyValues Function() query;
+  final void Function(ProxyValues) update;
+  static const _service = 'LAN';
+
+  @override
+  List<List<String>> get endpoints => const [
+    ['flags', 'server', 'pac'],
+  ];
+
+  @override
+  Future<ProxyServices> read(Set<String>? services) async => {
+    _service: query(),
+  };
+
+  @override
+  ProxyValues takeover(String service, ProxyValues original, int port) {
+    final flags = original['flags'];
+    checkProxyState(
+      service == _service && flags is int && flags >= 0 && flags <= 15,
+    );
+    for (final key in ['server', 'pac']) {
+      final value = original[key];
+      checkProxyState(
+        value == null || (value is String && !value.contains('\x00')),
       );
-      if (status != 0) throw OSError('写入系统代理 $name 失败', status);
     }
-
-    if (enabled) {
-      final address = server.toNativeUtf16(allocator: arena);
-      write(
-        'ProxyServer',
-        REG_SZ,
-        address,
-        (server.length + 1) * sizeOf<Uint16>(),
-      );
-    }
-    final flag = arena<Uint32>()..value = enabled ? 1 : 0;
-    write('ProxyEnable', REG_DWORD, flag, sizeOf<Uint32>());
-  });
-
-  // Notify synchronously so the WinINet refresh cannot be cut off by a fast
-  // process exit (which used to leave browsers using the old proxy).
-  try {
-    _notifyWinInet();
-  } catch (error) {
-    debugPrint('刷新系统代理失败：$error');
+    // PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY. Do not change the bypass list.
+    return {'flags': 3, 'server': '127.0.0.1:$port', 'pac': null};
   }
+
+  @override
+  Future<void> write(ProxyServices expected, ProxyServices next) async {
+    checkProxyUnchanged(mapEquals(query(), expected[_service]));
+    update(next[_service]!);
+  }
+
+  // PAC URLs and Windows proxy strings may contain credentials. Never write
+  // the journal as plaintext or fall back to an unprotected file on failure.
+  static FileProxyStorage storage(Future<String> Function() directory) =>
+      FileProxyStorage(
+        directory,
+        protect: (data) => _dpapi(data, true),
+        unprotect: (data) => _dpapi(data, false),
+      );
 }
 
-void _notifyWinInet() {
-  final library = DynamicLibrary.open('wininet.dll');
+Uint8List _dpapi(Uint8List data, bool protect) => using((arena) {
+  final input = arena<win.CRYPT_INTEGER_BLOB>();
+  final output = arena<win.CRYPT_INTEGER_BLOB>();
+  input.ref
+    ..cbData = data.length
+    ..pbData = arena<Uint8>(data.length);
+  input.ref.pbData.asTypedList(data.length).setAll(0, data);
+  const noUI = 1; // CRYPTPROTECT_UI_FORBIDDEN; current user only.
+  final ok = protect
+      ? win.CryptProtectData(
+          input,
+          nullptr,
+          nullptr,
+          nullptr,
+          nullptr,
+          noUI,
+          output,
+        )
+      : win.CryptUnprotectData(
+          input,
+          nullptr,
+          nullptr,
+          nullptr,
+          nullptr,
+          noUI,
+          output,
+        );
+  if (ok == 0) throw OSError('无法保护或读取系统代理备份', win.GetLastError());
   try {
-    final notify = library
-        .lookupFunction<
-          Int32 Function(IntPtr, Uint32, Pointer<Void>, Uint32),
-          int Function(int, int, Pointer<Void>, int)
-        >('InternetSetOptionW');
-    const settingsChanged = 39;
-    const refresh = 37;
-    for (final option in [settingsChanged, refresh]) {
-      if (notify(0, option, nullptr, 0) == 0) {
-        debugPrint('WinINet 刷新失败：$option');
-      }
-    }
+    return Uint8List.fromList(output.ref.pbData.asTypedList(output.ref.cbData));
   } finally {
-    library.close();
+    win.LocalFree(output.ref.pbData);
   }
+});
+
+// INTERNET_PER_CONN_OPTION_LISTW and INTERNET_PER_CONN_OPTIONW. The union's
+// FILETIME member matters for native alignment even though we do not use it.
+final class _OptionList extends Struct {
+  @Uint32()
+  external int size;
+  external Pointer<Utf16> connection;
+  @Uint32()
+  external int count;
+  @Uint32()
+  external int error;
+  external Pointer<_Option> options;
 }
+
+final class _Option extends Struct {
+  @Uint32()
+  external int key;
+  external _Value value;
+}
+
+final class _Value extends Union {
+  @Uint32()
+  external int flags;
+  external Pointer<Utf16> text;
+  external win.FILETIME time;
+}
+
+const _perConnection = 75; // INTERNET_OPTION_PER_CONNECTION_OPTION
+final _wininet = using((arena) {
+  final path = arena<Uint16>(32768).cast<Utf16>();
+  final length = win.GetSystemDirectory(path, 32768);
+  if (length == 0 || length >= 32768) throw const OSError('无法定位 WinINet');
+  return DynamicLibrary.open('${path.toDartString()}\\wininet.dll');
+});
+
+Pointer<_OptionList> _list(Arena arena, {required bool read}) {
+  final list = arena<_OptionList>();
+  list.ref
+    ..size = sizeOf<_OptionList>()
+    ..count = 3
+    ..options = arena<_Option>(3);
+  final options = list.ref.options;
+  // Query FLAGS_UI, not the transient flags after automatic detection. The
+  // documented setter for these UI flags is INTERNET_PER_CONN_FLAGS.
+  options[0].key = read ? 10 : 1;
+  options[1].key = 2; // PROXY_SERVER
+  options[2].key = 4; // AUTOCONFIG_URL
+  return list;
+}
+
+ProxyValues _query() => using((arena) {
+  final query = _wininet
+      .lookupFunction<
+        Int32 Function(IntPtr, Uint32, Pointer<Void>, Pointer<Uint32>),
+        int Function(int, int, Pointer<Void>, Pointer<Uint32>)
+      >('InternetQueryOptionW');
+  final list = _list(arena, read: true);
+  final size = arena<Uint32>()..value = list.ref.size;
+  final options = list.ref.options;
+  String? text(int index) {
+    final ptr = options[index].value.text;
+    if (ptr == nullptr) return null;
+    final value = ptr.toDartString();
+    return value.isEmpty ? null : value;
+  }
+
+  try {
+    if (query(0, _perConnection, list.cast(), size) == 0) {
+      throw OSError('读取系统代理失败', win.GetLastError());
+    }
+    return {'flags': options[0].value.flags, 'server': text(1), 'pac': text(2)};
+  } finally {
+    for (final index in [1, 2]) {
+      final ptr = options[index].value.text;
+      if (ptr != nullptr) win.GlobalFree(ptr);
+    }
+  }
+});
+
+void _update(ProxyValues values) => using((arena) {
+  final set = _wininet
+      .lookupFunction<
+        Int32 Function(IntPtr, Uint32, Pointer<Void>, Uint32),
+        int Function(int, int, Pointer<Void>, int)
+      >('InternetSetOptionW');
+  final list = _list(arena, read: false);
+  final options = list.ref.options;
+  options[0].value.flags = values['flags'] as int;
+  options[1].value.text = (values['server'] as String? ?? '').toNativeUtf16(
+    allocator: arena,
+  );
+  options[2].value.text = (values['pac'] as String? ?? '').toNativeUtf16(
+    allocator: arena,
+  );
+  if (set(0, _perConnection, list.cast(), list.ref.size) == 0) {
+    throw OSError('写入系统代理失败', win.GetLastError());
+  }
+  // SETTINGS_CHANGED then REFRESH, synchronously, even on fast quit.
+  for (final option in [39, 37]) {
+    if (set(0, option, nullptr, 0) == 0) debugPrint('WinINet 刷新失败：$option');
+  }
+});

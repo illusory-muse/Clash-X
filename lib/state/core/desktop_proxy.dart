@@ -15,23 +15,24 @@ class DesktopProxy {
   DesktopProxy(
     this._readSettings, {
     SystemProxyWriter write = PlatformAdapter.setSystemProxy,
-  }) : _write = write;
+  }) : _write = write,
+       _checkJournal = write == PlatformAdapter.setSystemProxy;
 
   final AppSettings Function() _readSettings;
   final SystemProxyWriter _write;
   AppSettings get _settings => _readSettings();
   Future<void>? _applying;
   bool _osProxyDirty = false;
-  bool _osProxyRestored = false;
+  // Only the native writer can recover a previous process's takeover. Its
+  // restore operation does not even read OS settings without a journal.
+  bool _checkJournal;
 
-  bool get mayBeActive =>
-      _osProxyDirty || (_settings.systemProxyEnabled && !_osProxyRestored);
+  bool get mayBeActive => _osProxyDirty;
 
   Future<void> _apply(bool enable, {bool fast = false}) async {
-    if (enable) {
-      _osProxyDirty = true;
-      _osProxyRestored = false;
-    }
+    if (!enable && !_osProxyDirty && !_checkJournal) return;
+    _checkJournal = false;
+    _osProxyDirty = true;
     final operation = _write(
       enable: enable,
       host: '127.0.0.1',
@@ -41,29 +42,33 @@ class DesktopProxy {
     _applying = operation;
     try {
       await operation;
-      if (!enable) {
-        _osProxyDirty = false;
-        _osProxyRestored = true;
-      }
+      if (!enable) _osProxyDirty = false;
     } finally {
-      _applying = null;
+      if (identical(_applying, operation)) _applying = null;
     }
   }
 
-  Future<void> _rollback() async {
+  Future<void> _enable() async {
     try {
-      await _apply(false);
+      await _apply(true);
     } catch (_) {
-      // Keep the dirty flag set so shutdown retries restoring the OS state.
+      try {
+        await _apply(false);
+      } catch (_) {
+        // Keep the dirty flag set so shutdown retries a partial rollback.
+      }
+      rethrow;
     }
   }
 
   Future<void> restoreAfterStart() async {
-    if (!_settings.proxyEnabled || !_settings.systemProxyEnabled) return;
+    if (!_settings.proxyEnabled || !_settings.systemProxyEnabled) {
+      await _apply(false);
+      return;
+    }
     try {
-      await _apply(true);
+      await _enable();
     } catch (error) {
-      await _rollback();
       _settings.systemProxyEnabled = false;
       _settings.proxyEnabled = _settings.tunEnabled;
       throw CoreException('系统代理开启失败：$error');
@@ -72,14 +77,18 @@ class DesktopProxy {
 
   Future<void> disableForStop() async {
     await _apply(false);
-    _settings.systemProxyEnabled = false;
-    _settings.proxyEnabled = _settings.tunEnabled;
+    _settings
+      ..systemProxyEnabled = false
+      ..tunEnabled = false
+      ..proxyEnabled = false;
   }
+
+  /// Suspend forwarding to a dead port without cancelling automatic recovery.
+  Future<void> suspendForRecovery() => restoreOnExit(fast: false);
 
   /// Exit restores the OS without forgetting the next startup preference.
   Future<void> restoreOnExit({required bool fast}) async {
     final pending = _applying;
-    if (pending == null && !mayBeActive) return;
     // Never wait for a pending WinINet broadcast before issuing the final
     // disable; a failed earlier enable still gets cleaned because of the flag.
     if (pending != null && !fast) {
@@ -95,12 +104,7 @@ class DesktopProxy {
   Future<void> setSystemProxy(bool enabled) async {
     if (_settings.systemProxyEnabled == enabled) return;
     if (enabled) {
-      try {
-        await _apply(true);
-      } catch (_) {
-        await _rollback();
-        rethrow;
-      }
+      await _enable();
     } else {
       await _apply(false);
     }
@@ -110,6 +114,9 @@ class DesktopProxy {
   }
 
   Future<void> setTun(bool enabled) async {
+    // The old listener is about to disappear. Restore first, before any
+    // preference mutation, so a rejected restore cannot advertise a new TUN.
+    await suspendForRecovery();
     _settings.tunEnabled = enabled;
     _settings.resumeTunEnabled = enabled;
     _settings.proxyEnabled = enabled || _settings.systemProxyEnabled;
@@ -120,10 +127,10 @@ class DesktopProxy {
     final tun = enabled && s.resumeTunEnabled;
     final system = enabled && (s.resumeSystemProxyEnabled || !tun);
     // A TUN restart applies the system proxy after the new port is ready.
-    if (s.systemProxyEnabled && !system) {
+    if (!system || tun != s.tunEnabled) {
       await _apply(false);
-    } else if (system && !s.systemProxyEnabled && !tun && running) {
-      await _apply(true);
+    } else if (!s.systemProxyEnabled && !tun && running) {
+      await _enable();
     }
     if (!enabled) {
       s.resumeTunEnabled = s.tunEnabled;

@@ -12,7 +12,9 @@ import '../widgets/common.dart';
 import '../widgets/page_transitions.dart';
 
 class WideContent extends StatelessWidget {
-  const WideContent({super.key});
+  const WideContent({super.key, this.modalEditor = false});
+
+  final bool modalEditor;
 
   @override
   Widget build(BuildContext context) {
@@ -26,7 +28,7 @@ class WideContent extends StatelessWidget {
       'logs' => const LogsView(isMobile: false),
       _ => ControlView(controller: c, isMobile: false),
     };
-    if (profile == null || editor == null || c.isWeb) return page;
+    if (profile == null || editor == null || modalEditor) return page;
     return CxSlideOverlay(
       overlayKey: editor,
       overlay: GlassBlur(

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -59,7 +60,7 @@ func newSubscriptionLookup() *subscriptionLookup {
 			TLSHandshakeTimeout:   5 * time.Second,
 			ResponseHeaderTimeout: 5 * time.Second,
 		}
-		candidate.client = &http.Client{Transport: transport}
+		candidate.client = &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		lookup.endpoints = append(lookup.endpoints, candidate)
 	}
 	return lookup
@@ -82,10 +83,28 @@ func allowedPublicIPs(ips []net.IP) []net.IP {
 	return allowed
 }
 
-// resolve trusts a real public answer from the system resolver. If every
-// system answer is a non-public address (for example Mihomo's 198.18/15
-// fake-IP when TUN is active on the host), it resolves through public DoH
-// endpoints addressed by bootstrap IPs instead of accepting the fake-IP.
+var fakeIPRange = netip.MustParsePrefix("198.18.0.0/15")
+
+// Never forward private resolver answers or local names to a public resolver.
+func needsPublicLookup(host string, ips []net.IP) bool {
+	name := strings.ToLower(strings.TrimSuffix(host, "."))
+	if len(ips) == 0 || !strings.Contains(name, ".") {
+		return false
+	}
+	for _, suffix := range []string{".local", ".localhost", ".lan", ".internal", ".home", ".home.arpa", ".onion", ".corp"} {
+		if strings.HasSuffix(name, suffix) {
+			return false
+		}
+	}
+	for _, ip := range ips {
+		addr, ok := netip.AddrFromSlice(ip)
+		if !ok || !fakeIPRange.Contains(addr.Unmap()) {
+			return false
+		}
+	}
+	return true
+}
+
 func (l *subscriptionLookup) resolve(ctx context.Context, host string) ([]net.IP, error) {
 	if ip := net.ParseIP(host); ip != nil {
 		if !isPublicSubscriptionIP(ip) {
@@ -104,7 +123,7 @@ func (l *subscriptionLookup) resolve(ctx context.Context, host string) ([]net.IP
 	if allowed := allowedPublicIPs(ips); len(allowed) > 0 {
 		return allowed, nil
 	}
-	if len(ips) == 0 {
+	if !needsPublicLookup(host, ips) {
 		return nil, errSubscriptionBlocked
 	}
 	public, dohErr := l.lookupPublicDOH(ctx, host)

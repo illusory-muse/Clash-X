@@ -98,7 +98,7 @@ func TestUpgradeHeaderCannotBypassConfigPreflight(t *testing.T) {
 }
 
 func TestHotReloadPreflightsOccupiedTCPAndRollsBackBindFailure(t *testing.T) {
-	mixedPort, ctrl, secret := startControlTestCore(t, "")
+	mixedPort, ctrl, secret := startControlTestCore(t, "mode: rule\nproxy-groups: [{name: stable, type: select, proxies: [DIRECT]}]")
 	base := "http://" + ctrl
 	tcpBusy, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -119,7 +119,7 @@ func TestHotReloadPreflightsOccupiedTCPAndRollsBackBindFailure(t *testing.T) {
 		t.Skipf("127.0.0.2 unavailable: %v", err)
 	}
 	defer other.Close()
-	bindPatch := []byte(`{"allow-lan":true,"bind-address":"127.0.0.2"}`)
+	bindPatch := []byte(`{"mode":"direct","allow-lan":true,"bind-address":"127.0.0.2"}`)
 	resp, body := controlRequest(t, http.MethodPatch, base+"/configs", secret, bindPatch)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("PATCH with occupied bind address: %d %s", resp.StatusCode, body)
@@ -127,7 +127,32 @@ func TestHotReloadPreflightsOccupiedTCPAndRollsBackBindFailure(t *testing.T) {
 	if !strings.Contains(string(body), "配置已恢复") {
 		t.Fatalf("missing rollback notice: %s", body)
 	}
-	assertMixedBound(t, mixedPort)
+	assertUnchanged := func() {
+		t.Helper()
+		_, data := controlRequest(t, "GET", base+"/configs", secret, nil)
+		var general struct {
+			Mode     string `json:"mode"`
+			AllowLAN bool   `json:"allow-lan"`
+		}
+		if json.Unmarshal(data, &general) != nil || general.Mode != "rule" || general.AllowLAN {
+			t.Fatal("failed mutation retained changed mode or bind policy")
+		}
+		_, data = controlRequest(t, "GET", base+"/proxies", secret, nil)
+		var proxies struct {
+			Proxies map[string]any `json:"proxies"`
+		}
+		if json.Unmarshal(data, &proxies) != nil || proxies.Proxies["stable"] == nil || proxies.Proxies["uncommitted"] != nil {
+			t.Fatal("rejected mutation replaced live proxy groups")
+		}
+		assertMixedBound(t, mixedPort)
+	}
+	assertUnchanged()
+	candidate := fmt.Sprintf("mixed-port: %d\nmode: direct\nallow-lan: true\nbind-address: 127.0.0.2\nproxy-groups: [{name: uncommitted, type: select, proxies: [DIRECT]}]\nrules: [\"MATCH,REJECT\"]", mixedPort)
+	payload, _ := json.Marshal(map[string]string{"payload": candidate})
+	if resp, _ := controlRequest(t, "PUT", base+"/configs", secret, payload); resp.StatusCode != 409 {
+		t.Fatalf("PUT status = %d", resp.StatusCode)
+	}
+	assertUnchanged()
 	dialMixed(t, mixedPort)
 }
 

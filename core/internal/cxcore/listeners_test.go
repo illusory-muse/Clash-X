@@ -1,6 +1,7 @@
 package cxcore
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -69,4 +70,50 @@ func TestMixedListenerConflictAndRecovery(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestRequiredAuxiliaryListeners(t *testing.T) {
+	port, ctrl, secret := startControlTestCore(t, "mode: rule")
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	busy := occupied.Addr().(*net.TCPAddr).Port
+	for _, field := range []string{"port", "socks-port", "redir-port", "tproxy-port"} {
+		raw := fmt.Sprintf("mixed-port: %d\n%s: %d\nmode: direct\n", port, field, busy)
+		data, _ := json.Marshal(map[string]string{"payload": raw})
+		if resp, _ := controlRequest(t, "PUT", "http://"+ctrl+"/configs", secret, data); resp.StatusCode != 409 {
+			t.Fatalf("%s status: %d", field, resp.StatusCode)
+		}
+	}
+	assertMixedBound(t, port)
+	_, raw := controlRequest(t, "GET", "http://"+ctrl+"/configs", secret, nil)
+	var cfg map[string]any
+	if json.Unmarshal(raw, &cfg) != nil || cfg["mode"] != "rule" {
+		t.Fatal("preflight failure changed mode")
+	}
+}
+
+func TestIPv6LoopbackBindAndSnapshot(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 loopback")
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	_, ctrl, secret := startControlTestCore(t, "")
+	data, _ := json.Marshal(map[string]any{"allow-lan": true, "bind-address": "::1", "mixed-port": port})
+	if resp, body := controlRequest(t, "PATCH", "http://"+ctrl+"/configs", secret, data); resp.StatusCode != 204 {
+		t.Fatalf("bind: %d %s", resp.StatusCode, body)
+	}
+	_, addr, _, _, err := exitProxyDialAddress(exitProxy.Load())
+	if err != nil || addr != fmt.Sprintf("[::1]:%d", port) {
+		t.Fatal("bad IPv6 listener snapshot")
+	}
+	conn, err := net.DialTimeout("tcp6", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
 }

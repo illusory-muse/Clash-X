@@ -81,6 +81,11 @@ func newSubscriptionServiceWithClient(client *http.Client) *subscriptionService 
 
 // Non-public special-purpose ranges not covered by IsGlobalUnicast/IsPrivate.
 var blockedSubscriptionPrefixes = [...]netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
 	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space, also cloud metadata
 	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
 	netip.MustParsePrefix("192.0.2.0/24"),    // documentation
@@ -199,7 +204,7 @@ func (s *subscriptionService) fetch(ctx context.Context, target *url.URL) ([]byt
 		}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices || resp.StatusCode == http.StatusPartialContent {
 		return nil, http.StatusBadGateway, fmt.Sprintf("订阅拉取失败：服务器返回 HTTP %d", resp.StatusCode)
 	}
 	if resp.ContentLength > maxSubscriptionResponseBytes {

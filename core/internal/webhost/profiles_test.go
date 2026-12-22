@@ -76,11 +76,7 @@ func startProfiles(t *testing.T, home, explicit string) http.Handler {
 	}
 	addr := ln.Addr().String()
 	_ = ln.Close()
-	activePath := ""
-	if explicit == "" {
-		activePath = filepath.Join(home, activeConfigName)
-	}
-	if err := store.Start(fallback, addr, "core", activePath); err != nil {
+	if err := store.Start(fallback, addr, "core"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(cxcore.StopAll)
@@ -128,7 +124,7 @@ func profileAPI(t *testing.T, h http.Handler, method, path string, req profileJS
 }
 
 func newProfile(id string) profileJSON {
-	return profileJSON{"id": id, "name": "test", "url": "https://example.org/sub?secret=private-token", "rawYaml": "# original\nrules: []\n", "updatedAt": "2026-02-01T08:00:00.012345+08:00"}
+	return profileJSON{"id": id, "name": "test", "url": "https://example.org/sub?secret=private-token", "rawYaml": "# original\nrules: [\"MATCH,DIRECT\"]\n", "updatedAt": "2026-02-01T08:00:00.012345+08:00"}
 }
 
 func TestProfileLibraryLifecycle(t *testing.T) {
@@ -137,6 +133,9 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 	legacy := filepath.Join(home, activeConfigName)
 	file := filepath.Join(home, cxcore.ProfilesFile)
 	if err := os.WriteFile(initial, []byte(directYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte(directYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h := startProfiles(t, home, "")
@@ -159,7 +158,7 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 		}
 		rev = next
 	}
-	profileAPI(t, h, "PUT", "/api/configs?force=true", profileJSON{"payload": directYAML}, 204)
+	profileAPI(t, h, "PUT", "/api/configs?force=true", profileJSON{"payload": directYAML}, 409)
 	if got := get(); len(got) != 3 || got["revision"] != rev || got["activeProfileId"] != "" || len(got["profiles"].([]any)) != 0 {
 		t.Fatal("expected an empty library")
 	}
@@ -182,7 +181,32 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 	profileAPI(t, h, "PUT", "/api/configs?force=true", profileJSON{"payload": directYAML}, 409)
 	profileAPI(t, h, "PUT", "/api/configs/", profileJSON{"path": initial}, 409)
 	mode("rule")
-	profileAPI(t, h, "PATCH", "/api/configs", profileJSON{"mode": "global"}, 204)
+	patch := func(tag string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest("PATCH", "/api/configs", strings.NewReader(`{"mode":"global"}`))
+		r.Header.Set("Authorization", "Bearer login")
+		if tag != "" {
+			r.Header.Set("If-Match", `"`+tag+`"`)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("patch: %d %s", w.Code, w.Body.String())
+		}
+		return w.Header().Get("ETag")
+	}
+	patch("", 409)
+	tag := patch(rev, 204)
+	patch(rev, 409)
+	old := rev
+	rev = get()["revision"].(string)
+	if rev == old || tag != `"`+rev+`"` {
+		t.Fatal("patch not reflected in revision")
+	}
+	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": old, "activeProfileId": "p_a", "payload": directYAML}, 409)
+	cxcore.StopAll()
+	h = startProfiles(t, home, "")
+	mode("global")
 	put("p_a", profileJSON{"profile": b})
 	a["name"] = "renamed"
 	a["updatedAt"] = "2026-02-02T00:00:00Z"
@@ -202,6 +226,11 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 	if got := get(); got["activeProfileId"] != "" || got["revision"] == rev || len(got["profiles"].([]any)) != 2 {
 		t.Fatal("explicit startup claimed a selection or lost entries")
 	}
+	rev = get()["revision"].(string)
+	b["name"] = "temporary edit"
+	put("", profileJSON{"profile": b})
+	patch(rev, 204)
+	mode("global")
 	cxcore.StopAll()
 	h = startProfiles(t, home, "")
 	mode("rule")
@@ -256,7 +285,7 @@ func TestMalformedProfileLibraryAndLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := startProfiles(t, home, "")
-	for _, source := range []string{"", "{}", "rules: [", "rules: []\n---\nmode: rule", "- sequence"} {
+	for _, source := range []string{"", "{}", "rules: [", "rules: []\n---\nmode: rule", "- sequence", `{"message":"expired", "code":403}`, "rules: []", "RULES: [\"MATCH,DIRECT\"]", "rules: [\"DOMAIN,example.org\"]", "proxy-providers: {bad: {type: http, url: not-a-url}}", "proxy-providers: {bad: {type: inline, payload: [no]}}"} {
 		p := newProfile("invalid")
 		p["rawYaml"] = source
 		profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "", "profile": p}, 400)
@@ -289,7 +318,9 @@ func TestProfileApplyRollsBackModeAndListener(t *testing.T) {
 	h := startProfiles(t, home, "")
 	// A same-port address move fails only after ApplyConfig has replaced the mode.
 	target := strings.Replace(initial, "mode: direct", "mode: rule\nallow-lan: true\nbind-address: 127.0.0.2", 1)
-	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "a", "profile": newProfile("a"), "payload": target}, 400)
+	local := newProfile("a")
+	local["url"] = ""
+	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "a", "profile": local, "payload": target}, 400)
 	got := profileAPI(t, h, "GET", "/api/configs", nil, 200)
 	if got["mode"] != "direct" || got["mixed-port"] != float64(port) || got["allow-lan"] != false {
 		t.Fatal("partial runtime after apply failure")

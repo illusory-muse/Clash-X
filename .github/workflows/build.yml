@@ -94,7 +94,7 @@ jobs:
         if: matrix.target == 'linux'
         shell: bash
         run: |
-          (cd core && go vet ./... && go test -race ./...)
+          (cd core && go mod verify && go vet ./... && go test ./... && go test -race ./...)
           bash scripts/build_core.sh test-android
           bash scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
           flutter analyze --no-pub
@@ -118,7 +118,7 @@ jobs:
         shell: pwsh
         run: |
           $env:CLASHX_CORE_BIN = (Resolve-Path 'build/windows/x64/runner/Release/clashx-core.exe').Path
-          flutter test --no-pub test/windows_core_process_test.dart test/core_continuity_test.dart
+          flutter test --no-pub test/windows_core_process_test.dart test/core_continuity_test.dart test/desktop_proxy_ownership_test.dart
       - name: Package Windows
         if: matrix.target == 'windows'
         shell: pwsh
@@ -146,7 +146,7 @@ jobs:
           codesign --force --sign - "$app/Contents/MacOS/clashx-core"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
-          CLASHX_CORE_BIN="$PWD/$app/Contents/MacOS/clashx-core" flutter test --no-pub test/macos_core_process_test.dart test/core_continuity_test.dart
+          CLASHX_CORE_BIN="$PWD/$app/Contents/MacOS/clashx-core" flutter test --no-pub test/macos_core_process_test.dart test/core_continuity_test.dart test/desktop_proxy_ownership_test.dart
           mkdir -p dist
           dest="dist/Clash-X-$APP_VERSION-$TARGET"
           ditto -c -k --keepParent "$app" "$dest.zip"

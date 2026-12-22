@@ -1,6 +1,7 @@
 package cxcore
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -97,48 +98,30 @@ func TestHotReloadPreflightsOccupiedUDP(t *testing.T) {
 	_ = conn.Close()
 }
 
-func TestStopAllWaitsForInFlightConfigRequest(t *testing.T) {
+func TestStopAllDoesNotWaitForIncompleteConfigBody(t *testing.T) {
 	_, ctrl, secret := startControlTestCore(t, "")
-	pr, pw := io.Pipe()
-	payloadPrefix := `{"payload":"mixed-port: 0\\nrules: [\\"MATCH,DIRECT\\"]"}`
-	done := make(chan error, 1)
-	go func() {
-		req, _ := http.NewRequest(http.MethodPut, "http://"+ctrl+"/configs?force=true", pr)
-		req.Header.Set("Authorization", "Bearer "+secret)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
-		if resp != nil {
-			_ = resp.Body.Close()
-		}
-		done <- err
-	}()
-	if _, err := io.WriteString(pw, payloadPrefix[:10]); err != nil {
+	conn, err := net.DialTimeout("tcp4", ctrl, time.Second)
+	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(120 * time.Millisecond)
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+	// 100 Continue proves the handler has begun reading the unfinished body.
+	_, err = fmt.Fprintf(conn, "PUT /configs HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nExpect: 100-continue\r\nContent-Length: 128\r\n\r\n", ctrl, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || !strings.Contains(line, "100 Continue") {
+		t.Fatalf("body not requested: %q %v", line, err)
+	}
 	stopped := make(chan struct{})
-	go func() {
-		StopAll()
-		close(stopped)
-	}()
+	go func() { StopAll(); close(stopped) }()
 	select {
 	case <-stopped:
-		t.Fatal("StopAll returned while a config request still held the controller")
-	case <-time.After(120 * time.Millisecond):
+	case <-time.After(2 * time.Second):
+		t.Fatal("incomplete request blocked shutdown")
 	}
-	_, _ = io.WriteString(pw, payloadPrefix[10:])
-	_ = pw.Close()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("config request did not complete")
-	}
-	select {
-	case <-stopped:
-	case <-time.After(3 * time.Second):
-		t.Fatal("StopAll did not finish after the request completed")
-	}
-	// Ensure a lingering listener cannot bind after shutdown.
 	probe, err := net.Listen("tcp4", ctrl)
 	if err != nil {
 		t.Fatalf("controller port still bound: %v", err)

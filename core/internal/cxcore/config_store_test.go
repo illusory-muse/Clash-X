@@ -68,5 +68,18 @@ func TestConfigStoreOnlyCommitsAcceptedPayloads(t *testing.T) {
 	if err := os.Mkdir(active, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	request("PUT", secret, map[string]string{"payload": base}, http.StatusInternalServerError)
+	request("PATCH", secret, map[string]string{"mode": "global"}, 204)
+	request("PUT", secret, map[string]string{"payload": profile + "mode: direct\n"}, http.StatusInternalServerError)
+	_, raw := controlRequest(t, "GET", "http://"+ctrl+"/configs", secret, nil)
+	var cfg map[string]any
+	if json.Unmarshal(raw, &cfg) != nil || cfg["mode"] != "global" {
+		t.Fatal("failed publication lost last live mode")
+	}
+	_, raw = controlRequest(t, "GET", "http://"+ctrl+"/proxies", secret, nil)
+	if strings.Contains(string(raw), `"saved"`) {
+		t.Fatal("failed publication left stale group")
+	}
+	if resp, _ := controlRequest(t, "PATCH", "http://"+ctrl+"/configs", "wrong", []byte(`not json`)); resp.StatusCode != 401 {
+		t.Fatal("parsed invalid body before authentication")
+	}
 }

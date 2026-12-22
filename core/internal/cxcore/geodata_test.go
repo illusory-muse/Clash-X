@@ -117,3 +117,28 @@ func TestSeedHomeReportsCopyFailure(t *testing.T) {
 		t.Fatal("SeedHome reported success when the destination was not writable")
 	}
 }
+
+func TestSeedHomeOnlyCopiesPrivateCaches(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "proxy_providers"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	provider := filepath.Join("proxy_providers", "test.yaml")
+	forbidden := []string{"active.yaml", "profiles.json", "config.yaml", "runtime.yaml", "core.log", "provider.yaml", "credential"}
+	for _, file := range append(forbidden, provider) {
+		if err := os.WriteFile(filepath.Join(src, file), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SeedHome(dst, src); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range forbidden {
+		if _, err := os.Stat(filepath.Join(dst, name)); !os.IsNotExist(err) {
+			t.Fatalf("copied %s", name)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(dst, provider)); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("provider cache not private")
+	}
+}

@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../../models/models.dart';
 import '../../services/mihomo_api.dart';
+import '../../models/profile_catalog.dart';
 
 enum CoreTarget {
   desktop,
@@ -50,10 +50,6 @@ abstract class CoreSession {
     }
   }
 
-  Future<void> applyConfig(String yaml) => api.putConfigsPayload(yaml);
-
-  Future<void> setMode(String mode) => api.patchConfigs({'mode': mode});
-
   /// Release the client and cancel pending work without stopping the service.
   void detach() {
     if (_closed) return;
@@ -79,19 +75,30 @@ abstract class CoreSession {
   Future<void> stop({required bool fast});
 }
 
+/// Only local sessions accept unversioned runtime commands. Hosted writes
+/// always require the server's catalog revision.
+abstract class LocalCoreSession extends CoreSession {
+  LocalCoreSession(super.api, {super.mixedPort, super.configuredMixedPort});
+
+  Future<void> setMode(String mode) => api.patchConfigs({'mode': mode});
+}
+
 class WebCoreSession extends CoreSession {
   WebCoreSession(super.api);
 
   @override
-  Future<CoreStatus> start(VoidCallback onExit) => checkHealth();
+  Future<CoreStatus> start(VoidCallback onExit) async {
+    final status = await checkHealth();
+    final snapshot = await api.getProfiles();
+    if (snapshot == null) throw ApiException('服务器未返回配置库');
+    catalog = snapshot;
+    return status;
+  }
+
+  late final ProfileCatalog catalog;
 
   @override
   Future<void> stop({required bool fast}) async {
     // Closing a browser session must never stop the hosted daemon.
   }
-}
-
-/// The platform confirmed that the native core is no longer running.
-class CoreStopped extends CoreException {
-  CoreStopped(super.message);
 }

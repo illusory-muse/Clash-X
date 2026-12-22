@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../domain/restart_backoff.dart';
+import '../../models/models.dart' show CoreStopped;
 import 'core_session.dart';
 
 /// Each watch owns its timer and failure counter. Even when the API address is
@@ -20,7 +21,7 @@ class CoreSupervisor {
   void watch(
     CoreSession session, {
     required void Function(Object error) onLost,
-    required VoidCallback onUnreachable,
+    required ValueChanged<String>? diagnostic,
     required void Function(CoreStatus status) onHealthy,
   }) {
     cancel();
@@ -47,13 +48,14 @@ class CoreSupervisor {
           _probe = null;
           onLost(error);
         } else if (failures == 2) {
-          onUnreachable();
+          diagnostic?.call('内核控制接口暂时无响应，保留现有代理并继续检测');
         }
         return;
       } finally {
         checking = false;
       }
       if (generation != _generation) return;
+      if (failures >= 2) diagnostic?.call('内核控制接口已恢复');
       failures = 0;
       if (++healthyChecks == 3) _backoff.reset();
       onHealthy(status);
