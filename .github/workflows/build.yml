@@ -124,7 +124,7 @@ jobs:
         shell: pwsh
         run: |
           $env:CLASHX_CORE_BIN = (Resolve-Path 'build/windows/x64/runner/Release/clashx-core.exe').Path
-          flutter test --no-pub test/windows_core_process_test.dart test/core_continuity_test.dart test/desktop_proxy_ownership_test.dart test/desktop_tray_test.dart
+          flutter test --no-pub --concurrency=1 test/windows_core_process_test.dart test/core_continuity_test.dart test/desktop_proxy_ownership_test.dart test/desktop_tray_test.dart
       - name: Package Windows
         if: matrix.target == 'windows'
         shell: pwsh

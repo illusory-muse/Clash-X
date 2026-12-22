@@ -45,7 +45,7 @@ class _Launcher extends CoreLauncher {
     launches++;
     final port = await PlatformAdapter.pickFreePort(udp: true);
     final control = await PlatformAdapter.pickFreePort(excluding: port);
-    final file = File('${home.path}/runtime.yaml');
+    final file = File.fromUri(home.uri.resolve('runtime.yaml'));
     await file.writeAsString(
       'mixed-port: $port\nallow-lan: false\ntun: {enable: false}\nrules: ["MATCH,DIRECT"]\n',
     );
@@ -118,7 +118,7 @@ void main() {
       echo.listen((peer) => peer.listen(peer.add, onDone: peer.destroy));
       await core.start();
       final pid = core.pid;
-      expect(pid, isNotNull);
+      expect(pid, isNotNull, reason: '启动失败：${core.error}；$diagnostics');
       final api = core.api! as _ProbeApi;
       final socket = await Socket.connect(
         InternetAddress.loopbackIPv4,
@@ -132,7 +132,9 @@ void main() {
       socket.add([5, 1, 0, 1, 127, 0, 0, 1, echo.port >> 8, echo.port & 255]);
       expect((await _read(bytes, 10)).take(4), [5, 0, 0, 1]);
       final port = core.mixedPort!;
-      final before = await File('${home.path}/runtime.yaml').readAsString();
+      final before = await File.fromUri(
+        home.uri.resolve('runtime.yaml'),
+      ).readAsString();
       var commits = 0;
       Future<void> replace(String yaml) => core.applyProfile(
         null,
