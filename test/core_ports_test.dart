@@ -5,6 +5,7 @@ import 'package:clashx/services/platform_adapter.dart';
 import 'package:clashx/state/core/core_launcher.dart';
 import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/utils/profile_yaml.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<Directory> _useCoreDirectory() async {
@@ -43,6 +44,45 @@ void main() {
     final runtime = await File('${dir.path}/core/runtime.yaml').readAsString();
     return tryParseYamlMap(runtime)!['mixed-port'];
   }
+
+  test(
+    'the Android launcher reuses native connection data without rewriting the active runtime',
+    () async {
+      final home = await _useCoreDirectory();
+      final runtime = File('${home.path}/core/runtime.yaml');
+      await runtime.create(recursive: true);
+      const yaml = 'mixed-port: 31891\nmode: direct\n';
+      await runtime.writeAsString(yaml);
+      const channel = MethodChannel('com.clashx/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var address = '127.0.0.1:31892';
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'getCoreConnection');
+        return {
+          'controller': address,
+          'secret': 'test-only',
+          'mixedPort': 31891,
+          'requested': true,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      Future<CoreSession> prepare() => const CoreLauncher().prepare(
+        target: CoreTarget.android,
+        settings: AppSettings(),
+        profile: null,
+        elevated: false,
+      );
+      final session = await prepare();
+      addTearDown(session.detach);
+      expect(session.api.baseUrl, 'http://127.0.0.1:31892');
+      expect(session.mixedPort, 31891);
+      expect(await runtime.readAsString(), yaml);
+      address = '192.0.2.10:31892';
+      await expectLater(prepare(), throwsA(isA<CoreException>()));
+      expect(await runtime.readAsString(), yaml);
+    },
+  );
 
   final binary = Platform.environment['CLASHX_CORE_BIN'];
   if (binary != null) {

@@ -28,6 +28,7 @@ class CoreLifecycle {
     required VoidCallback onChanged,
     required void Function(String message) onError,
     required this.onWebProfiles,
+    this.onDiagnostic,
     CoreLauncher launcher = const CoreLauncher(),
     SystemProxyWriter writeProxy = PlatformAdapter.setSystemProxy,
   }) : _store = settings,
@@ -39,6 +40,7 @@ class CoreLifecycle {
 
   final CoreTarget target;
   final ValueChanged<ProfileCatalog> onWebProfiles;
+  final ValueChanged<String>? onDiagnostic;
   final SettingsStore _store;
   final Profile? Function() _profile;
   final VoidCallback _onChanged;
@@ -53,6 +55,10 @@ class CoreLifecycle {
   CorePhase _phase = CorePhase.idle;
   String? _error;
   bool _needsLogin = false;
+  bool _webConnectedBefore = false;
+  bool _foreground = true;
+  bool _recoveringAndroid = false;
+  bool _controllerUnavailable = false;
 
   CorePhase get phase => _phase;
   bool get closed => phase == CorePhase.closed;
@@ -92,6 +98,21 @@ class CoreLifecycle {
 
   Future<void> start({bool silent = false}) => _serialize(() => _start(silent));
 
+  void setForeground(bool foreground) {
+    _foreground = foreground;
+    if (!foreground || closed) return;
+    if (_recoveringAndroid) {
+      unawaited(_retryAndroid());
+    } else if (running) {
+      _supervisor.probe();
+    }
+  }
+
+  Future<void> _retryAndroid() => _serialize(() async {
+    if (!_recoveringAndroid || !_foreground) return;
+    await _start(true);
+  });
+
   Future<void> _start(bool silent, {bool? vpn}) async {
     if (running || closed) return;
     _supervisor.cancel();
@@ -107,9 +128,17 @@ class CoreLifecycle {
       return;
     }
     if (closed) return;
-    if (target == CoreTarget.android && (vpn ?? _settings.proxyEnabled)) {
-      await _switchVpn(true);
-      return;
+    if (target == CoreTarget.android) {
+      final android = _session! as AndroidCoreSession;
+      final requested = vpn ?? android.vpnRequested ?? _settings.proxyEnabled;
+      if (!vpnActive && requested) {
+        await _switchVpn(true);
+        return;
+      }
+      if (_settings.proxyEnabled != vpnActive) {
+        _settings.proxyEnabled = vpnActive;
+        await _savePreference();
+      }
     }
     if (target == CoreTarget.desktop) {
       try {
@@ -174,6 +203,7 @@ class CoreLifecycle {
         final catalog = await session.api.getProfiles();
         if (closed) return;
         onWebProfiles(catalog!);
+        _webConnectedBefore = true;
       }
       final port = session.mixedPort;
       if (port != null) {
@@ -186,26 +216,59 @@ class CoreLifecycle {
         }
         if (fallback) {
           _onError('配置中的端口 $configured 不可用，已自动改用 $port');
-        } else if (configured == null && port != preferred) {
+        } else if (configured == null &&
+            port != preferred &&
+            !(session is AndroidCoreSession && session.attached)) {
           _onError('本地端口 $preferred 已被占用，已自动改用 $port');
         }
       }
       _status = status;
-    } catch (_) {
-      if (!closed) await _closeSession();
+    } catch (error) {
+      if (!closed) {
+        if (session is AndroidCoreSession) {
+          _recoveringAndroid =
+              _recoveringAndroid || session.attached || error is CoreStopped;
+          _detachAndroid();
+        } else {
+          await _closeSession();
+        }
+      }
       rethrow;
     }
   }
 
+  void _detachAndroid() {
+    _supervisor.cancel();
+    _session!.detach();
+    _session = null;
+    _status = null;
+    _transition(CorePhase.stopping);
+  }
+
   void _ready({bool reconcileRules = false}) {
     final session = _session!;
+    _recoveringAndroid = false;
+    _controllerUnavailable = false;
     _supervisor.watch(
       session,
       onLost: (error) =>
           _reportLoss(session, error, watch: _supervisor.generation),
+      onUnreachable: () {
+        _controllerUnavailable = true;
+        onDiagnostic?.call('内核控制接口暂时无响应，保留现有代理并继续检测');
+      },
       onHealthy: (status) {
-        if (status.vpnActive == vpnActive) return;
+        if (_controllerUnavailable) {
+          _controllerUnavailable = false;
+          onDiagnostic?.call('内核控制接口已恢复');
+        }
+        if (status.vpnActive == vpnActive && status.version == version) return;
+        final vpnChanged = status.vpnActive != vpnActive;
         _status = status;
+        if (vpnChanged && target == CoreTarget.android) {
+          _settings.proxyEnabled = status.vpnActive;
+          unawaited(_savePreference());
+        }
         _onChanged();
       },
     );
@@ -229,6 +292,13 @@ class CoreLifecycle {
   }
 
   Future<void> _disconnect(Object error) async {
+    if (target == CoreTarget.android) {
+      _detachAndroid();
+      _recoveringAndroid = true;
+      onDiagnostic?.call('Android 内核连接已断开，将重新检查原生服务');
+      _failed(error);
+      return;
+    }
     try {
       await _closeSession();
     } catch (stopError) {
@@ -251,12 +321,16 @@ class CoreLifecycle {
         }
       }
       final retry =
-          !_needsLogin && !(error is ApiException && error.statusCode == 404);
+          !_needsLogin &&
+          (_webConnectedBefore ||
+              !(error is ApiException && error.statusCode == 404));
       if (retry) {
         _supervisor.retry(() => unawaited(start(silent: true)));
         _transition(CorePhase.starting);
         return;
       }
+    } else if (_recoveringAndroid) {
+      if (_foreground) _supervisor.retry(() => unawaited(_retryAndroid()));
     } else {
       _onError(_error!);
       if (target == CoreTarget.desktop) {
@@ -278,6 +352,7 @@ class CoreLifecycle {
   }
 
   Future<void> stop() => _serialize(() async {
+    _recoveringAndroid = false;
     _supervisor.cancel();
     _transition(CorePhase.stopping);
     if (target == CoreTarget.desktop && _desktop.mayBeActive) {
@@ -513,9 +588,9 @@ class CoreLifecycle {
     _supervisor.cancel();
     final session = _session;
     _phase = CorePhase.closed;
-    // An Android Activity can detach while the VPN permission dialog is open.
-    if (target == CoreTarget.android && _status != null) {
-      session!.detach();
+    // The Android service owns the VPN even while an Activity is attaching.
+    if (target == CoreTarget.android) {
+      session?.detach();
     } else if (session != null) {
       unawaited(
         session.close().catchError((Object e) {

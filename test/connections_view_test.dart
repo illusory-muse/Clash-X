@@ -266,6 +266,28 @@ void main() {
         expect(find.text('未知进程'), findsNothing);
         expect(find.text('↓ 12.5 MB / ↑ 128.0 KB'), findsNWidgets(2));
         final colors = dark ? CxColors.dark : CxColors.light;
+        expect(find.text('TCP'), findsNWidgets(2));
+        final host = find.text('proxy.test');
+        final badge = find.descendant(
+          of: find.byKey(const ValueKey('proxy.test')),
+          matching: find.text('TCP'),
+        );
+        final container = find
+            .ancestor(of: badge, matching: find.byType(Container))
+            .first;
+        expect(
+          tester.getRect(host).left - tester.getRect(container).right,
+          mobile ? 8 : 6,
+        );
+        expect(
+          tester.getCenter(host).dy,
+          closeTo(tester.getCenter(container).dy, 0.1),
+        );
+        expect(tester.widget<Text>(badge).style!.color, colors.text2);
+        c.connections.accept(_sample(network: 'udp'));
+        await tester.pump();
+        expect(find.text('UDP'), findsNWidgets(2));
+        expect(find.text('TCP'), findsNothing);
         for (final (label, background, foreground) in [
           ('HK-01', colors.accentSoft, colors.accent),
           ('DIRECT', colors.glassSubtle, colors.text2),

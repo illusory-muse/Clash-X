@@ -64,12 +64,18 @@ def check_service(port: int, login_path: str, web: Path, stack: ExitStack) -> No
     if not json.loads(body)['version']:
         raise ValueError('Missing core version')
     origin = {'Origin': f'http://127.0.0.1:{port}'}
+    _, info = request('/api/cx/info', headers=session)
+    pid = json.loads(info)['pid']
     request('/api/cx/shutdown', 403, {**session, **origin}, 'POST')
     ws = {**session, 'Connection': 'Upgrade', 'Upgrade': 'websocket',
           'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='}
     request('/api/traffic', 101, {**ws, **origin})
     request('/api/cx/network', 403, ws)
     request('/api/cx/network', 101, {**ws, **origin})
+    peer, _ = request(login_path, 302)
+    _, info = request('/api/cx/info', headers={'Cookie': peer['Set-Cookie'].split(';', 1)[0]})
+    if not pid or json.loads(info)['pid'] != pid:
+        raise RuntimeError('Closing a Web client changed the running core')
 
     # Keep an ordinary streaming request active across SIGTERM. Unlike a
     # WebSocket, it counts as an in-flight request during server shutdown.

@@ -69,6 +69,7 @@ class AppController extends ChangeNotifier {
       profile: () => activeProfileOrNull,
       onChanged: _coreChanged,
       onWebProfiles: installWebProfiles,
+      onDiagnostic: logs.addSystem,
       onError: showToast,
       launcher: launcher,
       writeProxy: writeProxy,
@@ -367,6 +368,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> reconnect() => _core.start();
+
+  void setForeground(bool foreground) => _core.setForeground(foreground);
 
   void _coreChanged() {
     if (_closed) return;

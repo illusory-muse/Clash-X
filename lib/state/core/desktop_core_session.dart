@@ -58,7 +58,15 @@ class DesktopCoreSession extends CoreSession {
   @override
   Future<CoreStatus> checkHealth() async {
     _checkProcess();
-    return super.checkHealth();
+    try {
+      return await super.checkHealth();
+    } catch (_) {
+      // Elevated macOS cores have no Process.exitCode callback.
+      if (!closed && await PlatformAdapter.coreExited(_controller)) {
+        throw CoreStopped('内核进程已退出，正在自动重启…');
+      }
+      rethrow;
+    }
   }
 
   Future<CoreStatus> _waitForApi() async {

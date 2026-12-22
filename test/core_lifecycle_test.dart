@@ -373,6 +373,53 @@ void main() {
     },
   );
 
+  testWidgets(
+    'desktop health failures preserve proxy ownership until the process exits',
+    (tester) async {
+      final api = _Api();
+      final live = _Session(api: api);
+      final next = _Session();
+      final h = _Harness(CoreTarget.desktop, [live, next]);
+      await h.core.start();
+      await h.core.setSystemProxy(true);
+      api.version = () async => throw ApiException.timeout();
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(seconds: 5));
+      }
+      expect(h.core.running, isTrue);
+      expect(h.launcher.attempts, 1);
+      expect(h.writes.map((entry) => entry.enabled), [true]);
+      expect(live.stops, 0);
+      live.exit();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(h.core.api, same(next.api));
+      expect(h.writes.map((entry) => entry.enabled), [true, true]);
+      await h.core.shutdown();
+    },
+  );
+
+  testWidgets(
+    'rapid repeated exits back off and an explicit stop cancels the pending recovery',
+    (tester) async {
+      final first = _Session();
+      final second = _Session();
+      final h = _Harness(CoreTarget.desktop, [first, second]);
+      await h.core.start();
+      first.exit();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(second.starts, 1);
+      second.exit();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(h.launcher.attempts, 2);
+      await h.core.stop();
+      await tester.pump(const Duration(seconds: 10));
+      expect(h.launcher.attempts, 2);
+    },
+  );
+
   test(
     'failed settings write does not prevent stop or later restarts',
     () async {
@@ -1434,6 +1481,41 @@ void main() {
     await c.shutdown();
   });
 
+  testWidgets(
+    'a temporary 404 during Web recovery keeps the retry and the current tab',
+    (tester) async {
+      final first = _Api();
+      final unavailable = _Api()
+        ..version = () async =>
+            throw ApiException('upstream restarting', statusCode: 404);
+      final launcher = _Launcher([
+        WebCoreSession(first),
+        WebCoreSession(unavailable),
+        WebCoreSession(_Api()),
+      ]);
+      final c = AppController(
+        target: CoreTarget.web,
+        launcher: launcher,
+        streams: _Streams(),
+        storage: MemoryStore(),
+      );
+      addTearDown(c.dispose);
+      await c.connectWeb();
+      c.setTab('logs');
+      first.version = () async => throw ApiException.timeout();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(c.connecting, isTrue);
+      expect(c.webNeedsLogin, isFalse);
+      await tester.pump(const Duration(milliseconds: 1600));
+      expect(c.running, isTrue);
+      expect(c.activeTab, 'logs');
+      expect(launcher.attempts, 3);
+      await c.shutdown();
+    },
+  );
+
   testWidgets('Web startup timeout uses an actionable message', (tester) async {
     final never = Completer<String>();
     final api = _Api()..version = () => never.future;
@@ -1459,7 +1541,6 @@ void main() {
     late List<String> calls;
     late bool rejectVpn;
     late bool rejectNextReload;
-    Completer<void>? stopping;
     Completer<bool>? permission;
     Completer<void>? establishing;
     late List<List<String>> appliedPackages;
@@ -1472,7 +1553,6 @@ void main() {
       vpn = false;
       rejectVpn = false;
       rejectNextReload = false;
-      stopping = null;
       calls = [];
       messenger.setMockMethodCallHandler(channel, (call) async {
         calls.add(call.method);
@@ -1482,13 +1562,13 @@ void main() {
             vpn = false;
             return true;
           case 'stopVpn':
-            await stopping?.future;
             started = false;
             vpn = false;
             return true;
           case 'getVpnState':
             return {
               'running': started,
+              if (started) 'controller': '127.0.0.1:5555',
               'started': started,
               'vpnActive': vpn,
               if (rejectVpn) 'error': 'VPN failed',
@@ -1521,13 +1601,134 @@ void main() {
     AndroidCoreSession session(_Api api, AppSettings settings) =>
         AndroidCoreSession(
           api,
-          homeDir: '/test',
+          mixedPort: settings.mixedPort,
           runtimePath: '/test/runtime.yaml',
           settings: settings,
         );
 
+    testWidgets('two controller timeouts must not stop an active VPN', (
+      tester,
+    ) async {
+      final settings = AppSettings(proxyEnabled: true);
+      final api = _Api();
+      final h = _Harness(CoreTarget.android, [session(api, settings)]);
+      h.store.value = settings;
+      await h.core.start();
+      calls.clear();
+      api.version = () => Completer<String>().future;
+      for (final seconds in [5, 3, 2, 3]) {
+        await tester.pump(Duration(seconds: seconds));
+      }
+      expect(calls, ['getVpnState', 'getVpnState']);
+      expect(vpn, isTrue);
+      expect(h.core.vpnActive, isTrue);
+      expect(h.core.api, same(api));
+      api.version = () async => 'recovered';
+      await tester.pump(const Duration(seconds: 2));
+      expect(h.core.version, 'recovered');
+      expect(h.launcher.attempts, 1);
+      expect(api.closes, 0);
+      await h.core.shutdown();
+    });
+
     testWidgets(
-      'readiness failure stops native core before retry; saved intent is not the switch state',
+      'an Activity reattaches to a live VPN without restarting or prompting',
+      (tester) async {
+        started = vpn = true;
+        final settings = AppSettings();
+        final existing = AndroidCoreSession(
+          _Api(),
+          mixedPort: 7890,
+          runtimePath: '/test/runtime.yaml',
+          settings: settings,
+          attached: true,
+        );
+        final h = _Harness(CoreTarget.android, [existing]);
+        h.store.value = settings;
+        await h.core.start();
+        expect(h.core.vpnActive, isTrue);
+        expect(settings.proxyEnabled, isTrue);
+        h.core.dispose();
+        expect(calls, ['getVpnState']);
+        expect(vpn, isTrue);
+      },
+    );
+
+    testWidgets(
+      'discarding an Activity mid-attach cannot shut down a live VPN',
+      (tester) async {
+        started = vpn = true;
+        final pending = Completer<String>();
+        final api = _Api()..version = () => pending.future;
+        final existing = AndroidCoreSession(
+          api,
+          mixedPort: 7890,
+          runtimePath: '/test/runtime.yaml',
+          settings: AppSettings(),
+          attached: true,
+        );
+        final h = _Harness(CoreTarget.android, [existing]);
+        final attach = h.core.start();
+        await tester.pump();
+        h.core.dispose();
+        pending.complete('vTest');
+        await attach;
+        expect(calls, ['getVpnState']);
+        expect(vpn, isTrue);
+        expect(api.closes, 1);
+      },
+    );
+
+    testWidgets(
+      'confirmed service loss waits for foreground, then recovers once',
+      (tester) async {
+        final settings = AppSettings();
+        final h = _Harness(CoreTarget.android, [
+          session(_Api(), settings),
+          session(_Api(), settings),
+        ]);
+        h.store.value = settings;
+        await h.core.start();
+        calls.clear();
+        h.core.setForeground(false);
+        started = false;
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump(const Duration(minutes: 2));
+        expect(calls, ['getVpnState']);
+        expect(h.core.running, isFalse);
+        h.core.setForeground(true);
+        h.core.setForeground(true);
+        await tester.pump();
+        expect(h.core.running, isTrue);
+        expect(calls, ['getVpnState', 'startCore', 'getVpnState']);
+        expect(h.core.vpnActive, isFalse);
+        await h.core.shutdown();
+      },
+    );
+
+    testWidgets('native revocation overrides a stale saved VPN preference', (
+      tester,
+    ) async {
+      final settings = AppSettings(proxyEnabled: true);
+      final h = _Harness(CoreTarget.android, [
+        AndroidCoreSession(
+          _Api(),
+          mixedPort: 7890,
+          runtimePath: '/test/runtime.yaml',
+          settings: settings,
+          vpnRequested: false,
+        ),
+      ]);
+      h.store.value = settings;
+      await h.core.start();
+      expect(calls, ['startCore', 'getVpnState']);
+      expect(settings.proxyEnabled, isFalse);
+      expect(h.core.vpnActive, isFalse);
+      await h.core.shutdown();
+    });
+
+    testWidgets(
+      'readiness failure detaches the UI without stopping the native service',
       (tester) async {
         final settings = AppSettings(proxyEnabled: true);
         final first = _Api()
@@ -1542,17 +1743,11 @@ void main() {
           streams: _Streams(),
         )..settings = settings;
         addTearDown(c.dispose);
-        stopping = Completer();
-        final failed = c.reconnect();
-        await tester.pump();
-        expect(calls.last, 'stopVpn');
-        expect(c.masterBusy, isTrue);
-        expect(c.proxyMasterOn, isFalse);
+        await c.reconnect();
+        expect(calls, isNot(contains('stopVpn')));
         expect(c.settings.proxyEnabled, isTrue);
-        stopping!.complete();
-        await failed;
         expect(c.coreError, 'controller failed');
-        expect(started, isFalse);
+        expect(started, isTrue);
         expect(c.proxyMasterOn, isFalse);
         await c.togglePower();
         expect(c.running, isTrue);
@@ -1572,7 +1767,7 @@ void main() {
         final settings = AppSettings(proxyEnabled: true);
         final native = AndroidCoreSession(
           _Api(),
-          homeDir: dir.path,
+          mixedPort: settings.mixedPort,
           runtimePath: file.path,
           settings: settings,
         );
@@ -1656,7 +1851,7 @@ void main() {
         final api = _Api();
         final native = AndroidCoreSession(
           api,
-          homeDir: dir.path,
+          mixedPort: settings.mixedPort,
           runtimePath: file.path,
           settings: settings,
         );

@@ -32,7 +32,10 @@ class MainActivity : FlutterActivity() {
                             dispatch(action, call.arguments, result)
                         }
                     }
-                    "stopVpn" -> dispatch(ClashXVpnService.ACTION_STOP, null, result)
+                    "stopVpn" -> dispatch(ClashXVpnService.ACTION_STOP, call.arguments, result)
+                    "getCoreConnection" -> ClashXVpnService.connection(applicationContext) { state ->
+                        runOnUiThread { result.success(state) }
+                    }
                     "getVpnState" -> result.success(CoreRuntime.current.toMap())
                     "getInstalledApps" -> loadInstalledAppsAsync(result)
                     else -> result.notImplemented()
@@ -74,23 +77,25 @@ class MainActivity : FlutterActivity() {
         val args = arguments as? Map<*, *>
         val intent = Intent(this, ClashXVpnService::class.java).setAction(action)
         intent.putExtra(CoreCommandResult.EXTRA, CoreCommandResult(result))
+        val controller = args?.get(ClashXVpnService.EXTRA_CONTROLLER) as? String
+        if (args == null || controller.isNullOrEmpty()) {
+            result.error("bad_args", "缺少内核控制地址", null)
+            return
+        }
+        intent.putExtra(ClashXVpnService.EXTRA_CONTROLLER, controller)
         if (action == ClashXVpnService.ACTION_START_CORE) {
-            val keys = listOf(
-                ClashXVpnService.EXTRA_HOME, ClashXVpnService.EXTRA_CONFIG,
-                ClashXVpnService.EXTRA_CONTROLLER, ClashXVpnService.EXTRA_SECRET,
-            )
-            for (key in keys) {
-                val value = args?.get(key) as? String
-                if (value.isNullOrEmpty()) {
-                    result.error("bad_args", "缺少内核启动参数: $key", null)
-                    return
-                }
-                intent.putExtra(key, value)
+            val secret = args[ClashXVpnService.EXTRA_SECRET] as? String
+            val port = args[ClashXVpnService.EXTRA_MIXED_PORT] as? Int
+            if (secret.isNullOrEmpty() || port == null || port !in 1..65535) {
+                result.error("bad_args", "无效的内核启动参数", null)
+                return
             }
+            intent.putExtra(ClashXVpnService.EXTRA_SECRET, secret)
+            intent.putExtra(ClashXVpnService.EXTRA_MIXED_PORT, port)
         }
         if (action == ClashXVpnService.ACTION_VPN_ON) {
-            val mode = args?.get(ClashXVpnService.EXTRA_PER_APP_MODE) as? String
-            val packages = args?.get(ClashXVpnService.EXTRA_PACKAGES) as? List<*>
+            val mode = args[ClashXVpnService.EXTRA_PER_APP_MODE] as? String
+            val packages = args[ClashXVpnService.EXTRA_PACKAGES] as? List<*>
             if (mode !in listOf("all", "whitelist", "blacklist") || packages == null || packages.any { it !is String }) {
                 result.error("bad_args", "无效的分应用代理参数", null)
                 return

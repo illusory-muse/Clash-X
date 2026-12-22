@@ -1,16 +1,19 @@
 package com.clashx.app
 
-/** Publish a whole native state at once; a VPN transition error belongs to its caller. */
-internal data class CoreRuntime(
+/** The controller credential stays in process memory and is only sent on an explicit attach. */
+internal class CoreEndpoint(val controller: String, val secret: String, val mixedPort: Int)
+
+internal class CoreRuntime(
     val running: Boolean = false,
-    val started: Boolean = false,
+    val endpoint: CoreEndpoint? = null,
     val vpnActive: Boolean = false,
     val error: String? = null,
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
         "running" to running,
-        "started" to started,
+        "started" to (endpoint != null),
         "vpnActive" to vpnActive,
+        "controller" to endpoint?.controller,
         "error" to error,
     )
 

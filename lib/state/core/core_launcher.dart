@@ -36,20 +36,28 @@ class CoreLauncher {
         : p.join(home, 'runtime.yaml');
     await PlatformAdapter.ensureDir(home);
 
-    // A recreated Android activity may still have a service on our mixed port.
-    final existing = android ? await AndroidVpnBridge.getState() : null;
-    final reuseExisting = existing?.running == true;
-    final configuredMixedPort = reuseExisting
-        ? null
-        : runtimeMixedPort(profile);
-    final mixedPort = reuseExisting
-        ? settings.mixedPort
-        : await PlatformAdapter.pickFreePort(
-            preferred: configuredMixedPort,
-            fallbacks: [settings.mixedPort],
-            udp: true,
-            host: runtimeBindHost(profile),
-          );
+    final native = android ? await AndroidVpnBridge.connection() : null;
+    final existing = native?.connection;
+    if (existing != null) {
+      return AndroidCoreSession(
+        MihomoApi(
+          baseUrl: 'http://${existing.controller}',
+          secret: existing.secret,
+        ),
+        mixedPort: existing.mixedPort,
+        runtimePath: path,
+        settings: settings,
+        attached: true,
+        vpnRequested: native!.requested,
+      );
+    }
+    final configuredMixedPort = runtimeMixedPort(profile);
+    final mixedPort = await PlatformAdapter.pickFreePort(
+      preferred: configuredMixedPort,
+      fallbacks: [settings.mixedPort],
+      udp: true,
+      host: runtimeBindHost(profile),
+    );
     final port = await PlatformAdapter.pickFreePort(excluding: mixedPort);
     final yaml = buildRuntimeConfig(
       profile: profile,
@@ -69,7 +77,7 @@ class CoreLauncher {
         api,
         mixedPort: mixedPort,
         configuredMixedPort: configuredMixedPort,
-        homeDir: home,
+        vpnRequested: native!.requested,
         runtimePath: path,
         settings: settings,
       );

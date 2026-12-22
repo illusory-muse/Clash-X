@@ -209,16 +209,13 @@ class _ConnectionRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 6,
               children: [
-                if (mobile)
-                  host
-                else
-                  Row(
-                    spacing: 6,
-                    children: [
-                      _NetworkBadge(network: item.network),
-                      Expanded(child: host),
-                    ],
-                  ),
+                Row(
+                  spacing: mobile ? 8 : 6,
+                  children: [
+                    _NetworkBadge(network: item.network),
+                    Expanded(child: host),
+                  ],
+                ),
                 _ConnectionTraffic(item: item),
               ],
             ),

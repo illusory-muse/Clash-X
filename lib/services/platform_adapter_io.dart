@@ -446,6 +446,13 @@ class PlatformAdapter {
 
   static int? coreExitCode(String controller) => _procs[controller]?.exitCode;
 
+  static Future<bool> coreExited(String controller) async {
+    final entry = _procs[controller];
+    if (entry == null || entry.exitCode != null) return true;
+    final mac = entry.mac;
+    return mac != null && await mac.exited;
+  }
+
   static int? corePid(String controller) => _procs[controller]?.pid;
 
   static void disposeAll() {

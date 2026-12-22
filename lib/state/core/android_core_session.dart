@@ -12,14 +12,17 @@ import 'core_session.dart';
 class AndroidCoreSession extends CoreSession {
   AndroidCoreSession(
     super.api, {
-    super.mixedPort,
+    required int mixedPort,
     super.configuredMixedPort,
-    required this.homeDir,
+    this.attached = false,
+    this.vpnRequested,
     required this.runtimePath,
     required this.settings,
-  });
+  }) : super(mixedPort: mixedPort);
 
-  final String homeDir;
+  final bool attached;
+  final bool? vpnRequested;
+  String get _controller => Uri.parse(api.baseUrl).authority;
   final String runtimePath;
   final AppSettings settings;
   String? _appliedMode;
@@ -33,25 +36,27 @@ class AndroidCoreSession extends CoreSession {
 
   @override
   Future<CoreStatus> start(VoidCallback onExit) async {
+    if (attached) return waitForRecovery();
     await _startLocal();
     return _waitReady(false);
   }
 
   Future<void> _startLocal() => AndroidVpnBridge.startCore(
-    homeDir: homeDir,
-    configPath: runtimePath,
-    controller: Uri.parse(api.baseUrl).authority,
+    mixedPort: mixedPort!,
+    controller: _controller,
     secret: api.secret,
   );
 
   @override
-  Future<void> stop({required bool fast}) => AndroidVpnBridge.stopVpn();
+  Future<void> stop({required bool fast}) =>
+      AndroidVpnBridge.stopVpn(_controller);
 
   @override
   Future<CoreStatus> checkHealth() async {
     final state = await AndroidVpnBridge.getState();
     if (!state.running) throw CoreStopped(state.error ?? '内核服务已停止');
     if (!state.started) throw CoreException('内核服务正在启动');
+    if (state.controller != _controller) throw CoreStopped('内核会话已更换');
     final status = await super.checkHealth();
     _version = status.version;
     return CoreStatus(status.version, vpnActive: state.vpnActive);
@@ -99,6 +104,7 @@ class AndroidCoreSession extends CoreSession {
         : const <String>[];
     await AndroidVpnBridge.setVpnEnabled(
       enable,
+      controller: _controller,
       perAppMode: mode,
       packages: packages,
     );
@@ -133,7 +139,8 @@ class AndroidCoreSession extends CoreSession {
     final previous = await _readRuntime();
     if (previous == yaml) return;
     final state = await AndroidVpnBridge.getState();
-    if (closed) throw CoreStopped('内核服务已停止');
+    if (closed || !state.running) throw CoreStopped('内核服务已停止');
+    if (state.controller != _controller) throw CoreStopped('内核会话已更换');
     await PlatformAdapter.writeText(runtimePath, yaml);
     try {
       await _reload(state.vpnActive);

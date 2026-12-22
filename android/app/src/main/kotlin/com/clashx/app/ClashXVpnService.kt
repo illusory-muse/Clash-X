@@ -8,6 +8,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ResultReceiver
 import com.clashx.core.NativeCore
+import java.io.File
 import java.io.FileInputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -24,12 +25,10 @@ class ClashXVpnService : VpnService() {
     private lateinit var notifications: VpnNotificationController
     private lateinit var networkMonitor: NetworkChangeMonitor
 
-    private var homeDir = ""
-    private var configPath = ""
-    private var controller = ""
-    private var secret = ""
-    private var perAppMode = "all"
-    private var packages: ArrayList<String> = arrayListOf()
+    private val home by lazy { File(filesDir, "ClashX/core") }
+    private val config by lazy { File(home, "runtime.yaml") }
+    private lateinit var endpoint: CoreEndpoint
+    private lateinit var plan: VpnPlan
 
     override fun onCreate() {
         super.onCreate()
@@ -39,10 +38,14 @@ class ClashXVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: return START_NOT_STICKY
+        // Android starts an Always-on VPN with SERVICE_INTERFACE or an empty intent.
+        // A sticky service restart after process death can also have a null intent.
+        val action = intent?.action ?: SERVICE_INTERFACE
+        val restore = action == SERVICE_INTERFACE
+        val startVpn = restore || action == ACTION_VPN_ON
         @Suppress("DEPRECATION")
-        val receiver = intent.getParcelableExtra<ResultReceiver>(CoreCommandResult.EXTRA)
-        if (action == ACTION_VPN_ON) {
+        val receiver = intent?.getParcelableExtra<ResultReceiver>(CoreCommandResult.EXTRA)
+        if (startVpn) {
             try {
                 notifications.startConnecting()
             } catch (e: RuntimeException) {
@@ -54,7 +57,11 @@ class ClashXVpnService : VpnService() {
         }
         operations.execute {
             val error = try {
-                if (stopping) "内核服务已停止" else executeCommand(action, intent)
+                when {
+                    stopping -> "内核服务已停止"
+                    restore -> restoreVpn()
+                    else -> executeCommand(action, requireNotNull(intent))
+                }
             } catch (failure: LinkageError) {
                 val message = "加载原生内核失败：${failure.message}"
                 CoreRuntime.current = CoreRuntime(error = message)
@@ -66,27 +73,61 @@ class ClashXVpnService : VpnService() {
             }
             CoreCommandResult.complete(receiver, error)
         }
-        return START_NOT_STICKY
+        return if (startVpn) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun restoreVpn(): String? {
+        if (CoreRuntime.current.vpnActive) return null
+        val saved = VpnPlan.load(this)
+        if (saved == null || !config.isFile || prepare(this) != null) {
+            notifications.hide()
+            return "没有可恢复的 VPN 配置或授权"
+        }
+        plan = saved
+        if (!CoreRuntime.current.running) {
+            try {
+                endpoint = saved.newEndpoint()
+            } catch (e: java.io.IOException) {
+                CoreRuntime.current = CoreRuntime(error = "分配本地控制端口失败")
+                return CoreRuntime.current.error
+            }
+        }
+        return restart(true)
     }
 
     private fun executeCommand(action: String, intent: Intent): String? {
+        val controller = intent.getStringExtra(EXTRA_CONTROLLER)
+        val current = CoreRuntime.current
+        if (current.endpoint != null && current.endpoint.controller != controller) {
+            return "内核会话已更换，请重新连接"
+        }
         when (action) {
             ACTION_STOP -> {
+                VpnPlan.disable(this)
                 stopNative()
                 CoreRuntime.current = CoreRuntime()
                 return null
             }
             ACTION_START_CORE -> {
-                homeDir = intent.getStringExtra(EXTRA_HOME).orEmpty()
-                configPath = intent.getStringExtra(EXTRA_CONFIG).orEmpty()
-                controller = intent.getStringExtra(EXTRA_CONTROLLER).orEmpty()
-                secret = intent.getStringExtra(EXTRA_SECRET).orEmpty()
+                if (current.vpnActive) return "VPN 正在运行，请重新连接"
+                endpoint = CoreEndpoint(
+                    requireNotNull(controller),
+                    requireNotNull(intent.getStringExtra(EXTRA_SECRET)),
+                    intent.getIntExtra(EXTRA_MIXED_PORT, 0),
+                )
             }
             ACTION_VPN_ON -> {
-                perAppMode = intent.getStringExtra(EXTRA_PER_APP_MODE) ?: "all"
-                packages = intent.getStringArrayListExtra(EXTRA_PACKAGES) ?: arrayListOf()
+                if (current.endpoint == null) return "内核服务已停止"
+                plan = VpnPlan(
+                    endpoint.mixedPort,
+                    requireNotNull(intent.getStringExtra(EXTRA_PER_APP_MODE)),
+                    requireNotNull(intent.getStringArrayListExtra(EXTRA_PACKAGES)),
+                )
             }
-            ACTION_VPN_OFF -> Unit
+            ACTION_VPN_OFF -> {
+                VpnPlan.disable(this)
+                if (!current.running) return null
+            }
             else -> return "未知内核操作"
         }
         return restart(action == ACTION_VPN_ON)
@@ -96,6 +137,7 @@ class ClashXVpnService : VpnService() {
         CoreRuntime.current = CoreRuntime(running = true)
         try {
             startNative(useVpn)
+            if (useVpn) plan.save(this)
             return null
         } catch (failure: Exception) {
             var message = failure.message ?: failure.toString()
@@ -188,22 +230,22 @@ class ClashXVpnService : VpnService() {
         stopNative()
         val fd = if (useVpn) establishTunnel() else 0
         val error = NativeCore.start(
-            homeDir,
-            configPath,
+            home.absolutePath,
+            config.absolutePath,
             fd,
             if (useVpn) this else null,
-            controller,
-            secret,
+            endpoint.controller,
+            endpoint.secret,
         )
         if (!error.isNullOrEmpty()) throw IllegalStateException(error)
-        val snapshot = CoreRuntime(running = true, started = true, vpnActive = useVpn)
+        val snapshot = CoreRuntime(running = true, endpoint = endpoint, vpnActive = useVpn)
         CoreRuntime.current = snapshot
         networkMonitor.start()
         if (useVpn) {
             // Re-assert foreground after native success: an earlier queued OFF
             // command may have hidden the notification while this ON waited.
             notifications.startConnecting()
-            traffic = VpnTrafficMonitor(controller, secret) { up, down ->
+            traffic = VpnTrafficMonitor(endpoint.controller, endpoint.secret) { up, down ->
                 if (!stopping && CoreRuntime.current === snapshot) notifications.updateSpeed(up, down)
             }.also { it.start() }
         }
@@ -224,12 +266,12 @@ class ClashXVpnService : VpnService() {
             builder.setMetered(false)
         }
         builder.setBlocking(false)
-        if (perAppMode == "whitelist") builder.addAllowedApplication(packageName)
-        if (perAppMode != "all") {
-            for (pkg in packages) {
+        if (plan.mode == "whitelist") builder.addAllowedApplication(packageName)
+        if (plan.mode != "all") {
+            for (pkg in plan.packages) {
                 if (pkg == packageName) continue
                 try {
-                    if (perAppMode == "whitelist") {
+                    if (plan.mode == "whitelist") {
                         builder.addAllowedApplication(pkg)
                     } else {
                         builder.addDisallowedApplication(pkg)
@@ -248,6 +290,7 @@ class ClashXVpnService : VpnService() {
 
     override fun onRevoke() {
         operations.execute {
+            VpnPlan.disable(this)
             if (!stopping && CoreRuntime.current.vpnActive) restart(false)
         }
     }
@@ -277,8 +320,19 @@ class ClashXVpnService : VpnService() {
         const val ACTION_VPN_ON = "com.clashx.app.action.VPN_ON"
         const val ACTION_VPN_OFF = "com.clashx.app.action.VPN_OFF"
         const val ACTION_STOP = "com.clashx.app.action.STOP_VPN"
-        const val EXTRA_HOME = "homeDir"
-        const val EXTRA_CONFIG = "configPath"
+        internal fun connection(context: android.content.Context, reply: (Map<String, Any?>) -> Unit) {
+            operations.execute {
+                val endpoint = CoreRuntime.current.endpoint
+                reply(mapOf(
+                    "controller" to endpoint?.controller,
+                    "secret" to endpoint?.secret,
+                    "mixedPort" to endpoint?.mixedPort,
+                    "requested" to VpnPlan.requested(context),
+                ))
+            }
+        }
+
+        const val EXTRA_MIXED_PORT = "mixedPort"
         const val EXTRA_CONTROLLER = "controller"
         const val EXTRA_SECRET = "secret"
         const val EXTRA_PER_APP_MODE = "perAppMode"

@@ -81,6 +81,7 @@ void main() {
         elevated: true,
         onExit: () {},
       );
+      expect(await PlatformAdapter.coreExited(controller), isTrue);
       await PlatformAdapter.stopCore(
         controller: controller,
         secret: 'test-only',
@@ -165,6 +166,7 @@ void main() {
         final info = jsonDecode(await response.transform(utf8.decoder).join());
         expect(info['pid'], core!.pid);
         expect(PlatformAdapter.corePid(controller), core!.pid);
+        expect(await PlatformAdapter.coreExited(controller), isFalse);
         break;
       } on SocketException {
         if (clock.elapsed >= const Duration(seconds: 10)) rethrow;

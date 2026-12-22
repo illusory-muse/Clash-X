@@ -13,38 +13,52 @@ class CoreSupervisor {
   int get generation => _generation;
   Timer? _watch;
   Timer? _retry;
+  VoidCallback? _probe;
+
+  void probe() => _probe?.call();
 
   void watch(
     CoreSession session, {
     required void Function(Object error) onLost,
+    required VoidCallback onUnreachable,
     required void Function(CoreStatus status) onHealthy,
   }) {
     cancel();
-    _backoff.reset();
+    var healthyChecks = 0;
     var failures = 0;
     var checking = false;
-    _watch = Timer.periodic(const Duration(seconds: 5), (timer) async {
+    final generation = _generation;
+    _probe = () async {
       if (checking) return;
       checking = true;
       final CoreStatus status;
       try {
         status = await session.checkHealth().timeout(
-          const Duration(seconds: 4),
+          const Duration(seconds: 5),
         );
       } catch (error) {
-        if (!timer.isActive) return;
-        if (error is CoreStopped || ++failures >= 2) {
-          timer.cancel();
+        if (generation != _generation) return;
+        healthyChecks = 0;
+        failures++;
+        // Losing the control connection is not evidence that forwarding stopped.
+        if (error is CoreStopped ||
+            (session is WebCoreSession && failures >= 2)) {
+          _watch!.cancel();
+          _probe = null;
           onLost(error);
+        } else if (failures == 2) {
+          onUnreachable();
         }
         return;
       } finally {
         checking = false;
       }
-      if (!timer.isActive) return;
+      if (generation != _generation) return;
       failures = 0;
+      if (++healthyChecks == 3) _backoff.reset();
       onHealthy(status);
-    });
+    };
+    _watch = Timer.periodic(const Duration(seconds: 5), (_) => probe());
   }
 
   void retry(VoidCallback restart) {
@@ -54,6 +68,7 @@ class CoreSupervisor {
 
   void cancel() {
     _generation++;
+    _probe = null;
     _watch?.cancel();
     _retry?.cancel();
   }

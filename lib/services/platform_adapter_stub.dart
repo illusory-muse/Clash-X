@@ -55,6 +55,9 @@ class PlatformAdapter {
 
   static int? coreExitCode(String controller) => null;
 
+  static Future<bool> coreExited(String controller) =>
+      throw UnsupportedError('Web 端不管理本地内核进程');
+
   static int? corePid(String controller) => null;
 
   static void disposeAll() {}

@@ -48,6 +48,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
   bool _quitting = false;
   DesktopTrayService? _tray;
   Timer? _windowSizeTimer;
+  late final AppLifecycleListener _lifecycle;
 
   void _syncTheme() {
     final dark = _controller.settings.darkMode;
@@ -57,6 +58,10 @@ class _CxAppState extends State<CxApp> with WindowListener {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () => _controller.setForeground(true),
+      onPause: () => _controller.setForeground(false),
+    );
     _controller.addListener(_syncTheme);
     unawaited(
       _controller.initialize().then((_) async {
@@ -174,6 +179,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _controller.removeListener(_syncTheme);
     if (_windowHookInstalled) {
       windowManager.removeListener(this);
