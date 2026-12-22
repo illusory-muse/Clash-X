@@ -9,6 +9,8 @@ import '../widgets/feed_toolbar.dart';
 import '../app_scope.dart';
 
 class ConnectionsView extends StatelessWidget {
+  static const _mobilePadding = EdgeInsets.fromLTRB(16, 4, 16, 8);
+
   const ConnectionsView({
     super.key,
     required this.isMobile,
@@ -35,7 +37,7 @@ class ConnectionsView extends StatelessWidget {
         final list = feed.visible;
         return Padding(
           padding: isMobile
-              ? const EdgeInsets.fromLTRB(16, 4, 16, 8)
+              ? _mobilePadding
               : const EdgeInsets.fromLTRB(20, 20, 20, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -53,47 +55,42 @@ class ConnectionsView extends StatelessWidget {
                 onCloseMobileSearch: onCloseMobileSearch,
               ),
               Expanded(
-                child: GlassCard(
-                  padding: EdgeInsets.zero,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(15),
-                    child: list.isEmpty
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(32),
-                              child: Text(
-                                c.running ? '暂无活跃连接' : '内核未运行',
-                                style: context.text(size: 12, color: cx.text3),
-                              ),
+                child: GlassCard.list(
+                  child: list.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Text(
+                              c.running ? '暂无活跃连接' : '内核未运行',
+                              style: context.text(size: 12, color: cx.text3),
                             ),
-                          )
-                        : ListView.separated(
-                            padding: EdgeInsets.only(
-                              bottom: isMobile
-                                  ? mobileKeyboardInset(context)
-                                  : 0,
-                            ),
-                            itemCount: list.length,
-                            separatorBuilder: (_, __) => Divider(
-                              height: 1,
-                              thickness: 1,
-                              color: cx.borderSoft,
-                            ),
-                            itemBuilder: (context, index) {
-                              final item = list[index];
-                              void close() => c.closeConnection(item);
-                              return KeyedSubtree(
-                                key: ValueKey(item.id),
-                                child: isMobile
-                                    ? _MobileConnRow(item: item, onClose: close)
-                                    : _DesktopConnRow(
-                                        item: item,
-                                        onClose: close,
-                                      ),
-                              );
-                            },
                           ),
-                  ),
+                        )
+                      : ListView.separated(
+                          padding: EdgeInsets.only(
+                            bottom: isMobile
+                                ? mobileKeyboardInset(
+                                    context,
+                                    pageMargin: _mobilePadding.bottom,
+                                  )
+                                : 0,
+                          ),
+                          itemCount: list.length,
+                          separatorBuilder: (_, __) => Divider(
+                            height: 1,
+                            thickness: 1,
+                            color: cx.borderSoft,
+                          ),
+                          itemBuilder: (context, index) {
+                            final item = list[index];
+                            return _ConnectionRow(
+                              key: ValueKey(item.id),
+                              item: item,
+                              mobile: isMobile,
+                              onClose: () => c.closeConnection(item),
+                            );
+                          },
+                        ),
                 ),
               ),
             ],
@@ -180,102 +177,56 @@ class _ConnectionTraffic extends StatelessWidget {
   }
 }
 
-class _DesktopConnRow extends StatelessWidget {
-  const _DesktopConnRow({required this.item, required this.onClose});
+class _ConnectionRow extends StatelessWidget {
+  const _ConnectionRow({
+    super.key,
+    required this.item,
+    required this.mobile,
+    required this.onClose,
+  });
 
   final ConnectionItem item;
+  final bool mobile;
   final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
-    final cx = context.cx;
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    _NetworkBadge(network: item.network),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        item.host,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.text(
-                          size: 12,
-                          weight: FontWeight.w500,
-                          mono: true,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                _ConnectionTraffic(item: item),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          SoftIconButton(
-            icon: LucideIcons.x,
-            size: 28,
-            iconSize: 14,
-            bg: cx.glassSubtle,
-            tooltip: '断开连接',
-            danger: true,
-            onTap: onClose,
-          ),
-        ],
-      ),
+    final host = Text(
+      item.host,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: context.text(size: 12, weight: FontWeight.w500, mono: true),
     );
-  }
-}
-
-class _MobileConnRow extends StatelessWidget {
-  const _MobileConnRow({required this.item, required this.onClose});
-
-  final ConnectionItem item;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: mobile
+          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
+          : const EdgeInsets.all(14),
       child: Row(
+        spacing: mobile ? 8 : 10,
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
               children: [
-                Text(
-                  item.host,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text(
-                    size: 12,
-                    weight: FontWeight.w500,
-                    mono: true,
+                if (mobile)
+                  host
+                else
+                  Row(
+                    spacing: 6,
+                    children: [
+                      _NetworkBadge(network: item.network),
+                      Expanded(child: host),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 6),
                 _ConnectionTraffic(item: item),
               ],
             ),
           ),
-          const SizedBox(width: 8),
           SoftIconButton(
             icon: LucideIcons.x,
-            size: 28,
-            iconSize: 14,
-            radius: 999,
-            bg: cx.glassSubtle,
-            tooltip: '断开',
+            radius: mobile ? 999 : 8,
+            tooltip: mobile ? '断开' : '断开连接',
             danger: true,
             onTap: onClose,
           ),

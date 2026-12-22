@@ -28,14 +28,7 @@ func openDataRoot(dir string) (*os.Root, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return nil, fmt.Errorf("数据目录不是普通目录: %s", dir)
-	}
-	return os.OpenRoot(dir)
+	return openExistingRoot(dir)
 }
 
 func openExistingRoot(dir string) (*os.Root, error) {

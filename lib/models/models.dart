@@ -22,6 +22,10 @@ class Profile {
   int get nodeCount => _summary.nodeCount;
   bool get hasProxyProviders => _summary.hasProxyProviders;
   List<String> get groupOrder => _summary.groupOrder;
+  int? get mixedPort => _summary.mixedPort;
+  bool get allowLan => _summary.allowLan;
+  String? get bindAddress => _summary.bindAddress;
+  bool get unifiedDelay => _summary.unifiedDelay;
   bool get isSubscription => url.trim().isNotEmpty;
 
   Map<String, dynamic> toJson() => {
@@ -57,7 +61,14 @@ class Profile {
   }
 }
 
+const routingModes = {'rule': '规则', 'global': '全局', 'direct': '直连'};
+
 class AppSettings {
+  static const defaultWindowWidth = 1040;
+  static const defaultWindowHeight = 720;
+  static const minWindowWidth = 860;
+  static const minWindowHeight = 580;
+
   AppSettings({
     this.darkMode = false,
     this.mode = 'rule',
@@ -70,8 +81,8 @@ class AppSettings {
     this.perAppProxy = false,
     this.perAppMode = 'whitelist',
     List<String>? perAppSelected,
-    this.windowWidth = 1040,
-    this.windowHeight = 720,
+    this.windowWidth = defaultWindowWidth,
+    this.windowHeight = defaultWindowHeight,
   }) : perAppSelected = perAppSelected ?? [];
 
   bool darkMode;
@@ -124,8 +135,9 @@ class AppSettings {
       perAppSelected: (json['perAppSelected'] as List<dynamic>? ?? [])
           .whereType<String>()
           .toList(),
-      windowWidth: (json['windowWidth'] as num?)?.toInt() ?? 1040,
-      windowHeight: (json['windowHeight'] as num?)?.toInt() ?? 720,
+      windowWidth: (json['windowWidth'] as num?)?.toInt() ?? defaultWindowWidth,
+      windowHeight:
+          (json['windowHeight'] as num?)?.toInt() ?? defaultWindowHeight,
     );
   }
 }
@@ -138,7 +150,6 @@ class ProxyEntry {
     this.all = const [],
     this.delay,
     this.alive = true,
-    this.history = const [],
     this.providerName = '',
   });
 
@@ -148,7 +159,6 @@ class ProxyEntry {
   final List<String> all;
   final int? delay;
   final bool alive;
-  final List<int> history;
   final String providerName;
 
   ProxyEntry withDelay(int result) => ProxyEntry(
@@ -158,7 +168,6 @@ class ProxyEntry {
     all: all,
     delay: result,
     alive: result > 0,
-    history: [...history, result],
     providerName: providerName,
   );
 
@@ -180,23 +189,16 @@ class ProxyGroup {
     required this.name,
     required this.type,
     required this.now,
-    required this.all,
     required this.nodes,
   });
 
   final String name;
   final String type;
   final String now;
-  final List<String> all;
   final List<ProxyEntry> nodes;
 
-  ProxyGroup withSelection(String selection) => ProxyGroup(
-    name: name,
-    type: type,
-    now: selection,
-    all: all,
-    nodes: nodes,
-  );
+  ProxyGroup withSelection(String selection) =>
+      ProxyGroup(name: name, type: type, now: selection, nodes: nodes);
 
   bool get canSelect => type == 'Selector';
 
@@ -277,19 +279,10 @@ class LogEntry {
 }
 
 class ExitIpInfo {
-  ExitIpInfo({
-    required this.ip,
-    required this.region,
-    this.country = '',
-    this.countryCode = '',
-    this.city = '',
-  });
+  const ExitIpInfo({required this.ip, required this.region});
 
   final String ip;
   final String region;
-  final String country;
-  final String countryCode;
-  final String city;
 }
 
 class ExitIpException implements Exception {

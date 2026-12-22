@@ -158,6 +158,7 @@ class _DelayApi extends _Api {
 
 class _Streams extends MihomoStreamClient {
   Uri? networkUri;
+  late void Function(Map<String, dynamic> event) traffic;
   void Function(Map<String, dynamic> event)? network;
 
   @override
@@ -170,6 +171,7 @@ class _Streams extends MihomoStreamClient {
     required void Function(Map<String, dynamic> event) onNetwork,
   }) {
     this.networkUri = networkUri;
+    traffic = onTraffic;
     network = onNetwork;
   }
 }
@@ -215,6 +217,21 @@ class _Launcher implements CoreLauncher {
     elevations.add(elevated);
     return sessions[attempts - 1];
   }
+}
+
+AppController _webController(
+  _Api api, {
+  MemoryStore? storage,
+  _Streams? streams,
+}) {
+  final controller = AppController(
+    target: CoreTarget.web,
+    launcher: _Launcher([WebCoreSession(api)]),
+    storage: storage ?? MemoryStore(),
+    streams: streams ?? _Streams(),
+  );
+  addTearDown(controller.dispose);
+  return controller;
 }
 
 class _Harness {
@@ -727,11 +744,21 @@ void main() {
     await done;
     expect(session.stops, 1);
     expect(exited, isTrue);
-    expect(
-      ShutdownPolicy(fast: true, platform: TargetPlatform.windows).totalTimeout,
-      const Duration(milliseconds: 1100),
-    );
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  test('fast shutdown shortens both stage budgets only on Windows', () {
+    for (final (platform, fast, proxyMs, coreMs) in [
+      (TargetPlatform.windows, true, 900, 900),
+      (TargetPlatform.windows, false, 4000, 3000),
+      (TargetPlatform.linux, true, 4000, 3000),
+      (TargetPlatform.macOS, true, 20000, 22000),
+    ]) {
+      final policy = ShutdownPolicy(fast: fast, platform: platform);
+      expect(policy.fast, fast && platform == TargetPlatform.windows);
+      expect(policy.proxyTimeout, Duration(milliseconds: proxyMs));
+      expect(policy.coreTimeout, Duration(milliseconds: coreMs));
+    }
   });
 
   testWidgets(
@@ -803,13 +830,7 @@ void main() {
     final api = _Api();
     final write = Completer<void>();
     api.patch = (_) => write.future;
-    final c = AppController(
-      target: CoreTarget.web,
-      launcher: _Launcher([WebCoreSession(api)]),
-      storage: storage,
-      streams: _Streams(),
-    );
-    addTearDown(c.dispose);
+    final c = _webController(api, storage: storage);
     await c.connectWeb();
     final change = c.setMode('direct');
     await tester.pump();
@@ -841,13 +862,7 @@ void main() {
       };
       final payloads = <String>[];
       api.put = (yaml) async => payloads.add(yaml);
-      final c = AppController(
-        target: CoreTarget.web,
-        launcher: _Launcher([WebCoreSession(api)]),
-        storage: MemoryStore(),
-        streams: _Streams(),
-      );
-      addTearDown(c.dispose);
+      final c = _webController(api);
       await c.connectWeb();
       expect(reads, 1);
       await c.setTun(true);
@@ -874,13 +889,7 @@ void main() {
       api.configs = () async => {'mixed-port': 0};
       final payloads = <String>[];
       api.put = (yaml) async => payloads.add(yaml);
-      final c = AppController(
-        target: CoreTarget.web,
-        launcher: _Launcher([WebCoreSession(api)]),
-        storage: MemoryStore(),
-        streams: _Streams(),
-      );
-      addTearDown(c.dispose);
+      final c = _webController(api);
       await c.connectWeb();
       await tester.pump();
       await c.addLocalProfile(name: 'test', content: 'rules: []');
@@ -973,13 +982,7 @@ void main() {
   ) async {
     final api = _Api();
     api.configs = () async => {'mixed-port': 7890, 'unified-delay': true};
-    final c = AppController(
-      target: CoreTarget.web,
-      launcher: _Launcher([WebCoreSession(api)]),
-      storage: MemoryStore(),
-      streams: _Streams(),
-    );
-    addTearDown(c.dispose);
+    final c = _webController(api);
     await c.connectWeb();
     await c.fetchConfigs();
     expect(c.unifiedDelay, isTrue);
@@ -997,13 +1000,7 @@ void main() {
     tester,
   ) async {
     final api = _Api();
-    final c = AppController(
-      target: CoreTarget.web,
-      launcher: _Launcher([WebCoreSession(api)]),
-      storage: MemoryStore(),
-      streams: _Streams(),
-    );
-    addTearDown(c.dispose);
+    final c = _webController(api);
     await c.connectWeb();
     await tester.pump();
     api.proxies['Office'] = {'type': 'Direct'};
@@ -1047,13 +1044,7 @@ void main() {
           activeProfileId: 'server',
           profiles: [profile],
         );
-      final c = AppController(
-        target: CoreTarget.web,
-        launcher: _Launcher([WebCoreSession(api)]),
-        storage: storage,
-        streams: _Streams(),
-      );
-      addTearDown(c.dispose);
+      final c = _webController(api, storage: storage);
       await c.initialize();
       expect(c.activeProfile.name, 'NAS');
       expect(api.writes, isEmpty);
@@ -1111,13 +1102,7 @@ void main() {
       payloads.add(yaml);
       throw ApiException('bad config', statusCode: 400);
     };
-    final c = AppController(
-      target: CoreTarget.web,
-      launcher: _Launcher([WebCoreSession(api)]),
-      storage: MemoryStore(),
-      streams: _Streams(),
-    );
-    addTearDown(c.dispose);
+    final c = _webController(api);
     api.proxies['Office'] = {'type': 'Direct'};
     await c.connectWeb();
     await tester.pump();
@@ -1277,13 +1262,7 @@ void main() {
             ],
           },
         };
-        final c = AppController(
-          target: CoreTarget.web,
-          launcher: _Launcher([WebCoreSession(api)]),
-          storage: MemoryStore(),
-          streams: _Streams(),
-        )..activeTab = 'proxies';
-        addTearDown(c.dispose);
+        final c = _webController(api)..activeTab = 'proxies';
         await c.connectWeb();
         await tester.pump();
         await tester.pumpWidget(
@@ -1347,13 +1326,7 @@ void main() {
           'proxies:\n  - {name: inline, type: direct}\nproxy-providers:\n  provider: {type: http}',
       updatedAt: DateTime(2025),
     );
-    final c = AppController(
-      target: CoreTarget.web,
-      launcher: _Launcher([WebCoreSession(api)]),
-      storage: MemoryStore(),
-      streams: _Streams(),
-    );
-    addTearDown(c.dispose);
+    final c = _webController(api);
     api.catalog = ProfileCatalog(
       revision: '1',
       activeProfileId: 'test',
@@ -1368,6 +1341,30 @@ void main() {
     await c.shutdown();
   });
 
+  testWidgets(
+    'traffic samples update panels without notifying the entire app',
+    (tester) async {
+      final streams = _Streams();
+      final c = _webController(_Api(), streams: streams);
+      await c.connectWeb();
+      await tester.pump();
+      var panels = 0;
+      var app = 0;
+      c.traffic.addListener(() => panels++);
+      c.addListener(() => app++);
+      streams.traffic({'up': 0, 'down': 0});
+      expect(panels, 0);
+      streams.traffic({'up': 2, 'down': 5, 'upTotal': 20, 'downTotal': 60});
+      streams.traffic({'up': 3, 'down': 7});
+      expect(panels, 2);
+      expect(app, 0);
+      expect(c.downHistory.reversed.take(2), [7, 5]);
+      expect(c.upSpeed, 3);
+      expect(c.downTotal, 60);
+      await c.shutdown();
+    },
+  );
+
   testWidgets('core network event refreshes LAN and exit IP without polling', (
     tester,
   ) async {
@@ -1376,13 +1373,7 @@ void main() {
       ..info = {
         'lanIps': ['192.168.1.20'],
       };
-    final c = AppController(
-      target: CoreTarget.web,
-      launcher: _Launcher([WebCoreSession(api)]),
-      storage: MemoryStore(),
-      streams: streams,
-    );
-    addTearDown(c.dispose);
+    final c = _webController(api, streams: streams);
     await c.connectWeb();
     await tester.pump();
     expect(c.lanIp, '192.168.1.20');
@@ -1446,13 +1437,7 @@ void main() {
   testWidgets('Web startup timeout uses an actionable message', (tester) async {
     final never = Completer<String>();
     final api = _Api()..version = () => never.future;
-    final c = AppController(
-      target: CoreTarget.web,
-      launcher: _Launcher([WebCoreSession(api)]),
-      storage: MemoryStore(),
-      streams: _Streams(),
-    );
-    addTearDown(c.dispose);
+    final c = _webController(api);
     final connecting = c.connectWeb();
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(milliseconds: 10));

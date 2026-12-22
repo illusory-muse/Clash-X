@@ -1,7 +1,7 @@
 name: clashx
 description: "Clash-X — a cross-platform Mihomo proxy client."
 publish_to: 'none'
-version: 0.3.11+2037
+version: 0.3.12+2038
 
 environment:
   sdk: ^3.9.2
@@ -11,7 +11,6 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  crypto: ^3.0.6
   dio: ^5.7.0
   ffi: ^2.1.4
   win32: ^5.15.0

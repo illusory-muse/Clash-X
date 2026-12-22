@@ -222,39 +222,39 @@ func newHandler(opts options) http.Handler {
 	})
 
 	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			q := r.URL.Query()
-			candidate := q.Get("token")
-			if candidate == "" {
-				candidate = q.Get("secret")
-			}
-			if candidate != "" {
-				if !constEq(candidate, opts.LoginSecret) {
-					http.Error(w, "登录链接无效或密钥不正确，请查看 Clash-X 启动日志中的最新登录链接。", http.StatusUnauthorized)
-					return
-				}
-				cookie := &http.Cookie{
-					Name:     sessionCookieName,
-					Value:    session,
-					Path:     "/",
-					MaxAge:   30 * 24 * 3600,
-					HttpOnly: true,
-					SameSite: http.SameSiteLaxMode,
-					Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
-				}
-				http.SetCookie(w, cookie)
-				out := q
-				out.Del("token")
-				out.Del("secret")
-				target := "/"
-				if enc := out.Encode(); enc != "" {
-					target += "?" + enc
-				}
-				http.Redirect(w, r, target, http.StatusFound)
-				return
-			}
+		if r.URL.Path != "/" {
+			staticHandler.ServeHTTP(w, r)
+			return
 		}
-		staticHandler.ServeHTTP(w, r)
+		q := r.URL.Query()
+		candidate := q.Get("token")
+		if candidate == "" {
+			candidate = q.Get("secret")
+		}
+		if candidate == "" {
+			staticHandler.ServeHTTP(w, r)
+			return
+		}
+		if !constEq(candidate, opts.LoginSecret) {
+			http.Error(w, "登录链接无效或密钥不正确，请查看 Clash-X 启动日志中的最新登录链接。", http.StatusUnauthorized)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name:     sessionCookieName,
+			Value:    session,
+			Path:     "/",
+			MaxAge:   30 * 24 * 3600,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   requestScheme(r) == "https",
+		})
+		q.Del("token")
+		q.Del("secret")
+		target := "/"
+		if enc := q.Encode(); enc != "" {
+			target += "?" + enc
+		}
+		http.Redirect(w, r, target, http.StatusFound)
 	})
 
 	mux := http.NewServeMux()

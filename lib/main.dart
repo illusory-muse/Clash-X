@@ -6,15 +6,11 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
+import 'models/models.dart';
 import 'services/desktop_single_instance.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  final isDesktopNative = !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.linux ||
-          defaultTargetPlatform == TargetPlatform.macOS ||
-          defaultTargetPlatform == TargetPlatform.windows);
 
   if (isDesktopNative) {
     await windowManager.ensureInitialized();
@@ -33,14 +29,20 @@ Future<void> main() async {
     // Protect cleanup even during the short interval before CxApp attaches
     // its window listener.
     await windowManager.setPreventClose(true);
-    const options = WindowOptions(
-      size: Size(1040, 720),
-      minimumSize: Size(860, 580),
+    final options = WindowOptions(
+      size: Size(
+        AppSettings.defaultWindowWidth.toDouble(),
+        AppSettings.defaultWindowHeight.toDouble(),
+      ),
+      minimumSize: Size(
+        AppSettings.minWindowWidth.toDouble(),
+        AppSettings.minWindowHeight.toDouble(),
+      ),
       center: true,
       title: 'Clash-X',
       titleBarStyle: TitleBarStyle.hidden,
       windowButtonVisibility: false,
-      backgroundColor: Color(0xFFEEF4FF),
+      backgroundColor: const Color(0xFFEEF4FF),
       skipTaskbar: false,
     );
     final ready = Completer<void>();
@@ -56,13 +58,7 @@ Future<void> main() async {
         await windowManager.setTitle('Clash-X');
         await windowManager.show();
         await windowManager.focus();
-        await DesktopSingleInstance.startServer(() async {
-          try {
-            await windowManager.show();
-            await windowManager.restore();
-            await windowManager.focus();
-          } catch (_) {}
-        });
+        await DesktopSingleInstance.startServer(showDesktopWindow);
       } catch (error) {
         debugPrint('窗口初始化失败：$error');
       } finally {

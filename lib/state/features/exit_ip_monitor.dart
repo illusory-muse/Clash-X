@@ -35,57 +35,15 @@ class ExitIpMonitor {
   bool _disposed = false;
   int _epoch = 0;
 
-  Future<void> autoCheck() async {
-    if (checking) {
-      _pending = true;
-      return;
-    }
-    final api = _apiProvider();
-    if (!_canProbe() || api == null) return;
-    final epoch = _epoch;
-    checking = true;
-    error = null;
-    _onChanged();
-    Object? lastError;
-    try {
-      const delays = [0, 500, 800, 1200, 1600];
-      for (final delay in delays) {
-        if (!_isCurrent(epoch)) return;
-        if (delay > 0) {
-          await Future<void>.delayed(Duration(milliseconds: delay));
-        }
-        if (!_isCurrent(epoch)) return;
-        final direct = _probeDirect();
-        try {
-          final result = await api.checkExitIp(direct: direct);
-          if (!_isCurrent(epoch)) return;
-          if (direct != _probeDirect()) {
-            _pending = true;
-            return;
-          }
-          info = result;
-          error = null;
-          lastError = null;
-          break;
-        } catch (e) {
-          lastError = e;
-        }
-      }
-      if (epoch != _epoch) return;
-      if (lastError != null) {
-        info = null;
-        error = errorText(lastError);
-      }
-    } finally {
-      if (epoch == _epoch) {
-        checking = false;
-        _onChanged();
-        _rescheduleIfPending();
-      }
-    }
-  }
+  Future<void> autoCheck() =>
+      _check(silent: true, retries: const [500, 800, 1200, 1600]);
 
-  Future<void> check({bool silent = false}) async {
+  Future<void> check({bool silent = false}) => _check(silent: silent);
+
+  Future<void> _check({
+    required bool silent,
+    List<int> retries = const [],
+  }) async {
     if (checking) {
       _pending = true;
       return;
@@ -99,24 +57,37 @@ class ExitIpMonitor {
     checking = true;
     error = null;
     _onChanged();
-    final direct = _probeDirect();
     try {
-      final result = await api.checkExitIp(direct: direct);
-      if (!_isCurrent(epoch)) return;
-      if (direct != _probeDirect()) {
-        _pending = true;
+      for (var attempt = 0; _isCurrent(epoch); attempt++) {
+        final direct = _probeDirect();
+        ExitIpInfo result;
+        try {
+          result = await api.checkExitIp(direct: direct);
+        } catch (e) {
+          if (!_isCurrent(epoch)) return;
+          if (attempt < retries.length) {
+            await Future<void>.delayed(
+              Duration(milliseconds: retries[attempt]),
+            );
+            continue;
+          }
+          if (retries.isEmpty && direct != _probeDirect()) {
+            _pending = true;
+            return;
+          }
+          info = null;
+          error = errorText(e);
+          if (!silent) _onToast(error!);
+          return;
+        }
+        if (!_isCurrent(epoch)) return;
+        if (direct != _probeDirect()) {
+          _pending = true;
+          return;
+        }
+        info = result;
         return;
       }
-      info = result;
-    } catch (e) {
-      if (!_isCurrent(epoch)) return;
-      if (direct != _probeDirect()) {
-        _pending = true;
-        return;
-      }
-      info = null;
-      error = errorText(e);
-      if (!silent) _onToast(error!);
     } finally {
       if (epoch == _epoch) {
         checking = false;
@@ -154,10 +125,6 @@ class ExitIpMonitor {
     _epoch++;
     info = null;
     error = null;
-  }
-
-  void clear() {
-    invalidate();
   }
 
   void dispose() {

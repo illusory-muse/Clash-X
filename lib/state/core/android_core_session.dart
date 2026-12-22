@@ -94,7 +94,9 @@ class AndroidCoreSession extends CoreSession {
 
   Future<void> _setVpn(bool enable) async {
     final mode = settings.effectivePerAppMode;
-    final packages = List<String>.of(settings.perAppSelected);
+    final packages = enable && mode != 'all'
+        ? List<String>.of(settings.perAppSelected)
+        : const <String>[];
     await AndroidVpnBridge.setVpnEnabled(
       enable,
       perAppMode: mode,

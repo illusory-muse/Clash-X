@@ -166,6 +166,93 @@ Future<void> _tap(WidgetTester tester, String label) async {
 }
 
 void main() {
+  for (final add in [true, false]) {
+    testWidgets('Android ${add ? 'add' : 'edit'} uses a regular URL keyboard', (
+      tester,
+    ) async {
+      await _mount(tester, CoreTarget.android);
+      if (add) {
+        await tester.tap(find.byTooltip('添加配置'));
+        await tester.pumpAndSettle();
+      } else {
+        await _menu(tester);
+      }
+      await tester.showKeyboard(find.byType(TextField).last);
+      final args = tester.testTextInput.setClientArgs!;
+      expect(args['inputType']['name'], 'TextInputType.url');
+      expect(args['obscureText'], isFalse);
+      expect(args['enableSuggestions'], isTrue);
+      expect(args['autocorrect'], isFalse);
+      expect(args['enableIMEPersonalizedLearning'], isFalse);
+      expect(args['inputAction'], 'TextInputAction.done');
+    });
+  }
+
+  testWidgets('Android YAML requests a normal multiline keyboard', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.android);
+    c.openEditor('test');
+    await tester.pumpAndSettle();
+    await tester.showKeyboard(find.byType(TextField));
+    final ime = tester.testTextInput;
+    final args = ime.setClientArgs!;
+    expect(args['inputType']['name'], 'TextInputType.multiline');
+    expect(args['inputAction'], 'TextInputAction.newline');
+    expect(args['enableSuggestions'], isTrue);
+    expect(args['autocorrect'], isFalse);
+    expect(args['enableIMEPersonalizedLearning'], isFalse);
+
+    final text = tester.widget<TextField>(find.byType(TextField)).controller!;
+    ime.updateEditingValue(
+      TextEditingValue(
+        text: '$_raw\n',
+        selection: TextSelection.collapsed(offset: _raw.length + 1),
+      ),
+    );
+    await ime.receiveAction(TextInputAction.newline);
+    await tester.pump();
+    expect(text.text, '$_raw\n');
+    expect(c.editorSession!.modified, isTrue);
+    expect(c.reloads, 0);
+  });
+
+  testWidgets(
+    'Android YAML handles Enter and IME completion without submitting',
+    (tester) async {
+      final c = await _mount(tester, CoreTarget.android);
+      c.openEditor('test');
+      await tester.pumpAndSettle();
+      final field = find.byType(TextField);
+      await tester.showKeyboard(field);
+      final text = tester.widget<TextField>(field).controller!;
+      const composing = TextEditingValue(
+        text: _raw,
+        selection: TextSelection.collapsed(offset: 5),
+        composing: TextRange(start: 0, end: 5),
+      );
+      tester.testTextInput.updateEditingValue(composing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(text.value, composing);
+      expect(c.editorSession!.modified, isFalse);
+      text.value = const TextEditingValue(
+        text: _raw,
+        selection: TextSelection(baseOffset: 7, extentOffset: 6),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(text.text, 'rules:\n["MATCH,DIRECT"]');
+      expect(text.selection, const TextSelection.collapsed(offset: 7));
+      expect(c.editorSession!.modified, isTrue);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(text.text, 'rules:\n\n["MATCH,DIRECT"]');
+      expect(text.selection, const TextSelection.collapsed(offset: 8));
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(c.reloads, 0);
+    },
+  );
+
   testWidgets(
     'configuration text menu stays Chinese with an English system locale',
     (tester) async {
@@ -255,6 +342,11 @@ void main() {
         final field = tester.widget<TextField>(find.byType(TextField));
         expect(field.readOnly, isTrue);
         final text = field.controller!.text;
+        if (target == CoreTarget.android) {
+          await tester.tap(find.byType(TextField));
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          expect(field.controller!.text, text);
+        }
         expect(
           text,
           buildRuntimeConfig(

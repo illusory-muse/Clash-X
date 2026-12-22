@@ -230,7 +230,6 @@ class ProfileField extends StatelessWidget {
             keyboardType: url ? TextInputType.url : TextInputType.text,
             textInputAction: TextInputAction.done,
             autocorrect: !url,
-            enableSuggestions: !url,
             enableIMEPersonalizedLearning: !url,
             cursorColor: cx.accent,
             style: context.text(size: url ? 12 : 14, mono: url, height: 1.45),

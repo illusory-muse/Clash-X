@@ -37,10 +37,19 @@ class _TrafficController extends AppController {
   @override
   int get upTotal => 35 * 1024 * 1024 * 1024;
 
+  @override
+  final ValueNotifier<int> traffic = ValueNotifier(0);
+
   void updateSpeeds() {
     _down = 600 * 1024;
     _up = 12 * 1024 * 1024;
-    notifyListeners();
+    traffic.value++;
+  }
+
+  @override
+  void dispose() {
+    traffic.dispose();
+    super.dispose();
   }
 }
 

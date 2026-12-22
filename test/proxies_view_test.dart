@@ -48,7 +48,6 @@ Future<void> _mount(
         name: '自动选择',
         type: 'Selector',
         now: nodes.first.name,
-        all: nodes.map((n) => n.name).toList(),
         nodes: nodes,
       ),
       for (final name in ['东京', '巴黎'])
@@ -56,7 +55,6 @@ Future<void> _mount(
           name: name,
           type: 'Selector',
           now: '$name 01',
-          all: ['$name 01'],
           nodes: [ProxyEntry(name: '$name 01', type: 'Trojan')],
         ),
     ];

@@ -17,11 +17,10 @@ class NetworkChangeMonitor(context: Context, private val onChanged: () -> Unit) 
     private val lock = Any()
     private val fingerprints = mutableMapOf<Network, String>()
     private var callback: ConnectivityManager.NetworkCallback? = null
-    private var active = false
 
     fun start() {
         synchronized(lock) {
-            if (active) return
+            if (callback != null) return
             val cm = manager ?: return
             fingerprints.clear()
             for (network in cm.allNetworks) {
@@ -45,7 +44,6 @@ class NetworkChangeMonitor(context: Context, private val onChanged: () -> Unit) 
                     .build()
                 cm.registerNetworkCallback(request, next)
                 callback = next
-                active = true
             } catch (error: RuntimeException) {
                 Log.w(TAG, "无法监听网络变化", error)
             }
@@ -54,7 +52,6 @@ class NetworkChangeMonitor(context: Context, private val onChanged: () -> Unit) 
 
     fun stop() {
         synchronized(lock) {
-            active = false
             fingerprints.clear()
             val current = callback ?: return
             callback = null
@@ -70,7 +67,7 @@ class NetworkChangeMonitor(context: Context, private val onChanged: () -> Unit) 
         val currentCaps = caps ?: cm.getNetworkCapabilities(network) ?: return
         val value = snapshot(cm, network, currentCaps) ?: return
         val notify = synchronized(lock) {
-            if (!active) return
+            if (callback == null) return
             val previous = fingerprints.put(network, value)
             previous != value
         }
@@ -78,7 +75,7 @@ class NetworkChangeMonitor(context: Context, private val onChanged: () -> Unit) 
     }
 
     private fun notifyChanged() {
-        if (synchronized(lock) { active }) onChanged()
+        if (synchronized(lock) { callback != null }) onChanged()
     }
 
     private fun snapshot(

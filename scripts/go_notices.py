@@ -10,10 +10,10 @@ def collect(vendor: Path) -> str:
                if line.startswith('# ')]
     texts = {}
     covered = {'github.com/metacubex/chacha'}  # separate upstream license under licenses/
-    for path in sorted(vendor.rglob('*')):
-        if not path.is_file() or not path.name.lower().startswith(
-                ('license', 'licence', 'notice', 'copyright', 'copying')):
-            continue
+    prefixes = ('license', 'licence', 'notice', 'copyright', 'copying')
+    notices = (path for path in vendor.rglob('*')
+               if path.name.lower().startswith(prefixes) and path.is_file())
+    for path in sorted(notices):
         text = '\n'.join(line.rstrip() for line in path.read_text().splitlines()).strip()
         relative = path.relative_to(vendor)
         texts.setdefault(text, []).append(relative.as_posix())

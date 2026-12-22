@@ -7,13 +7,7 @@ ProxyGroup _group(
   String name, {
   String type = 'Selector',
   List<ProxyEntry>? nodes,
-}) => ProxyGroup(
-  name: name,
-  type: type,
-  now: '',
-  all: const [],
-  nodes: nodes ?? [],
-);
+}) => ProxyGroup(name: name, type: type, now: '', nodes: nodes ?? []);
 
 void main() {
   test(

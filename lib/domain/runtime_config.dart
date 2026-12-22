@@ -16,15 +16,6 @@ Map<String, dynamic> _defaultTunDns() => {
   ],
 };
 
-Map<String, dynamic>? _profileConfig(Profile? profile) {
-  if (profile == null) return null;
-  try {
-    return tryParseYamlMap(profile.rawYaml);
-  } on FormatException {
-    return null;
-  }
-}
-
 int? _validMixedPort(Object? value) =>
     value is int && value > 0 && value <= 65535 ? value : null;
 
@@ -48,23 +39,24 @@ Map<String, dynamic> _mergeTunDns(
 
 /// Address Mihomo will actually bind for the mixed listener.
 String runtimeBindHost(Profile? profile) {
-  final config = _profileConfig(profile);
-  if (config?['allow-lan'] != true) return '127.0.0.1';
-  final raw = config?['bind-address'];
+  if (profile == null || !profile.allowLan) return '127.0.0.1';
+  final raw = profile.bindAddress;
   if (raw == 'localhost') return '127.0.0.1';
-  if (raw is! String || raw.trim().isEmpty || raw.trim() == '*') {
+  if (raw == null || raw.trim().isEmpty || raw.trim() == '*') {
     return '0.0.0.0';
   }
   return raw.trim();
 }
 
 /// The mixed listener explicitly requested by a profile, if it is bindable.
-int? runtimeMixedPort(Profile? profile) =>
-    _validMixedPort(_profileConfig(profile)?['mixed-port']);
+int? runtimeMixedPort(Profile? profile) => _validMixedPort(profile?.mixedPort);
 
-/// Profiles may choose their listener; the app default only fills it in when absent.
-bool runtimeUnifiedDelay(Profile? profile) =>
-    _profileConfig(profile)?['unified-delay'] == true;
+bool runtimeUnifiedDelay(Profile? profile) => profile?.unifiedDelay ?? false;
+
+bool? runtimeTunEnabled(Map<String, dynamic> config) {
+  final tun = config['tun'];
+  return tun is Map ? tun['enable'] == true : null;
+}
 
 /// Generates the YAML submitted to the core without mutating the source profile.
 String buildRuntimeConfig({

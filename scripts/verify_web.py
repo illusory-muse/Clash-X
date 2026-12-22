@@ -65,18 +65,11 @@ def check_service(port: int, login_path: str, web: Path, stack: ExitStack) -> No
         raise ValueError('Missing core version')
     origin = {'Origin': f'http://127.0.0.1:{port}'}
     request('/api/cx/shutdown', 403, {**session, **origin}, 'POST')
-    request('/api/traffic', 101, {**session, 'Origin': f'http://127.0.0.1:{port}',
-                                  'Connection': 'Upgrade', 'Upgrade': 'websocket',
-                                  'Sec-WebSocket-Version': '13',
-                                  'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
-    request('/api/cx/network', 403, {**session, 'Connection': 'Upgrade',
-                                     'Upgrade': 'websocket',
-                                     'Sec-WebSocket-Version': '13',
-                                     'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
-    request('/api/cx/network', 101, {**session, 'Origin': f'http://127.0.0.1:{port}',
-                                     'Connection': 'Upgrade', 'Upgrade': 'websocket',
-                                     'Sec-WebSocket-Version': '13',
-                                     'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
+    ws = {**session, 'Connection': 'Upgrade', 'Upgrade': 'websocket',
+          'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='}
+    request('/api/traffic', 101, {**ws, **origin})
+    request('/api/cx/network', 403, ws)
+    request('/api/cx/network', 101, {**ws, **origin})
 
     # Keep an ordinary streaming request active across SIGTERM. Unlike a
     # WebSocket, it counts as an in-flight request during server shutdown.
@@ -107,7 +100,8 @@ def verify(archive: Path, web: Path) -> None:
         cwd.mkdir()
         home = root / 'data'
         home.mkdir()
-        (home / 'config.yaml').write_text('mixed-port: 0\ntun: {enable: false}\nrules: ["MATCH,DIRECT"]\n')
+        direct_yaml = 'mixed-port: 0\ntun: {enable: false}\nrules: ["MATCH,DIRECT"]\n'
+        (home / 'config.yaml').write_text(direct_yaml)
         for args, expected in [(['--help'], 0), (['unexpected'], 2)]:
             result = subprocess.run([binary, *args], cwd=cwd, env={'HOME': str(root)},
                                     capture_output=True, timeout=5)
@@ -185,7 +179,7 @@ rules: ["MATCH,DIRECT"]
             if first['profiles'] != [original] or first['activeProfileId'] != 'p_1':
                 raise RuntimeError('Second session did not see the original profile')
             rev = commit(port, peer, rev, 'p_2', profile=other,
-                         payload='mixed-port: 0\ntun: {enable: false}\nrules: ["MATCH,DIRECT"]\n')
+                         payload=direct_yaml)
             commit(port, headers, first['revision'], 'p_1', 409, payload=profile)
             rev = commit(port, headers, rev, 'p_1', payload=profile)
             commit(port, peer, rev, 'p_1', 400, payload='rules: [')
@@ -201,7 +195,7 @@ rules: ["MATCH,DIRECT"]
                 raise RuntimeError('Missing saved proxy or provider after restart')
             rev = commit(port, headers, rev, 'p_1', deleteId='p_2')
             rev = commit(port, headers, rev, '', deleteId='p_1',
-                         payload='mixed-port: 0\ntun: {enable: false}\nrules: ["MATCH,DIRECT"]\n')
+                         payload=direct_yaml)
         with instance() as (port, _):
             if catalog(port, headers) != dict(revision=rev, activeProfileId='', profiles=[]):
                 raise RuntimeError('Deleted profiles came back after restart')

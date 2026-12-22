@@ -33,6 +33,7 @@ jobs:
       RUN_ID: ${{ inputs.build_run }}
       DRAFT_ID: ${{ inputs.draft_id }}
       MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+      ANDROID_ABIS: arm64-v8a armeabi-v7a x86_64
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -72,7 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir signed dist
-          for abi in arm64-v8a armeabi-v7a x86_64; do
+          for abi in $ANDROID_ABIS; do
             file="$PREFIX-android-$abi.apk"
             id=$(jq -r --arg name "$file.zst" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/draft.json")
             if [[ -n "$id" ]]; then
@@ -134,8 +135,8 @@ jobs:
           done
           test "$ready" = 1
           test "$(docker exec clashx-image-smoke id -u)" = 0
-          test "$(docker exec clashx-image-smoke test -r /usr/share/licenses/Clash-X/LICENSE && echo ok)" = ok
-          test "$(docker exec clashx-image-smoke test -s /data/config.yaml && echo ok)" = ok
+          docker exec clashx-image-smoke test -r /usr/share/licenses/Clash-X/LICENSE
+          docker exec clashx-image-smoke test -s /data/config.yaml
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           docker push "$image:$version"
           docker push "$image:latest"
@@ -156,7 +157,7 @@ jobs:
               test "$existing" = "$digest"
             fi
           done
-          for abi in arm64-v8a armeabi-v7a x86_64; do
+          for abi in $ANDROID_ABIS; do
             id=$(jq -r --arg name "$PREFIX-android-$abi.apk.zst" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/draft.json")
             if [[ -n "$id" ]]; then gh api --method DELETE "repos/$GH_REPO/releases/assets/$id"; fi
           done

@@ -46,8 +46,11 @@ class ProfileLibrary {
   String activeProfileId = '';
   final Set<String> updatingProfiles = {};
 
-  Profile? get activeProfileOrNull =>
-      find(activeProfileId) ?? (sharedCore ? null : profiles.firstOrNull);
+  Profile? _selected(List<Profile> list, String id) =>
+      list.where((profile) => profile.id == id).firstOrNull ??
+      (sharedCore ? null : list.firstOrNull);
+
+  Profile? get activeProfileOrNull => _selected(profiles, activeProfileId);
 
   void load() {
     if (sharedCore) return;
@@ -97,21 +100,25 @@ class ProfileLibrary {
     Profile? changed,
     String? deleteId,
   }) async {
+    final previous = profiles;
+    final previousId = activeProfileId;
+    final selectionChanged = previousId != nextId;
+    final active = _selected(next, nextId);
+    final needsApply =
+        reapply ||
+        selectionChanged ||
+        activeProfileOrNull?.rawYaml != active?.rawYaml;
     final remote = commitRemote;
     if (remote != null) {
       final session = _session;
       final revision = _revision;
       if (revision == null) throw CoreException('服务器配置尚未加载');
-      final active = next.where((p) => p.id == nextId).firstOrNull;
       final change = ProfileChange(
         revision: revision,
         activeProfileId: nextId,
         profile: changed,
         deleteId: deleteId,
-        apply:
-            reapply ||
-            activeProfileId != nextId ||
-            activeProfileOrNull?.rawYaml != active?.rawYaml,
+        apply: needsApply,
       );
       final saved = await remote(change, active);
       if (session != _session) throw CoreException('服务已重连，请确认当前配置');
@@ -121,11 +128,7 @@ class ProfileLibrary {
       _onChanged();
       return;
     }
-    final previous = profiles;
-    final previousId = activeProfileId;
-    final previousActive = activeProfileOrNull;
     final listChanged = !identical(previous, next);
-    final selectionChanged = previousId != nextId;
 
     Future<void> persist(List<Profile> list, String id) async {
       if (listChanged) {
@@ -139,11 +142,7 @@ class ProfileLibrary {
       await persist(next, nextId);
       profiles = next;
       activeProfileId = nextId;
-      final active = activeProfileOrNull;
-      applying =
-          reapply ||
-          selectionChanged ||
-          previousActive?.rawYaml != active?.rawYaml;
+      applying = needsApply;
       if (applying) await _applyActiveProfile();
     } catch (error) {
       profiles = previous;

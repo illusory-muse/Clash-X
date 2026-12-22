@@ -3,25 +3,19 @@ import 'package:flutter/material.dart';
 import '../../theme/cx_theme.dart';
 
 class MacSwitch extends StatelessWidget {
-  const MacSwitch({
-    super.key,
-    required this.value,
-    required this.onChanged,
-    this.scale = 1.0,
-  });
+  const MacSwitch({super.key, required this.value, required this.onChanged});
 
   final bool value;
   final ValueChanged<bool>? onChanged;
-  final double scale;
 
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final width = 42.0 * scale;
-    final height = 24.0 * scale;
-    final thumb = 18.0 * scale;
-    final offset = 3.0 * scale;
-    final travel = width - thumb - offset * 2;
+    const width = 42.0;
+    const height = 24.0;
+    const thumb = 18.0;
+    const offset = 3.0;
+    const travel = width - thumb - offset * 2;
     return MouseRegion(
       cursor: onChanged != null
           ? SystemMouseCursors.click

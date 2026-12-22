@@ -36,7 +36,8 @@ def verify(unsigned: Path, signed: Path) -> None:
         apk = signed / f'Clash-X-{version}-android-{abi}.apk'
         certs = subprocess.check_output([tools / 'apksigner', 'verify', '--min-sdk-version',
                                        '24', '--print-certs', apk], text=True)
-        if re.findall(r'Signer #\d+ certificate SHA-256 digest: (\w+)', certs) != [FINGERPRINT]:
+        if (sum('certificate SHA-256 digest:' in line for line in certs.splitlines()) != 1 or
+                re.findall(r'Signer #\d+ certificate SHA-256 digest: (\w+)', certs) != [FINGERPRINT]):
             raise ValueError(f'{abi}: unexpected signing certificate')
         subprocess.run([tools / 'zipalign', '-c', '-P', '16', '4', apk], check=True)
         info = subprocess.check_output([tools / 'aapt', 'dump', 'badging', apk], text=True)

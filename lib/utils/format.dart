@@ -13,23 +13,6 @@ class ValueUnit {
   final String unit;
 }
 
-const String starterRawYaml = '''# Clash-X 内置配置
-# 可在「配置」页添加订阅，或直接编辑此文件
-mode: rule
-proxy-groups:
-  - name: 默认代理
-    type: select
-    proxies:
-      - DIRECT
-rules:
-  - DOMAIN-SUFFIX,local,DIRECT
-  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
-  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
-  - MATCH,DIRECT
-''';
-
 ValueUnit formatSpeed(int bytesPerSecond) {
   if (bytesPerSecond <= 0) return const ValueUnit('0.0', 'KB/s');
   final kbps = bytesPerSecond / 1024;
@@ -73,8 +56,8 @@ String formatRelativeTime(DateTime time) {
   if (diff.inHours < 24) return '${diff.inHours} 小时前';
   if (diff.inDays < 30) return '${diff.inDays} 天前';
   final y = time.year.toString().padLeft(4, '0');
-  final m = time.month.toString().padLeft(2, '0');
-  final d = time.day.toString().padLeft(2, '0');
+  final m = twoDigits(time.month);
+  final d = twoDigits(time.day);
   return '$y-$m-$d';
 }
 

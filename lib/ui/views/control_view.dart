@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../models/models.dart' show routingModes;
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 import '../../utils/format.dart';
@@ -16,6 +17,21 @@ part 'control/profile_strip.dart';
 part 'control/routing_cards.dart';
 part 'control/speed_panel.dart';
 part 'control/status_cards.dart';
+
+abstract class _TrafficPanel extends StatelessWidget {
+  const _TrafficPanel();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppScope.of(context);
+    return ListenableBuilder(
+      listenable: c.traffic,
+      builder: (context, _) => buildPanel(context, c),
+    );
+  }
+
+  Widget buildPanel(BuildContext context, AppController c);
+}
 
 class ControlView extends StatelessWidget {
   const ControlView({

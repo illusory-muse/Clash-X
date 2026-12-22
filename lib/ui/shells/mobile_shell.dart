@@ -84,12 +84,6 @@ class MobileShell extends StatelessWidget {
     final body = _buildBody(context, c, compactSearch);
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final bodyBottom = bottomInset + 84;
-    // Feed and app lists sit inside cards with additional bottom margins.
-    final listMargin = switch (c.activeTab) {
-      'logs' || 'connections' => 8.0,
-      'perapp' => 12.0,
-      _ => 0.0,
-    };
     return Stack(
       children: [
         Positioned.fill(
@@ -101,10 +95,7 @@ class MobileShell extends StatelessWidget {
                 child: CxPageSwitcher(
                   pageKey: c.activeTab,
                   order: _mobilePageOrder(c),
-                  child: MobileListInsets(
-                    bottom: bodyBottom + listMargin,
-                    child: body,
-                  ),
+                  child: MobileListInsets(bottom: bodyBottom, child: body),
                 ),
               ),
             ],
@@ -243,21 +234,12 @@ class MobileShell extends StatelessWidget {
       );
     }
 
-    if (tab == 'profiles') {
+    if (tab == 'profiles' || tab == 'tools') {
       return Container(
         height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         alignment: Alignment.centerLeft,
-        child: title('配置'),
-      );
-    }
-
-    if (tab == 'tools') {
-      return Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        alignment: Alignment.centerLeft,
-        child: title('工具'),
+        child: title(tab == 'profiles' ? '配置' : '工具'),
       );
     }
 

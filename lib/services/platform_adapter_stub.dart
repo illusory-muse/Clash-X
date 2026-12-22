@@ -51,7 +51,7 @@ class PlatformAdapter {
     bool fast = false,
   }) async {}
 
-  static String? coreOutput(String controller) => null;
+  static String? coreStartupError(String controller) => null;
 
   static int? coreExitCode(String controller) => null;
 

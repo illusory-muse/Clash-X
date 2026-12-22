@@ -190,7 +190,8 @@ class AppController extends ChangeNotifier {
   bool get checkingExitIp => _exitMonitor.checking;
   String? get exitIpError => _exitMonitor.error;
 
-  TrafficStore _traffic = TrafficStore();
+  final _traffic = TrafficStore();
+  Listenable get traffic => _traffic;
   int get upSpeed => _traffic.up;
   int get downSpeed => _traffic.down;
   int get upTotal => _traffic.upTotal;
@@ -339,7 +340,9 @@ class AppController extends ChangeNotifier {
     if (!loaded) return;
     final w = width.round();
     final h = height.round();
-    if (w < 860 || h < 580) return;
+    if (w < AppSettings.minWindowWidth || h < AppSettings.minWindowHeight) {
+      return;
+    }
     if (settings.windowWidth == w && settings.windowHeight == h) return;
     settings.windowWidth = w;
     settings.windowHeight = h;
@@ -352,9 +355,9 @@ class AppController extends ChangeNotifier {
     if (isDesktopNative) await _core.start(silent: silent);
   }
 
-  Future<void> stopLocal({bool disableSystemProxy = true}) async {
+  Future<void> stopLocal() async {
     if (!isDesktopNative) return;
-    await _core.stop(disableSystemProxy: disableSystemProxy);
+    await _core.stop();
     _proxyStore.clearGroups();
     _publish();
   }
@@ -411,14 +414,12 @@ class AppController extends ChangeNotifier {
   }
 
   void _resetRuntimeState({bool keepProxies = false}) {
-    _traffic = TrafficStore();
+    _traffic.reset();
     if (!keepProxies) _proxyStore.clearGroups();
-    _exitMonitor.clear();
+    _exitMonitor.invalidate();
   }
 
-  Future<void> togglePower() => toggleMasterProxy();
-
-  Future<void> toggleMasterProxy() async {
+  Future<void> togglePower() async {
     if (isWeb || masterBusy) return;
     await _core.toggleMaster();
     if (isDesktopNative) _scheduleExitCheck();
@@ -428,7 +429,7 @@ class AppController extends ChangeNotifier {
     final mode = configs['mode'];
     if (syncMode &&
         mode is String &&
-        const ['rule', 'global', 'direct'].contains(mode) &&
+        routingModes.containsKey(mode) &&
         settings.mode != mode) {
       settings.mode = mode;
       _proxyStore.syncActiveGroupForMode();
@@ -452,12 +453,8 @@ class AppController extends ChangeNotifier {
       final configs = await api.getConfigs();
       if (revision != _configRevision || _closed || masterBusy) return;
       _syncModeAndPort(configs, syncMode: _pendingModeChanges == 0);
-      final tun = configs['tun'];
-      if (tun is Map && !isAndroid) {
-        final actual = tun['enable'] == true;
-        if (actual != settings.tunEnabled) {
-          settings.tunEnabled = actual;
-        }
+      if (!isAndroid) {
+        settings.tunEnabled = runtimeTunEnabled(configs) ?? settings.tunEnabled;
       }
       if (wasMode != settings.mode || wasTun != settings.tunEnabled) {
         await _persistSettings();
@@ -475,39 +472,25 @@ class AppController extends ChangeNotifier {
     try {
       final info = await api.getCxInfo();
       if (session != _sessionId || _closed) return;
-      if (info != null) {
-        final lans =
-            (info['lanIps'] as List?)?.whereType<String>().toList() ?? [];
-        if (lans.isEmpty && !isWeb) {
-          final ips = await PlatformAdapter.lanIPv4s();
-          if (session != _sessionId || _closed) return;
-          _applyCoreInfo(info, localIps: ips);
-        } else {
-          _applyCoreInfo(info);
-        }
-      } else if (!isWeb) {
+      final lans = (info?['lanIps'] as List?)?.whereType<String>().firstOrNull;
+      String? address = lans;
+      if (address == null && !isWeb) {
         final ips = await PlatformAdapter.lanIPv4s();
         if (session != _sessionId || _closed) return;
-        final previous = lanIp;
-        lanIp = ips.isNotEmpty ? ips.first : '—';
-        if (lanIp != previous) _publish();
+        address = ips.firstOrNull ?? '—';
+      } else if (address == null &&
+          info != null &&
+          info.containsKey('lanIps')) {
+        address = '—';
       }
-    } catch (_) {}
-  }
-
-  void _applyCoreInfo(Map<String, dynamic> info, {List<String>? localIps}) {
-    final previousLan = lanIp;
-    final previousPort = mixedPort;
-    final lans = (info['lanIps'] as List?)?.whereType<String>().toList() ?? [];
-    if (lans.isNotEmpty) {
-      lanIp = lans.first;
-    } else if (localIps != null) {
-      lanIp = localIps.isNotEmpty ? localIps.first : '—';
-    } else if (info.containsKey('lanIps')) {
-      lanIp = '—';
+      final previousLan = lanIp;
+      final previousPort = mixedPort;
+      if (address != null) lanIp = address;
+      _syncMixedPort(info?['mixedPort']);
+      if (lanIp != previousLan || mixedPort != previousPort) _publish();
+    } on Exception {
+      // Keep the last network snapshot during transient platform failures.
     }
-    _syncMixedPort(info['mixedPort']);
-    if (lanIp != previousLan || mixedPort != previousPort) _publish();
   }
 
   void _onNetworkEvent(Map<String, dynamic> event) {
@@ -542,9 +525,7 @@ class AppController extends ChangeNotifier {
       trafficUri: api.wsUri('/traffic'),
       logsUri: api.wsUri('/logs', {'level': 'info'}),
       networkUri: api.wsUri('/cx/network'),
-      onTraffic: (event) {
-        if (_traffic.accept(event)) _publish();
-      },
+      onTraffic: _traffic.accept,
       onLog: logs.accept,
       onNetwork: _onNetworkEvent,
     );
@@ -586,7 +567,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setMode(String mode) async {
-    if (!const ['rule', 'global', 'direct'].contains(mode)) return;
+    if (!routingModes.containsKey(mode)) return;
     _pendingModeChanges++;
     try {
       await _core.setMode(mode);
@@ -697,8 +678,7 @@ class AppController extends ChangeNotifier {
     try {
       final revision = await _core.commitWebProfile(change, (live) {
         _syncModeAndPort(live);
-        final tun = live['tun'];
-        if (tun is Map) settings.tunEnabled = tun['enable'] == true;
+        settings.tunEnabled = runtimeTunEnabled(live) ?? settings.tunEnabled;
         return _runtimeYaml(active, active: true);
       });
       if (change.apply && session == _sessionId && running) {
@@ -826,9 +806,9 @@ class AppController extends ChangeNotifier {
   // Per-app proxy (Android)
   // ---------------------------------------------------------------------------
 
-  Future<void> loadInstalledApps({bool force = false}) async {
-    if (!isAndroid) return;
-    if (appsLoading || (appsLoaded && !force)) return;
+  Future<void> _loadInstalledApps() async {
+    if (!isAndroid || settings.effectivePerAppMode == 'all') return;
+    if (appsLoading || appsLoaded) return;
     appsLoading = true;
     _publish();
     try {
@@ -845,20 +825,15 @@ class AppController extends ChangeNotifier {
   Future<void> setPerAppMode(String mode) async {
     if (!isAndroid) return;
     if (!const ['all', 'whitelist', 'blacklist'].contains(mode)) return;
-    final previous = settings.effectivePerAppMode;
-    if (previous == mode) return;
-    if (mode == 'all') {
-      settings.perAppProxy = false;
-      await _persistSettings();
-      _publish();
-      _scheduleVpnApply();
-      return;
-    }
-    settings.perAppProxy = true;
-    settings.perAppMode = mode;
-    if (settings.perAppSelected.isNotEmpty) {
-      settings.perAppSelected = [];
-      showToast('已切换为${mode == 'whitelist' ? '白名单' : '黑名单'}，已清空已选应用');
+    if (settings.effectivePerAppMode == mode) return;
+    settings.perAppProxy = mode != 'all';
+    if (settings.perAppProxy) {
+      settings.perAppMode = mode;
+      if (settings.perAppSelected.isNotEmpty) {
+        settings.perAppSelected = [];
+        showToast('已切换为${mode == 'whitelist' ? '白名单' : '黑名单'}，已清空已选应用');
+      }
+      if (activeTab == 'perapp') unawaited(_loadInstalledApps());
     }
     await _persistSettings();
     _publish();
@@ -905,7 +880,7 @@ class AppController extends ChangeNotifier {
       unawaited(fetchProxies(silent: true));
     }
     if (tab == 'connections') unawaited(fetchConnections(silent: true));
-    if (tab == 'perapp') unawaited(loadInstalledApps());
+    if (tab == 'perapp') unawaited(_loadInstalledApps());
   }
 
   void toggleTheme() {
@@ -927,6 +902,7 @@ class AppController extends ChangeNotifier {
     _stopSession();
     _core.dispose();
     _exitMonitor.dispose();
+    _traffic.dispose();
     connections.dispose();
     logs.dispose();
     toastNotifier.dispose();

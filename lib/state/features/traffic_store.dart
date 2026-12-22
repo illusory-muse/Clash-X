@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-class TrafficStore {
+class TrafficStore extends ChangeNotifier {
   static const _samples = 20;
 
   int get up => upHistory.last;
@@ -10,7 +10,14 @@ class TrafficStore {
   List<int> upHistory = List.filled(_samples, 0);
   List<int> downHistory = List.filled(_samples, 0);
 
-  bool accept(Map<String, dynamic> event) {
+  void reset() {
+    upTotal = downTotal = 0;
+    upHistory = List.filled(_samples, 0);
+    downHistory = List.filled(_samples, 0);
+    notifyListeners();
+  }
+
+  void accept(Map<String, dynamic> event) {
     if (event case {'up': num upload, 'down': num download}) {
       final uploaded = event['upTotal'];
       final downloaded = event['downTotal'];
@@ -22,14 +29,13 @@ class TrafficStore {
           downTotal == nextDownTotal &&
           listEquals(upHistory, nextUp) &&
           listEquals(downHistory, nextDown)) {
-        return false;
+        return;
       }
       upHistory = nextUp;
       downHistory = nextDown;
       upTotal = nextUpTotal;
       downTotal = nextDownTotal;
-      return true;
+      notifyListeners();
     }
-    return false;
   }
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"strconv"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -35,21 +34,6 @@ func checkMixedUDP(g *config.General) error {
 		return fmt.Errorf("混合代理 UDP 端口 %d 无法监听：%w", g.MixedPort, err)
 	}
 	return probe.Close()
-}
-
-func mixedDialAddress(g *config.General) string {
-	addr, err := net.ResolveTCPAddr("tcp", mixedAddress(g))
-	if err != nil {
-		return mixedAddress(g)
-	}
-	if len(addr.IP) == 0 || addr.IP.IsUnspecified() {
-		if len(addr.IP) != 0 && addr.IP.To4() == nil {
-			addr.IP = net.IPv6loopback
-		} else {
-			addr.IP = net.IPv4(127, 0, 0, 1)
-		}
-	}
-	return addr.String()
 }
 
 func checkListeners(cfg *config.Config, mobile bool) error {

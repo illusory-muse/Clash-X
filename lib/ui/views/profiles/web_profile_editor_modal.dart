@@ -1,11 +1,10 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../theme/cx_theme.dart';
+import '../../widgets/dialogs.dart';
 import 'profile_editor_view.dart';
 
 /// Web configuration preview/YAML editor is a centered modal instead of the
@@ -67,14 +66,7 @@ class _WebProfileEditorModalState extends State<WebProfileEditorModal>
                     key: const ValueKey('web-editor-barrier'),
                     behavior: HitTestBehavior.opaque,
                     onTap: c.closeEditor,
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                      child: ColoredBox(
-                        color: cx.isDark
-                            ? const Color.fromRGBO(0, 0, 0, 0.52)
-                            : const Color.fromRGBO(15, 23, 42, 0.40),
-                      ),
-                    ),
+                    child: glassDialogBackdrop(cx),
                   ),
                 ),
                 Center(
@@ -86,23 +78,7 @@ class _WebProfileEditorModalState extends State<WebProfileEditorModal>
                         key: const ValueKey('web-editor-dialog'),
                         width: width,
                         height: height,
-                        decoration: BoxDecoration(
-                          color: cx.isDark
-                              ? const Color(0xFF1D212B)
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: cx.borderSoft),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: cx.isDark ? 0.6 : 0.24,
-                              ),
-                              blurRadius: 44,
-                              spreadRadius: -8,
-                              offset: const Offset(0, 18),
-                            ),
-                          ],
-                        ),
+                        decoration: glassDialogDecoration(cx),
                         clipBehavior: Clip.antiAlias,
                         child: ProfileEditorView(
                           controller: c,

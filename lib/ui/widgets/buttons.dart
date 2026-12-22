@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme/cx_theme.dart';
 
-class SoftIconButton extends StatefulWidget {
+class SoftIconButton extends StatelessWidget {
   const SoftIconButton({
     super.key,
     required this.icon,
@@ -17,7 +17,6 @@ class SoftIconButton extends StatefulWidget {
     this.tooltip,
     this.danger = false,
     this.active = false,
-    this.padding = EdgeInsets.zero,
   });
 
   final IconData icon;
@@ -32,64 +31,40 @@ class SoftIconButton extends StatefulWidget {
   final String? tooltip;
   final bool danger;
   final bool active;
-  final EdgeInsetsGeometry padding;
 
-  @override
-  State<SoftIconButton> createState() => _SoftIconButtonState();
-}
-
-class _SoftIconButtonState extends State<SoftIconButton> {
-  bool _hover = false;
+  Widget _icon(BuildContext context, bool hover) {
+    final cx = context.cx;
+    final background = active
+        ? cx.accentSoft
+        : (hover && !danger ? hoverBg : null) ?? bg ?? cx.glassSubtle;
+    final foreground = hover && danger
+        ? cx.bad
+        : active
+        ? cx.accent
+        : hover
+        ? cx.text1
+        : fg ?? cx.text2;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: background,
+        border: border,
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: Center(
+        child: Icon(icon, size: iconSize, color: foreground),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final cx = context.cx;
-    Color bg = widget.bg ?? cx.glassSubtle;
-    Color fg = widget.fg ?? cx.text2;
-    if (widget.active) {
-      bg = cx.accentSoft;
-      fg = cx.accent;
-    }
-    if (_hover) {
-      if (widget.danger) {
-        fg = cx.bad;
-      } else if (widget.active) {
-        fg = cx.accent;
-      } else {
-        fg = cx.text1;
-        if (widget.hoverBg != null) bg = widget.hoverBg!;
-      }
-    }
-    Widget child = AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
-      width: widget.size,
-      height: widget.size,
-      padding: widget.padding == EdgeInsets.zero ? EdgeInsets.zero : null,
-      decoration: BoxDecoration(
-        color: bg,
-        border: widget.border,
-        borderRadius: BorderRadius.circular(widget.radius),
-      ),
-      child: Center(
-        child: Icon(widget.icon, size: widget.iconSize, color: fg),
-      ),
-    );
-    if (widget.onTap != null) {
-      child = GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: child,
-        ),
-      );
-    }
-    if (widget.tooltip != null) {
-      child = Tooltip(message: widget.tooltip!, child: child);
-    }
-    return child;
+    final child = onTap == null
+        ? _icon(context, false)
+        : HoverRegion(onTap: onTap, builder: _icon);
+    return tooltip == null ? child : Tooltip(message: tooltip!, child: child);
   }
 }
 
@@ -197,7 +172,6 @@ class SoftButton extends StatefulWidget {
     this.fg,
     this.padding = const EdgeInsets.symmetric(horizontal: 12),
     this.border = true,
-    this.active = false,
     this.iconGap = 5,
     this.textWeight = FontWeight.w500,
     this.textHeight,
@@ -212,7 +186,6 @@ class SoftButton extends StatefulWidget {
   final Color? fg;
   final EdgeInsetsGeometry padding;
   final bool border;
-  final bool active;
   final double iconGap;
   final FontWeight textWeight;
   final double? textHeight;
@@ -258,10 +231,8 @@ class _SoftButtonState extends State<SoftButton>
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final bg = widget.active ? cx.accentSoft : (widget.bg ?? cx.glassCard);
-    final fg = widget.active
-        ? cx.accent
-        : (widget.fg ?? (_hover ? cx.text1 : cx.text2));
+    final bg = widget.bg ?? cx.glassCard;
+    final fg = widget.fg ?? (_hover ? cx.text1 : cx.text2);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -308,18 +279,12 @@ class _SoftButtonState extends State<SoftButton>
   }
 }
 
-/// Smooth hover region used for many small icon-only controls.
+/// Handles hover and opaque tap targets without owning the control’s styling.
 class HoverRegion extends StatefulWidget {
-  const HoverRegion({
-    super.key,
-    required this.builder,
-    this.onTap,
-    this.cursor = SystemMouseCursors.click,
-  });
+  const HoverRegion({super.key, required this.builder, required this.onTap});
 
   final Widget Function(BuildContext context, bool hover) builder;
   final VoidCallback? onTap;
-  final MouseCursor cursor;
 
   @override
   State<HoverRegion> createState() => _HoverRegionState();
@@ -331,7 +296,9 @@ class _HoverRegionState extends State<HoverRegion> {
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
-      cursor: widget.onTap == null ? MouseCursor.defer : widget.cursor,
+      cursor: widget.onTap == null
+          ? MouseCursor.defer
+          : SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(

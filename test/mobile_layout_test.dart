@@ -1,31 +1,12 @@
 import 'package:clashx/models/models.dart';
 import 'package:clashx/state/app_controller.dart';
-import 'package:clashx/theme/cx_theme.dart';
-import 'package:clashx/ui/app_scope.dart';
-import 'package:clashx/ui/shells/mobile_shell.dart';
 import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
 import 'package:clashx/ui/widgets/common.dart';
-import 'package:clashx/utils/format.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<void> _mount(WidgetTester tester, AppController controller) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: buildCxTheme(dark: false),
-      home: AppScope(
-        controller: controller,
-        child: const Material(
-          type: MaterialType.transparency,
-          child: MobileShell(),
-        ),
-      ),
-    ),
-  );
-  await tester.pumpAndSettle();
-}
-
-const _android = TargetPlatformVariant({TargetPlatform.android});
+import 'support/mobile_shell.dart';
+import 'support/starter_profile.dart';
 
 void _setViewport(
   WidgetTester tester,
@@ -76,12 +57,11 @@ void main() {
             name: 'Default',
             type: 'Selector',
             now: nodes.first.name,
-            all: nodes.map((node) => node.name).toList(),
             nodes: nodes,
           ),
         ];
-      addTearDown(c.dispose);
-      await _mount(tester, c);
+      await pumpMobileShell(tester, c);
+      await tester.pumpAndSettle();
       final fab = find.byTooltip('一键测速');
       final nav = find.byKey(const ValueKey('mobile-bottom-nav'));
       final before = tester.getRect(fab);
@@ -109,7 +89,7 @@ void main() {
       expect(tester.getRect(fab), before);
       expect(tester.getRect(nav), navBefore);
     },
-    variant: _android,
+    variant: androidVariant,
   );
 
   testWidgets(
@@ -117,8 +97,8 @@ void main() {
     (tester) async {
       _setViewport(tester, 740);
       final c = AppController()..loaded = true;
-      addTearDown(c.dispose);
-      await _mount(tester, c);
+      await pumpMobileShell(tester, c);
+      await tester.pumpAndSettle();
       final anchors = [
         find.byTooltip('连接 VPN'),
         find.byKey(const ValueKey('mobile-bottom-nav')),
@@ -136,7 +116,7 @@ void main() {
       expect(find.text('首页').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
-    variant: _android,
+    variant: androidVariant,
   );
 
   for (final (layout, height, top, bottom) in [
@@ -159,8 +139,8 @@ void main() {
             ),
           ]
           ..activeProfileId = 'p';
-        addTearDown(c.dispose);
-        await _mount(tester, c);
+        await pumpMobileShell(tester, c);
+        await tester.pumpAndSettle();
         final card = tester.getRect(
           find.ancestor(of: find.text('Xin'), matching: find.byType(GlassCard)),
         );
@@ -168,7 +148,7 @@ void main() {
         expect(card.bottom, lessThanOrEqualTo(fab.top));
         expect(tester.takeException(), isNull);
       },
-      variant: _android,
+      variant: androidVariant,
     );
   }
 
@@ -187,8 +167,8 @@ void main() {
         ..profiles = [profile]
         ..activeProfileId = profile.id;
       c.openEditor(profile.id);
-      addTearDown(c.dispose);
-      await _mount(tester, c);
+      await pumpMobileShell(tester, c);
+      await tester.pumpAndSettle();
       expect(find.byType(ProfileEditorView), findsOneWidget);
       _setKeyboardHeight(tester, 300);
       await tester.pumpAndSettle();
@@ -201,6 +181,6 @@ void main() {
       _setKeyboardHeight(tester, 0);
       await tester.pumpAndSettle();
     },
-    variant: _android,
+    variant: androidVariant,
   );
 }

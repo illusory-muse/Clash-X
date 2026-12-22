@@ -21,7 +21,7 @@ const wideNavigation = [
 /// the floating navigation bar and its spacing.
 const double mobileFabBottom = 0;
 
-/// Space already below a tab's scrollable content. Keep the full screen IME
+/// Space below the tab body reserved by the shell. Keep the full screen IME
 /// inset in MediaQuery for text fields, dialogs and the full-screen editor.
 class MobileListInsets extends InheritedWidget {
   const MobileListInsets({
@@ -38,10 +38,11 @@ class MobileListInsets extends InheritedWidget {
 }
 
 /// Only the part of the keyboard overlapping the list needs scroll padding.
-double mobileKeyboardInset(BuildContext context) {
+double mobileKeyboardInset(BuildContext context, {double pageMargin = 0}) {
   final reserved = context
       .dependOnInheritedWidgetOfExactType<MobileListInsets>();
   final overlap =
-      MediaQuery.viewInsetsOf(context).bottom - (reserved?.bottom ?? 0);
+      MediaQuery.viewInsetsOf(context).bottom -
+      (reserved == null ? 0 : reserved.bottom + pageMargin);
   return overlap > 0 ? overlap : 0;
 }

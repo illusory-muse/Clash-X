@@ -66,9 +66,7 @@ class ProxyNodeCard extends StatelessWidget {
           size: 12,
           height: 16 / 12,
           weight: FontWeight.w600,
-          color: delay <= 0
-              ? cx.bad
-              : latencyColor(cx, delay, unifiedDelay: unifiedDelay),
+          color: latencyColor(cx, delay, unifiedDelay: unifiedDelay),
           mono: true,
         ),
       );

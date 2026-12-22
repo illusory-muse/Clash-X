@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../domain/runtime_config.dart' show runtimeTunEnabled;
 import '../../models/models.dart';
 import '../../models/profile_catalog.dart';
 import '../../services/mihomo_api.dart';
@@ -245,7 +246,7 @@ class CoreLifecycle {
         if (_needsLogin) _error = '需要登录：请打开启动日志中的登录链接';
         if (error.statusCode == 404) {
           _error = '未找到 Clash-X Web 后端，请启动 clashx-web 服务';
-        } else if (error.statusCode == null && error.message == '请求超时') {
+        } else if (error.isTimeout) {
           _error = '连接 Clash-X 服务超时，请确认服务仍在运行且未被本机代理拦截';
         }
       }
@@ -276,12 +277,10 @@ class CoreLifecycle {
     _session = null;
   }
 
-  Future<void> stop({bool disableSystemProxy = true}) => _serialize(() async {
+  Future<void> stop() => _serialize(() async {
     _supervisor.cancel();
     _transition(CorePhase.stopping);
-    if (target == CoreTarget.desktop &&
-        disableSystemProxy &&
-        _desktop.mayBeActive) {
+    if (target == CoreTarget.desktop && _desktop.mayBeActive) {
       try {
         await _desktop.disableForStop();
         await _savePreference();
@@ -354,8 +353,7 @@ class CoreLifecycle {
         });
         final configs = await api.getConfigs();
         if (closed) return;
-        final tun = configs['tun'];
-        _settings.tunEnabled = tun is Map && tun['enable'] == true;
+        _settings.tunEnabled = runtimeTunEnabled(configs) == true;
         onConfigs?.call(configs);
         if (_settings.tunEnabled != enabled) {
           _onError(enabled ? 'TUN 开启失败（后端可能缺少管理员权限）' : 'TUN 关闭失败');

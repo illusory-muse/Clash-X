@@ -164,7 +164,6 @@ class ClashXVpnService : VpnService() {
     /** Underlying (non-VPN) system DNS servers for mihomo's `system` resolver. */
     @Suppress("unused")
     fun systemDns(): String {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return ""
         return try {
             val cm = getSystemService(ConnectivityManager::class.java) ?: return ""
             val servers = LinkedHashSet<String>()

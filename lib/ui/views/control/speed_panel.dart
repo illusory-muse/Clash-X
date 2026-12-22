@@ -69,13 +69,12 @@ class _RefreshActionState extends State<_RefreshAction>
   }
 }
 
-class _DesktopHero extends StatelessWidget {
+class _DesktopHero extends _TrafficPanel {
   const _DesktopHero();
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildPanel(BuildContext context, AppController c) {
     final cx = context.cx;
-    final c = AppScope.of(context);
     final down = formatSpeed(c.running ? c.downSpeed : 0);
     final up = formatSpeed(c.running ? c.upSpeed : 0);
     final exit = c.exitIpInfo;
@@ -230,15 +229,14 @@ class _SpeedBlock extends StatelessWidget {
   }
 }
 
-class _MobileHeroChart extends StatelessWidget {
+class _MobileHeroChart extends _TrafficPanel {
   const _MobileHeroChart({this.height = 108});
 
   final double height;
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildPanel(BuildContext context, AppController c) {
     final cx = context.cx;
-    final c = AppScope.of(context);
     final down = formatSpeed(c.running ? c.downSpeed : 0);
     final up = formatSpeed(c.running ? c.upSpeed : 0);
     return GlassCard(

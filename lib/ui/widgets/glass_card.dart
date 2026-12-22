@@ -11,13 +11,13 @@ class GlassCard extends StatefulWidget {
     this.active = false,
     this.onTap,
     this.hoverable = false,
-    this.color,
-    this.borderColor,
-    this.boxShadow,
-    this.margin,
-    this.width,
-    this.height,
   });
+
+  // Clip just inside the one-pixel border, leaving the shadow untouched.
+  factory GlassCard.list({required Widget child}) => GlassCard(
+    padding: EdgeInsets.zero,
+    child: ClipRRect(borderRadius: BorderRadius.circular(15), child: child),
+  );
 
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -25,13 +25,6 @@ class GlassCard extends StatefulWidget {
   final bool active;
   final VoidCallback? onTap;
   final bool hoverable;
-  final Color? color;
-  final Color? borderColor;
-  final List<BoxShadow>? boxShadow;
-  final EdgeInsetsGeometry? margin;
-  final double? width;
-  final double? height;
-
   @override
   State<GlassCard> createState() => _GlassCardState();
 }
@@ -45,11 +38,8 @@ class _GlassCardState extends State<GlassCard> {
     final cx = context.cx;
     final interactive = widget.onTap != null || widget.hoverable;
     final hovered = interactive && (_hover || _pressed);
-    final bg =
-        widget.color ??
-        (widget.active || hovered ? cx.glassCardHover : cx.glassCard);
-    final border =
-        widget.borderColor ?? (widget.active ? cx.accent : cx.borderSoft);
+    final bg = widget.active || hovered ? cx.glassCardHover : cx.glassCard;
+    final border = widget.active ? cx.accent : cx.borderSoft;
     final defaultShadow = widget.active
         ? [
             BoxShadow(
@@ -89,16 +79,13 @@ class _GlassCardState extends State<GlassCard> {
     Widget content = AnimatedContainer(
       duration: const Duration(milliseconds: 160),
       curve: Curves.easeOut,
-      width: widget.width,
-      height: widget.height,
-      margin: widget.margin,
       padding: widget.padding,
       decoration: BoxDecoration(
         color: cx.isDark ? null : bg,
         borderRadius: BorderRadius.circular(widget.radius),
         border: Border.all(color: border, width: 1),
         boxShadow: [
-          ...widget.boxShadow ?? defaultShadow,
+          ...defaultShadow,
           if (widget.active)
             BoxShadow(
               color: cx.accent.withValues(alpha: 0.55),

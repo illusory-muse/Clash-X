@@ -64,13 +64,9 @@ type infoResponse struct {
 
 func handleInfo(w http.ResponseWriter, r *http.Request) {
 	general := executor.GetGeneral()
-	mode := "rule"
+	mode, mixedPort := "rule", 0
 	if general != nil {
-		mode = general.Mode.String()
-	}
-	mixedPort := 0
-	if general != nil {
-		mixedPort = general.MixedPort
+		mode, mixedPort = general.Mode.String(), general.MixedPort
 	}
 	render.JSON(w, r, infoResponse{
 		App:       "clashx",
@@ -80,16 +76,12 @@ func handleInfo(w http.ResponseWriter, r *http.Request) {
 		PID:       os.Getpid(),
 		MixedPort: mixedPort,
 		Mode:      mode,
-		LANIPs:    lanIPv4Addrs(),
+		LANIPs:    LANIPs(),
 	})
 }
 
 // LANIPs returns the machine's non-loopback IPv4 addresses (private first).
 func LANIPs() []string {
-	return lanIPv4Addrs()
-}
-
-func lanIPv4Addrs() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return []string{}

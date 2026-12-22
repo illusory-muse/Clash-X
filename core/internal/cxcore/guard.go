@@ -180,16 +180,6 @@ func checkMixedAvailable(g *config.General) error {
 	return probe.Close()
 }
 
-func mixedListenerChanged(current, next *config.General) bool {
-	if next == nil || next.MixedPort == 0 {
-		return false
-	}
-	if current == nil || current.MixedPort == 0 {
-		return true
-	}
-	return current.MixedPort != next.MixedPort || mixedAddress(current) != mixedAddress(next)
-}
-
 func preflightReplacement(current, target *config.General) error {
 	if target.MixedPort != 0 && (current == nil || target.MixedPort != current.MixedPort) {
 		return checkMixedAvailable(target)
@@ -284,10 +274,8 @@ func preflightConfigMutation(r *http.Request, current *config.General) (configMu
 			expected.BindAddress = *req.BindAddress
 		}
 		plan := configMutationPlan{target: &expected}
-		if mixedListenerChanged(current, &expected) && (current == nil || expected.MixedPort != current.MixedPort) {
-			if err := checkMixedAvailable(&expected); err != nil {
-				return plan, http.StatusConflict, err
-			}
+		if err := preflightReplacement(current, &expected); err != nil {
+			return plan, http.StatusConflict, err
 		}
 		return plan, 0, nil
 	}

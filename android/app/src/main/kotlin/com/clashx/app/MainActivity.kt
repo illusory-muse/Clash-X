@@ -89,8 +89,8 @@ class MainActivity : FlutterActivity() {
             }
         }
         if (action == ClashXVpnService.ACTION_VPN_ON) {
-            val mode = args?.get("perAppMode") as? String
-            val packages = args?.get("packages") as? List<*>
+            val mode = args?.get(ClashXVpnService.EXTRA_PER_APP_MODE) as? String
+            val packages = args?.get(ClashXVpnService.EXTRA_PACKAGES) as? List<*>
             if (mode !in listOf("all", "whitelist", "blacklist") || packages == null || packages.any { it !is String }) {
                 result.error("bad_args", "无效的分应用代理参数", null)
                 return

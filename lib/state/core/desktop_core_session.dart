@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../domain/runtime_config.dart' show runtimeTunEnabled;
 import '../../models/models.dart';
 import '../../services/platform_adapter.dart';
 import '../../utils/format.dart';
@@ -48,7 +49,9 @@ class DesktopCoreSession extends CoreSession {
   void _checkProcess() {
     final code = PlatformAdapter.coreExitCode(_controller);
     if (code != null) {
-      throw CoreStopped(_startupError() ?? '内核已退出（退出码 $code）');
+      throw CoreStopped(
+        PlatformAdapter.coreStartupError(_controller) ?? '内核已退出（退出码 $code）',
+      );
     }
   }
 
@@ -75,20 +78,11 @@ class DesktopCoreSession extends CoreSession {
       await Future<void>.delayed(const Duration(milliseconds: 180));
     }
     throw CoreException(
-      _startupError() ??
+      PlatformAdapter.coreStartupError(_controller) ??
           (elevated
               ? '内核启动超时（若弹出管理员授权窗口，请完成授权后重试）'
               : '内核启动超时：${lastError ?? '无响应'}'),
     );
-  }
-
-  String? _startupError() {
-    final lines = PlatformAdapter.coreOutput(_controller)?.split('\n');
-    const prefix = 'INIT_ERROR:';
-    for (final line in lines?.reversed ?? const <String>[]) {
-      if (line.startsWith(prefix)) return line.substring(prefix.length).trim();
-    }
-    return null;
   }
 
   Future<void> _waitForListeners() async {
@@ -102,8 +96,7 @@ class DesktopCoreSession extends CoreSession {
           const Duration(seconds: 2),
         );
         mixedReady = configs['mixed-port'] == mixedPort;
-        final tun = configs['tun'];
-        if (mixedReady && (!elevated || tun is Map && tun['enable'] == true)) {
+        if (mixedReady && (!elevated || runtimeTunEnabled(configs) == true)) {
           if (elevated) {
             // The routes may still be settling when the controller reports TUN up.
             await Future<void>.delayed(const Duration(milliseconds: 350));

@@ -52,22 +52,59 @@ void main() {
   late ProxyStore store;
   late List<String> errors;
   late int selections;
+  late int changes;
 
   setUp(() async {
     api = _Api();
+    changes = 0;
     selections = 0;
     errors = [];
     store = ProxyStore(
       apiProvider: () => api,
       modeProvider: () => 'rule',
       activeProfile: () => null,
-      onChanged: () {},
+      onChanged: () => changes++,
       onToast: errors.add,
       onProxySelected: () => selections++,
     );
     await store.fetch();
   });
   tearDown(() => api.close());
+
+  test('polls notify only for changed groups or leaf counts', () async {
+    expect(changes, 1);
+    await store.fetch();
+    expect(changes, 1);
+    api.snapshot['A'] = {'type': 'Vless', 'alive': false};
+    await store.fetch();
+    expect(changes, 2);
+    api.snapshot['G']['all'] = ['B', 'A'];
+    await store.fetch();
+    expect(changes, 3);
+    api.snapshot['unused'] = {'type': 'Trojan'};
+    await store.fetch();
+    expect(changes, 4);
+    api.snapshot['unused'] = {'type': 'Vmess'};
+    await store.fetch();
+    expect(changes, 4);
+    expect(store.outboundTypes[('', 'unused')], 'Vmess');
+    store.invalidate();
+    expect(store.loaded, isFalse);
+    await store.fetch();
+    expect(store.loaded, isTrue);
+    expect(changes, 5);
+  });
+
+  test('first poll confirms a local selection even when it matches', () async {
+    await store.selectNode('B');
+    expect(store.loaded, isTrue);
+    expect(changes, 2);
+    api.snapshot['G']['now'] = 'B';
+    await store.fetch();
+    expect(changes, 3);
+    await store.fetch();
+    expect(changes, 3);
+  });
 
   test(
     'delay results immediately update every group, ignoring pre-test polls',
@@ -82,12 +119,33 @@ void main() {
       expect(store.groups.last.nodes.first.delay, 26);
       expect(store.currentGroup!.nodes.first.delay, isNull);
       expect(store.testingLatency, isTrue);
+      expect(store.isLatencyPending('A'), isTrue);
+      expect(store.isLatencyPending('B'), isFalse);
+      expect(changes, 3);
       api.delayed['A']!.complete(null);
       await test;
       api.polling!.complete(api.snapshot);
       await fetch;
       expect(store.testingLatency, isFalse);
       expect(store.currentGroup!.nodes.map((n) => n.delay), [0, 26]);
+      expect(changes, 4);
+      api.snapshot['A'] = {
+        'type': 'Vless',
+        'alive': false,
+        'history': [
+          {'delay': 0},
+        ],
+      };
+      api.snapshot['B'] = {
+        'type': 'Vmess',
+        'history': [
+          {'delay': 26},
+        ],
+      };
+      await store.fetch();
+      expect(changes, 5);
+      await store.fetch();
+      expect(changes, 5);
       expect(errors, isEmpty);
     },
   );
@@ -95,7 +153,11 @@ void main() {
   test(
     'ending a session cancels pending delays without touching the next one',
     () async {
+      final group = store.currentGroup;
       final test = store.testLatency();
+      await store.fetch();
+      expect(store.currentGroup, same(group));
+      expect(changes, 2);
       store.invalidate();
       await store.fetch();
       api.delayed['A']!.complete(31);

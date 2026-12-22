@@ -13,6 +13,8 @@ import '../widgets/feed_toolbar.dart';
 import '../app_scope.dart';
 
 class LogsView extends StatelessWidget {
+  static const _mobilePadding = EdgeInsets.fromLTRB(16, 4, 16, 8);
+
   const LogsView({super.key, required this.isMobile, this.onCloseMobileSearch});
 
   final bool isMobile;
@@ -62,9 +64,7 @@ class LogsView extends StatelessWidget {
       },
     );
     return Padding(
-      padding: isMobile
-          ? const EdgeInsets.fromLTRB(16, 4, 16, 8)
-          : const EdgeInsets.all(20),
+      padding: isMobile ? _mobilePadding : const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: isMobile ? 12 : 14,
@@ -85,13 +85,7 @@ class LogsView extends StatelessWidget {
           ),
           Expanded(
             child: isMobile
-                ? GlassCard(
-                    padding: EdgeInsets.zero,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(15),
-                      child: body,
-                    ),
-                  )
+                ? GlassCard.list(child: body)
                 : Container(
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
@@ -198,7 +192,12 @@ class _LogListState extends State<_LogList> {
           reverse: true,
           shrinkWrap: true,
           padding: mobile
-              ? EdgeInsets.only(bottom: mobileKeyboardInset(context))
+              ? EdgeInsets.only(
+                  bottom: mobileKeyboardInset(
+                    context,
+                    pageMargin: LogsView._mobilePadding.bottom,
+                  ),
+                )
               : const EdgeInsets.all(16),
           cacheExtent: 120,
           itemCount: last + 1,

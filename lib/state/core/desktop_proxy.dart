@@ -149,9 +149,4 @@ class ShutdownPolicy {
   Duration get coreTimeout => fast
       ? const Duration(milliseconds: 900)
       : Duration(seconds: _mac ? 22 : 3);
-  Duration get totalTimeout => fast
-      ? const Duration(milliseconds: 1100)
-      : _mac
-      ? proxyTimeout + coreTimeout + const Duration(seconds: 1)
-      : const Duration(seconds: 6);
 }

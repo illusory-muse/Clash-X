@@ -31,7 +31,9 @@ class ProxyStore {
   final VoidCallback? _onProxySelected;
 
   int _leafNodeCount = 0;
-  bool _loaded = false;
+  // A selection or delay batch advances _revision. Always publish the first
+  // authoritative poll after a local change, even if the values agree.
+  int? _lastPollRevision;
   OutboundTypes outboundTypes = const {};
   List<ProxyGroup> groups = [];
   String activeGroup = '';
@@ -41,13 +43,12 @@ class ProxyStore {
   int _epoch = 0;
   int _revision = 0;
   bool _fetching = false;
-  String _signature = '';
 
   SerialExecutor _selections = SerialExecutor();
   bool _selecting = false;
 
   int get leafNodeCount => _leafNodeCount;
-  bool get loaded => _loaded;
+  bool get loaded => _lastPollRevision != null;
   bool get testingLatency => _pendingLatency.isNotEmpty;
   bool isLatencyPending(String name) => _pendingLatency.containsKey(name);
 
@@ -83,22 +84,22 @@ class ProxyStore {
         api.getProviderProxies(),
       ]);
       if (epoch != _epoch || revision != _revision) return;
-      final previousCount = _leafNodeCount;
-      final wasLoaded = _loaded;
-      _apply(results[0], results[1]);
-      _loaded = true;
-      final signature = groups
-          .map(
-            (g) =>
-                '${g.name}:${g.type}:${g.now}:${g.nodes.map((n) => '${n.name}/${n.type}/${n.providerName}/${n.delay}/${n.alive}').join(',')}',
-          )
-          .join('|');
-      if (!wasLoaded ||
-          _leafNodeCount != previousCount ||
-          signature != _signature) {
-        _signature = signature;
-        _onChanged();
-      }
+      final parsed = parseProxies(
+        results[0],
+        results[1],
+        _activeProfile()?.groupOrder ?? const [],
+      );
+      final count = parsed.leafNodeCount;
+      final changed =
+          _lastPollRevision != revision ||
+          count != _leafNodeCount ||
+          !_sameGroups(parsed.groups);
+      _lastPollRevision = revision;
+      _leafNodeCount = count;
+      outboundTypes = parsed.outboundTypes;
+      groups = parsed.groups;
+      activeGroup = currentGroup?.name ?? '';
+      if (changed) _onChanged();
     } catch (e) {
       if (epoch == _epoch && !silent) _onToast(errorText(e));
     } finally {
@@ -106,16 +107,30 @@ class ProxyStore {
     }
   }
 
-  void _apply(Map<String, dynamic> raw, Map<String, dynamic> providers) {
-    final parsed = parseProxies(
-      raw,
-      providers,
-      _activeProfile()?.groupOrder ?? const [],
-    );
-    _leafNodeCount = parsed.leafNodeCount;
-    outboundTypes = parsed.outboundTypes;
-    groups = parsed.groups;
-    activeGroup = currentGroup?.name ?? '';
+  bool _sameGroups(List<ProxyGroup> next) {
+    if (groups.length != next.length) return false;
+    for (var i = 0; i < groups.length; i++) {
+      final a = groups[i];
+      final b = next[i];
+      if (a.name != b.name ||
+          a.type != b.type ||
+          a.now != b.now ||
+          a.nodes.length != b.nodes.length) {
+        return false;
+      }
+      for (var j = 0; j < a.nodes.length; j++) {
+        final left = a.nodes[j];
+        final right = b.nodes[j];
+        if (left.name != right.name ||
+            left.type != right.type ||
+            left.providerName != right.providerName ||
+            left.delay != right.delay ||
+            left.alive != right.alive) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   void syncActiveGroupForMode() {
@@ -159,7 +174,6 @@ class ProxyStore {
       if (previous == nodeName) return;
       _revision++;
       _selecting = true;
-      _signature = '';
       _setSelection(index, nodeName);
       try {
         await api.selectProxy(group.name, nodeName);
@@ -201,7 +215,6 @@ class ProxyStore {
     final targets = byName.values.toList();
     final epoch = _epoch;
     _revision++;
-    _signature = '';
     _pendingLatency = byName;
     // Index once per batch. A node can occur in several groups, including GLOBAL.
     final slots = <String, List<(List<ProxyEntry>, int)>>{};
@@ -253,20 +266,18 @@ class ProxyStore {
 
   void invalidate() {
     _epoch++;
-    _signature = '';
     _selections = SerialExecutor();
     _selecting = false;
     _fetching = false;
     outboundTypes = const {};
     _pendingLatency.clear();
-    _loaded = false;
+    _lastPollRevision = null;
   }
 
   void clearGroups() {
     groups = [];
     outboundTypes = const {};
     _leafNodeCount = 0;
-    _loaded = false;
-    _signature = '';
+    _lastPollRevision = null;
   }
 }

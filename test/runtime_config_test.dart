@@ -4,12 +4,12 @@ import 'package:clashx/domain/runtime_yaml.dart';
 import 'package:clashx/utils/profile_yaml.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+Profile _profile(String yaml) =>
+    Profile(id: 'test', name: 'Test', rawYaml: yaml, updatedAt: DateTime(2026));
+
 void main() {
   test('keeps the original routing rules and applies runtime settings', () {
-    final profile = Profile(
-      id: 'p1',
-      name: 'Test',
-      rawYaml: '''
+    final profile = _profile('''
 mode: rule
 proxies:
   - { name: HK, type: trojan, server: example.com, port: 443, password: x }
@@ -17,9 +17,7 @@ proxy-groups:
   - { name: Proxy, type: select, proxies: [HK, DIRECT] }
 rules:
   - MATCH,Proxy
-''',
-      updatedAt: DateTime(2026, 1, 1),
-    );
+''');
     final settings = AppSettings(mode: 'global', mixedPort: 7899);
     final yaml = buildRuntimeConfig(
       profile: profile,
@@ -51,12 +49,7 @@ dns:
     '*.example.org': '119.29.29.29'
 rules: ['MATCH,TRUE']
 ''';
-      final profile = Profile(
-        id: 'test',
-        name: 'Test',
-        rawYaml: raw,
-        updatedAt: DateTime(2026),
-      );
+      final profile = _profile(raw);
       final yaml = buildRuntimeConfig(
         profile: profile,
         settings: AppSettings(),
@@ -125,12 +118,7 @@ proxies:
 literal: {'<<': value}
 rules: ['MATCH,DIRECT']
 ''';
-      final profile = Profile(
-        id: 'p',
-        name: 'test',
-        rawYaml: raw,
-        updatedAt: DateTime(2026),
-      );
+      final profile = _profile(raw);
       final yaml = buildRuntimeConfig(
         profile: profile,
         settings: AppSettings(),
@@ -159,12 +147,6 @@ rules: ['MATCH,DIRECT']
   test(
     'profile mixed-port leads unless the runtime explicitly assigns one',
     () {
-      Profile profile(String yaml) => Profile(
-        id: 'port',
-        name: 'Port',
-        rawYaml: yaml,
-        updatedAt: DateTime(2026),
-      );
       for (final invalid in [
         'mixed-port: 0',
         'mixed-port: -1',
@@ -175,13 +157,13 @@ rules: ['MATCH,DIRECT']
         'mixed-port: [3456]',
       ]) {
         expect(
-          runtimeMixedPort(profile('$invalid\nrules: []')),
+          runtimeMixedPort(_profile('$invalid\nrules: []')),
           isNull,
           reason: invalid,
         );
       }
       expect(runtimeMixedPort(null), isNull);
-      expect(runtimeMixedPort(profile('rules: []')), isNull);
+      expect(runtimeMixedPort(_profile('rules: []')), isNull);
       final rest = tryParseYamlMap(
         buildRuntimeConfig(
           profile: null,
@@ -203,7 +185,7 @@ socks-port: 3456
 redir-port: 7890
 rules: ['MATCH,DIRECT']
 ''';
-      final source = profile(raw);
+      final source = _profile(raw);
       expect(runtimeMixedPort(source), 3456);
       final settings = AppSettings(mixedPort: 7890);
       Map<String, dynamic> runtime(int? override) => tryParseYamlMap(
@@ -230,16 +212,10 @@ rules: ['MATCH,DIRECT']
   );
 
   test('runtime defaults never override explicit profile policy fields', () {
-    Profile profile(String raw) => Profile(
-      id: 'policy',
-      name: 'Policy',
-      rawYaml: raw,
-      updatedAt: DateTime(2026),
-    );
     for (final value in ['true', 'false']) {
       final runtime = tryParseYamlMap(
         buildRuntimeConfig(
-          profile: profile('''
+          profile: _profile('''
 mode: direct
 unified-delay: $value
 ipv6: $value
@@ -273,20 +249,16 @@ rules: ['MATCH,DIRECT']
       } on FormatException {
         expected = false;
       }
-      expect(runtimeUnifiedDelay(profile(raw)), expected, reason: raw);
+      expect(runtimeUnifiedDelay(_profile(raw)), expected, reason: raw);
     }
     expect(runtimeUnifiedDelay(null), isFalse);
-    expect(runtimeUnifiedDelay(profile('unified-delay: true\n')), isTrue);
+    expect(runtimeUnifiedDelay(_profile('unified-delay: true\n')), isTrue);
   });
 
   test(
     'desktop TUN and DNS defaults merge beneath explicit profile values',
     () {
-      final source = Profile(
-        id: 'tun_dns',
-        name: 'TUN DNS',
-        updatedAt: DateTime(2026),
-        rawYaml: '''
+      final source = _profile('''
 tun:
   enable: false
   stack: gvisor
@@ -302,8 +274,7 @@ dns:
   nameserver: ['1.1.1.1']
   fake-ip-filter: ['+.lan']
 rules: ['MATCH,DIRECT']
-''',
-      );
+''');
       final config = tryParseYamlMap(
         buildRuntimeConfig(
           profile: source,
@@ -329,12 +300,7 @@ rules: ['MATCH,DIRECT']
       expect(dns['fake-ip-range'], '198.18.0.1/16');
       final partial = tryParseYamlMap(
         buildRuntimeConfig(
-          profile: Profile(
-            id: 'partial',
-            name: 'Partial',
-            rawYaml: 'tun: {mtu: 1380}\nrules: []',
-            updatedAt: DateTime(2026),
-          ),
+          profile: _profile('tun: {mtu: 1380}\nrules: []'),
           settings: AppSettings(tunEnabled: true),
           isAndroid: false,
         ),
@@ -371,12 +337,8 @@ rules: ['MATCH,DIRECT']
   });
 
   test('only listeners colliding with the managed port are removed', () {
-    final profile = Profile(
-      id: 'listen',
-      name: 'listen',
-      updatedAt: DateTime(2026),
-      rawYaml:
-          'port: 7890\nsocks-port: 7891\nredir-port: 7890\ntproxy-port: 7890\nrules: []',
+    final profile = _profile(
+      'port: 7890\nsocks-port: 7891\nredir-port: 7890\ntproxy-port: 7890\nrules: []',
     );
     Map<String, dynamic> runtime(int port) => tryParseYamlMap(
       buildRuntimeConfig(
@@ -408,12 +370,7 @@ secret: private-test
 tun: {file-descriptor: 12, enable: true}
 rules: ["MATCH,DIRECT"]
 ''';
-      final profile = Profile(
-        id: 'test',
-        name: 'Test',
-        rawYaml: source,
-        updatedAt: DateTime(2026),
-      );
+      final profile = _profile(source);
       for (final android in [true, false]) {
         final yaml = buildRuntimeConfig(
           profile: profile,
@@ -438,12 +395,7 @@ rules: ["MATCH,DIRECT"]
   });
 
   test('Android leaves process lookup to the platform default unless set', () {
-    final profile = Profile(
-      id: 'p_process',
-      name: 'Process',
-      rawYaml: 'find-process-mode: off\nrules: ["MATCH,DIRECT"]',
-      updatedAt: DateTime(2026),
-    );
+    final profile = _profile('find-process-mode: off\nrules: ["MATCH,DIRECT"]');
     final implicit = tryParseYamlMap(
       buildRuntimeConfig(
         profile: null,
@@ -480,19 +432,14 @@ rules: ["MATCH,DIRECT"]
   });
 
   test('android runtime forces DNS on even if the profile disabled it', () {
-    final profile = Profile(
-      id: 'p_dns',
-      name: 'NoDns',
-      rawYaml: """
+    final profile = _profile("""
 mode: rule
 dns:
   enable: false
   nameserver: [223.5.5.5]
 rules:
   - MATCH,DIRECT
-""",
-      updatedAt: DateTime(2026, 1, 1),
-    );
+""");
     final yaml = buildRuntimeConfig(
       profile: profile,
       settings: AppSettings(),
@@ -507,12 +454,8 @@ rules:
   test(
     'Android runtime never persists a previous or imported TUN descriptor',
     () {
-      final profile = Profile(
-        id: 'p2',
-        name: 'Starter',
-        rawYaml:
-            'tun: {enable: true, file-descriptor: 42}\nrules: ["MATCH,DIRECT"]',
-        updatedAt: DateTime(2026, 1, 1),
+      final profile = _profile(
+        'tun: {enable: true, file-descriptor: 42}\nrules: ["MATCH,DIRECT"]',
       );
       final yaml = buildRuntimeConfig(
         profile: profile,
@@ -537,50 +480,36 @@ rules:
   });
 
   test('mixed-port probe follows the effective listener bind address', () {
-    Profile? profileWith(String yaml) => Profile(
-      id: 'p_bind',
-      name: 'Bind',
-      rawYaml: yaml,
-      updatedAt: DateTime(2026, 1, 1),
-    );
     expect(runtimeBindHost(null), '127.0.0.1');
-    expect(
-      runtimeBindHost(profileWith('rules: ["MATCH,DIRECT"]')),
-      '127.0.0.1',
-    );
+    expect(runtimeBindHost(_profile('rules: ["MATCH,DIRECT"]')), '127.0.0.1');
     expect(
       runtimeBindHost(
-        profileWith('allow-lan: true\nbind-address: 192.168.1.10\nrules: []'),
+        _profile('allow-lan: true\nbind-address: 192.168.1.10\nrules: []'),
       ),
       '192.168.1.10',
     );
-    expect(
-      runtimeBindHost(profileWith('allow-lan: true\nrules: []')),
-      '0.0.0.0',
-    );
+    expect(runtimeBindHost(_profile('allow-lan: true\nrules: []')), '0.0.0.0');
     expect(
       runtimeBindHost(
-        profileWith("allow-lan: true\nbind-address: '*'\nrules: []"),
+        _profile("allow-lan: true\nbind-address: '*'\nrules: []"),
       ),
       '0.0.0.0',
     );
     expect(
       runtimeBindHost(
-        profileWith('allow-lan: true\nbind-address: localhost\nrules: []'),
+        _profile('allow-lan: true\nbind-address: localhost\nrules: []'),
       ),
       '127.0.0.1',
     );
     expect(
       runtimeBindHost(
-        profileWith(
-          "allow-lan: false\nbind-address: '192.168.1.10'\nrules: []",
-        ),
+        _profile("allow-lan: false\nbind-address: '192.168.1.10'\nrules: []"),
       ),
       '127.0.0.1',
     );
     expect(
       runtimeBindHost(
-        profileWith("allow-lan: true\nbind-address: '::'\nrules: []"),
+        _profile("allow-lan: true\nbind-address: '::'\nrules: []"),
       ),
       '::',
     );

@@ -112,15 +112,11 @@ class _Sidebar extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.only(bottom: 8, top: 4),
-          child: Tooltip(
-            message: c.settings.darkMode ? '切换为浅色外观' : '切换为深色外观',
-            child: SoftIconButton(
-              icon: c.settings.darkMode ? LucideIcons.sun : LucideIcons.moon,
-              size: 28,
-              iconSize: 14,
-              bg: Colors.transparent,
-              onTap: c.toggleTheme,
-            ),
+          child: SoftIconButton(
+            tooltip: c.settings.darkMode ? '切换为浅色外观' : '切换为深色外观',
+            icon: c.settings.darkMode ? LucideIcons.sun : LucideIcons.moon,
+            bg: Colors.transparent,
+            onTap: c.toggleTheme,
           ),
         ),
         Padding(
@@ -177,60 +173,41 @@ class _MacTrafficLights extends StatelessWidget {
   }
 }
 
-class _TrafficDot extends StatefulWidget {
+class _TrafficDot extends StatelessWidget {
   const _TrafficDot({
     required this.color,
     required this.icon,
     required this.onTap,
-    this.tooltip,
+    required this.tooltip,
   });
 
   final Color color;
   final IconData icon;
   final VoidCallback onTap;
-  final String? tooltip;
+  final String tooltip;
 
   @override
-  State<_TrafficDot> createState() => _TrafficDotState();
-}
-
-class _TrafficDotState extends State<_TrafficDot> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final dot = MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: _hover ? widget.color : widget.color.withValues(alpha: 0.95),
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: Colors.black.withValues(alpha: 0.08),
-              width: 0.5,
-            ),
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    child: HoverRegion(
+      onTap: onTap,
+      builder: (context, hover) => Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(
+          color: hover ? color : color.withValues(alpha: 0.95),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: Colors.black.withValues(alpha: 0.08),
+            width: 0.5,
           ),
-          child: _hover
-              ? Icon(
-                  widget.icon,
-                  size: 6,
-                  color: Colors.black.withValues(alpha: 0.55),
-                )
-              : null,
         ),
+        child: hover
+            ? Icon(icon, size: 6, color: Colors.black.withValues(alpha: 0.55))
+            : null,
       ),
-    );
-    return widget.tooltip == null
-        ? dot
-        : Tooltip(message: widget.tooltip!, child: dot);
-  }
+    ),
+  );
 }
 
 class _DragArea extends StatelessWidget {
@@ -259,7 +236,7 @@ Future<void> _toggleMaximize() async {
   }
 }
 
-class _RailItem extends StatefulWidget {
+class _RailItem extends StatelessWidget {
   const _RailItem({
     required this.icon,
     required this.label,
@@ -275,83 +252,69 @@ class _RailItem extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_RailItem> createState() => _RailItemState();
-}
-
-class _RailItemState extends State<_RailItem> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final active = widget.active;
-    final windows = widget.style == DesktopStyle.windows;
-    final Color bg;
-    final Color fg;
-    if (windows) {
-      bg = active || _hover
-          ? cx.glassSubtle
-          : cx.glassSubtle.withValues(alpha: 0);
-      fg = active ? cx.text1 : (_hover ? cx.text1 : cx.text2);
-    } else {
-      bg = active
-          ? cx.accentSoft
-          : (_hover ? cx.glassSubtle : cx.accentSoft.withValues(alpha: 0));
-      fg = active ? cx.accent : (_hover ? cx.text1 : cx.text2);
-    }
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(windows ? 6 : 12),
-          ),
-          child: Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.center,
-            children: [
-              if (windows && active)
-                Positioned(
-                  left: -6,
-                  top: 8,
-                  bottom: 8,
-                  child: Container(
-                    width: 3,
-                    decoration: BoxDecoration(
-                      color: cx.accent,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
+  Widget build(BuildContext context) => HoverRegion(
+    onTap: onTap,
+    builder: (context, hover) {
+      final cx = context.cx;
+      final windows = style == DesktopStyle.windows;
+      final Color bg;
+      final Color fg;
+      if (windows) {
+        bg = active || hover
+            ? cx.glassSubtle
+            : cx.glassSubtle.withValues(alpha: 0);
+        fg = active || hover ? cx.text1 : cx.text2;
+      } else {
+        bg = active
+            ? cx.accentSoft
+            : (hover ? cx.glassSubtle : cx.accentSoft.withValues(alpha: 0));
+        fg = active ? cx.accent : (hover ? cx.text1 : cx.text2);
+      }
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(windows ? 6 : 12),
+        ),
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            if (windows && active)
+              Positioned(
+                left: -6,
+                top: 8,
+                bottom: 8,
+                child: Container(
+                  width: 3,
+                  decoration: BoxDecoration(
+                    color: cx.accent,
+                    borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(widget.icon, size: 16, color: fg),
-                  const SizedBox(height: 4),
-                  Text(
-                    widget.label,
-                    style: context.text(
-                      size: 11,
-                      weight: active ? FontWeight.w600 : FontWeight.w500,
-                      color: fg,
-                    ),
-                  ),
-                ],
               ),
-            ],
-          ),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: fg),
+                const SizedBox(height: 4),
+                Text(
+                  label,
+                  style: context.text(
+                    size: 11,
+                    weight: active ? FontWeight.w600 : FontWeight.w500,
+                    color: fg,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-      ),
-    );
-  }
+      );
+    },
+  );
 }
 
 class _ContentArea extends StatelessWidget {
@@ -466,7 +429,7 @@ class _ContentArea extends StatelessWidget {
   }
 }
 
-class _WinCaptionButton extends StatefulWidget {
+class _WinCaptionButton extends StatelessWidget {
   const _WinCaptionButton({
     required this.icon,
     required this.size,
@@ -480,48 +443,33 @@ class _WinCaptionButton extends StatefulWidget {
   final bool close;
 
   @override
-  State<_WinCaptionButton> createState() => _WinCaptionButtonState();
-}
-
-class _WinCaptionButtonState extends State<_WinCaptionButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final hoverBg = widget.close
-        ? const Color(0xFFE81123)
-        : (cx.isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : Colors.black.withValues(alpha: 0.05));
-    final fg = widget.close && _hover
-        ? Colors.white
-        : (_hover ? cx.text1 : cx.text3);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          width: 46,
-          height: 32,
-          decoration: BoxDecoration(
-            color: _hover ? hoverBg : hoverBg.withValues(alpha: 0),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Center(
-            child: Icon(widget.icon, size: widget.size, color: fg),
-          ),
+  Widget build(BuildContext context) => HoverRegion(
+    onTap: onTap,
+    builder: (context, hover) {
+      final cx = context.cx;
+      final hoverBg = close
+          ? const Color(0xFFE81123)
+          : (cx.isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.black.withValues(alpha: 0.05));
+      final fg = close && hover ? Colors.white : (hover ? cx.text1 : cx.text3);
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        width: 46,
+        height: 32,
+        decoration: BoxDecoration(
+          color: hover ? hoverBg : hoverBg.withValues(alpha: 0),
+          borderRadius: BorderRadius.circular(4),
         ),
-      ),
-    );
-  }
+        child: Center(
+          child: Icon(icon, size: size, color: fg),
+        ),
+      );
+    },
+  );
 }
 
-class _LinuxCaptionButton extends StatefulWidget {
+class _LinuxCaptionButton extends StatelessWidget {
   const _LinuxCaptionButton({
     required this.icon,
     required this.size,
@@ -535,36 +483,23 @@ class _LinuxCaptionButton extends StatefulWidget {
   final bool close;
 
   @override
-  State<_LinuxCaptionButton> createState() => _LinuxCaptionButtonState();
-}
-
-class _LinuxCaptionButtonState extends State<_LinuxCaptionButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final fg = widget.close && _hover ? cx.bad : (_hover ? cx.text1 : cx.text3);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          width: 20,
-          height: 20,
-          decoration: BoxDecoration(
-            color: cx.glassSubtle,
-            shape: BoxShape.circle,
-          ),
-          child: Center(
-            child: Icon(widget.icon, size: widget.size, color: fg),
-          ),
+  Widget build(BuildContext context) => HoverRegion(
+    onTap: onTap,
+    builder: (context, hover) {
+      final cx = context.cx;
+      final fg = close && hover ? cx.bad : (hover ? cx.text1 : cx.text3);
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        width: 20,
+        height: 20,
+        decoration: BoxDecoration(
+          color: cx.glassSubtle,
+          shape: BoxShape.circle,
         ),
-      ),
-    );
-  }
+        child: Center(
+          child: Icon(icon, size: size, color: fg),
+        ),
+      );
+    },
+  );
 }

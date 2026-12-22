@@ -435,10 +435,13 @@ class PlatformAdapter {
     }
   }
 
-  static String? coreOutput(String controller) {
-    final entry = _procs[controller];
-    if (entry == null || entry.output.isEmpty) return null;
-    return entry.output.join('\n');
+  static String? coreStartupError(String controller) {
+    const prefix = 'INIT_ERROR:';
+    final lines = _procs[controller]?.output.reversed ?? const <String>[];
+    for (final line in lines) {
+      if (line.startsWith(prefix)) return line.substring(prefix.length).trim();
+    }
+    return null;
   }
 
   static int? coreExitCode(String controller) => _procs[controller]?.exitCode;
@@ -522,14 +525,16 @@ class PlatformAdapter {
     final commands = <String>[];
     for (final service in lines) {
       final q = macShellQuote(service);
-      if (enable) {
-        commands.add('networksetup -setwebproxy $q $host $port');
-        commands.add('networksetup -setsecurewebproxy $q $host $port');
-        commands.add('networksetup -setsocksfirewallproxy $q $host $port');
-      } else {
-        commands.add('networksetup -setwebproxystate $q off');
-        commands.add('networksetup -setsecurewebproxystate $q off');
-        commands.add('networksetup -setsocksfirewallproxystate $q off');
+      for (final protocol in [
+        'webproxy',
+        'securewebproxy',
+        'socksfirewallproxy',
+      ]) {
+        commands.add(
+          enable
+              ? 'networksetup -set$protocol $q $host $port'
+              : 'networksetup -set${protocol}state $q off',
+        );
       }
     }
     final script = macAdminScript("set -e; ${commands.join('; ')}");
@@ -551,12 +556,11 @@ class PlatformAdapter {
     }
 
     if (enable) {
-      await gset(['org.gnome.system.proxy.http', 'host', host]);
-      await gset(['org.gnome.system.proxy.http', 'port', '$port']);
-      await gset(['org.gnome.system.proxy.https', 'host', host]);
-      await gset(['org.gnome.system.proxy.https', 'port', '$port']);
-      await gset(['org.gnome.system.proxy.socks', 'host', host]);
-      await gset(['org.gnome.system.proxy.socks', 'port', '$port']);
+      for (final protocol in ['http', 'https', 'socks']) {
+        final schema = 'org.gnome.system.proxy.$protocol';
+        await gset([schema, 'host', host]);
+        await gset([schema, 'port', '$port']);
+      }
       await gset(['org.gnome.system.proxy', 'mode', 'manual']);
     } else {
       await gset(['org.gnome.system.proxy', 'mode', 'none']);

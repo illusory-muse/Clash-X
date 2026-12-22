@@ -121,6 +121,11 @@ class _SwitchCard extends StatelessWidget {
 class _ModeCard extends StatelessWidget {
   const _ModeCard({this.mobileBento = false});
 
+  static final _modes = [
+    for (final mode in routingModes.entries)
+      SegItem(value: mode.key, label: mode.value),
+  ];
+
   final bool mobileBento;
 
   @override
@@ -128,11 +133,6 @@ class _ModeCard extends StatelessWidget {
     final cx = context.cx;
     final c = AppScope.of(context);
     final mode = c.settings.mode;
-    const modes = [
-      SegItem(value: 'rule', label: '规则'),
-      SegItem(value: 'global', label: '全局'),
-      SegItem(value: 'direct', label: '直连'),
-    ];
 
     if (mobileBento) {
       return GlassCard(
@@ -151,7 +151,7 @@ class _ModeCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            for (final m in modes)
+            for (final m in _modes)
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 1.5),
@@ -177,7 +177,7 @@ class _ModeCard extends StatelessWidget {
             style: context.text(size: 13, weight: FontWeight.w600, height: 1.5),
           ),
           AppleSegmented<String>(
-            items: modes,
+            items: _modes,
             value: mode,
             onChanged: c.setMode,
             height: 28,
@@ -188,7 +188,7 @@ class _ModeCard extends StatelessWidget {
   }
 }
 
-class _ModeRow extends StatefulWidget {
+class _ModeRow extends StatelessWidget {
   const _ModeRow({
     required this.label,
     required this.selected,
@@ -200,72 +200,58 @@ class _ModeRow extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_ModeRow> createState() => _ModeRowState();
-}
-
-class _ModeRowState extends State<_ModeRow> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final selected = widget.selected;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: selected
-                ? cx.accentSoft
-                : (_hover
-                      ? (cx.isDark
-                            ? Colors.white.withValues(alpha: 0.05)
-                            : const Color(0x0D007AFF))
-                      : cx.accentSoft.withValues(alpha: 0)),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Text(
-                widget.label,
-                style: context.text(
-                  size: 12,
-                  weight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected ? cx.accent : cx.text2,
-                ),
+    return HoverRegion(
+      onTap: onTap,
+      builder: (context, hover) => AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected
+              ? cx.accentSoft
+              : (hover
+                    ? (cx.isDark
+                          ? Colors.white.withValues(alpha: 0.05)
+                          : const Color(0x0D007AFF))
+                    : cx.accentSoft.withValues(alpha: 0)),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Text(
+              label,
+              style: context.text(
+                size: 12,
+                weight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? cx.accent : cx.text2,
               ),
-              const Spacer(),
-              Container(
-                width: 14,
-                height: 14,
-                decoration: BoxDecoration(
-                  color: selected ? cx.accent : Colors.transparent,
-                  shape: BoxShape.circle,
-                  border: selected
-                      ? null
-                      : Border.all(color: cx.borderStrong, width: 1.5),
-                ),
-                child: selected
-                    ? Center(
-                        child: Container(
-                          width: 5.5,
-                          height: 5.5,
-                          decoration: const BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                          ),
+            ),
+            const Spacer(),
+            Container(
+              width: 14,
+              height: 14,
+              decoration: BoxDecoration(
+                color: selected ? cx.accent : Colors.transparent,
+                shape: BoxShape.circle,
+                border: selected
+                    ? null
+                    : Border.all(color: cx.borderStrong, width: 1.5),
+              ),
+              child: selected
+                  ? Center(
+                      child: Container(
+                        width: 5.5,
+                        height: 5.5,
+                        decoration: const BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
                         ),
-                      )
-                    : null,
-              ),
-            ],
-          ),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
         ),
       ),
     );

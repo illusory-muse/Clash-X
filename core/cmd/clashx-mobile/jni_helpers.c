@@ -129,16 +129,7 @@ static char *cx_copy_jstring(JNIEnv *env, jstring jstr) {
     return copy;
 }
 
-char *cx_call_resolve_package(jint uid) {
-    if (cx_vm == NULL || cx_vpn == NULL || cx_resolve_package_method == NULL || uid <= 0) {
-        return NULL;
-    }
-    int attached = 0;
-    JNIEnv *env = cx_attach_env(&attached);
-    if (env == NULL) {
-        return NULL;
-    }
-    jstring result = (jstring)(*env)->CallObjectMethod(env, cx_vpn, cx_resolve_package_method, uid);
+static char *cx_finish_string_call(JNIEnv *env, jstring result, int attached) {
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionClear(env);
         result = NULL;
@@ -149,6 +140,19 @@ char *cx_call_resolve_package(jint uid) {
     }
     cx_detach_env(env, attached);
     return copy;
+}
+
+char *cx_call_resolve_package(jint uid) {
+    if (cx_vm == NULL || cx_vpn == NULL || cx_resolve_package_method == NULL || uid <= 0) {
+        return NULL;
+    }
+    int attached = 0;
+    JNIEnv *env = cx_attach_env(&attached);
+    if (env == NULL) {
+        return NULL;
+    }
+    jstring result = (jstring)(*env)->CallObjectMethod(env, cx_vpn, cx_resolve_package_method, uid);
+    return cx_finish_string_call(env, result, attached);
 }
 
 jint cx_call_resolve_uid(jint protocol, const char *src_ip, jint src_port, const char *dst_ip, jint dst_port) {
@@ -190,16 +194,7 @@ char *cx_call_system_dns(void) {
         return NULL;
     }
     jstring result = (jstring)(*env)->CallObjectMethod(env, cx_vpn, cx_system_dns_method);
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-        result = NULL;
-    }
-    char *copy = cx_copy_jstring(env, result);
-    if (result != NULL) {
-        (*env)->DeleteLocalRef(env, result);
-    }
-    cx_detach_env(env, attached);
-    return copy;
+    return cx_finish_string_call(env, result, attached);
 }
 
 char *cx_get_string(void *raw_env, void *jstr) {

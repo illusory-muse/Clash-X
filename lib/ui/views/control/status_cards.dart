@@ -85,13 +85,12 @@ String _compactBytes(int bytes) {
   return '${bytes}B';
 }
 
-class _SessionTrafficCard extends StatelessWidget {
+class _SessionTrafficCard extends _TrafficPanel {
   const _SessionTrafficCard();
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildPanel(BuildContext context, AppController c) {
     final cx = context.cx;
-    final c = AppScope.of(context);
     final total = c.running ? c.downTotal + c.upTotal : 0;
     final totalUnit = formatBytesUnit(total, decimals: 2);
     return GlassCard(
@@ -323,13 +322,12 @@ class _ExitIpCard extends StatelessWidget {
   }
 }
 
-class _MobileTrafficCard extends StatelessWidget {
+class _MobileTrafficCard extends _TrafficPanel {
   const _MobileTrafficCard();
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildPanel(BuildContext context, AppController c) {
     final cx = context.cx;
-    final c = AppScope.of(context);
     final down = c.running ? c.downTotal : 0;
     final up = c.running ? c.upTotal : 0;
     final total = down + up;

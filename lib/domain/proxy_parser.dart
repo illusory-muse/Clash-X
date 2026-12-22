@@ -19,15 +19,12 @@ const Set<String> _builtInProxyTypes = {
   'Dummy',
 };
 
-List<int> parseProxyHistory(dynamic history) {
-  if (history is! List) return const [];
-  final out = <int>[];
-  for (final item in history) {
-    if (item is Map && item['delay'] is num) {
-      out.add((item['delay'] as num).toInt());
-    }
+int? _latestDelay(Object? history) {
+  if (history is! List) return null;
+  for (var i = history.length - 1; i >= 0; i--) {
+    if (history[i] case {'delay': num delay}) return delay.toInt();
   }
-  return out;
+  return null;
 }
 
 const Set<String> _untestableProxyTypes = {
@@ -51,18 +48,16 @@ bool isLatencyTestable(ProxyEntry entry) =>
 
 ProxyEntry parseProxyEntry(
   String name,
-  Map<String, dynamic> m, {
+  Map<Object?, Object?> m, {
   String providerName = '',
 }) {
-  final history = parseProxyHistory(m['history']);
   return ProxyEntry(
     name: name,
     type: m['type']?.toString() ?? '',
     now: m['now']?.toString() ?? '',
     all: (m['all'] as List?)?.map((e) => e.toString()).toList() ?? const [],
-    delay: history.isEmpty ? null : history.last,
+    delay: _latestDelay(m['history']),
     alive: m['alive'] != false,
-    history: history,
     providerName: providerName,
   );
 }
@@ -101,22 +96,20 @@ ParsedProxies parseProxies(
   final types = <(String, String), String>{};
   raw.forEach((name, value) {
     if (value is! Map) return;
-    final entry = parseProxyEntry(name, Map<String, dynamic>.from(value));
+    final entry = parseProxyEntry(name, value);
     entries[name] = entry;
     types[('', name)] = entry.type;
   });
 
-  providers.forEach((key, value) {
-    if (value is! Map) return;
-    final p = Map<String, dynamic>.from(value);
+  providers.forEach((key, p) {
+    if (p is! Map) return;
     final vehicle = p['vehicleType']?.toString() ?? '';
     if (vehicle == 'Compatible') return;
     final providerName = p['name']?.toString() ?? key;
     final list = p['proxies'];
     if (providerName.isEmpty || list is! List) return;
-    for (final item in list) {
-      if (item is! Map) continue;
-      final m = Map<String, dynamic>.from(item);
+    for (final m in list) {
+      if (m is! Map) continue;
       final nodeName = m['name']?.toString() ?? '';
       if (nodeName.isEmpty) continue;
       final entry = parseProxyEntry(nodeName, m, providerName: providerName);
@@ -164,13 +157,7 @@ ParsedProxies parseProxies(
       return ProxyEntry(name: name, type: guessed);
     }).toList();
     groups.add(
-      ProxyGroup(
-        name: g.name,
-        type: g.type,
-        now: g.now,
-        all: g.all,
-        nodes: nodes,
-      ),
+      ProxyGroup(name: g.name, type: g.type, now: g.now, nodes: nodes),
     );
   }
   return ParsedProxies(entries, groups, types);

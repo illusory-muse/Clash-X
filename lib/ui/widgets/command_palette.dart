@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../models/models.dart' show routingModes;
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 import '../views/profiles_view.dart'
     show showAddProfileModal, showEditProfileModal;
+import 'buttons.dart';
 import 'navigation.dart';
 
 class _PaletteCommand {
@@ -73,9 +75,10 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
         ),
       );
     }
-    const modes = [('rule', '规则'), ('global', '全局'), ('direct', '直连')];
-    for (final m in modes) {
-      list.add(_PaletteCommand('切换为${m.$2}模式', '模式', () => c.setMode(m.$1)));
+    for (final mode in routingModes.entries) {
+      list.add(
+        _PaletteCommand('切换为${mode.value}模式', '模式', () => c.setMode(mode.key)),
+      );
     }
     list.addAll([
       _PaletteCommand('检查出口 IP', '核心', () => c.checkExitIp()),
@@ -205,58 +208,43 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   }
 }
 
-class _PaletteRow extends StatefulWidget {
+class _PaletteRow extends StatelessWidget {
   const _PaletteRow({required this.command, required this.onTap});
 
   final _PaletteCommand command;
   final VoidCallback onTap;
 
   @override
-  State<_PaletteRow> createState() => _PaletteRowState();
-}
-
-class _PaletteRowState extends State<_PaletteRow> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: _hover
-                ? cx.accent.withValues(alpha: 0.09)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.command.label,
-                  style: context.text(size: 12, weight: FontWeight.w500),
-                ),
+    return HoverRegion(
+      onTap: onTap,
+      builder: (context, hover) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: hover ? cx.accent.withValues(alpha: 0.09) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                command.label,
+                style: context.text(size: 12, weight: FontWeight.w500),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: cx.glassSubtle,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  widget.command.tag,
-                  style: context.text(size: 11, color: cx.text3),
-                ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: cx.glassSubtle,
+                borderRadius: BorderRadius.circular(6),
               ),
-            ],
-          ),
+              child: Text(
+                command.tag,
+                style: context.text(size: 11, color: cx.text3),
+              ),
+            ),
+          ],
         ),
       ),
     );

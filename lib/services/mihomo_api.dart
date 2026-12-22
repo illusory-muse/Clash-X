@@ -5,7 +5,12 @@ import '../models/profile_catalog.dart';
 import 'dio_errors.dart';
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode});
+  ApiException(this.message, {this.statusCode}) : isTimeout = false;
+  ApiException.timeout()
+    : message = '请求超时',
+      statusCode = null,
+      isTimeout = true;
+  final bool isTimeout;
   final String message;
   final int? statusCode;
   @override
@@ -79,7 +84,7 @@ class MihomoApi {
       var message = responseMessage ?? fallback;
       if (responseMessage == null) {
         if (isDioTimeout(error)) {
-          message = '请求超时';
+          throw ApiException.timeout();
         } else if (error.type == DioExceptionType.connectionError) {
           message = '无法连接到内核';
         }
@@ -210,24 +215,12 @@ class MihomoApi {
     String proxyName, {
     String url = 'https://www.gstatic.com/generate_204',
     int timeout = 6000,
-  }) async {
-    try {
-      final res = await _dio.get(
-        '/providers/proxies/${Uri.encodeComponent(providerName)}/${Uri.encodeComponent(proxyName)}/healthcheck',
-        queryParameters: {'url': url, 'timeout': '$timeout', 'expected': '204'},
-        options: Options(
-          receiveTimeout: Duration(milliseconds: timeout + 2000),
-        ),
-      );
-      final data = res.data;
-      if (data is Map && data['delay'] is num) {
-        return (data['delay'] as num).toInt();
-      }
-      return null;
-    } catch (_) {
-      return null;
-    }
-  }
+  }) => _probeDelay(
+    '/providers/proxies/${Uri.encodeComponent(providerName)}/${Uri.encodeComponent(proxyName)}/healthcheck',
+    url,
+    timeout,
+    graceMs: 2000,
+  );
 
   Future<void> selectProxy(String group, String name) async {
     try {
@@ -244,21 +237,32 @@ class MihomoApi {
     String proxyName, {
     String url = 'https://www.gstatic.com/generate_204',
     int timeout = 6000,
+  }) => _probeDelay(
+    '/proxies/${Uri.encodeComponent(proxyName)}/delay',
+    url,
+    timeout,
+    graceMs: 1500,
+  );
+
+  Future<int?> _probeDelay(
+    String path,
+    String url,
+    int timeout, {
+    required int graceMs,
   }) async {
     try {
       final res = await _dio.get(
-        '/proxies/${Uri.encodeComponent(proxyName)}/delay',
+        path,
         queryParameters: {'url': url, 'timeout': '$timeout', 'expected': '204'},
         options: Options(
-          receiveTimeout: Duration(milliseconds: timeout + 1500),
+          receiveTimeout: Duration(milliseconds: timeout + graceMs),
         ),
       );
-      final data = res.data;
-      if (data is Map && data['delay'] is num) {
-        return (data['delay'] as num).toInt();
-      }
-      return null;
-    } catch (_) {
+      return switch (res.data) {
+        {'delay': num delay} => delay.toInt(),
+        _ => null,
+      };
+    } on DioException {
       return null;
     }
   }
@@ -318,9 +322,6 @@ class MihomoApi {
         return ExitIpInfo(
           ip: data['ip']?.toString() ?? '未知',
           region: data['region']?.toString() ?? '未知地区',
-          country: data['country']?.toString() ?? '',
-          countryCode: data['countryCode']?.toString() ?? '',
-          city: data['city']?.toString() ?? '',
         );
       }
       throw ExitIpException('出口探测返回了无效数据');

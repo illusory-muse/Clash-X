@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../models/models.dart';
@@ -31,10 +32,43 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
   late final _session = widget.session;
   bool get _preview => _session.readOnly;
   late final _text = TextEditingController(text: _session.initialText);
+  late final _focus = FocusNode(
+    onKeyEvent: widget.controller.isAndroid ? _handleEnter : null,
+  );
   bool _saving = false;
+
+  KeyEventResult _handleEnter(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        (event.logicalKey != LogicalKeyboardKey.enter &&
+            event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
+        !_text.value.composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    _insertNewline();
+    return KeyEventResult.handled;
+  }
+
+  void _insertNewline() {
+    if (_preview || _saving || !_focus.hasPrimaryFocus) return;
+    final value = _text.value;
+    final selection = value.selection;
+    Actions.invoke(
+      _focus.context!,
+      ReplaceTextIntent(
+        value.copyWith(
+          selection: TextSelection.collapsed(offset: selection.end),
+          composing: TextRange.empty,
+        ),
+        '\n',
+        selection,
+        SelectionChangedCause.keyboard,
+      ),
+    );
+  }
 
   @override
   void dispose() {
+    _focus.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -75,9 +109,12 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
         ),
         child: TextField(
           controller: _text,
+          focusNode: _focus,
+          onEditingComplete: c.isAndroid ? _insertNewline : null,
           readOnly: _preview || _saving,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
           autocorrect: false,
-          enableSuggestions: false,
           enableIMEPersonalizedLearning: false,
           onChanged: _preview ? null : _session.textChanged,
           maxLines: null,

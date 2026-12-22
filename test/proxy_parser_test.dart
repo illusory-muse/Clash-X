@@ -2,6 +2,37 @@ import 'package:clashx/domain/proxy_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('delay uses the last numeric sample, including a timeout', () {
+    int? delay(Object? history) =>
+        parseProxyEntry('A', {'history': history}).delay;
+    expect(delay(null), isNull);
+    expect(delay([]), isNull);
+    expect(
+      delay([
+        null,
+        {'delay': '5'},
+      ]),
+      isNull,
+    );
+    expect(
+      delay([
+        {'delay': 12},
+        {'delay': 34.7},
+        {},
+        null,
+      ]),
+      34,
+    );
+    expect(
+      delay([
+        {'delay': 12},
+        {'delay': 0},
+        {'delay': 'bad'},
+      ]),
+      0,
+    );
+  });
+
   test('merges provider nodes and builds selectable provider groups', () {
     final raw = <String, dynamic>{
       'GLOBAL': {
@@ -53,12 +84,7 @@ void main() {
         'name': 'private',
         'vehicleType': 'HTTP',
         'proxies': [
-          {
-            'name': 'AWS-X',
-            'type': 'Vless',
-            'alive': true,
-            'history': [],
-          },
+          {'name': 'AWS-X', 'type': 'Vless', 'alive': true, 'history': []},
           {
             'name': 'Oracle-X',
             'type': 'Vless',
@@ -74,15 +100,27 @@ void main() {
     };
 
     final parsed = parseProxies(raw, providers, ['Xin', 'UGOS']);
-    expect(parsed.groups.map((g) => g.name).toList(), ['Xin', 'UGOS', 'GLOBAL']);
+    expect(parsed.groups.map((g) => g.name).toList(), [
+      'Xin',
+      'UGOS',
+      'GLOBAL',
+    ]);
     final xin = parsed.groups.first;
-    expect(xin.nodes.map((n) => n.name).toList(), ['AWS-X', 'Oracle-X', 'HK-X', 'ZGO-US']);
+    expect(xin.nodes.map((n) => n.name).toList(), [
+      'AWS-X',
+      'Oracle-X',
+      'HK-X',
+      'ZGO-US',
+    ]);
     expect(xin.nodes.every((n) => n.type == 'Vless'), isTrue);
     expect(xin.nodes.every((n) => n.providerName == 'private'), isTrue);
     expect(xin.nodes[0].delay, isNull);
     expect(xin.nodes[1].delay, 88);
     final ugos = parsed.groups[1];
-    expect(ugos.nodes.firstWhere((n) => n.name == 'UGreen').providerName, 'edge');
+    expect(
+      ugos.nodes.firstWhere((n) => n.name == 'UGreen').providerName,
+      'edge',
+    );
     expect(ugos.nodes.firstWhere((n) => n.name == 'UGreen').delay, 123);
     // dx4600 + UGreen + 4 private nodes, no DIRECT/REJECT/groups.
     expect(parsed.leafNodeCount, 6);

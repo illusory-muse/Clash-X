@@ -1,11 +1,23 @@
 import 'package:yaml/yaml.dart';
 
-({int nodeCount, bool hasProxyProviders, List<String> groupOrder})
+({
+  int nodeCount,
+  bool hasProxyProviders,
+  List<String> groupOrder,
+  int? mixedPort,
+  bool allowLan,
+  String? bindAddress,
+  bool unifiedDelay,
+})
 profileSummary(String rawYaml) {
   const empty = (
     nodeCount: 0,
     hasProxyProviders: false,
     groupOrder: <String>[],
+    mixedPort: null,
+    allowLan: false,
+    bindAddress: null,
+    unifiedDelay: false,
   );
   try {
     final doc = tryParseYamlMap(rawYaml);
@@ -14,6 +26,12 @@ profileSummary(String rawYaml) {
     final providers = doc['proxy-providers'];
     final groups = doc['proxy-groups'];
     return (
+      mixedPort: doc['mixed-port'] is int ? doc['mixed-port'] as int : null,
+      allowLan: doc['allow-lan'] == true,
+      bindAddress: doc['bind-address'] is String
+          ? doc['bind-address'] as String
+          : null,
+      unifiedDelay: doc['unified-delay'] == true,
       nodeCount: proxies is List ? proxies.length : 0,
       hasProxyProviders: providers is Map && providers.isNotEmpty,
       groupOrder: groups is List

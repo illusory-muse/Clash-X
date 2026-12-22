@@ -33,14 +33,7 @@ dns:
   fake-ip-range: 198.18.0.1/16
   default-nameserver: [223.5.5.5, 119.29.29.29]
   nameserver: [https://doh.pub/dns-query, https://dns.alidns.com/dns-query]
-tun:
-  enable: true
-  stack: mixed
-  auto-route: true
-  auto-detect-interface: true
-  dns-hijack:
-    - any:53
-proxy-groups:
+` + defaultWebTunConfig + `proxy-groups:
   - name: 默认代理
     type: select
     proxies:

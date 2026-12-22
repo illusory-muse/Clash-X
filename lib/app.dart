@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'models/models.dart' show AppSettings;
 import 'services/desktop_single_instance.dart';
 import 'services/desktop_tray.dart';
 import 'services/platform_adapter.dart';
@@ -18,6 +19,20 @@ import 'ui/app_scope.dart';
 import 'ui/widgets/app_logo.dart';
 import 'ui/widgets/command_palette.dart';
 import 'ui/widgets/common.dart';
+
+bool get isDesktopNative =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.linux ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.windows);
+
+Future<void> showDesktopWindow() async {
+  try {
+    await windowManager.show();
+    await windowManager.restore();
+    await windowManager.focus();
+  } catch (_) {}
+}
 
 class CxApp extends StatefulWidget {
   const CxApp({super.key});
@@ -34,11 +49,10 @@ class _CxAppState extends State<CxApp> with WindowListener {
   DesktopTrayService? _tray;
   Timer? _windowSizeTimer;
 
-  bool get _isDesktopNative =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.linux ||
-          defaultTargetPlatform == TargetPlatform.macOS ||
-          defaultTargetPlatform == TargetPlatform.windows);
+  void _syncTheme() {
+    final dark = _controller.settings.darkMode;
+    if (_dark.value != dark) _dark.value = dark;
+  }
 
   @override
   void initState() {
@@ -51,7 +65,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
         await _restoreWindowSize();
       }),
     );
-    if (_isDesktopNative) {
+    if (isDesktopNative) {
       _windowHookInstalled = true;
       unawaited(windowManager.setPreventClose(true));
       windowManager.addListener(this);
@@ -61,7 +75,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
 
   Future<void> _initTray() async {
     final tray = await DesktopTrayService.init(
-      onShow: _showWindow,
+      onShow: showDesktopWindow,
       onQuit: _quitApp,
     );
     if (!mounted || _quitting) {
@@ -72,9 +86,15 @@ class _CxAppState extends State<CxApp> with WindowListener {
   }
 
   Future<void> _restoreWindowSize() async {
-    if (!_isDesktopNative) return;
-    final w = _controller.settings.windowWidth.clamp(860, 4096);
-    final h = _controller.settings.windowHeight.clamp(580, 3000);
+    if (!isDesktopNative) return;
+    final w = _controller.settings.windowWidth.clamp(
+      AppSettings.minWindowWidth,
+      4096,
+    );
+    final h = _controller.settings.windowHeight.clamp(
+      AppSettings.minWindowHeight,
+      3000,
+    );
     try {
       final current = await windowManager.getSize();
       if ((current.width - w).abs() > 1 || (current.height - h).abs() > 1) {
@@ -84,7 +104,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
   }
 
   void _scheduleWindowSizeSave() {
-    if (!_isDesktopNative || _quitting) return;
+    if (!isDesktopNative || _quitting) return;
     _windowSizeTimer?.cancel();
     _windowSizeTimer = Timer(const Duration(milliseconds: 350), () {
       unawaited(_persistWindowSize());
@@ -103,19 +123,6 @@ class _CxAppState extends State<CxApp> with WindowListener {
 
   @override
   void onWindowResized() => _scheduleWindowSizeSave();
-
-  Future<void> _showWindow() async {
-    try {
-      await windowManager.show();
-      await windowManager.restore();
-      await windowManager.focus();
-    } catch (_) {}
-  }
-
-  void _syncTheme() {
-    final dark = _controller.settings.darkMode;
-    if (_dark.value != dark) _dark.value = dark;
-  }
 
   @override
   void onWindowClose() {
@@ -143,7 +150,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
     } catch (error) {
       if (_controller.systemProxyMayBeActive) {
         _quitting = false;
-        await _showWindow();
+        await showDesktopWindow();
         _controller.showToast('无法还原系统代理，已取消退出：$error');
         return;
       }

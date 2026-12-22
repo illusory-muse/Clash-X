@@ -46,7 +46,7 @@ abstract class CoreSession {
       );
       return CoreStatus(version);
     } on TimeoutException {
-      throw ApiException('请求超时');
+      throw ApiException.timeout();
     }
   }
 

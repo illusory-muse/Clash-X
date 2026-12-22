@@ -1,23 +1,42 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
 
+Widget glassDialogBackdrop(CxColors cx) => GlassBlur(
+  blur: 8,
+  color: cx.isDark
+      ? const Color.fromRGBO(0, 0, 0, 0.52)
+      : const Color.fromRGBO(15, 23, 42, 0.40),
+);
+
+BoxDecoration glassDialogDecoration(CxColors cx) => BoxDecoration(
+  color: cx.isDark ? const Color(0xFF1D212B) : Colors.white,
+  borderRadius: BorderRadius.circular(16),
+  border: Border.all(color: cx.borderSoft),
+  boxShadow: [
+    BoxShadow(
+      color: Colors.black.withValues(alpha: cx.isDark ? 0.6 : 0.24),
+      blurRadius: 44,
+      spreadRadius: -8,
+      offset: const Offset(0, 18),
+    ),
+  ],
+);
+
 Future<T?> showGlassDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
-  AppController? controller,
-  bool dismissible = true,
+  required AppController controller,
   bool avoidKeyboard = false,
   double maxWidth = 420,
 }) async {
   final cx = context.cx;
   final navigator = Navigator.of(context, rootNavigator: true);
   final route = RawDialogRoute<T>(
-    barrierDismissible: dismissible,
+    barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.transparent,
     transitionDuration: const Duration(milliseconds: 200),
@@ -28,16 +47,7 @@ Future<T?> showGlassDialog<T>({
           Positioned.fill(
             child: FadeTransition(
               opacity: curved,
-              child: IgnorePointer(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                  child: Container(
-                    color: cx.isDark
-                        ? const Color.fromRGBO(0, 0, 0, 0.52)
-                        : const Color.fromRGBO(15, 23, 42, 0.40),
-                  ),
-                ),
-              ),
+              child: IgnorePointer(child: glassDialogBackdrop(cx)),
             ),
           ),
           Center(
@@ -52,23 +62,7 @@ Future<T?> showGlassDialog<T>({
                     child: Material(
                       color: Colors.transparent,
                       child: Container(
-                        decoration: BoxDecoration(
-                          color: cx.isDark
-                              ? const Color(0xFF1D212B)
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: cx.borderSoft),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: cx.isDark ? 0.6 : 0.24,
-                              ),
-                              blurRadius: 44,
-                              spreadRadius: -8,
-                              offset: const Offset(0, 18),
-                            ),
-                          ],
-                        ),
+                        decoration: glassDialogDecoration(cx),
                         child: builder(dialogContext),
                       ),
                     ),
@@ -81,7 +75,7 @@ Future<T?> showGlassDialog<T>({
       );
     },
   );
-  if (controller == null || !controller.isWeb) return navigator.push(route);
+  if (!controller.isWeb) return navigator.push(route);
   if (!controller.supportsProfiles) return null;
   void onSessionChanged() {
     if (!controller.supportsProfiles && route.isActive) {

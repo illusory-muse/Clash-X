@@ -13,7 +13,6 @@ class DesktopSingleInstance {
   static RandomAccessFile? _lock;
   static ServerSocket? _server;
   static File? _portFile;
-  static bool _supported = false;
 
   static bool get _isDesktop =>
       !Platform.environment.containsKey('FLUTTER_TEST') &&
@@ -27,7 +26,6 @@ class DesktopSingleInstance {
 
   static Future<bool> acquirePrimary() async {
     if (!_isDesktop) return true;
-    _supported = true;
     try {
       final raf = await _lockFile().open(mode: FileMode.append);
       try {
@@ -43,8 +41,15 @@ class DesktopSingleInstance {
     }
   }
 
+  static Future<String> _readLine(Socket socket, Duration timeout) => socket
+      .cast<List<int>>()
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .first
+      .timeout(timeout);
+
   static Future<void> startServer(Future<void> Function() onActivate) async {
-    if (!_supported || _lock == null) return;
+    if (_lock == null) return;
     try {
       final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       _server = server;
@@ -53,12 +58,7 @@ class DesktopSingleInstance {
       await portFile.writeAsString('${server.port}', flush: true);
       server.listen((socket) async {
         try {
-          final line = await socket
-              .cast<List<int>>()
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())
-              .first
-              .timeout(const Duration(seconds: 2));
+          final line = await _readLine(socket, const Duration(seconds: 2));
           if (line.trim() == _magic) {
             socket.write('$_ack\n');
             await socket.flush();
@@ -75,7 +75,7 @@ class DesktopSingleInstance {
   }
 
   static Future<bool> activateExisting() async {
-    if (!_supported) return false;
+    if (!_isDesktop) return false;
     final portFile = _portFilePath();
     for (var attempt = 0; attempt < 50; attempt++) {
       try {
@@ -90,12 +90,10 @@ class DesktopSingleInstance {
             try {
               socket.write('$_magic\n');
               await socket.flush();
-              final response = await socket
-                  .cast<List<int>>()
-                  .transform(utf8.decoder)
-                  .transform(const LineSplitter())
-                  .first
-                  .timeout(const Duration(milliseconds: 900));
+              final response = await _readLine(
+                socket,
+                const Duration(milliseconds: 900),
+              );
               if (response.trim() == _ack) return true;
             } catch (_) {
             } finally {

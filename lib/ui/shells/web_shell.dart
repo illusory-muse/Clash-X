@@ -178,7 +178,7 @@ class WebShell extends StatelessWidget {
   }
 }
 
-class _WebNavItem extends StatefulWidget {
+class _WebNavItem extends StatelessWidget {
   const _WebNavItem({
     required this.icon,
     required this.label,
@@ -192,54 +192,38 @@ class _WebNavItem extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_WebNavItem> createState() => _WebNavItemState();
-}
-
-class _WebNavItemState extends State<_WebNavItem> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final active = widget.active;
-    final fg = active ? cx.accent : (_hover ? cx.text1 : cx.text2);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: BoxDecoration(
-            color: active
-                ? cx.accentSoft
-                : (_hover
-                      ? cx.glassSubtle
-                      : cx.accentSoft.withValues(alpha: 0)),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(widget.icon, size: 14, color: fg),
-              const SizedBox(width: 6),
-              Text(
-                widget.label,
-                style: context.text(
-                  size: 12,
-                  weight: active ? FontWeight.w600 : FontWeight.w500,
-                  color: fg,
-                ),
-              ),
-            ],
-          ),
+  Widget build(BuildContext context) => HoverRegion(
+    onTap: onTap,
+    builder: (context, hover) {
+      final cx = context.cx;
+      final fg = active ? cx.accent : (hover ? cx.text1 : cx.text2);
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: active
+              ? cx.accentSoft
+              : (hover ? cx.glassSubtle : cx.accentSoft.withValues(alpha: 0)),
+          borderRadius: BorderRadius.circular(10),
         ),
-      ),
-    );
-  }
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: fg),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: context.text(
+                size: 12,
+                weight: active ? FontWeight.w600 : FontWeight.w500,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _WebGate extends StatelessWidget {
