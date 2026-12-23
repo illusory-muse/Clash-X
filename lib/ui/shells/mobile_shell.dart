@@ -70,6 +70,7 @@ class MobileShell extends StatelessWidget {
                 : compact
                 ? _buildCompactContent(context, c, page)
                 : const WideShell(
+                    sidebar: SidebarStyle.tablet,
                     leading: Padding(
                       padding: EdgeInsets.only(top: 14, bottom: 16),
                       child: AppLogo(size: 28),

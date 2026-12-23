@@ -35,6 +35,11 @@ class _Controller extends AppController {
   }
 }
 
+const _desktops = TargetPlatformVariant({
+  TargetPlatform.windows,
+  TargetPlatform.macOS,
+  TargetPlatform.linux,
+});
 final _bottom = find.byKey(const ValueKey('mobile-bottom-nav'));
 final _windowsIndicator = find.byKey(const ValueKey('windows-rail-indicator'));
 Finder _rail(String page) => find.byKey(ValueKey('rail-$page'));
@@ -292,54 +297,30 @@ void main() {
   );
 
   testWidgets(
-    'desktop minimum window uses the common rail and native frame',
+    'desktop minimum window keeps the native frame and rail dimensions',
     (tester) async {
-      final c = await _open(tester, CoreTarget.desktop, const Size(860, 580));
+      await _open(tester, CoreTarget.desktop, const Size(860, 580));
       expect(find.byType(WideShell), findsOneWidget);
-      expect(tester.getTopLeft(find.byType(WideContent)).dx, 72);
       expect(find.byTooltip('最小化'), findsOneWidget);
       expect(_rail('perapp'), findsNothing);
       expect(_bottom, findsNothing);
-      await tester.tap(_rail('logs'));
-      await tester.pumpAndSettle();
-      expect(c.activeTab, 'logs');
-      final platform = Theme.of(tester.element(_rail('logs'))).platform;
-      expect(
-        _windowsIndicator,
-        platform == TargetPlatform.windows ? findsOneWidget : findsNothing,
-      );
-    },
-    variant: const TargetPlatformVariant({
-      TargetPlatform.windows,
-      TargetPlatform.macOS,
-      TargetPlatform.linux,
-    }),
-  );
 
-  testWidgets(
-    'Windows rail moves its left indicator and keeps neutral hover colors',
-    (tester) async {
-      await _open(tester, CoreTarget.desktop, const Size(860, 580));
-      final cx = tester.element(_rail('logs')).cx;
-      ButtonStyle style(String page) =>
-          tester.widget<TextButton>(_rail(page)).style!;
-      void expectSelected(String page) {
-        expect(_windowsIndicator, findsOneWidget);
-        final bar = tester.getRect(_windowsIndicator);
-        expect(bar.size, const Size(3, 20));
-        final mark = tester.widget<DecoratedBox>(_windowsIndicator);
-        expect((mark.decoration as BoxDecoration).color, cx.accent);
-        expect(bar.left, tester.getTopLeft(find.byType(WideShell)).dx);
-        expect(bar.center.dy, tester.getCenter(_rail(page)).dy);
-        final selected = style(page);
-        expect(selected.backgroundColor!.resolve({}), cx.glassSubtle);
-        expect(selected.foregroundColor!.resolve({}), cx.text1);
-        expect(
-          selected.shape!.resolve({}),
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-        );
+      final platform = Theme.of(tester.element(_rail('control'))).platform;
+      final windows = platform == TargetPlatform.windows;
+      final (top, buttonSize) = switch (platform) {
+        TargetPlatform.windows => (24, const Size(46, 32)),
+        TargetPlatform.linux => (36, const Size.square(20)),
+        TargetPlatform.macOS => (0, const Size.square(10)),
+        _ => throw StateError('Expected a desktop platform'),
+      };
+      final content = tester.getTopLeft(find.byType(WideContent));
+      expect(content.dy, top);
+      for (final label in ['最小化', '最大化 / 还原', '关闭']) {
+        expect(tester.getSize(find.byTooltip(label)), buttonSize);
       }
-
+      final width = content.dx;
+      final margin = windows ? 6 : 8;
+      expect(width, windows ? 72 : 74);
       double? previousY;
       for (final tab in [
         'control',
@@ -349,26 +330,74 @@ void main() {
         'logs',
       ]) {
         final button = _rail(tab);
+        final bounds = tester.getRect(button);
         final icon = find.descendant(of: button, matching: find.byType(Icon));
-        expect(tester.getSize(button).height, 56, reason: tab);
+        expect(bounds.left, margin, reason: tab);
+        expect(bounds.right, width - 1 - margin, reason: tab);
+        expect(bounds.height, 56, reason: tab);
         expect(tester.getSize(icon), const Size.square(16), reason: tab);
-        final y = tester.getCenter(button).dy;
+        final y = bounds.center.dy;
         if (previousY != null) expect(y - previousY, 62, reason: tab);
         previousY = y;
       }
+    },
+    variant: _desktops,
+  );
+
+  testWidgets(
+    'desktop rail keeps platform selection and neutral hover colors',
+    (tester) async {
+      final c = await _open(tester, CoreTarget.desktop, const Size(860, 580));
+      final context = tester.element(_rail('logs'));
+      final windows = Theme.of(context).platform == TargetPlatform.windows;
+      final cx = context.cx;
+      const hover = {WidgetState.hovered};
+      ButtonStyle style(String page) =>
+          tester.widget<TextButton>(_rail(page)).style!;
+      void expectSelected(String page) {
+        final selected = style(page);
+        expect(
+          selected.shape!.resolve({}),
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(windows ? 6 : 12),
+          ),
+        );
+        for (final states in [<WidgetState>{}, hover]) {
+          expect(
+            selected.backgroundColor!.resolve(states),
+            windows ? cx.glassSubtle : cx.accentSoft,
+          );
+          expect(
+            selected.foregroundColor!.resolve(states),
+            windows ? cx.text1 : cx.accent,
+          );
+        }
+        if (!windows) {
+          expect(_windowsIndicator, findsNothing);
+          return;
+        }
+        expect(_windowsIndicator, findsOneWidget);
+        final bar = tester.getRect(_windowsIndicator);
+        expect(bar.size, const Size(3, 20));
+        final mark = tester.widget<DecoratedBox>(_windowsIndicator);
+        expect((mark.decoration as BoxDecoration).color, cx.accent);
+        expect(bar.left, tester.getTopLeft(find.byType(WideShell)).dx);
+        expect(bar.center.dy, tester.getCenter(_rail(page)).dy);
+      }
+
       expectSelected('control');
       final logs = style('logs');
-      const hover = {WidgetState.hovered};
       expect(logs.backgroundColor!.resolve({}), Colors.transparent);
       expect(logs.foregroundColor!.resolve({}), cx.text2);
       expect(logs.foregroundColor!.resolve(hover), cx.text1);
       expect(logs.backgroundColor!.resolve(hover), cx.glassSubtle);
       await tester.tap(_rail('logs'));
       await tester.pumpAndSettle();
+      expect(c.activeTab, 'logs');
       expectSelected('logs');
       expect(style('control').foregroundColor!.resolve({}), cx.text2);
     },
-    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+    variant: _desktops,
   );
 
   testWidgets(

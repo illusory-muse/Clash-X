@@ -12,7 +12,17 @@ import '../widgets/app_logo.dart';
 import '../widgets/common.dart';
 import 'wide_shell.dart';
 
-enum DesktopStyle { macos, windows, linux }
+enum DesktopStyle {
+  macos(captionHeight: 20, contentTop: 0),
+  // The Windows caption overlaps 8 dp of the page's top padding.
+  windows(captionHeight: 32, contentTop: 24),
+  linux(captionHeight: 36, contentTop: 36);
+
+  const DesktopStyle({required this.captionHeight, required this.contentTop});
+
+  final double captionHeight;
+  final double contentTop;
+}
 
 /// The browser can preview any desktop frame without a native window.
 bool _hasWindow(BuildContext context) =>
@@ -39,10 +49,13 @@ class DesktopShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mac = style == DesktopStyle.macos;
+    final linux = style == DesktopStyle.linux;
     return WideShell(
-      windowsRail: style == DesktopStyle.windows,
+      sidebar: style == DesktopStyle.windows
+          ? SidebarStyle.windows
+          : SidebarStyle.desktop,
       // Full-pane backdrop filters can obscure the UI on Linux software GL.
-      blur: !(_hasWindow(context) && style == DesktopStyle.linux),
+      blur: !(_hasWindow(context) && linux),
       leading: _DragArea(
         child: mac
             ? const Padding(
@@ -51,9 +64,9 @@ class DesktopShell extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   spacing: 7,
                   children: [
-                    _WindowButton(_WindowAction.close, mac: true),
-                    _WindowButton(_WindowAction.minimize, mac: true),
-                    _WindowButton(_WindowAction.maximize, mac: true),
+                    _WindowButton(_WindowAction.close, DesktopStyle.macos),
+                    _WindowButton(_WindowAction.minimize, DesktopStyle.macos),
+                    _WindowButton(_WindowAction.maximize, DesktopStyle.macos),
                   ],
                 ),
               )
@@ -64,16 +77,15 @@ class DesktopShell extends StatelessWidget {
       ),
       frame: (content) => Stack(
         children: [
-          // The 32 dp caption overlaps 8 dp of the page's top padding.
           Positioned.fill(
-            top: mac ? 0 : 24,
+            top: style.contentTop,
             child: _DesktopEditorOverlay(child: content),
           ),
           Positioned(
             left: 0,
             right: 0,
             top: 0,
-            height: mac ? 20 : 32,
+            height: style.captionHeight,
             child: Row(
               children: [
                 const Expanded(
@@ -82,11 +94,18 @@ class DesktopShell extends StatelessWidget {
                     child: SizedBox.expand(),
                   ),
                 ),
-                if (!mac) ...const [
-                  _WindowButton(_WindowAction.minimize),
-                  _WindowButton(_WindowAction.maximize),
-                  _WindowButton(_WindowAction.close),
-                ],
+                if (!mac)
+                  Padding(
+                    padding: EdgeInsets.only(right: linux ? 16 : 0),
+                    child: Row(
+                      spacing: linux ? 6 : 0,
+                      children: [
+                        _WindowButton(_WindowAction.minimize, style),
+                        _WindowButton(_WindowAction.maximize, style),
+                        _WindowButton(_WindowAction.close, style),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
@@ -175,18 +194,19 @@ enum _WindowAction {
 }
 
 class _WindowButton extends StatelessWidget {
-  const _WindowButton(this.action, {this.mac = false});
+  const _WindowButton(this.action, this.style);
 
   final _WindowAction action;
-  final bool mac;
+  final DesktopStyle style;
 
   @override
   Widget build(BuildContext context) => Tooltip(
     message: action.label,
     child: HoverRegion(
       onTap: _hasWindow(context) ? () => action.invoke(context) : null,
-      builder: (context, hover) =>
-          mac ? _trafficLight(hover) : _captionButton(context, hover),
+      builder: (context, hover) => style == DesktopStyle.macos
+          ? _trafficLight(hover)
+          : _captionButton(context, hover),
     ),
   );
 
@@ -194,7 +214,7 @@ class _WindowButton extends StatelessWidget {
     width: 10,
     height: 10,
     decoration: BoxDecoration(
-      color: action.dotColor,
+      color: hover ? action.dotColor : action.dotColor.withValues(alpha: 0.95),
       shape: BoxShape.circle,
       border: Border.all(
         color: Colors.black.withValues(alpha: 0.08),
@@ -213,25 +233,31 @@ class _WindowButton extends StatelessWidget {
   Widget _captionButton(BuildContext context, bool hover) {
     final cx = context.cx;
     final close = action == _WindowAction.close;
-    final background = close ? const Color(0xFFE81123) : cx.glassSubtle;
-    final foreground = !hover
-        ? cx.text3
-        : close
-        ? Colors.white
-        : cx.text1;
+    final linux = style == DesktopStyle.linux;
+    final maximize = action == _WindowAction.maximize;
+    final background = close
+        ? const Color(0xFFE81123)
+        : (cx.isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.05));
+    final closeColor = linux ? cx.bad : Colors.white;
+    final hoverColor = close ? closeColor : cx.text1;
+    final iconSize = linux ? 10.0 : 12.0;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 120),
-      width: 46,
-      height: 32,
+      width: linux ? 20 : 46,
+      height: linux ? 20 : 32,
       alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: hover ? background : background.withValues(alpha: 0),
-        borderRadius: BorderRadius.circular(4),
-      ),
+      decoration: linux
+          ? BoxDecoration(color: cx.glassSubtle, shape: BoxShape.circle)
+          : BoxDecoration(
+              color: hover ? background : background.withValues(alpha: 0),
+              borderRadius: BorderRadius.circular(4),
+            ),
       child: Icon(
         action.icon,
-        size: action == _WindowAction.maximize ? 10 : 12,
-        color: foreground,
+        size: maximize ? iconSize - 2 : iconSize,
+        color: hover ? hoverColor : cx.text3,
       ),
     );
   }
