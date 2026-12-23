@@ -22,9 +22,9 @@ Get-FileHash .\Clash-X-0.6.3-windows-amd64.zip -Algorithm SHA256
 
 ```bash
 # Linux
-sha256sum Clash-X-0.5.1-linux-amd64.tar.gz
+sha256sum Clash-X-0.6.3-web-linux-amd64.tar.gz
 # macOS
-shasum -a 256 Clash-X-0.5.1-macos-arm64.dmg
+shasum -a 256 Clash-X-0.6.3-source.tar.gz
 ```
 
 Windows 未使用 Authenticode 签名，macOS 使用临时签名且未经 Apple 公证。来源无法确认时不要关闭系统安全保护。可用 Android SDK 的 `apksigner verify --print-certs 文件名.apk` 核对以下 SHA-256 证书指纹。

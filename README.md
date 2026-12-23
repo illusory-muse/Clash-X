@@ -18,7 +18,7 @@
 | Android 7.0+ | [下载 ARM64 APK](https://github.com/myflv/Clash-X/releases/download/v0.6.3/Clash-X-0.6.3-android-arm64-v8a.apk)（多数手机） |
 | Linux 服务器 | [下载 Web 版](https://github.com/myflv/Clash-X/releases/download/v0.6.3/Clash-X-0.6.3-web-linux-amd64.tar.gz)，或 Docker 镜像 `ghcr.io/myflv/clash-x:0.6.3` |
 
-macOS、Linux 桌面及其他 Android 架构请用 [v0.5.1](https://github.com/myflv/Clash-X/releases/tag/v0.5.1)，正式版仍会提供全平台包。
+本次预发布未提供 macOS、Linux 桌面及其他 Android 架构的安装包。如有需要，可按[构建指南](docs/development/build.md)从源码构建。
 
 ## 快速开始
 
