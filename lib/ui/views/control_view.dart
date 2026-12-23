@@ -53,8 +53,7 @@ class ControlView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,
         children: [
-          if (!c.running && c.coreError != null && !c.connecting)
-            _ErrorBanner(controller: c),
+          if (c.recoveryNotice case final notice?) _ErrorBanner(notice: notice),
           const _DesktopHero(),
           const _DesktopControls(),
           const _ProfileStrip(isMobile: false),
@@ -82,8 +81,8 @@ class ControlView extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!c.running && c.coreError != null && !c.connecting) ...[
-                _ErrorBanner(controller: c, compact: true),
+              if (c.recoveryNotice case final notice?) ...[
+                _ErrorBanner(notice: notice, compact: true),
                 const SizedBox(height: 10),
               ],
               _MobileHeroChart(height: compact ? 104 : 108),
@@ -174,9 +173,9 @@ class _CardRow extends StatelessWidget {
 }
 
 class _ErrorBanner extends StatelessWidget {
-  const _ErrorBanner({required this.controller, this.compact = false});
+  const _ErrorBanner({required this.notice, this.compact = false});
 
-  final AppController controller;
+  final RecoveryNotice notice;
   final bool compact;
 
   @override
@@ -201,12 +200,12 @@ class _ErrorBanner extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '内核未运行',
+                  notice.title,
                   style: context.text(size: 12, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  controller.coreError ?? '',
+                  notice.message,
                   maxLines: compact ? 2 : 3,
                   overflow: TextOverflow.ellipsis,
                   style: context.text(size: 11, color: cx.text3, height: 1.35),
@@ -216,9 +215,9 @@ class _ErrorBanner extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           SoftButton(
-            label: '重试',
+            label: notice.action,
             icon: LucideIcons.refreshCw,
-            onTap: controller.connecting ? null : controller.reconnect,
+            onTap: notice.retry,
           ),
         ],
       ),

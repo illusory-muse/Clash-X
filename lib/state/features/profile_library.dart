@@ -13,8 +13,8 @@ import '../../utils/serial_executor.dart';
 typedef RemoteProfileCommit =
     Future<String> Function(ProfileChange change, Profile? active);
 
-/// The core owns serialization and any session-specific runtime rollback. It
-/// calls [commit] after accepting [active], before releasing its operation queue.
+/// The core owns serialization and rollback. The commit callback stages the
+/// catalog before a running engine may accept and publish the selection.
 typedef ApplyActiveProfile =
     Future<void> Function(Profile? active, ProfileCommit commit);
 
@@ -27,6 +27,7 @@ class ProfileLibrary {
     required VoidCallback onChanged,
     required void Function(String message) onToast,
     this.commitRemote,
+    this.onRemoteApplied,
     this.onUnauthorized,
     Future<String> Function(String)? fetch,
   }) : _storage = storage,
@@ -52,6 +53,7 @@ class ProfileLibrary {
   void resumeWrites() => _writesPaused = false;
 
   final RemoteProfileCommit? commitRemote;
+  final VoidCallback? onRemoteApplied;
   final VoidCallback? onUnauthorized;
   bool get sharedCore => commitRemote != null;
   String? _revision;
@@ -206,6 +208,7 @@ class ProfileLibrary {
       }
       profiles = List.unmodifiable(next);
       activeProfileId = nextId;
+      if (needsApply) onRemoteApplied?.call();
       _onChanged();
       return;
     }
@@ -230,7 +233,12 @@ class ProfileLibrary {
       if (!canCommit) throw StateError('配置事务已结束');
       canCommit = false;
       _checkWritable();
-      await _storage.replaceProfiles(snapshot, publish);
+      try {
+        await _storage.replaceProfiles(snapshot, publish);
+      } on ProfilePublicationUncertain {
+        _loadError = _damaged;
+        rethrow;
+      }
       _stored = snapshot;
       profiles = staged;
       activeProfileId = nextId;

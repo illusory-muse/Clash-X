@@ -174,6 +174,9 @@ func TestBlockedPrivateAPIsAndCrossSiteRequests(t *testing.T) {
 	coreHits := 0
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		coreHits++
+		if r.Method == http.MethodPatch && r.Header.Get("If-Match") != `"current"` {
+			t.Errorf("lost catalog revision during proxy")
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer core.Close()
@@ -203,9 +206,10 @@ func TestBlockedPrivateAPIsAndCrossSiteRequests(t *testing.T) {
 		t.Fatalf("blocked endpoints reached the core %d times", coreHits)
 	}
 
-	post := func(origin string, useCookie bool) int {
-		req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/cx/mode", strings.NewReader(`{"mode":"direct"}`))
+	patch := func(origin string, useCookie bool) int {
+		req, _ := http.NewRequest(http.MethodPatch, server.URL+"/api/configs", strings.NewReader(`{"mode":"direct"}`))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("If-Match", `"current"`)
 		if origin != "" {
 			req.Header.Set("Origin", origin)
 		}
@@ -221,17 +225,17 @@ func TestBlockedPrivateAPIsAndCrossSiteRequests(t *testing.T) {
 		_ = resp.Body.Close()
 		return resp.StatusCode
 	}
-	if code := post("https://evil.example", true); code != http.StatusForbidden {
-		t.Fatalf("cross-site cookie POST: %d", code)
+	if code := patch("https://evil.example", true); code != http.StatusForbidden {
+		t.Fatalf("cross-site cookie PATCH: %d", code)
 	}
-	if code := post("", true); code != http.StatusForbidden {
-		t.Fatalf("cookie POST without Origin: %d", code)
+	if code := patch("", true); code != http.StatusForbidden {
+		t.Fatalf("cookie PATCH without Origin: %d", code)
 	}
-	if code := post(server.URL, true); code != http.StatusNoContent {
-		t.Fatalf("same-origin cookie POST: %d", code)
+	if code := patch(server.URL, true); code != http.StatusNoContent {
+		t.Fatalf("same-origin cookie PATCH: %d", code)
 	}
-	if code := post("", false); code != http.StatusNoContent {
-		t.Fatalf("bearer POST without Origin: %d", code)
+	if code := patch("", false); code != http.StatusNoContent {
+		t.Fatalf("bearer PATCH without Origin: %d", code)
 	}
 	if coreHits != 2 {
 		t.Fatalf("expected only the two authorized requests, got %d", coreHits)

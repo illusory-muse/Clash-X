@@ -75,14 +75,19 @@ class WebShell extends StatelessWidget {
                           SizedBox(
                             width: 16,
                             child: Center(
-                              child: c.webReconnecting
+                              child:
+                                  c.webReconnecting || c.webSnapshotUnavailable
                                   ? Tooltip(
-                                      message: '正在自动重连，当前显示上次同步的数据，暂不可提交更改',
+                                      message: c.webSnapshotUnavailable
+                                          ? '运行状态未确认，已暂停更改，正在重新同步'
+                                          : '正在自动重连，当前显示上次同步的数据，暂不可提交更改',
                                       child: Icon(
                                         LucideIcons.wifiOff,
                                         color: context.cx.warn,
                                         size: 16,
-                                        semanticLabel: '正在重连',
+                                        semanticLabel: c.webSnapshotUnavailable
+                                            ? '运行状态未确认'
+                                            : '正在重连',
                                       ),
                                     )
                                   : StatusOrb(on: showWorkspace, size: 7),

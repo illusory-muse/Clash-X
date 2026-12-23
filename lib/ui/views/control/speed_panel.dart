@@ -70,6 +70,9 @@ class _RefreshActionState extends State<_RefreshAction>
 }
 
 String _exitRegion(AppController c, String prompt) {
+  if (c.proxyRestoreRequired) return '系统代理待还原';
+  if (c.cleanupPending) return '内核退出待确认';
+  if (c.vpnUnconfirmed) return 'VPN 状态待确认';
   if (c.checkingExitIp) return '正在探测出口';
   if (c.exitIpInfo case final exit?) return exit.region;
   if (c.webReconnecting) return '正在重连';
@@ -121,7 +124,7 @@ class _DesktopHero extends _TrafficPanel {
                       const SizedBox(width: 8),
                       _RefreshAction(
                         spinning: c.checkingExitIp,
-                        onTap: c.running ? () => c.checkExitIp() : null,
+                        onTap: c.canCheckExit ? () => c.checkExitIp() : null,
                         size: 14,
                         tooltip: '重新检测出口',
                       ),

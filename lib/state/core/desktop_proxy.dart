@@ -11,10 +11,15 @@ typedef SystemProxyWriter =
       bool fast,
     });
 
+/// Only a completed platform write proves takeover. A failed or interrupted
+/// write still needs a journal check before its listener can be released.
+enum ProxyLease { released, active, uncertain }
+
 class DesktopProxy {
   DesktopProxy(
     this._readSettings, {
     required int Function() activePort,
+    this.onLeaseChanged,
     SystemProxyWriter write = PlatformAdapter.setSystemProxy,
   }) : _activePort = activePort,
        _write = write,
@@ -22,20 +27,28 @@ class DesktopProxy {
 
   final AppSettings Function() _readSettings;
   final int Function() _activePort;
+  final VoidCallback? onLeaseChanged;
   final SystemProxyWriter _write;
   AppSettings get _settings => _readSettings();
   Future<void>? _applying;
-  bool _osProxyDirty = false;
+  ProxyLease _lease = ProxyLease.released;
+  ProxyLease get lease => _lease;
   // Only the native writer can recover a previous process's takeover. Its
   // restore operation does not even read OS settings without a journal.
   bool _checkJournal;
 
-  bool get mayBeActive => _osProxyDirty;
+  bool get mayBeActive => _lease != ProxyLease.released;
+
+  /// Called by the primary instance before loading any user data.
+  Future<void> recoverPrevious() async {
+    _checkJournal = true;
+    await _apply(false);
+  }
 
   Future<void> _apply(bool enable, {bool fast = false}) async {
-    if (!enable && !_osProxyDirty && !_checkJournal) return;
+    if (!enable && !mayBeActive && !_checkJournal) return;
     _checkJournal = false;
-    _osProxyDirty = true;
+    _lease = ProxyLease.uncertain;
     final operation = _write(
       enable: enable,
       host: '127.0.0.1',
@@ -46,7 +59,11 @@ class DesktopProxy {
     _applying = operation;
     try {
       await operation;
-      if (!enable) _osProxyDirty = false;
+      // A fast exit can supersede an outstanding change notification.
+      if (identical(_applying, operation)) {
+        _lease = enable ? ProxyLease.active : ProxyLease.released;
+        onLeaseChanged?.call();
+      }
     } finally {
       if (identical(_applying, operation)) _applying = null;
     }
@@ -59,7 +76,7 @@ class DesktopProxy {
       try {
         await _apply(false);
       } catch (_) {
-        // Keep the dirty flag set so shutdown retries a partial rollback.
+        // Keep the lease uncertain so shutdown retries a partial rollback.
       }
       rethrow;
     }
@@ -94,7 +111,7 @@ class DesktopProxy {
   Future<void> restoreOnExit({required bool fast}) async {
     final pending = _applying;
     // Never wait for a pending WinINet broadcast before issuing the final
-    // disable; a failed earlier enable still gets cleaned because of the flag.
+    // disable; a failed earlier enable still gets cleaned through its lease.
     if (pending != null && !fast) {
       try {
         await pending;
@@ -106,7 +123,10 @@ class DesktopProxy {
   }
 
   Future<void> setSystemProxy(bool enabled) async {
-    if (_settings.systemProxyEnabled == enabled) return;
+    if (_settings.systemProxyEnabled == enabled &&
+        _lease == (enabled ? ProxyLease.active : ProxyLease.released)) {
+      return;
+    }
     if (enabled) {
       await _enable();
     } else {
@@ -133,7 +153,7 @@ class DesktopProxy {
     // A TUN restart applies the system proxy after the new port is ready.
     if (!system || tun != s.tunEnabled) {
       await _apply(false);
-    } else if (!s.systemProxyEnabled && !tun && running) {
+    } else if (_lease != ProxyLease.active && running) {
       await _enable();
     }
     if (!enabled) {

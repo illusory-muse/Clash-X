@@ -34,7 +34,7 @@ internal class EngineBinding(
         return remote.start(file.absolutePath, tunnel, endpoint.controller, endpoint.secret)
     }
 
-    fun reload(file: File): String? = remote.reload(file.absolutePath)
+    fun reload(file: File): RuntimeChange = RuntimeChange.fromReloadCode(remote.reload(file.absolutePath))
     fun networkChanged() = remote.networkChanged()
 
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {

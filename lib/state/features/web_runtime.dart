@@ -1,18 +1,30 @@
 import 'dart:async';
 
+import '../../client/runtime_snapshot.dart';
 import '../../models/models.dart';
 import '../../models/profile_catalog.dart';
 import '../../services/mihomo_api.dart';
 import '../core/core_lifecycle.dart';
 import 'profile_library.dart';
 
-/// Shared runtime writes and profile edits participate in the same server CAS.
-/// A stale response may trigger a resync, never a blind overwrite or rollback.
+/// A pending read can be superseded by a version-checked user command.
+/// After a failure only a matching catalog and snapshot may restore writes.
+enum _Snapshot { pending, current, unavailable }
+
+class _Read {
+  _Read(this.catalog);
+  final bool catalog;
+  late final Future<void> done;
+}
+
+/// Owns the runtime half of the Web catalog. Every observation, including
+/// network changes and command acknowledgements, passes through this owner.
 class WebRuntime {
   WebRuntime({
     required CoreLifecycle core,
     required ProfileLibrary profiles,
     required this.applyLive,
+    required this.onUnavailable,
     required this.onCatalogChanged,
     required this.onError,
     required this.diagnostic,
@@ -21,135 +33,213 @@ class WebRuntime {
 
   final CoreLifecycle _core;
   final ProfileLibrary _profiles;
-  final void Function(Map<String, dynamic>) applyLive;
+  final void Function(RuntimeSnapshot) applyLive;
+  final void Function() onUnavailable;
   final Future<void> Function(bool profileChanged) onCatalogChanged;
   final void Function(String) onError;
   final void Function(String) diagnostic;
-  int _epoch = 0;
-  Object? _poll;
-  bool _resyncRequested = false;
-  bool _readFailed = false;
 
-  // A hidden tab can outlive an HTTP read. Retire only the poll, not writes
-  // already admitted under the current server revision.
-  void pauseSync() {
-    _poll = null;
-    _resyncRequested = false;
+  int _epoch = 0;
+  _Read? _reading;
+  _Snapshot _state = _Snapshot.pending;
+
+  bool get snapshotUnavailable => _state == _Snapshot.unavailable;
+
+  void _failed({bool report = false}) {
+    if (snapshotUnavailable) return;
+    _state = _Snapshot.unavailable;
+    onUnavailable();
+    if (report) diagnostic('服务器配置同步暂时不可用，将自动重试');
   }
+
+  void _accept(RuntimeSnapshot snapshot) {
+    _state = _Snapshot.current;
+    applyLive(snapshot);
+  }
+
+  // Hiding retires only reads. A mutation already sent to the server must
+  // still finish under its original revision, without being replayed on wake.
+  void pauseSync() => _reading = null;
 
   void disconnect() {
     _epoch++;
     pauseSync();
-    _readFailed = false;
+    _state = _Snapshot.pending;
     _profiles.disconnect(clear: !_core.reconnecting);
   }
 
-  Future<void> sync({bool afterConflict = false}) async {
-    if (_core.webPaused) return;
-    if (_poll != null) {
-      if (afterConflict) _resyncRequested = true;
-      return;
-    }
+  // Called after ProfileLibrary installs the acknowledged revision.
+  void profileApplied() => unawaited(refreshSnapshot(silent: true));
+
+  Future<void> sync() => _read(catalog: true, silent: true);
+
+  Future<void> refreshSnapshot({bool silent = false}) {
+    if (!snapshotUnavailable) _state = _Snapshot.pending;
+    return _read(catalog: false, silent: silent);
+  }
+
+  Future<void> _read({required bool catalog, required bool silent}) {
     final api = _core.api;
     final revision = _profiles.revision;
-    if (api == null || revision == null || _core.busy || _core.needsLogin) {
-      return;
-    }
-    final poll = _poll = Object();
+    if (api == null || revision == null || !_canRead) return Future.value();
+
+    // A foreground refresh and its catalog poll share a read. An explicit
+    // refresh may replace an older standalone request (e.g. a network event).
+    final active = _reading;
+    if (active != null && (catalog || active.catalog)) return active.done;
+    final read = _reading = _Read(catalog);
+    return read.done = _observe(read, api, revision, silent);
+  }
+
+  bool get _canRead =>
+      !_core.webPaused && !_core.busy && !_core.closed && !_core.needsLogin;
+
+  Future<void> _observe(
+    _Read read,
+    MihomoApi api,
+    String revision,
+    bool silent,
+  ) async {
+    bool current() => read == _reading && _canRead && api == _core.api;
     try {
-      final catalog = await api.getProfiles(revision: revision);
-      if (poll != _poll || _core.closed) return;
+      final catalog = read.catalog
+          ? await api.getProfiles(revision: revision)
+          : null;
+      if (!current() || revision != _profiles.revision) return;
+      // A 204 confirms only the catalog. It cannot clear a failed snapshot.
+      if (catalog == null && _state == _Snapshot.current) return;
+      final live = await api.control.snapshot(
+        revision: catalog?.revision ?? revision,
+      );
+      if (!current() || revision != _profiles.revision) return;
       if (catalog == null) {
-        _readFailed = false;
+        _accept(live);
         return;
       }
-      final live = await api.getConfigs();
-      if (poll != _poll || _core.closed || _core.busy) return;
+      // The catalog installation may queue behind an edit. If this read
+      // retires after installation the next poll still needs the live state.
+      if (!snapshotUnavailable) _state = _Snapshot.pending;
       final previous = _profiles.activeProfileOrNull;
       final accepted = await _profiles.acceptRemote(
         catalog,
         revision,
-        isCurrent: () => poll == _poll && !_core.busy,
+        isCurrent: current,
       );
-      if (!accepted) return;
-      if (poll != _poll ||
-          _core.closed ||
-          _profiles.revision != catalog.revision) {
+      if (!accepted || !current() || catalog.revision != _profiles.revision) {
         return;
       }
-      _readFailed = false;
-      applyLive(live);
+      _accept(live);
       final active = _profiles.activeProfileOrNull;
       await onCatalogChanged(
         previous?.id != active?.id || previous?.rawYaml != active?.rawYaml,
       );
     } on ApiException catch (error) {
-      if (poll != _poll) return;
+      if (!current() || revision != _profiles.revision) return;
       if (error.statusCode == 401) {
         _core.authenticationExpired();
-      } else if (!_readFailed) {
-        _readFailed = true;
-        diagnostic('服务器配置同步暂时不可用，将自动重试');
+      } else {
+        _failed(report: silent);
+        if (!silent) onError(error.toString());
       }
     } finally {
-      if (poll == _poll) {
-        _poll = null;
-        if (_resyncRequested) {
-          _resyncRequested = false;
-          unawaited(sync());
+      if (read == _reading) _reading = null;
+    }
+  }
+
+  bool _attached(int epoch) =>
+      epoch == _epoch && !_core.closed && !_core.needsLogin;
+
+  // Retire reads as soon as the write enters the lifecycle queue, even when
+  // its reply is lost and the local revision therefore stays unchanged.
+  Future<T> _edit<T>(
+    int epoch,
+    Future<T> Function(MihomoApi api) update, {
+    bool holdsProfileLock = false,
+  }) async {
+    _Read? retired;
+    try {
+      return await _core.editWebRuntime((api) async {
+        if (!_attached(epoch)) throw CoreStopped('服务已断开');
+        if (snapshotUnavailable) throw CoreStopped('运行状态尚未同步，请稍后重试');
+        retired = _reading;
+        _reading = null;
+        try {
+          return await update(api);
+        } on ApiException catch (error) {
+          if (!_attached(epoch)) rethrow;
+          final code = error.statusCode;
+          if (code == 401) {
+            _core.authenticationExpired();
+          } else if (code == 409 || code == null || code >= 500) {
+            // Block the next queued write before releasing the lifecycle lock.
+            _failed();
+          }
+          rethrow;
+        }
+      });
+    } on ApiException catch (error) {
+      if (error.statusCode == 409 && _attached(epoch)) {
+        // The outstanding poll may predate the conflict. Its response is
+        // discarded, then a fresh conditional read reconciles the server.
+        final pending = retired;
+        if (pending == null) {
+          // ProfileLibrary serializes commits and installation of a remote
+          // result on the same queue. Release that queue before waiting.
+          if (holdsProfileLock) {
+            unawaited(sync());
+          } else {
+            await sync();
+          }
+        } else {
+          unawaited(
+            pending.done.then((_) {
+              if (_attached(epoch) && snapshotUnavailable) return sync();
+            }),
+          );
         }
       }
+      rethrow;
     }
   }
 
   Future<void> change(Map<String, dynamic> patch) async {
     final epoch = _epoch;
     try {
-      await _core.editWebRuntime((api) async {
+      await _edit(epoch, (api) async {
         final revision = _profiles.revision;
-        if (revision == null || epoch != _epoch) throw CoreStopped('服务已断开');
+        if (revision == null) throw CoreStopped('服务已断开');
         final next = await api.patchRuntime(patch, revision: revision);
-        if (epoch != _epoch || _core.closed) return;
-        final live = await api.getConfigs();
-        if (epoch != _epoch || _core.closed) return;
+        if (!_attached(epoch)) return;
+        final RuntimeSnapshot live;
+        try {
+          live = await api.control.snapshot(revision: next);
+        } on ApiException {
+          // The PATCH was acknowledged. A failed GET, even a 4xx, must not
+          // leave the previous revision writable.
+          if (_attached(epoch)) _failed();
+          rethrow;
+        }
+        if (!_attached(epoch)) return;
         if (!_profiles.advanceRevision(revision, next)) {
           throw ApiException('服务器配置已更改', statusCode: 409);
         }
-        applyLive(live);
+        _accept(live);
       });
     } catch (error) {
-      if (epoch != _epoch || _core.closed) return;
-      if (error is ApiException && error.statusCode == 401) {
-        _core.authenticationExpired();
-        return;
-      }
-      if (error is ApiException && error.statusCode == 409) {
-        await sync(afterConflict: true);
-      }
-      if (epoch == _epoch && !_core.needsLogin) onError(error.toString());
+      if (_attached(epoch)) onError(error.toString());
     }
   }
 
   Future<String> commit(ProfileChange change, String Function() payload) async {
     final epoch = _epoch;
-    try {
-      final revision = await _core.editWebRuntime((api) async {
-        if (epoch != _epoch) throw CoreStopped('服务已断开');
-        if (!change.apply) return api.putProfile(change, null);
-        final live = await api.getConfigs();
-        if (_core.closed || _core.needsLogin || epoch != _epoch) {
-          throw CoreStopped('服务未连接，配置未保存');
-        }
-        applyLive(live);
-        return api.putProfile(change, payload());
-      });
-      if (epoch != _epoch) throw CoreException('服务已重连，请确认当前配置');
-      return revision;
-    } on ApiException catch (error) {
-      if (error.statusCode == 409 && epoch == _epoch) {
-        unawaited(sync(afterConflict: true));
-      }
-      rethrow;
-    }
+    final revision = await _edit(epoch, (api) async {
+      if (!change.apply) return api.putProfile(change, null);
+      final live = await api.control.snapshot(revision: change.revision);
+      if (!_attached(epoch)) throw CoreStopped('服务未连接，配置未保存');
+      _accept(live);
+      return api.putProfile(change, payload());
+    }, holdsProfileLock: true);
+    if (!_attached(epoch)) throw CoreException('服务已重连，请确认当前配置');
+    return revision;
   }
 }

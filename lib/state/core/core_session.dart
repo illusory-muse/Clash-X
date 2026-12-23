@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../client/runtime_snapshot.dart';
+import '../../models/models.dart';
 import '../../services/mihomo_api.dart';
 import '../../models/profile_catalog.dart';
 
@@ -76,12 +78,46 @@ abstract class CoreSession {
   Future<void> stop({required bool fast});
 }
 
-/// Only local sessions accept unversioned runtime commands. Hosted writes
-/// always require the server's catalog revision.
+/// Local writes use the desktop command sequence or an Android service lease.
 abstract class LocalCoreSession extends CoreSession {
   LocalCoreSession(super.api, {super.mixedPort, super.configuredMixedPort});
 
-  Future<void> setMode(String mode) => api.patchConfigs({'mode': mode});
+  RuntimeRouting? _routing;
+  RuntimeRouting? get routing => _routing;
+
+  // An observation belongs to this session and loses to a newer read or
+  // mutation. It never writes launch preferences.
+  int _observation = 0;
+  void invalidateObservation() => _observation++;
+
+  @protected
+  void acceptRouting(RuntimeSnapshot state) {
+    _routing = (mode: state.mode, tunEnabled: state.tunEnabled);
+  }
+
+  RuntimeHost get host => RuntimeHost.desktop;
+
+  Future<RuntimeSnapshot?> observe() async {
+    final revision = ++_observation;
+    final RuntimeSnapshot state;
+    try {
+      state = await api.control.snapshot(host: host);
+    } on ApiException {
+      if (closed || revision != _observation) return null;
+      rethrow;
+    }
+    if (closed || revision != _observation) return null;
+    acceptRouting(state);
+    return state;
+  }
+
+  Future<void> setMode(String mode) async {
+    await changeMode(mode);
+    _routing = (mode: mode, tunEnabled: _routing?.tunEnabled ?? false);
+  }
+
+  @protected
+  Future<void> changeMode(String mode) => api.control.setMode(mode);
 }
 
 class WebCoreSession extends CoreSession {

@@ -15,17 +15,23 @@ class _DesktopControls extends StatelessWidget {
           title: '虚拟网卡',
           detail: '代理全部流量',
           value: c.tunActive,
-          onChanged: c.masterBusy || c.webReadOnly ? null : c.setTun,
+          onChanged: c.masterBusy || c.routingReadOnly ? null : c.setTun,
         ),
         Opacity(
           opacity: supported ? 1 : 0.72,
           child: _SwitchCard(
             icon: LucideIcons.laptop,
             title: '系统代理',
-            detail: supported ? '127.0.0.1:${c.mixedPort}' : '仅在桌面客户端可用',
-            mono: supported,
+            detail: c.proxyRestoreRequired
+                ? '待还原'
+                : supported
+                ? '127.0.0.1:${c.mixedPort}'
+                : '仅在桌面客户端可用',
+            mono: supported && !c.proxyRestoreRequired,
             value: c.systemProxyActive,
-            onChanged: supported && !c.masterBusy ? c.setSystemProxy : null,
+            onChanged: supported && !c.masterBusy && !c.proxyRestoreRequired
+                ? c.setSystemProxy
+                : null,
           ),
         ),
         const _ModeCard(),
@@ -132,7 +138,7 @@ class _ModeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
-    final mode = c.settings.mode;
+    final mode = c.routingMode;
 
     if (mobileBento) {
       return GlassCard(
@@ -158,7 +164,7 @@ class _ModeCard extends StatelessWidget {
                   child: _ModeRow(
                     label: m.label,
                     selected: mode == m.value,
-                    onTap: c.webReadOnly ? null : () => c.setMode(m.value),
+                    onTap: c.routingReadOnly ? null : () => c.setMode(m.value),
                   ),
                 ),
               ),
@@ -177,7 +183,7 @@ class _ModeCard extends StatelessWidget {
             style: context.text(size: 13, weight: FontWeight.w600, height: 1.5),
           ),
           IgnorePointer(
-            ignoring: c.webReadOnly,
+            ignoring: c.routingReadOnly,
             child: AppleSegmented<String>(
               items: _modes,
               value: mode,

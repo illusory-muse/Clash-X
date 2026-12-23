@@ -3,6 +3,7 @@ package cxcore
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"github.com/metacubex/mihomo/listener"
 	"github.com/sirupsen/logrus"
 
+	"clashx/core/internal/application"
 	"clashx/core/internal/netrefresh"
 )
 
@@ -35,6 +37,8 @@ type controller struct {
 	stopNetworkEvents func()
 	web               *WebProfiles
 	runtime           runtimeState
+	control           application.Control
+	probes            delayProbes
 	mobile            bool
 }
 
@@ -120,7 +124,8 @@ func startCore(cfg *config.Config, mobile bool, networkHook func(), web *WebProf
 	}
 	ctrl := &controller{
 		web: web, mobile: mobile, runtime: runtimeState{active: cfg},
-		done: make(chan struct{}),
+		control: application.Control{SessionID: rand.Text()},
+		done:    make(chan struct{}),
 	}
 	err = ctrl.runtime.applyConfig(cfg)
 	// A Web host with no TUN device must still expose the console for repair.
@@ -179,6 +184,7 @@ func stopController() {
 	if currentController == nil {
 		return
 	}
+	currentController.probes.interrupt()
 	if currentController.stopNetworkEvents != nil {
 		currentController.stopNetworkEvents()
 		currentController.stopNetworkEvents = nil

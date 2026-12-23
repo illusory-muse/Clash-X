@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/metacubex/mihomo/constant"
+
+	"clashx/core/internal/profiles"
 )
 
 func TestDesktopReloadDoesNotPersistPayloads(t *testing.T) {
@@ -49,7 +51,7 @@ func TestCatalogPublishFailureRestoresLivePatchAndGroups(t *testing.T) {
 	}
 	s := WebProfiles{home: constant.Path.HomeDir()}
 	s.state.Revision = "0"
-	next := profileState{profileCatalog: profileCatalog{Revision: "next"}, Runtime: "mode: direct\nrules: ['MATCH,DIRECT']"}
+	next := profiles.State{Catalog: profiles.Catalog{Revision: "next"}, Runtime: "mode: direct\nrules: ['MATCH,DIRECT']"}
 	cfg, err := parseRuntime([]byte(next.Runtime))
 	if err != nil {
 		t.Fatal(err)

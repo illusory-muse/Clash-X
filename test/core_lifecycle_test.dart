@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:clashx/client/control_client.dart';
+import 'package:clashx/client/runtime_snapshot.dart';
 import 'package:clashx/models/models.dart';
 import 'package:clashx/models/profile_catalog.dart';
 import 'package:clashx/services/android_vpn.dart' show AndroidRuntime;
@@ -20,6 +22,7 @@ import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/shells/web_shell.dart';
 import 'package:clashx/ui/views/logs_view.dart';
+import 'package:clashx/ui/views/control_view.dart';
 import 'package:clashx/ui/views/profiles/profile_dialog.dart';
 import 'package:clashx/ui/views/proxies_view.dart';
 import 'package:clashx/ui/widgets/buttons.dart';
@@ -71,6 +74,32 @@ class _Storage extends MemoryStore {
   }
 }
 
+class _AmbiguousStore extends MemoryStore {
+  int loads = 0;
+  bool unavailable = true;
+  String? durable;
+
+  @override
+  Future<void> load() async {
+    loads++;
+    if (unavailable) throw StateError('storage unavailable');
+    profileSnapshot = durable;
+  }
+
+  @override
+  Future<void> replaceProfiles(
+    String snapshot, [
+    PublishStagedProfile? publish,
+  ]) async {
+    await publish!(
+      StagedProfile('candidate', () async {
+        durable = snapshot;
+        throw ProfilePublicationUncertain();
+      }),
+    );
+  }
+}
+
 class _Api extends MihomoApi {
   _Api() : super(baseUrl: 'http://127.0.0.1:5555', secret: '');
 
@@ -84,11 +113,46 @@ class _Api extends MihomoApi {
   Future<void> Function(Map<String, dynamic>) patch = (_) async {};
   Future<void> Function(String) put = (_) async {};
 
-  @override
-  Future<Map<String, dynamic>> getConfigs() => configs();
+  var host = RuntimeHost.desktop;
+  var sequence = 0;
+  String? observedRevision;
+  bool recoveryRequired = false;
 
   @override
-  Future<void> patchConfigs(Map<String, dynamic> data) => patch(data);
+  Future<RuntimeSnapshot> getSnapshot() async {
+    final revision = observedRevision ?? catalog.revision;
+    final state = await configs();
+    return RuntimeSnapshot(
+      host: host,
+      recoveryRequired: recoveryRequired,
+      version: (sessionId: 'test', sequence: sequence),
+      revision: revision,
+      mode: state['mode'] as String? ?? 'rule',
+      mixedPort: (state['mixed-port'] ?? info['mixedPort'] ?? 7890) as int,
+      tunEnabled: state['tun']?['enable'] == true,
+      unifiedDelay: state['unified-delay'] == true,
+      lanIps: (info['lanIps'] as List?)?.cast<String>() ?? const [],
+    );
+  }
+
+  @override
+  Future<ControlState> sendCommand(Map<String, dynamic> data) async {
+    if (data['sessionId'] != 'test' || data['expectedSequence'] != sequence) {
+      throw StateError('command targeted a stale session or sequence');
+    }
+    if (data['payload'] case String yaml) {
+      await put(yaml);
+    } else {
+      await patch({'mode': data['mode']});
+    }
+    return (
+      version: (sessionId: 'test', sequence: ++sequence),
+      lastOperation: (
+        id: data['id'] as String,
+        outcome: CommandOutcome.applied,
+      ),
+    );
+  }
 
   ProfileCatalog catalog = const ProfileCatalog(
     revision: '0',
@@ -128,9 +192,6 @@ class _Api extends MihomoApi {
   }
 
   @override
-  Future<void> putConfigsPayload(String payload) => put(payload);
-
-  @override
   Future<String> patchRuntime(
     Map<String, dynamic> data, {
     required String revision,
@@ -149,9 +210,6 @@ class _Api extends MihomoApi {
 
   Map<String, dynamic> info = {};
   int exitChecks = 0;
-
-  @override
-  Future<Map<String, dynamic>> getCxInfo() async => info;
 
   final proxies = <String, dynamic>{};
   final connections = <String, dynamic>{};
@@ -273,7 +331,9 @@ class _Launcher implements CoreLauncher {
     required bool elevated,
   }) async {
     elevations.add(elevated);
-    return sessions[attempts - 1];
+    final session = sessions[attempts - 1];
+    (session.api as _Api).host = RuntimeHost.values.byName(target.name);
+    return session;
   }
 }
 
@@ -282,6 +342,7 @@ AppController _webController(
   MemoryStore? storage,
   _Streams? streams,
 }) {
+  api.host = RuntimeHost.web;
   final controller = AppController(
     target: CoreTarget.web,
     launcher: _Launcher([WebCoreSession(api)]),
@@ -780,6 +841,240 @@ void main() {
     },
   );
 
+  testWidgets('an unconfirmed desktop rollback retires the original session', (
+    tester,
+  ) async {
+    final writes = <String>[];
+    final api = _Api()
+      ..put = (yaml) async {
+        writes.add(yaml);
+        if (yaml == 'old') throw ApiException('rejected', statusCode: 400);
+      };
+    final first = _Session(api: api);
+    final replacement = _Session();
+    final h = _Harness(CoreTarget.desktop, [first, replacement]);
+    await h.core.start();
+    final command = h.core.applyProfile(
+      null,
+      ProfileTransaction(
+        candidate: () => 'new',
+        previous: () => 'old',
+        commit: ([publish]) => publish!(
+          StagedProfile(
+            'test-catalog',
+            () async => throw StateError('disk full'),
+          ),
+        ),
+      ),
+    );
+    await expectLater(command, throwsA(isA<RuntimeUncertain>()));
+    expect(first.stops, 1);
+    expect(h.core.running, isFalse);
+    expect(writes, ['new', 'old']);
+    await tester.pump(const Duration(seconds: 2));
+    expect(h.core.api, same(replacement.api));
+    await h.core.shutdown();
+  });
+
+  testWidgets(
+    'unknown disk outcome stops automatic recovery until fresh load',
+    (tester) async {
+      final first = _Session();
+      final launcher = _Launcher([first, _Session()]);
+      final store = _AmbiguousStore();
+      final c = AppController(
+        storage: store,
+        launcher: launcher,
+        target: CoreTarget.desktop,
+        streams: _Streams(),
+      );
+      addTearDown(c.dispose);
+      await c.startLocal();
+      await expectLater(
+        c.addLocalProfile(name: 'New', content: 'rules: []'),
+        throwsA(isA<ProfilePublicationUncertain>()),
+      );
+      await tester.pump(const Duration(minutes: 2));
+      expect(first.stops, 1);
+      expect(c.activeProfileOrNull, isNull);
+      expect(c.reloadRequired, isTrue);
+      expect(c.recoveryNotice?.action, '重新加载');
+      expect(launcher.attempts, 1);
+      await c.reconnect();
+      await tester.pump(const Duration(minutes: 2));
+      expect(store.loads, 1);
+      expect(launcher.attempts, 1);
+      expect(c.running, isFalse);
+      store.unavailable = false;
+      await c.recoveryNotice!.retry();
+      expect(store.loads, 2);
+      expect(c.activeProfileOrNull?.name, 'New');
+      expect(launcher.attempts, 2);
+      expect(c.running, isTrue);
+      expect(c.reloadRequired, isFalse);
+      await c.shutdown();
+    },
+  );
+
+  for (final reason in ['write', 'process exit', 'snapshot']) {
+    testWidgets(
+      'proxy restore must finish before closing a session after $reason',
+      (tester) async {
+        final api = _Api()..patch = (_) async => throw ApiException.timeout();
+        final first = _Session(api: api);
+        final next = _Session();
+        final h = _Harness(CoreTarget.desktop, [first, next]);
+        await h.core.start();
+        await h.core.setSystemProxy(true);
+        expect(h.core.systemProxyActive, isTrue);
+        h.failRestore = true;
+        if (reason == 'write') {
+          await h.core.setMode('global');
+        } else if (reason == 'snapshot') {
+          api.recoveryRequired = true;
+          await expectLater(
+            h.core.observeLocal(),
+            throwsA(isA<RuntimeUncertain>()),
+          );
+        } else {
+          first.exit();
+        }
+        await tester.pump(const Duration(minutes: 1));
+        expect(h.core.phase, CorePhase.cleanupPending);
+        expect(h.core.api, isNull);
+        expect(h.core.systemProxyActive, isFalse);
+        expect(h.core.proxyRestoreRequired, isTrue);
+        expect(h.core.systemProxyMayBeActive, isTrue);
+        expect(h.store.value.proxyEnabled, isTrue);
+        expect(first.stops, 0);
+        expect(first.closed, isFalse);
+        expect(h.launcher.attempts, 1);
+        await h.core.setMode('direct');
+        expect(h.store.value.mode, 'rule');
+        await h.core.start();
+        expect(first.stops, 0);
+        expect(h.launcher.attempts, 1);
+        await expectLater(h.core.shutdown(), throwsStateError);
+        expect(first.stops, 0);
+        h.failRestore = false;
+        if (reason == 'write') {
+          await h.core.start();
+          expect(h.core.api, same(next.api));
+          expect(h.core.systemProxyActive, isTrue);
+        } else {
+          await h.core.stop();
+          expect(h.store.value.proxyEnabled, isFalse);
+          expect(h.core.cleanupPending, isFalse);
+          expect(h.core.running, isFalse);
+        }
+        expect(first.stops, 1);
+        expect(h.core.proxyRestoreRequired, isFalse);
+        await h.core.shutdown();
+      },
+    );
+  }
+
+  testWidgets('a partial OS write offers cleanup without claiming takeover', (
+    tester,
+  ) async {
+    final first = _Session();
+    final api = first.api as _Api;
+    bool refuse = true;
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([first]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+      writeProxy:
+          ({
+            required enable,
+            required host,
+            required port,
+            fast = false,
+          }) async {
+            if (refuse) throw StateError('OS write rejected');
+          },
+    );
+    addTearDown(c.dispose);
+    await c.startLocal();
+    await tester.pump();
+    await c.setSystemProxy(true);
+    expect(c.running, isTrue);
+    expect(c.systemProxyActive, isFalse);
+    expect(c.systemProxyMayBeActive, isTrue);
+    expect(c.proxyMasterOn, isFalse);
+    expect(c.exitIpInfo, isNull);
+    await expectLater(
+      c.addLocalProfile(
+        name: 'LAN only',
+        content: 'allow-lan: true\nbind-address: 192.0.2.17\nrules: []',
+      ),
+      throwsA(isA<CoreException>()),
+    );
+    expect(api.sequence, 0);
+    expect(c.profiles, isEmpty);
+    final probes = api.exitChecks;
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.exitChecks, probes);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildCxTheme(dark: false),
+        home: AppScope(
+          controller: c,
+          child: Material(child: ControlView(controller: c, isMobile: false)),
+        ),
+      ),
+    );
+    expect(find.text('还原代理'), findsOneWidget);
+    expect(find.text('内核未运行'), findsNothing);
+    refuse = false;
+    await tester.tap(find.text('还原代理'));
+    await tester.pump();
+    expect(c.systemProxyMayBeActive, isFalse);
+    expect(c.recoveryNotice, isNull);
+    expect(c.running, isTrue);
+    expect(first.stops, 0);
+    await c.shutdown();
+  });
+
+  testWidgets('stop cancels recovery after an ambiguous mode change', (
+    tester,
+  ) async {
+    final api = _Api()..patch = (_) async => throw ApiException.timeout();
+    final first = _Session(api: api);
+    final h = _Harness(CoreTarget.desktop, [first]);
+    await h.core.start();
+    await h.core.setMode('global');
+    expect(h.store.value.mode, 'rule');
+    expect(h.core.running, isFalse);
+    await h.core.stop();
+    await tester.pump(const Duration(seconds: 10));
+    expect(h.launcher.attempts, 1);
+    expect(first.stops, 1);
+  });
+
+  testWidgets(
+    'an unresolved command cannot turn a queued apply into an offline save',
+    (tester) async {
+      final api = _Api()..patch = (_) async => throw ApiException.timeout();
+      final h = _Harness(CoreTarget.desktop, [_Session(api: api)]);
+      await h.core.start();
+      final mode = h.core.setMode('direct');
+      final queued = h.core.applyProfile(
+        null,
+        ProfileTransaction(
+          candidate: () => fail('obsolete profile reached the runtime'),
+          previous: () => fail('no rollback is needed'),
+          commit: ([publish]) async => fail('obsolete profile saved offline'),
+        ),
+      );
+      await expectLater(queued, throwsA(isA<CoreStopped>()));
+      await mode;
+      expect(h.core.running, isFalse);
+      await h.core.stop();
+    },
+  );
+
   testWidgets('quit cannot interrupt profile application or its rollback', (
     tester,
   ) async {
@@ -800,7 +1095,12 @@ void main() {
       ProfileTransaction(
         candidate: () => 'next',
         previous: () => 'old',
-        commit: ([publish]) async => throw StateError('disk full'),
+        commit: ([publish]) => publish!(
+          StagedProfile(
+            'test-catalog',
+            () async => throw StateError('disk full'),
+          ),
+        ),
       ),
     );
     await tester.pump();
@@ -840,7 +1140,8 @@ void main() {
         ProfileTransaction(
           candidate: () => 'next',
           previous: () => 'previous',
-          commit: ([publish]) => disk.future,
+          commit: ([publish]) =>
+              publish!(StagedProfile('test-catalog', () => disk.future)),
         ),
       );
       await tester.pump();
@@ -854,6 +1155,37 @@ void main() {
       expect(session.stops, 1);
       expect(h.core.closed, isTrue);
     },
+  );
+
+  testWidgets(
+    'an exit timeout reconciles a late OS release before the next power action',
+    (tester) async {
+      final live = _Session();
+      final h = _Harness(CoreTarget.desktop, [live]);
+      await h.core.start();
+      await h.core.setSystemProxy(true);
+      h.proxyRestore = Completer();
+      final failure = expectLater(
+        h.core.shutdown(),
+        throwsA(isA<TimeoutException>()),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      await failure;
+      expect(h.core.proxyRestoreRequired, isTrue);
+      expect(h.core.running, isTrue);
+      final notifications = h.phases.length;
+      h.proxyRestore!.complete();
+      await tester.pump();
+      expect(h.phases.length, greaterThan(notifications));
+      expect(h.core.proxyRestoreRequired, isFalse);
+      expect(h.core.systemProxyActive, isFalse);
+      expect(h.store.value.proxyEnabled, isTrue);
+      await h.core.toggleMaster();
+      expect(h.core.systemProxyActive, isTrue);
+      expect(h.writes.map((w) => w.enabled), [true, false, true]);
+      await h.core.shutdown();
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
   );
 
   testWidgets('proxy restoration is reversible and fences queued mutations', (
@@ -1060,6 +1392,94 @@ void main() {
     },
   );
 
+  for (final target in [CoreTarget.desktop, CoreTarget.web]) {
+    testWidgets(
+      '$target observes routing without changing launch preferences',
+      (tester) async {
+        final api = _Api()
+          ..configs = () async => {
+            'mode': 'global',
+            'tun': {'enable': true},
+          };
+        final storage = MemoryStore();
+        final c = target == CoreTarget.web
+            ? _webController(api, storage: storage)
+            : AppController(
+                target: target,
+                storage: storage,
+                streams: _Streams(),
+                launcher: _Launcher([_Session(api: api)]),
+              );
+        if (!c.isWeb) addTearDown(c.dispose);
+        c.profiles = [
+          Profile(
+            id: 'source',
+            name: 'Live',
+            rawYaml: 'rules: []',
+            updatedAt: DateTime(2026),
+          ),
+        ];
+        if (c.isWeb) {
+          api.catalog = ProfileCatalog(
+            revision: '0',
+            activeProfileId: 'source',
+            profiles: c.profiles,
+          );
+        }
+        await c.reconnect();
+        await tester.pump();
+        expect(c.routingMode, 'global');
+        expect(c.tunActive, isTrue);
+        expect(c.settings.mode, 'rule');
+        expect(c.settings.tunEnabled, isFalse);
+        expect(storage.settingsSnapshot, isNull);
+        c.previewProfile('source');
+        final yaml = tryParseYamlMap(c.editorSession!.initialText)!;
+        expect(yaml['mode'], 'global');
+        expect(yaml['tun']['enable'], isTrue);
+        c.toggleTheme();
+        await c.pendingSettings;
+        final saved = jsonDecode(storage.settingsSnapshot!);
+        expect(saved['darkMode'], isTrue);
+        expect(saved['mode'], 'rule');
+        expect(saved['tunEnabled'], isFalse);
+        await c.shutdown();
+      },
+    );
+  }
+
+  testWidgets(
+    'a stored takeover request cannot prove that traffic is proxied',
+    (tester) async {
+      final first = _Session();
+      final c = AppController(
+        target: CoreTarget.desktop,
+        launcher: _Launcher([first]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+        writeProxy:
+            ({
+              required enable,
+              required host,
+              required port,
+              fast = false,
+            }) async {},
+      )..settings = AppSettings(proxyEnabled: true, systemProxyEnabled: true);
+      addTearDown(c.dispose);
+      expect(c.proxyMasterOn, isFalse);
+      await c.startLocal();
+      expect(c.systemProxyActive, isTrue);
+      expect(c.proxyMasterOn, isTrue);
+      first.exit();
+      await tester.pump();
+      expect(c.proxyMasterOn, isFalse);
+      expect(c.systemProxyActive, isFalse);
+      expect(c.settings.proxyEnabled, isTrue);
+      expect(c.powerAction, '取消代理恢复');
+      await c.shutdown();
+    },
+  );
+
   testWidgets('an old bootstrap response cannot replace a queued mode change', (
     tester,
   ) async {
@@ -1070,8 +1490,9 @@ void main() {
     final api = session.api as _Api;
     final storage = MemoryStore();
     api.configs = () => read.future;
+    Map<String, dynamic>? submitted;
     api.patch = (data) {
-      expect(data, {'mode': 'direct'});
+      submitted = data;
       return write.future;
     };
     final c = AppController(
@@ -1089,8 +1510,10 @@ void main() {
     await tester.pump();
     read.complete({'mode': 'rule'});
     await tester.pump();
+    expect(submitted, {'mode': 'direct'});
     write.complete();
     await change;
+    expect(c.routingMode, 'direct');
     expect(c.settings.mode, 'direct');
     expect(jsonDecode(storage.settingsSnapshot!)['mode'], 'direct');
     await c.shutdown();
@@ -1114,7 +1537,7 @@ void main() {
     final restored = SettingsStore(storage)..load();
     expect(restored.value.darkMode, isTrue);
     expect(restored.value.mode, 'rule');
-    expect(c.settings.mode, 'rule');
+    expect(c.routingMode, 'rule');
     expect(c.toastNotifier.value!.message, 'mode rejected');
     await c.shutdown();
   });
@@ -1144,7 +1567,7 @@ void main() {
         'tun': {'enable': false},
       });
       await tester.pump();
-      expect(c.settings.mode, 'global');
+      expect(c.routingMode, 'global');
       expect(c.mixedPort, 7880);
       expect(c.tunActive, isTrue);
       await c.addLocalProfile(name: 'test', content: 'rules: []');
@@ -1361,6 +1784,71 @@ void main() {
         c.saveProfile(profileId: 'server', rawYaml: 'rules: []'),
         throwsA(isA<CoreException>()),
       );
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'Web publishes the new profile before reading its effective settings',
+    (tester) async {
+      final api = _Api();
+      api.configs = () async => {'unified-delay': api.catalog.revision == '1'};
+      final c = _webController(api);
+      await c.connectWeb();
+      await tester.pump();
+      expect(c.unifiedDelay, isFalse);
+      await c.addLocalProfile(name: 'first', content: 'rules: []');
+      await tester.pump();
+      expect(api.writes, hasLength(1));
+      expect(c.unifiedDelay, isTrue);
+      expect(c.webReadOnly, isFalse);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'a failed first Web snapshot retries even on an unchanged catalog',
+    (tester) async {
+      final api = _Api()..configs = () async => throw ApiException.timeout();
+      final c = _webController(api);
+      await c.connectWeb();
+      await tester.pump();
+      expect(c.webReadOnly, isTrue);
+      await c.setMode('direct');
+      expect(api.catalog.revision, '0');
+      api.configs = () async => {'mode': 'global'};
+      await tester.pump(const Duration(seconds: 4));
+      expect(c.webReadOnly, isFalse);
+      expect(c.routingMode, 'global');
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'Web ignores mixed revisions and resynchronizes on the next poll',
+    (tester) async {
+      final api = _Api();
+      final c = _webController(api);
+      await c.connectWeb();
+      await tester.pump();
+      api.catalog = const ProfileCatalog(
+        revision: '1',
+        activeProfileId: '',
+        profiles: [],
+      );
+      api.observedRevision = '2';
+      api.configs = () async => {'mode': 'direct'};
+      await tester.pump(const Duration(seconds: 4));
+      expect(c.routingMode, 'rule');
+      expect(c.webReadOnly, isTrue);
+      api.catalog = const ProfileCatalog(
+        revision: '2',
+        activeProfileId: '',
+        profiles: [],
+      );
+      await tester.pump(const Duration(seconds: 4));
+      expect(c.webReadOnly, isFalse);
+      expect(c.routingMode, 'direct');
       await c.shutdown();
     },
   );
@@ -2274,7 +2762,7 @@ void main() {
       await Future.wait([handshake, rejected]);
       expect(c.running, isTrue);
       expect(api.catalog.revision, '0');
-      expect(c.settings.mode, 'rule');
+      expect(c.routingMode, 'rule');
       await c.shutdown();
     },
   );
@@ -2302,7 +2790,7 @@ void main() {
       await saving;
       await tester.pump(const Duration(minutes: 2));
       expect(probes, 1);
-      expect(c.settings.mode, 'global');
+      expect(c.routingMode, 'global');
       c.setForeground(true);
       await tester.pump();
       expect(probes, 2);
@@ -2348,7 +2836,7 @@ void main() {
       );
       await tester.pump();
       expect(c.activeProfileId, 'fresh');
-      expect(c.settings.mode, 'global');
+      expect(c.routingMode, 'global');
       expect(c.tunActive, isTrue);
       await c.saveProfile(profileId: 'fresh', name: 'Edited');
       expect(api.writes.single.revision, '2');
@@ -2376,7 +2864,7 @@ void main() {
       api.pendingPoll = null;
       old.complete(null);
       await tester.pump();
-      expect(c.settings.mode, 'direct');
+      expect(c.routingMode, 'direct');
       expect(api.catalog.revision, '1');
       await c.shutdown();
     },
@@ -2392,13 +2880,13 @@ void main() {
       api.configs = () async => throw ApiException.timeout();
       await c.setMode('global');
       expect(api.catalog.revision, '1');
-      expect(c.settings.mode, 'rule');
+      expect(c.routingMode, 'rule');
       api.configs = () async => {
         'mode': 'global',
         'tun': {'enable': true},
       };
       await tester.pump(const Duration(seconds: 4));
-      expect(c.settings.mode, 'global');
+      expect(c.routingMode, 'global');
       expect(c.tunActive, isTrue);
       api.catalog = const ProfileCatalog(
         revision: '2',
@@ -2410,7 +2898,7 @@ void main() {
         'tun': {'enable': false},
       };
       await c.setTun(false);
-      expect(c.settings.mode, 'direct');
+      expect(c.routingMode, 'direct');
       expect(c.tunActive, isFalse);
       expect(api.catalog.revision, '2');
       await c.shutdown();
@@ -2469,6 +2957,45 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a damaged catalog cannot prevent recovery of an earlier OS lease',
+    (tester) async {
+      final launcher = _Launcher([]);
+      final store = MemoryStore()..profileSnapshot = 'corrupt';
+      var checks = 0;
+      var denied = true;
+      final c = AppController(
+        target: CoreTarget.desktop,
+        launcher: launcher,
+        storage: store,
+        streams: _Streams(),
+        writeProxy:
+            ({
+              required enable,
+              required host,
+              required port,
+              fast = false,
+            }) async {
+              expectSync(enable, isFalse);
+              checks++;
+              if (denied) throw StateError('permission denied');
+            },
+      );
+      addTearDown(c.dispose);
+      await c.initialize();
+      expect(c.initializationError, contains('系统代理'));
+      expect(c.proxyRestoreRequired, isTrue);
+      denied = false;
+      await c.initialize();
+      expect(checks, 2);
+      expect(c.initializationError, contains('配置库'));
+      expect(c.systemProxyMayBeActive, isFalse);
+      expect(launcher.attempts, 0);
+      expect(store.profileSnapshot, 'corrupt');
+      await c.shutdown();
+    },
+  );
+
   group('Android', () {
     const channel = MethodChannel('com.clashx/native');
     final messenger =
@@ -2510,7 +3037,7 @@ void main() {
             nativeYaml = call.arguments['yaml'] as String;
             return true;
           case 'setMode':
-            expect(call.arguments.containsKey('yaml'), isFalse);
+            expectSync(call.arguments.containsKey('yaml'), isFalse);
             await modeCommand(call.arguments['mode'] as String);
             return true;
           case 'applyConfig':
@@ -2569,6 +3096,37 @@ void main() {
           initial: AndroidRuntime('mode: rule', null),
           settings: settings,
         );
+
+    testWidgets(
+      'an attached VPN reuses verified routing before the first profile write',
+      (tester) async {
+        started = vpn = true;
+        final api = _Api()..configs = () async => {'mode': 'direct'};
+        final settings = AppSettings();
+        final native = AndroidCoreSession(
+          api,
+          mixedPort: 7890,
+          lease: 'test-lease',
+          settings: settings,
+        );
+        final c = AppController(
+          target: CoreTarget.android,
+          launcher: _Launcher([native]),
+          storage: MemoryStore(),
+          streams: _Streams(),
+        )..settings = settings;
+        addTearDown(c.dispose);
+        c.setForeground(false);
+        await c.reconnect();
+        expect(c.proxyMasterOn, isTrue);
+        expect(c.routingMode, 'direct');
+        expect(settings.mode, 'rule');
+        await c.addLocalProfile(name: 'New', content: 'rules: []');
+        expect(tryParseYamlMap(nativeYaml)!['mode'], 'direct');
+        expect(settings.mode, 'rule');
+        await c.shutdown();
+      },
+    );
 
     testWidgets('two controller timeouts must not stop an active VPN', (
       tester,
@@ -2711,6 +3269,8 @@ void main() {
         expect(calls, isNot(contains('stopVpn')));
         expect(c.settings.proxyEnabled, isTrue);
         expect(c.coreError, 'controller failed');
+        expect(c.recoveryNotice?.title, 'VPN 状态待确认');
+        expect(c.powerAction, '重新连接并开启 VPN');
         expect(started, isTrue);
         expect(c.proxyMasterOn, isFalse);
         await c.togglePower();
@@ -2738,7 +3298,7 @@ void main() {
             candidate: () => yaml,
             previous: () => committed,
             commit: ([publish]) async {
-              await publish!('test-catalog');
+              await publish!(const StagedProfile.service('test-catalog'));
               committed = yaml;
             },
           ),
@@ -2809,7 +3369,10 @@ void main() {
       () async {
         const previous = 'mode: rule\nrules: ["MATCH,DIRECT"]';
         final settings = AppSettings();
-        final api = _Api();
+        final api = _Api()
+          ..configs = () async => {
+            'mode': tryParseYamlMap(nativeYaml)?['mode'],
+          };
         final native = AndroidCoreSession(
           api,
           mixedPort: 7890,
@@ -2866,9 +3429,74 @@ void main() {
             throw PlatformException(code: 'mode', message: 'rejected');
         await c.setMode('rule');
         expect(nativeYaml, finalYaml);
+        expect(c.routingMode, 'global');
         expect(c.settings.mode, 'global');
 
         await c.shutdown();
+      },
+    );
+
+    testWidgets(
+      'a lost Android mode result is checked after the native queue drains',
+      (tester) async {
+        final settings = AppSettings();
+        final api = _Api()
+          ..configs = () async => {
+            'mode': tryParseYamlMap(nativeYaml)?['mode'],
+          };
+        final store = MemoryStore();
+        final c = AppController(
+          target: CoreTarget.android,
+          launcher: _Launcher([session(api, settings)]),
+          storage: store,
+          streams: _Streams(),
+        )..settings = settings;
+        addTearDown(c.dispose);
+        await c.reconnect();
+        await tester.pump();
+        calls.clear();
+        final pending = Completer<void>();
+        modeCommand = (mode) async {
+          nativeYaml = 'mode: $mode';
+          await pending.future;
+          throw PlatformException(code: 'lost_reply');
+        };
+        final changing = c.setMode('direct');
+        await tester.pump();
+        await c.fetchConfigs();
+        expect(c.routingMode, 'rule');
+        expect(settings.mode, 'rule');
+        pending.complete();
+        await changing;
+        expect(calls, ['setMode', 'getVpnState']);
+        expect(c.routingMode, 'direct');
+        expect(settings.mode, 'direct');
+        expect(jsonDecode(store.settingsSnapshot!)['mode'], 'direct');
+        await c.shutdown();
+      },
+    );
+
+    testWidgets(
+      'a failed mode readback cancels old writes but allows native reattachment',
+      (tester) async {
+        final settings = AppSettings();
+        final old = session(_Api(), settings);
+        final next = session(_Api(), settings);
+        final h = _Harness(CoreTarget.android, [old, next]);
+        h.store.value = settings;
+        await h.core.start();
+        modeCommand = (_) async {
+          started = false;
+          throw PlatformException(code: 'lost_reply');
+        };
+        await Future.wait([h.core.setMode('direct'), h.core.setMode('global')]);
+        expect(h.core.running, isFalse);
+        expect(settings.mode, 'rule');
+        expect(calls.where((m) => m == 'setMode'), hasLength(1));
+        await tester.pump(const Duration(seconds: 2));
+        expect(h.core.api, same(next.api));
+        expect(h.launcher.attempts, 2);
+        await h.core.shutdown();
       },
     );
 

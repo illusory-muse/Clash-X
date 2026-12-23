@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../client/runtime_snapshot.dart';
 import '../models/models.dart';
 import '../models/profile_catalog.dart';
 import '../services/android_vpn.dart';
@@ -26,6 +27,13 @@ import 'features/proxy_store.dart';
 import 'features/traffic_store.dart';
 import 'features/session_telemetry.dart';
 import 'features/web_runtime.dart';
+
+typedef RecoveryNotice = ({
+  String title,
+  String message,
+  String action,
+  Future<void> Function() retry,
+});
 
 class ToastData {
   ToastData(this.message, this.id);
@@ -67,6 +75,7 @@ class AppController extends ChangeNotifier {
       profile: () => activeProfileOrNull,
       onChanged: _coreChanged,
       onWebProfiles: installWebProfiles,
+      reloadProfiles: _reloadProfiles,
       onDiagnostic: logs.addSystem,
       onError: showToast,
       launcher: launcher,
@@ -74,14 +83,14 @@ class AppController extends ChangeNotifier {
     );
     _exitMonitor = ExitIpMonitor(
       apiProvider: () => _api,
-      canProbe: () => running && !_closed && _visible,
+      canProbe: () => canCheckExit && !_closed && _visible,
       probeDirect: () => _exitProbeDirect,
       onChanged: _publish,
       onToast: showToast,
     );
     _proxyStore = ProxyStore(
       apiProvider: () => _core.phase == CorePhase.running ? _visibleApi : null,
-      modeProvider: () => settings.mode,
+      modeProvider: () => routingMode,
       activeProfile: () => activeProfileOrNull,
       onChanged: _publish,
       onToast: showToast,
@@ -96,6 +105,11 @@ class AppController extends ChangeNotifier {
       storage: _storage,
       applyActiveProfile: applyActiveProfile,
       commitRemote: isWeb ? commitWebProfile : null,
+      onRemoteApplied: () {
+        if (_api == null || _closed) return;
+        _web.profileApplied();
+        unawaited(_refreshWebState(true));
+      },
       onUnauthorized: _core.authenticationExpired,
       onChanged: _publish,
       onToast: showToast,
@@ -105,6 +119,7 @@ class AppController extends ChangeNotifier {
         core: _core,
         profiles: _profiles,
         applyLive: _applyWebState,
+        onUnavailable: _publish,
         onCatalogChanged: _refreshWebState,
         onError: showToast,
         diagnostic: logs.addSystem,
@@ -215,15 +230,18 @@ class AppController extends ChangeNotifier {
   bool get webNeedsLogin => _core.needsLogin;
   bool get webReconnecting => _core.reconnecting;
   bool get hasRuntimeSnapshot => !webNeedsLogin && (running || webReconnecting);
-  bool get webReadOnly => isWeb && (!running || webNeedsLogin || !_visible);
+  bool get webSnapshotUnavailable => isWeb && _web.snapshotUnavailable;
+  bool get webReadOnly =>
+      isWeb &&
+      (!running || webNeedsLogin || !_visible || webSnapshotUnavailable);
   bool get running => _core.running;
   bool get connecting => _core.busy;
   String? get coreError => _core.error;
   String? _webVersion;
   String get coreVersion => isWeb ? _webVersion ?? '' : _core.version;
-  int _webMixedPort = defaultMixedPort;
+  RuntimeSnapshot? _webSnapshot;
   int get mixedPort => isWeb
-      ? _webMixedPort
+      ? _webSnapshot?.mixedPort ?? defaultMixedPort
       : _core.mixedPort ??
             runtimeMixedPort(activeProfileOrNull) ??
             defaultMixedPort;
@@ -272,9 +290,7 @@ class AppController extends ChangeNotifier {
   bool get _closed => _disposed || _core.closed;
   int _sessionId = 0;
   int _infoRevision = 0;
-  int _configRevision = 0;
   int? _networkRevision;
-  int _pendingModeChanges = 0;
 
   Profile get activeProfile => activeProfileOrNull!;
 
@@ -283,20 +299,62 @@ class AppController extends ChangeNotifier {
   // Show the last authorized snapshot even while the transport is reconnecting.
   bool get supportsProfiles => !isWeb || hasRuntimeSnapshot;
 
-  /// Master proxy switch. On desktop the core daemon keeps running regardless
-  /// of this switch; only traffic takeover (TUN / system proxy) is toggled.
-  bool get proxyMasterOn => isAndroid ? _core.vpnActive : settings.proxyEnabled;
+  RuntimeRouting? get _observedRouting {
+    if (!isWeb) return _core.localRouting;
+    final live = _webSnapshot;
+    return live == null ? null : (mode: live.mode, tunEnabled: live.tunEnabled);
+  }
+
+  RuntimeRouting get _routing => _observedRouting ?? settings.routing;
+  String get routingMode => _routing.mode;
   bool get tunActive =>
-      hasRuntimeSnapshot &&
-      settings.tunEnabled &&
-      (isWeb || settings.proxyEnabled);
-  bool get systemProxyActive =>
-      running &&
-      settings.proxyEnabled &&
-      settings.systemProxyEnabled &&
-      _core.systemProxyMayBeActive;
+      supportsTun && hasRuntimeSnapshot && _observedRouting?.tunEnabled == true;
+  bool get systemProxyActive => _core.systemProxyActive;
   bool get systemProxyMayBeActive => _core.systemProxyMayBeActive;
-  bool get masterBusy => _core.busy;
+  bool get proxyRestoreRequired => _core.proxyRestoreRequired;
+  bool get cleanupPending => _core.cleanupPending;
+  bool get proxyMasterOn =>
+      isAndroid ? _core.vpnActive : systemProxyActive || tunActive;
+  bool get reloadRequired => _core.reloadRequired;
+  bool get routingReadOnly => webReadOnly || cleanupPending || reloadRequired;
+  bool get masterBusy => _core.busy || cleanupPending || reloadRequired;
+  bool get canCheckExit => running && !proxyRestoreRequired && !cleanupPending;
+  bool get vpnUnconfirmed => isAndroid && !running && coreError != null;
+
+  String get powerAction {
+    if (isAndroid) {
+      if (vpnUnconfirmed) return '重新连接并开启 VPN';
+      return proxyMasterOn ? '断开 VPN' : '连接 VPN';
+    }
+    if (!_core.desktopMasterRequested) return '开启代理';
+    return running ? '关闭代理' : '取消代理恢复';
+  }
+
+  RecoveryNotice? get recoveryNotice {
+    if (connecting) return null;
+    if (proxyRestoreRequired) {
+      return (
+        title: '系统代理待还原',
+        message: '部分应用可能无法联网。请重试还原，若仍失败，请检查系统网络设置中的本地代理地址。',
+        action: '还原代理',
+        retry: running ? () => setSystemProxy(false) : stopLocal,
+      );
+    }
+    final message = coreError;
+    if (running || message == null) return null;
+    return (
+      title: cleanupPending
+          ? '内核退出待确认'
+          : reloadRequired
+          ? '配置库待核对'
+          : vpnUnconfirmed
+          ? 'VPN 状态待确认'
+          : '内核未运行',
+      message: message,
+      action: reloadRequired ? '重新加载' : '重试',
+      retry: reconnect,
+    );
+  }
 
   /// When the master proxy switch is off the system's real egress is direct,
   /// so exit detection should bypass the core's mixed proxy port.
@@ -343,6 +401,17 @@ class AppController extends ChangeNotifier {
   String? initializationError;
   bool _initializing = false;
 
+  Future<void> _reloadProfiles() async {
+    try {
+      await _storage.load().timeout(const Duration(seconds: 15));
+      if (_closed) return;
+      _profiles.load();
+      _proxyStore.clearGroups();
+    } catch (_) {
+      throw CoreException('无法重新读取配置库，请检查存储空间和访问权限后重试');
+    }
+  }
+
   Future<void> initialize() async {
     if (loaded || _initializing || _closed) return;
     _initializing = true;
@@ -351,6 +420,10 @@ class AppController extends ChangeNotifier {
       _publish();
     }
     try {
+      if (isDesktopNative) {
+        await _core.recoverDesktopProxy();
+        if (_closed) return;
+      }
       await _storage.load().timeout(const Duration(seconds: 15));
       if (_closed) return;
       _settings.load();
@@ -451,7 +524,7 @@ class AppController extends ChangeNotifier {
       _telemetry.stop();
       _exitMonitor.invalidate(keepResult: isWeb);
       _infoRevision++;
-      _configRevision++;
+
       connections.pause();
       _proxyStore.pause();
     } else if (_api case final api?) {
@@ -466,6 +539,7 @@ class AppController extends ChangeNotifier {
 
   void _coreChanged() {
     if (_closed) return;
+    if (proxyRestoreRequired) _exitMonitor.invalidate();
     final api = webNeedsLogin ? null : _core.api;
     if (_api != null && !identical(_api, api)) _stopSession();
     if (webNeedsLogin) {
@@ -496,7 +570,7 @@ class AppController extends ChangeNotifier {
   void _clearWebWorkspace() {
     _editor = null;
     _webVersion = null;
-    _webMixedPort = defaultMixedPort;
+    _webSnapshot = null;
     lanIp = '—';
     _unifiedDelay = false;
     _closeMobileSearch();
@@ -515,7 +589,6 @@ class AppController extends ChangeNotifier {
     final session = _sessionId;
     await Future.wait([
       fetchConfigs(silent: true),
-      _refreshInfo(),
       fetchProxies(silent: true),
       fetchConnections(silent: true),
     ]);
@@ -536,74 +609,40 @@ class AppController extends ChangeNotifier {
     _scheduleExitCheck();
   }
 
-  void _syncModeAndPort(Map<String, dynamic> configs, {bool syncMode = true}) {
-    final mode = configs['mode'];
-    if (syncMode &&
-        mode is String &&
-        routingModes.containsKey(mode) &&
-        settings.mode != mode) {
-      settings.mode = mode;
-      _proxyStore.syncActiveGroupForMode();
-    }
-    _syncMixedPort(configs['mixed-port']);
-    _unifiedDelay = configs['unified-delay'] == true;
-  }
-
-  void _syncMixedPort(Object? value) {
-    // On Web, zero means the shared server deliberately disabled this listener.
-    if (isWeb && value is int && value >= 0 && value <= 65535) {
-      _webMixedPort = value;
-    }
-  }
-
   Future<void> fetchConfigs({bool silent = false}) async {
-    final revision = ++_configRevision;
-    final api = _api;
-    if (api == null) return;
-    final wasMode = settings.mode;
-    final wasTun = settings.tunEnabled;
+    if (isWeb) return _web.refreshSnapshot(silent: silent);
+    if (_api == null) return;
+    final revision = ++_infoRevision;
+    final previous = routingMode;
     try {
-      final configs = await api.getConfigs();
-      if (revision != _configRevision || _closed || masterBusy) return;
-      _syncModeAndPort(configs, syncMode: _pendingModeChanges == 0);
-      if (!isAndroid) {
-        settings.tunEnabled = runtimeTunEnabled(configs) ?? settings.tunEnabled;
-      }
-      if (!isWeb &&
-          (wasMode != settings.mode || wasTun != settings.tunEnabled)) {
-        await _persistSettings();
-      }
+      final configs = await _core.observeLocal();
+      if (configs == null || revision != _infoRevision || _closed) return;
+      if (previous != routingMode) _proxyStore.syncActiveGroupForMode();
+      _unifiedDelay = configs.unifiedDelay;
+      unawaited(_updateLan(configs, revision));
       _publish();
-    } catch (e) {
-      if (!silent && revision == _configRevision) showToast(errorText(e));
+    } catch (error) {
+      if (revision == _infoRevision && !_closed && !silent) {
+        showToast(errorText(error));
+      }
     }
   }
 
-  Future<void> _refreshInfo() async {
-    final revision = ++_infoRevision;
-    final api = _api;
-    if (api == null) return;
+  Future<void> _updateLan(RuntimeSnapshot state, int revision) async {
+    if (revision != _infoRevision || _closed) return;
     try {
-      final info = await api.getCxInfo();
-      if (revision != _infoRevision || _closed) return;
-      final lans = (info?['lanIps'] as List?)?.whereType<String>().firstOrNull;
-      String? address = lans;
+      var address = state.lanIps.firstOrNull;
       if (address == null && !isWeb) {
         final ips = await PlatformAdapter.lanIPv4s();
         if (revision != _infoRevision || _closed) return;
-        address = ips.firstOrNull ?? '—';
-      } else if (address == null &&
-          info != null &&
-          info.containsKey('lanIps')) {
-        address = '—';
+        address = ips.firstOrNull;
       }
-      final previousLan = lanIp;
-      final previousPort = mixedPort;
-      if (address != null) lanIp = address;
-      _syncMixedPort(info?['mixedPort']);
-      if (lanIp != previousLan || mixedPort != previousPort) _publish();
+      if (lanIp != (address ?? '—')) {
+        lanIp = address ?? '—';
+        _publish();
+      }
     } on Exception {
-      // Keep the last network snapshot during transient platform failures.
+      // Keep the last address during transient platform failures.
     }
   }
 
@@ -624,7 +663,7 @@ class AppController extends ChangeNotifier {
     if (_closed || !running) return;
     logs.addSystem('检测到网络变化，已刷新内核网络与 DNS 缓存');
     _exitMonitor.invalidate();
-    unawaited(_refreshInfo());
+    unawaited(fetchConfigs(silent: true));
     unawaited(fetchConnections(silent: true));
     _scheduleExitCheck(300);
   }
@@ -636,7 +675,6 @@ class AppController extends ChangeNotifier {
   void _stopSession() {
     _sessionId++;
     _infoRevision++;
-    _configRevision++;
     _api = null;
     _networkRevision = null;
     _telemetry.stop();
@@ -649,18 +687,12 @@ class AppController extends ChangeNotifier {
 
   Future<void> setMode(String mode) async {
     if (!routingModes.containsKey(mode)) return;
-    _pendingModeChanges++;
-    try {
-      if (isWeb) {
-        await _web.change({'mode': mode});
-      } else {
-        await _core.setMode(mode);
-      }
-    } finally {
-      _pendingModeChanges--;
-      _configRevision++;
+    if (isWeb) {
+      await _web.change({'mode': mode});
+    } else {
+      await _core.setMode(mode);
     }
-    if (_closed || settings.mode != mode) return;
+    if (_closed || routingMode != mode) return;
     _proxyStore.syncActiveGroupForMode();
     _scheduleExitCheck(500);
     _publish();
@@ -668,7 +700,6 @@ class AppController extends ChangeNotifier {
 
   Future<void> setTun(bool value) async {
     if (isAndroid || masterBusy) return;
-    _configRevision++;
     if (isWeb) {
       await _web.change({
         'tun': {'enable': value},
@@ -689,8 +720,13 @@ class AppController extends ChangeNotifier {
     if (!_closed && running && _visible) _exitMonitor.schedule(delayMs);
   }
 
-  Future<void> checkExitIp({bool silent = false}) =>
-      _exitMonitor.check(silent: silent);
+  Future<void> checkExitIp({bool silent = false}) async {
+    if (proxyRestoreRequired) {
+      if (!silent) showToast('请先还原系统代理，再检查出口');
+      return;
+    }
+    await _exitMonitor.check(silent: silent);
+  }
 
   // ---------------------------------------------------------------------------
   // Proxies
@@ -734,11 +770,13 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void _applyWebState(Map<String, dynamic> live) {
-    _configRevision++;
+  void _applyWebState(RuntimeSnapshot live) {
+    final previous = routingMode;
+    _webSnapshot = live;
     _infoRevision++;
-    _syncModeAndPort(live);
-    settings.tunEnabled = runtimeTunEnabled(live) ?? settings.tunEnabled;
+    _unifiedDelay = live.unifiedDelay;
+    if (previous != routingMode) _proxyStore.syncActiveGroupForMode();
+    unawaited(_updateLan(live, _infoRevision));
     _publish();
   }
 
@@ -750,17 +788,8 @@ class AppController extends ChangeNotifier {
   }
 
   @protected
-  Future<String> commitWebProfile(ProfileChange change, Profile? active) async {
-    final revision = await _web.commit(
-      change,
-      () => _runtimeYaml(active, active: true),
-    );
-    if (change.apply) {
-      unawaited(fetchConfigs(silent: true));
-      unawaited(_refreshWebState(true));
-    }
-    return revision;
-  }
+  Future<String> commitWebProfile(ProfileChange change, Profile? active) =>
+      _web.commit(change, () => _runtimeYaml(active, active: true));
 
   Future<void> selectProfile(String id) => _profiles.select(id);
 
@@ -775,14 +804,13 @@ class AppController extends ChangeNotifier {
                 : profile != null && profile.id == activeProfileId);
     return buildRuntimeConfig(
       profile: profile,
-      settings: settings,
+      routing: _routing,
       mixedPort: useLivePort ? mixedPort : null,
       isAndroid: isAndroid,
     );
   }
 
   Future<void> applyActiveProfile(Profile? active, ProfileCommit commit) async {
-    _configRevision++;
     await _core.applyProfile(
       active,
       ProfileTransaction(

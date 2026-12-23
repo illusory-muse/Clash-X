@@ -205,8 +205,13 @@ func TestMobileServiceReloadKeepsEndpointAndPreviousConfiguration(t *testing.T) 
 		yaml, localSnapshot + "rules: [", localSnapshot + "mixed-port: 0\nproxy-providers: {a: {path: runtime.yaml}}",
 		initial + "authentication: ['fixture:example']",
 	} {
-		if replace(bad) == nil {
-			t.Fatal("invalid reload accepted")
+		if err := replace(bad); !errors.Is(err, ErrMobileReloadRejected) {
+			t.Fatalf("expected confirmed rejection, got %v", err)
+		}
+	}
+	for _, name := range []string{"", filepath.Join(home, "missing.yaml")} {
+		if err := ReloadMobileConfig(name); !errors.Is(err, ErrMobileReloadRejected) {
+			t.Fatalf("missing candidate was not rejected: %v", err)
 		}
 	}
 	if resp, _ := controlRequest(t, "PATCH", "http://"+addr+"/configs", "test", []byte(`{"mode":"global"}`)); resp.StatusCode != 403 {
@@ -220,6 +225,19 @@ func TestMobileServiceReloadKeepsEndpointAndPreviousConfiguration(t *testing.T) 
 		t.Fatal(err)
 	}
 	assertMixedBound(t, mixed)
+
+	// A failed rollback takes precedence even if the next candidate is
+	// missing. It is unsafe to keep advertising the old endpoint here.
+	coreMu.Lock()
+	owner.runtime.uncertain = true
+	coreMu.Unlock()
+	if err := ReloadMobileConfig(""); !errors.Is(err, errRestoreRuntime) || errors.Is(err, ErrMobileReloadRejected) {
+		t.Fatalf("uncertain engine reported a normal rejection: %v", err)
+	}
+	StopAll()
+	if err := ReloadMobileConfig(path); err == nil || errors.Is(err, ErrMobileReloadRejected) {
+		t.Fatalf("stopped engine reported an authoritative result: %v", err)
+	}
 }
 
 func TestMobileStartReselectsPortOnlyOnNewEngine(t *testing.T) {

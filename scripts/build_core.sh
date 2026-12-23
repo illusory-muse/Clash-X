@@ -85,6 +85,9 @@ case "${1:-}" in
     ;;
   test)
     prepare_module
+    # Both race suites need the same atomic log and listener access as the
+    # binaries. The unmodified module cache remains available for go vet/test.
+    go test -race "${@:2}" ./...
     go test -race -tags 'with_gvisor cx_runtime' "${@:2}" ./...
     ;;
   test-android)

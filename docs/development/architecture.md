@@ -2,7 +2,21 @@
 
 [文档首页](../README.md) · [构建与测试](build.md) · [平台注意事项](platforms.md)
 
+> 本文描述当前代码。后续设计及尚未迁移的部分见 [0.x 目标架构](target-architecture.md)。
+
 Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](https://github.com/MetaCubeX/mihomo/tree/v1.19.35)。桌面应用拥有一个子进程，Android 的 VPN 服务拥有隧道和独立转发进程，Web 浏览器则连接已经运行的共享服务。这三个所有权边界决定了谁可以启动、重载和停止内核。
+
+## 谁可以决定当前状态
+
+| 用户关心的问题 | 决定依据 | 失去证据时的处理 |
+| --- | --- | --- |
+| 下次启动用什么 | 本地配置库的已提交选择和启动偏好，Android 自动恢复还要看原生计划，Web 由服务端保存 | 配置库无法读取时阻止启动与写入。禁止用空库替代 |
+| 现在走哪个模式、端口和 TUN | 本地会话核验的监听器及运行快照，Web 采用与目录版本相符的快照 | 旧响应不能跨越一次变更或换代。观察结果不回写模式和 TUN 偏好 |
+| 系统是否被接管 | 桌面由系统代理写入和读回结果、TUN 状态分别确认。Android 以 VPN 服务状态为准 | 进程就绪不代表接管成功。还原失败时保留备份和清理入口，VPN 失联时显示待确认 |
+| 切换失败后该运行哪一版 | 执行回执、发布后的文件内容和已确认的旧版本 | 仅在确认磁盘仍为旧版时补偿。无法判断磁盘版本时停止自动重启，手动重新加载后再决定 |
+| 控制窗口关闭后谁还在运行 | 桌面进程由本机应用管理，Android 服务和 Web 服务各有独立生命周期 | Activity 或浏览器断开仅释放客户端连接。桌面完整退出需先解除接管 |
+
+`RuntimeRouting` 只包含模式和 TUN 开关。预览、配置切换和补偿共用这个输入，应用设置只在没有运行快照时为生成器提供初值。Android 重新附着时，在接受首个写入前核对原生服务返回的端口和引擎快照。Web 后台轮询、恢复前台、命令确认和手动刷新全部经过 [WebRuntime](../../lib/state/features/web_runtime.dart)。
 
 ## 改动应该放在哪里？
 
@@ -15,9 +29,13 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](http
 | 平台会话 | [`state/core`](../../lib/state/core/) 的 `CoreLauncher` 创建会话，`CoreOperationQueue` 串行执行命令并在提交停止时撤销旧的重试。`CoreLifecycle` 持有会话，`CoreSupervisor` 只报告健康状态，`RecoveryPolicy` 决定重试、等前台或等用户处理。 |
 | 网络变化与刷新 | 平台适配器只上报“网络发生变化”；Go 的 `cxcore`/`netrefresh` 负责合并事件、刷新 Mihomo 缓存与 DNS，再通过 `/cx/network` WebSocket 推送；Flutter 只同步界面状态。 |
 | 数据与转换 | [`models`](../../lib/models/) 定义数据结构；[`domain`](../../lib/domain/) 生成运行时 YAML、解析节点和连接、计算重启退避。这里不访问 Flutter 或平台插件。 |
+| 控制协议 | [`lib/client`](../../lib/client/) 校验运行快照，核对桌面写入结果。Dio 收发由 [`MihomoApi`](../../lib/services/mihomo_api.dart) 实现。 |
+| 运行事务 | [`application`](../../core/internal/application/) 负责命令排序检查、应用、核验、发布和恢复。[`cxcore`](../../core/internal/cxcore/) 持有 Mihomo 运行对象和锁，实现具体操作。 |
+| 配置规则 | [`profiles`](../../core/internal/profiles/) 计算 Web 配置库的下一版本，[`policy`](../../core/internal/policy/) 校验订阅和提供者。文件访问、实际下载和引擎解析留在宿主。 |
+| 文件与遥测 | [`storage`](../../core/internal/storage/) 提供受限读取、同目录暂存、替换和写入者锁。[`telemetry`](../../core/internal/telemetry/) 负责 WebSocket 推送、控制帧和写入超时。 |
 | 外部接口 | [`services`](../../lib/services/) 封装 REST、WebSocket、订阅、持久化、文件选择、托盘及平台适配。Windows 的原生进程和系统代理代码在 `services/windows/`。 |
 
-[`architecture_layers_test.dart`](../../test/architecture_layers_test.dart) 检查依赖方向。界面不直接调用服务，服务不反向依赖页面或业务状态。跨层变化用构造函数参数、操作方法或监听器传递。
+[`architecture_layers_test.dart`](../../test/architecture_layers_test.dart) 和 [`layers_test.go`](../../core/internal/architecture/layers_test.go) 检查依赖方向。界面不直接调用服务，服务不反向依赖页面或业务状态。跨层变化用构造函数参数、操作方法或监听器传递。
 
 ## 同一个内核，三种入口
 
@@ -27,6 +45,46 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](http
 
 三个入口共享 [`cxcore`](../../core/internal/cxcore/) 的监听器、地理数据和扩展路由。`/cx/info` 返回版本和端口，`/cx/exit-ip` 执行出口探测，`/cx/mode` 处理嵌入模式切换，`/cx/shutdown` 用于受控退出。
 界面订阅 `/cx/network`、`/cx/traffic` 和 `/cx/logs`，共用 WebSocket 控制帧处理。即使没有新日志，也要响应关闭帧并及时取消订阅。
+
+## 控制协议与故障恢复
+
+Flutter 和内核随同一构建分发。三个平台通过已认证的 `GET /cx/v1/snapshot` 读取运行快照，Web 在路径前加 `/api`。快照仅包含协议版本、宿主、引擎会话、版本信息、最近命令结果、模式、端口、TUN、统一延迟、LAN 地址及恢复标志。完整配置和认证信息不进快照。旧版内核缺少此接口，更新时需同时更换客户端与内核。
+
+| 作用范围 | 版本和写入者 | 发生冲突或失联时 |
+| --- | --- | --- |
+| 桌面运行配置与模式 | [`ControlClient`](../../lib/client/control_client.dart) 通过 `PUT /cx/v1/runtime` 提交一份 YAML 或一种模式，携带会话 ID、预期序号和随机操作 ID。Go 在写锁内校验版本，已受理的命令即使被拒绝也消耗一个序号 | 响应丢失后只读一次快照。会话、下一序号和操作 ID 都匹配才采信结果。无法确认或本地补偿失败时，作废同一代排队写入，退出旧会话，按原策略从已保存的配置恢复。停止优先于重试 |
+| Web 共享配置 | 配置库版本同时覆盖模式和 TUN。[`WebRuntime`](../../lib/state/features/web_runtime.dart) 检查快照与配置库版本一致后才更新页面 | 版本不一致时重新同步。读取失败时只读显示，后续轮询即使收到配置库的 204 也会补读快照。引擎恢复失败时需重启服务 |
+| Android 原生会话 | VPN 工作线程持有租约和操作代次。[`RuntimeTransaction`](../../android/app/src/main/kotlin/com/clashx/app/RuntimeTransaction.kt) 处理引擎结果和配置发布 | JNI 重载仅以空引用表示成功，`rejected` 表示旧配置仍有效。无法确认时撤下就绪标记，活动 VPN 在保留原始描述符的情况下有限次重建引擎。撤权或停止使旧重试失效 |
+
+桌面命令结果仅保留在当前进程内，后续命令会覆盖前一次结果。启动文件和配置库仍由本机宿主负责。Web 服务在读取配置之前取得数据目录写入锁，一直持有到内核关闭。[`controller_policy.go`](../../core/internal/webhost/controller_policy.go) 限制控制台允许代理的方法和路径。桌面写入接口不能从 Web 或 Android 调用。
+
+测试入口包括 [Go 事务故障注入](../../core/internal/application/runtime_test.go)、[客户端回复丢失测试](../../test/control_client_test.dart)、[真实 SOCKS 连接测试](../../test/core_continuity_test.dart)、[Android 事务测试](../../android/test/RuntimeTransactionTest.kt) 和 [Web 独立包测试](../../scripts/verify_web.py)。
+
+### 桌面提交与故障隔离
+
+```mermaid
+sequenceDiagram
+    participant L as 配置库
+    participant S as 本机存储
+    participant C as 桌面会话
+    participant E as Go 内核
+    L->>S: 取得写入权，核对旧内容，写入并刷盘
+    S->>C: 候选文件已就绪
+    C->>E: 带会话、序号和操作 ID 切换
+    E-->>C: 核验后的结果，丢失时读回一次
+    C->>S: 确认应用后在同卷重命名
+    alt 发布成功或读回完整新版本
+        S-->>L: 更新内存选择
+    else 确认仍是旧版本
+        C->>E: 只对刚才确认的版本执行补偿
+    else 读回失败或出现第三个版本
+        C->>C: 作废旧命令，解除接管，等用户重新加载
+    end
+```
+
+桌面单实例锁限制同一数据目录中的应用实例。写入期间另有 Dart 进程内互斥，不能阻止外部程序私自改写文件。热切换、重启、正常退出和异常隔离都要遵守同一条顺序。先还原系统代理，再主动关闭内核。无法还原时，如果会话状态也无法确定，则撤下 API、保留进程句柄并停止自动恢复。如果只是还原操作失败且旧内核仍可用，继续转发并显示“系统代理待还原”。下次启动在加载配置库前检查残留备份。
+
+[生命周期测试](../../test/core_lifecycle_test.dart) 覆盖代理恢复失败、丢失回执、损坏的目录和重新附着。[文件事务测试](../../test/profile_transaction_test.dart) 使用临时目录验证发布与补偿。[系统代理测试](../../test/desktop_proxy_ownership_test.dart) 使用模拟系统后端。[Web 同步测试](../../test/web_runtime_test.dart) 覆盖冲突和迟到响应。[VPN 恢复测试](../../android/test/VpnRecoveryTest.kt) 约束原生服务的重试预算。
 
 ## 网络变化如何处理
 
@@ -38,15 +96,17 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](http
 
 [`ProfileLibrary`](../../lib/state/features/profile_library.dart) 管理原文、名称、订阅地址和当前选择。导入、编辑、更新走同一提交逻辑；提交前重新检查对应的原文和地址，避免异步下载覆盖后来的修改。新配置存储在列表头，展示时按添加顺序排列，不按更新时间重排。
 
-[`buildRuntimeConfig`](../../lib/domain/runtime_config.dart) 根据原文、客户端设置和当前会话生成配置。混合端口不是偏好设置：桌面启动时检查配置端口或默认 `7890`，Android 在引擎实际启动时选择并通过 IPC 返回，Web 以服务器为准。端口冲突时临时分配，热重载保留当前端口，下一次启动重新检测。无配置时使用 `MATCH,DIRECT`。它管理模式、混合端口、日志等级与平台必要的 TUN/DNS 设置，移除冲突监听端口及内部控制信息，不改写原文。只读预览使用同一生成器，不经过提交、保存或切换流程。没有额外的覆写层。
+[`buildRuntimeConfig`](../../lib/domain/runtime_config.dart) 根据原文、路由值和当前会话生成配置。用户声明的代理组缺省空组策略统一为 `REJECT`，保留显式兜底策略。Dart 预览和 Go 解析都执行该规则，防止来源全部失效后静默直连。混合端口不是偏好设置：桌面启动时检查配置端口或默认 `7890`，Android 在引擎实际启动时选择并通过 IPC 返回，Web 以服务器为准。端口冲突时临时分配，热重载保留当前端口，下一次启动重新检测。无配置时使用 `MATCH,DIRECT`。它管理模式、混合端口、日志等级与平台必要的 TUN/DNS 设置，移除冲突监听端口及内部控制信息，不改写原文。只读预览使用同一生成器，不经过提交、保存或切换流程。没有额外的覆写层。
 
 **发布边界**：应用失败不等于把新文件写了再改回旧文本。先校验候选配置，确认生效后才公开新选择。订阅还要求存在可识别的规则、节点、组或提供者；错误响应不会顶替有效配置。订阅原文保留，但不接受它指定的额外入站、LAN 绑定或系统接管设置。
 
 - Go [`runtimeState`](../../core/internal/cxcore/runtime.go) 保存已确认的运行配置。重载前预检端口，应用后核对监听器与 TUN；检查或发布失败时恢复之前的配置，包括组、规则、绑定和最后生效的模式。回滚失败显式报错。模式切换不重建提供者。
-- 本机配置库 `profiles-v2.json` 单次替换原文和选择，损坏时停止写入。桌面 [`ProfileTransaction`](../../lib/state/core/profile_transaction.dart) 只在内核已接受而本机提交失败时，通过原会话补偿。Android 把暂存的配置库交给 [`ProfilePublication`](../../android/app/src/main/kotlin/com/clashx/app/ProfilePublication.kt)，由 VPN 工作线程发布；启动和读取前处理上次中断的提交。Android 私有运行快照必须带有 VPN 服务写入的来源标记；模式变更、回滚和无人值守恢复都以它为准，不从配置库或 YAML 推断权限。
+- 本机配置库 `profiles-v2.json` 单次替换原文和选择，损坏时停止写入。桌面 [`ProfileTransaction`](../../lib/state/core/profile_transaction.dart) 只在内核已接受而本机提交失败时，通过原会话补偿。Android 把暂存的配置库交给 [`ProfilePublication`](../../android/app/src/main/kotlin/com/clashx/app/ProfilePublication.kt)，由 VPN 工作线程发布；启动和读取前处理上次中断的提交。如果发布回执丢失，[本机存储](../../lib/services/native_profile_file_io.dart) 等待原生工作线程完成对账，仅在暂存文件已被消费且磁盘内容从旧值变为完整候选内容时确认提交。Android 私有运行快照必须带有 VPN 服务写入的来源标记；模式变更、回滚和无人值守恢复都以它为准，不从配置库或 YAML 推断权限。
 - Web 使用单一服务器版本：[`WebRuntime`](../../lib/state/features/web_runtime.dart) 对配置库 PUT 携带 `revision`，模式与 TUN 的 PATCH 携带 `If-Match`，成功读取 `ETag`。`409` 重新读取，旧页面不发补偿写入。服务器通过 [`web_commit.go`](../../core/internal/cxcore/web_commit.go) 提交 `profiles.json`；临时 `--config` 不因改名或模式切换而替换已保存的默认选择。
 
 ## 节点与实时数据
+
+[`delay.go`](../../core/internal/cxcore/delay.go) 将单节点测速与长时间持锁的 HTTP 请求分开。查找和登记受读锁保护，每个控制器最多同时执行 12 个探测。请求断开、整份配置重载或宿主停止时取消探测，写入者等待旧探测退出后才替换引擎全局状态。此处仍依赖代理实现响应取消信号。单次 JSON 快照在序列化后、写网络响应前释放锁。提供者初始化仍由 Mihomo 同步完成，耗时可能影响重载。
 
 `ProxyStore` 合并 `/proxies` 和 `/providers/proxies`，按配置中的组顺序展示，只有全局模式显示置顶的 `GLOBAL`。测速按节点返回结果；Provider 节点走对应的健康检查。同一节点出现在多组时共享本轮结果。切换成功后重新探测出口。
 

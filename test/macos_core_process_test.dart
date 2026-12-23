@@ -91,7 +91,7 @@ void main() {
     },
   );
 
-  test('background core completes a slow probe before shutdown', () async {
+  test('background core cancels a slow probe on authenticated shutdown', () async {
     final bin = Platform.environment['CLASHX_CORE_BIN'];
     if (bin == null) {
       markTestSkipped('Set CLASHX_CORE_BIN to a native core executable');
@@ -184,23 +184,34 @@ void main() {
       ),
     );
     expect(await core!.exited, isFalse);
-    final probe = get('/proxies/DIRECT/delay', {
-      'url': 'http://127.0.0.1:${slow.port}/slow',
-      'timeout': '6000',
-    }).then((response) => response.drain<void>());
-    final request = await received.future.timeout(const Duration(seconds: 4));
-    var stopped = false;
-    final stop = PlatformAdapter.stopCore(
+    Future<int?> probe() async {
+      try {
+        final response = await get('/proxies/DIRECT/delay', {
+          'url': 'http://127.0.0.1:${slow.port}/slow',
+          'timeout': '20000',
+        });
+        await response.drain<void>();
+        return response.statusCode;
+      } on HttpException {
+        // The host may close the control socket before the 504 is flushed.
+        return null;
+      } on SocketException {
+        return null;
+      }
+    }
+
+    final result = probe();
+    await received.future.timeout(const Duration(seconds: 4));
+    // The target deliberately never replies. Stop must retire the outstanding
+    // request before the probe deadline and wait for the real process to exit.
+    await PlatformAdapter.stopCore(
       controller: controller,
       secret: secret,
-    ).then((_) => stopped = true);
-    await Future<void>.delayed(const Duration(milliseconds: 2200));
-    expect(stopped, isFalse);
-    expect(await core!.exited, isFalse);
-    request.response.statusCode = 204;
-    await request.response.close();
-    await probe;
-    await stop;
+    ).timeout(const Duration(seconds: 5));
+    expect(
+      await result.timeout(const Duration(seconds: 2)),
+      anyOf(isNull, 504),
+    );
     expect(await core!.exited, isTrue);
     expect(PlatformAdapter.corePid(controller), isNull);
   });

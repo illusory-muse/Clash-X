@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"clashx/core/internal/cxcore"
+	"clashx/core/internal/storage"
 
 	"github.com/metacubex/mihomo/constant"
 	"go.yaml.in/yaml/v3"
@@ -199,6 +200,15 @@ func Run(args []string, files fs.FS) int {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot create home directory: %v\n", err)
 		return 2
 	}
+
+	// Acquire before reading or seeding anything. Two independent in-memory
+	// revisions cannot protect a shared volume against competing publishers.
+	owner, err := storage.AcquireWriter(absHome)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot lock data directory: %v\n", err)
+		return 2
+	}
+	defer owner.Close()
 
 	profiles, configPath, raw, err := webStartup(absHome, *configFlag)
 	if err != nil {

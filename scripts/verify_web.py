@@ -180,6 +180,11 @@ rules: ["MATCH,DIRECT"]
         other = dict(original, id='p_2', name='Local', url='', rawYaml='rules: []')
         with ExitStack() as stack, instance() as (port, login_path):
             check_service(port, login_path, web, stack)
+            contender = subprocess.run(
+                [binary, '--listen', '127.0.0.1:0', '--home', home], cwd=cwd,
+                env={'HOME': str(root)}, capture_output=True, timeout=5)
+            if contender.returncode != 2 or b'cannot lock data directory' not in contender.stderr:
+                raise RuntimeError('Another service could open the active data directory')
             api_request(port, endpoint, 401)
             api_request(port, '/profiles.json', 404)
             api_request(port, '/active.yaml', 404)
@@ -206,6 +211,12 @@ rules: ["MATCH,DIRECT"]
             if result.get('ETag') != f'"{rev}"' or result['ETag'] == old['If-Match']:
                 raise RuntimeError('Changing mode did not advance the server revision')
             api_request(port, '/api/configs', 409, old, 'PATCH', '{"mode":"direct"}')
+            api_request(port, '/api/cx/v1/runtime', 403, peer, 'PUT', '{}')
+            _, body = api_request(port, '/api/cx/v1/snapshot', headers=peer)
+            snapshot = json.loads(body)
+            if (snapshot['protocol'] != 1 or snapshot['host'] != 'web' or snapshot['mode'] != 'global'
+                    or snapshot['catalogRevision'] != rev or snapshot['recoveryRequired']):
+                raise RuntimeError('Shared runtime snapshot does not match the committed catalog')
             if (home / 'profiles.json').stat().st_mode & 0o077:
                 raise RuntimeError('Profile file is readable by other users')
         with instance() as (port, _):

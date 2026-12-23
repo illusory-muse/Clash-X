@@ -1,22 +1,14 @@
 import 'package:dio/dio.dart';
 
+import '../client/api_exception.dart';
+import '../client/control_client.dart';
+import '../client/runtime_snapshot.dart';
 import '../models/models.dart';
 import '../models/profile_catalog.dart';
 import 'dio_errors.dart';
 import 'loopback_http.dart' if (dart.library.io) 'loopback_http_io.dart';
 
-class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode}) : isTimeout = false;
-  ApiException.timeout()
-    : message = '请求超时',
-      statusCode = null,
-      isTimeout = true;
-  final bool isTimeout;
-  final String message;
-  final int? statusCode;
-  @override
-  String toString() => message;
-}
+export '../client/api_exception.dart';
 
 class MihomoApi {
   MihomoApi({required String baseUrl, required this.secret})
@@ -117,11 +109,29 @@ class MihomoApi {
     }
   }
 
-  Future<void> patchConfigs(Map<String, dynamic> patch) async {
+  late final control = ControlClient(read: getSnapshot, send: sendCommand);
+
+  Future<RuntimeSnapshot> getSnapshot() async {
     try {
-      await _dio.patch('/configs', data: patch);
-    } catch (e) {
-      _fail(e, '更新内核设置失败');
+      final response = await _dio.get('/cx/v1/snapshot');
+      return RuntimeSnapshot.fromJson(response.data);
+    } on FormatException catch (error) {
+      throw ApiException(error.message);
+    } on DioException catch (error) {
+      _fail(error, '读取运行快照失败');
+    }
+  }
+
+  Future<ControlState> sendCommand(Map<String, dynamic> command) async {
+    try {
+      final response = await _dio.put(
+        '/cx/v1/runtime',
+        data: command,
+        options: Options(receiveTimeout: const Duration(seconds: 20)),
+      );
+      return parseControl(response.data);
+    } on DioException catch (error) {
+      _fail(error, '应用运行命令失败');
     }
   }
 
@@ -179,19 +189,6 @@ class MihomoApi {
       throw ApiException('服务器未确认配置版本，请刷新后重试');
     } on DioException catch (error) {
       _fail(error, '保存服务器配置失败');
-    }
-  }
-
-  Future<void> putConfigsPayload(String payload) async {
-    try {
-      await _dio.put(
-        '/configs',
-        queryParameters: {'force': 'true'},
-        data: {'payload': payload},
-        options: Options(receiveTimeout: const Duration(seconds: 20)),
-      );
-    } catch (e) {
-      _fail(e, '应用配置失败');
     }
   }
 
@@ -303,21 +300,6 @@ class MihomoApi {
       await _dio.delete('/connections');
     } catch (e) {
       _fail(e, '清空连接失败');
-    }
-  }
-
-  Future<Map<String, dynamic>?> getCxInfo() async {
-    try {
-      final res = await _dio.get(
-        '/cx/info',
-        options: Options(receiveTimeout: const Duration(seconds: 4)),
-      );
-      if (res.data is Map) {
-        return Map<String, dynamic>.from(res.data as Map);
-      }
-      return null;
-    } catch (_) {
-      return null;
     }
   }
 

@@ -102,6 +102,22 @@ class _MacServices {
 Future<void> _set(ProxyOwnership owner, bool enabled, [int port = 7890]) =>
     owner.set(enable: enabled, host: '127.0.0.1', port: port);
 
+Future<void> _expectConflict(ProxyOwnership owner, _Storage storage) async {
+  final journal = storage.contents;
+  expect(journal, isNotNull);
+  await expectLater(
+    _set(owner, false),
+    throwsA(
+      isA<CoreException>().having(
+        (error) => error.message,
+        'recovery instructions',
+        allOf(contains('7890'), contains('系统网络设置'), isNot(contains('secret'))),
+      ),
+    ),
+  );
+  expect(storage.contents, journal);
+}
+
 void main() {
   test(
     'intent alone is not ownership; recovery and exit preserve intent',
@@ -201,6 +217,24 @@ void main() {
       await _set(owner, false);
       expect(gnome.operations, isEmpty);
     });
+
+    test(
+      'a new HTTP auth setting does not release an active local proxy',
+      () async {
+        await _set(owner, true);
+        gnome.values['http.use-authentication'] = 'true';
+        final edited = {...gnome.values};
+        gnome.operations.clear();
+        await _expectConflict(owner, storage);
+        expect(gnome.values, edited);
+        expect(gnome.operations.where((op) => op.startsWith('set')), isEmpty);
+        gnome.values['http.host'] = "'replacement.invalid'";
+        await _set(owner, false);
+        expect(gnome.values['http.host'], "'replacement.invalid'");
+        expect(gnome.values['http.use-authentication'], 'true');
+        expect(storage.contents, isNull);
+      },
+    );
 
     test(
       'manual endpoints, authentication and auto mode across process restart',
@@ -351,6 +385,31 @@ void main() {
 
   group('macOS', () {
     test(
+      'an authenticated host on the leased port needs manual confirmation',
+      () async {
+        final mac = _MacServices();
+        final storage = _Storage();
+        final owner = ProxyOwnership(
+          MacProxy(query: mac.read, commit: mac.commit),
+          storage,
+        );
+        await _set(owner, true);
+        final edited = mac.values['id-B']!;
+        edited['HTTPSProxy'] = MacProxyEndpoint.authenticated;
+        await _expectConflict(owner, storage);
+        expect(mac.commits, 1);
+        edited['HTTPSEnable'] = 0;
+        await _set(owner, false);
+        expect(
+          mac.values['id-B']!['HTTPSProxy'],
+          MacProxyEndpoint.authenticated,
+        );
+        expect(mac.values['id-B']!['HTTPSEnable'], 0);
+        expect(storage.contents, isNull);
+      },
+    );
+
+    test(
       'service-specific missing fields, disabled endpoints, PAC and discovery survive',
       () async {
         final mac = _MacServices();
@@ -434,6 +493,59 @@ void main() {
   });
 
   group('Windows', () {
+    test(
+      'preserve externally edited active loopbacks until the OS releases them',
+      () async {
+        for (final edit in <ProxyValues>[
+          {'flags': 11},
+          {'pac': 'https://proxy.invalid/secret.pac'},
+          {'server': 'http=corp.invalid:8888;https=127.0.0.1:7890'},
+          {'server': 'socks=localhost:7890'},
+        ]) {
+          ProxyValues values = {'flags': 1, 'server': null, 'pac': null};
+          final storage = _Storage();
+          final backend = WindowsProxy(
+            query: () => values,
+            update: (next) => values = next,
+          );
+          await _set(ProxyOwnership(backend, storage), true);
+          values.addAll(edit);
+          final edited = {...values};
+          final restarted = ProxyOwnership(backend, storage);
+          await _expectConflict(restarted, storage);
+          expect(values, edited);
+          values['flags'] = 9; // WPAD and direct only, manual address dormant.
+          await _set(restarted, false);
+          expect(values, {...edited, 'flags': 9});
+          expect(storage.contents, isNull);
+        }
+      },
+    );
+
+    test('an interrupted port migration protects the old port too', () async {
+      ProxyValues values = {'flags': 1, 'server': null, 'pac': null};
+      final storage = _Storage();
+      final backend = WindowsProxy(
+        query: () => values,
+        update: (next) {
+          if (next['server'] == '127.0.0.1:9876') {
+            throw StateError('interrupted');
+          }
+          values = next;
+        },
+      );
+      final owner = ProxyOwnership(backend, storage);
+      await _set(owner, true);
+      await expectLater(_set(owner, true, 9876), throwsStateError);
+      values['flags'] = 11;
+      await _expectConflict(ProxyOwnership(backend, storage), storage);
+      expect(values['server'], '127.0.0.1:7890');
+      values['server'] = '127.0.0.1:7891';
+      await _set(owner, false);
+      expect(values['server'], '127.0.0.1:7891');
+      expect(storage.contents, isNull);
+    });
+
     test(
       'save flags, per-protocol server and PAC before first write; restore across relaunch',
       () async {

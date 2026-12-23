@@ -8,6 +8,7 @@ interface IRuntimeEngine {
     // Verified mixed port, or zero on failure.
     int start(String configPath, in @nullable ParcelFileDescriptor tun,
               String controller, String secret);
+    // null = applied, "rejected" = old runtime intact, "unconfirmed" = invalidate.
     @nullable String reload(String configPath);
     void stop();
     void networkChanged();

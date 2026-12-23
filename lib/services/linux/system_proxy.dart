@@ -21,6 +21,12 @@ class LinuxProxy extends ProxyBackend {
   @override
   List<String> get mode => const ['mode'];
 
+  @override
+  bool mayUseLoopback(ProxyValues live, List<String> endpoint, int port) =>
+      live['mode'] == 'manual' &&
+      isLoopbackProxyHost(live[endpoint[0]]) &&
+      live[endpoint[1]] == port;
+
   List<String> _args(String key) {
     final parts = key.split('.');
     return [

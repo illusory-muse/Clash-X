@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:clashx/client/runtime_snapshot.dart';
 import 'package:clashx/models/models.dart';
 import 'package:clashx/services/android_vpn.dart';
+import 'package:clashx/services/key_value_store.dart';
 import 'package:clashx/services/mihomo_api.dart';
 import 'package:clashx/state/core/android_core_session.dart';
 import 'package:clashx/state/core/core_launcher.dart';
@@ -24,6 +26,17 @@ class _Api extends MihomoApi {
 
   @override
   Future<String> getVersion() => version();
+
+  @override
+  Future<RuntimeSnapshot> getSnapshot() async => const RuntimeSnapshot(
+    host: RuntimeHost.android,
+    version: (sessionId: 'android', sequence: 0),
+    mode: 'rule',
+    mixedPort: 7890,
+    tunEnabled: false,
+    unifiedDelay: false,
+    lanIps: [],
+  );
 }
 
 class _Launcher extends CoreLauncher {
@@ -306,7 +319,7 @@ void main() {
         candidate: () => 'rules: ["MATCH,DIRECT"]',
         previous: () => fail('an inactive runtime has no rollback payload'),
         commit: ([publish]) async {
-          await publish!('staged');
+          await publish!(const StagedProfile.service('staged'));
           saved = true;
         },
       );
@@ -366,7 +379,8 @@ void main() {
           ProfileTransaction(
             candidate: () => raw,
             previous: () => fail('the service owns the previous snapshot'),
-            commit: ([publish]) async => publish!('candidate'),
+            commit: ([publish]) async =>
+                publish!(const StagedProfile.service('candidate')),
           ),
         );
       }
@@ -394,7 +408,8 @@ void main() {
         ProfileTransaction(
           candidate: () => yaml,
           previous: () => yaml,
-          commit: ([publish]) async => publish!('test-catalog'),
+          commit: ([publish]) async =>
+              publish!(const StagedProfile.service('test-catalog')),
         ),
       );
       await tester.pump();
@@ -469,7 +484,7 @@ void main() {
                 fail('Flutter cannot restore a service-owned configuration'),
             commit: ([publish]) async {
               state['lease'] = 'second';
-              await publish!('pending');
+              await publish!(const StagedProfile.service('pending'));
               fail('unconfirmed catalog was published');
             },
           ),
@@ -500,7 +515,7 @@ void main() {
             candidate: () => 'mode: global',
             previous: () => 'mode: rule',
             commit: ([publish]) async {
-              await publish!('test-catalog');
+              await publish!(const StagedProfile.service('test-catalog'));
               fail('rejected YAML must never be published');
             },
           ),

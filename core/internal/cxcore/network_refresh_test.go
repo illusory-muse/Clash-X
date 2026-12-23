@@ -1,10 +1,8 @@
 package cxcore
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/gobwas/ws"
 	"path/filepath"
 	"testing"
 	"time"
@@ -38,6 +36,15 @@ func TestNetworkChangeRunsHookAndPushesEvent(t *testing.T) {
 	}
 	t.Cleanup(StopAll)
 	waitVersion(t, ctrlPort, "test-secret")
+	base := "http://" + ctrlAddr + "/cx/v1/"
+	_, snapshot := controlRequest(t, "GET", base+"snapshot", "test-secret", nil)
+	var view runtimeSnapshot
+	if json.Unmarshal(snapshot, &view) != nil || view.Host != "android" || view.MixedPort != mixedPort {
+		t.Fatalf("unexpected mobile snapshot: %s", snapshot)
+	}
+	if resp, _ := controlRequest(t, "PUT", base+"runtime", "test-secret", []byte("{}")); resp.StatusCode != 403 {
+		t.Fatalf("desktop command on mobile: %s", resp.Status)
+	}
 	NotifyNetworkChanged("before-socket")
 	<-hooks
 	stream, err := websocket.Dial(
@@ -76,27 +83,5 @@ func TestNetworkChangeRunsHookAndPushesEvent(t *testing.T) {
 	}
 	if info.App != "clashx" || info.MixedPort != mixedPort {
 		t.Fatalf("info response = %+v", info)
-	}
-}
-
-func TestNetworkStreamControlsRespectWebSocketFraming(t *testing.T) {
-	var buffer bytes.Buffer
-	ping := []byte{0x88, 0x08, 0xf8, 0, 9}
-	for _, frame := range []ws.Frame{ws.NewPingFrame(ping), ws.NewPongFrame([]byte{0x88}), ws.NewCloseFrame(nil)} {
-		if err := ws.WriteFrame(&buffer, ws.MaskFrame(frame)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	replies := make(chan ws.Frame, 3)
-	readControls(&buffer, replies, make(chan struct{}))
-	reply := <-replies
-	if reply.Header.OpCode != ws.OpPong || !bytes.Equal(reply.Payload, ping) {
-		t.Fatal("ping payload misread as a close frame")
-	}
-	if (<-replies).Header.OpCode != ws.OpClose {
-		t.Fatal("close not acknowledged")
-	}
-	if _, ok := <-replies; ok {
-		t.Fatal("read past close")
 	}
 }

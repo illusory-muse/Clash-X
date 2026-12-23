@@ -11,6 +11,7 @@
 ## 开发与维护
 
 - [架构与源码导航](development/architecture.md)：界面、状态、平台适配和内核的职责边界。
+- [0.x 目标架构提案](development/target-architecture.md)：跨端分工、数据归属、故障恢复和迁移计划。
 - [构建与测试](development/build.md)：各平台工具链、构建命令、图标与自动化验证。
 - [平台注意事项](development/platforms.md)：进程与监听器、VPN 描述符、JNI 和 Web 会话。
 - [发布流程](development/release.md)：候选构建、本地签名、校验与公开发布。

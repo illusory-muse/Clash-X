@@ -33,15 +33,15 @@ class _VpnFabState extends State<_VpnFab> {
             ),
           )
         : Icon(
-            on ? LucideIcons.power : LucideIcons.play,
+            c.vpnUnconfirmed
+                ? LucideIcons.refreshCw
+                : on
+                ? LucideIcons.power
+                : LucideIcons.play,
             size: _size * 0.4,
             color: fg,
           );
-    final tooltip = busy
-        ? '处理中...'
-        : on
-        ? '断开 VPN'
-        : '连接 VPN';
+    final tooltip = busy ? '处理中...' : c.powerAction;
     return Tooltip(
       message: tooltip,
       child: MouseRegion(

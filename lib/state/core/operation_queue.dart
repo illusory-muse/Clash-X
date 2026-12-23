@@ -12,6 +12,12 @@ class CoreOperationQueue {
 
   void requestStart() => _wanted = true;
 
+  // A lost write retires commands submitted against the same session. Keep
+  // recovery enabled, and never cancel a newer explicit stop/start pair.
+  void retireSession(int epoch) {
+    if (epoch == _epoch) _epoch++;
+  }
+
   void requestStop() {
     _wanted = false;
     _epoch++;

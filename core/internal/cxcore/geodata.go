@@ -2,17 +2,16 @@ package cxcore
 
 import (
 	"bytes"
-	"crypto/rand"
 	_ "embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"clashx/core/internal/storage"
 )
 
 //go:embed geodata/GeoSite.dat
@@ -28,62 +27,7 @@ func openDataRoot(dir string) (*os.Root, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return openExistingRoot(dir)
-}
-
-func openExistingRoot(dir string) (*os.Root, error) {
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return nil, fmt.Errorf("数据目录不是普通目录: %s", dir)
-	}
-	return os.OpenRoot(dir)
-}
-
-func openRootTemp(root *os.Root, dir string, perm fs.FileMode) (string, *os.File, error) {
-	dir = filepath.ToSlash(dir)
-	for range 8 {
-		var nonce [8]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			return "", nil, err
-		}
-		name := path.Join(dir, ".cx-"+hex.EncodeToString(nonce[:])+".tmp")
-		file, err := root.OpenFile(filepath.FromSlash(name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		}
-		return name, file, err
-	}
-	return "", nil, errors.New("cannot allocate a temporary file")
-}
-
-func writeRootFileAtomic(root *os.Root, name string, reader io.Reader, perm fs.FileMode) error {
-	name = filepath.ToSlash(name)
-	tmp, out, err := openRootTemp(root, path.Dir(name), perm)
-	if err != nil {
-		return err
-	}
-	copyErr := func() error {
-		if _, err := io.Copy(out, reader); err != nil {
-			return err
-		}
-		if err := out.Sync(); err != nil {
-			return err
-		}
-		return out.Close()
-	}()
-	if copyErr != nil {
-		_ = out.Close()
-		_ = root.Remove(filepath.FromSlash(tmp))
-		return copyErr
-	}
-	if err := root.Rename(filepath.FromSlash(tmp), filepath.FromSlash(name)); err != nil {
-		_ = root.Remove(filepath.FromSlash(tmp))
-		return err
-	}
-	return nil
+	return storage.OpenExistingRoot(dir)
 }
 
 func writeRootIfMissing(root *os.Root, name string, data []byte) error {
@@ -99,7 +43,7 @@ func writeRootIfMissing(root *os.Root, name string, data []byte) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return writeRootFileAtomic(root, name, bytes.NewReader(data), 0o644)
+	return storage.WriteAtomic(root, name, bytes.NewReader(data), 0o644)
 }
 
 // EnsureGeodata seeds the Mihomo home directory with the bundled rule
@@ -137,7 +81,7 @@ func SeedHome(target, source string) error {
 	if absTarget == absSource {
 		return nil
 	}
-	src, err := openExistingRoot(absSource)
+	src, err := storage.OpenExistingRoot(absSource)
 	if err != nil {
 		return err
 	}
@@ -249,7 +193,7 @@ func copyMissing(src, dst *os.Root, rel string, depth int) error {
 		}
 		// A source file could be replaced between ReadDir and Open; Root keeps
 		// both the source and destination inside their respective directories.
-		copyErr := writeRootFileAtomic(dst, child, in, 0o600)
+		copyErr := storage.WriteAtomic(dst, child, in, 0o600)
 		_ = in.Close()
 		keep(copyErr)
 	}

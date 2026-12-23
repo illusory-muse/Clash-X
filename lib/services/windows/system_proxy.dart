@@ -29,6 +29,23 @@ class WindowsProxy extends ProxyBackend {
   ];
 
   @override
+  bool mayUseLoopback(ProxyValues live, List<String> endpoint, int port) {
+    // PROXY_TYPE_PROXY can remain set alongside PAC or WPAD. A per-protocol
+    // list can also retain our endpoint for just one protocol.
+    final flags = live['flags'];
+    final server = live['server'];
+    if (flags is! int || (flags & 2) == 0 || server is! String) return false;
+    for (final item in server.split(RegExp(r'[;\s]+'))) {
+      final value = item.replaceFirst(RegExp(r'^[a-zA-Z0-9]+='), '');
+      final uri = Uri.tryParse(value.contains('://') ? value : '//$value');
+      if (uri != null && uri.port == port && isLoopbackProxyHost(uri.host)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @override
   Future<ProxyServices> read(Set<String>? services) async => {
     _service: await _run(query),
   };

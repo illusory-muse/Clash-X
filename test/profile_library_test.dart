@@ -351,8 +351,8 @@ void main() {
       await store.load();
       const saved = '{"version":2,"activeProfileId":"","profiles":[]}';
       final file = File('${dir.path}/profiles-v2.json');
-      await store.replaceProfiles(saved, (path) async {
-        final staged = File(path);
+      await store.replaceProfiles(saved, (stage) async {
+        final staged = File(stage.path);
         expect(await staged.readAsString(), saved);
         expect(await file.exists(), isFalse);
         if (!Platform.isWindows) expect((await staged.stat()).mode & 0x3f, 0);
@@ -360,13 +360,55 @@ void main() {
       });
       expect(store.profileSnapshot, saved);
       await expectLater(
-        store.replaceProfiles('invalid', (path) async {
-          expect(await File(path).exists(), isTrue);
+        store.replaceProfiles('invalid', (stage) async {
+          expect(await File(stage.path).exists(), isTrue);
           throw CoreException('rejected');
         }),
         throwsA(isA<CoreException>()),
       );
       expect(await file.readAsString(), saved);
+      expect(store.profileSnapshot, saved);
+      expect((await dir.list().single).path, file.path);
+    },
+  );
+
+  test(
+    'a lost service reply is accepted only after a proven catalog rename',
+    () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'cx-profile-reconcile-',
+      );
+      PlatformAdapter.dataDirOverride = dir.path;
+      addTearDown(() async {
+        PlatformAdapter.dataDirOverride = null;
+        await dir.delete(recursive: true);
+      });
+      SharedPreferences.setMockInitialValues({});
+      final store = KeyValueStore();
+      await store.load();
+      final file = File('${dir.path}/profiles-v2.json');
+      const saved = '{"version":2,"activeProfileId":"","profiles":[]}';
+      Future<void> lostReply(StagedProfile stage) async {
+        await File(stage.path).rename(file.path);
+        throw CoreException('lost reply');
+      }
+
+      await store.replaceProfiles(saved, lostReply);
+      expect(store.profileSnapshot, saved);
+      expect(await file.readAsString(), saved);
+      // The same bytes were already present. They prove nothing about a
+      // reapply, even if the staged file was consumed.
+      await expectLater(
+        store.replaceProfiles(saved, lostReply),
+        throwsA(isA<CoreException>()),
+      );
+      await expectLater(
+        store.replaceProfiles('different', (stage) async {
+          await File(stage.path).delete();
+          throw CoreException('lost reply');
+        }),
+        throwsA(isA<CoreException>()),
+      );
       expect(store.profileSnapshot, saved);
       expect((await dir.list().single).path, file.path);
     },

@@ -264,7 +264,7 @@ class _ExitIpCard extends StatelessWidget {
     return GlassCard(
       padding: const EdgeInsets.all(14),
       hoverable: true,
-      onTap: c.running ? () => c.checkExitIp() : null,
+      onTap: c.canCheckExit ? () => c.checkExitIp() : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -1,3 +1,19 @@
+--- a/log/log.go
++++ b/log/log.go
+@@ -6,0 +7 @@
++	"github.com/metacubex/mihomo/common/atomic"
+@@ -15 +16 @@
+-	level  = INFO
++	level  = atomic.NewTypedValue(INFO)
+@@ -75 +76 @@
+-	return level
++	return level.Load()
+@@ -79 +80 @@
+-	level = newLevel
++	level.Store(newLevel)
+@@ -83 +84 @@
+-	if data.LogLevel < level {
++	if data.LogLevel < Level() {
 --- a/adapter/inbound/auth.go
 +++ b/adapter/inbound/auth.go
 @@ -6,0 +7 @@
@@ -199,3 +215,81 @@
 @@ -66 +68 @@
 -				if sl.closed {
 +				if sl.closed.Load() {
+--- a/adapter/outboundgroup/selector.go
++++ b/adapter/outboundgroup/selector.go
+@@ -7,0 +8 @@
++	"github.com/metacubex/mihomo/common/atomic"
+@@ -19 +20 @@
+-	selected   string
++	selected   atomic.TypedValue[string]
+@@ -86 +87 @@
+-			s.selected = name
++			s.selected.Store(name)
+@@ -95 +96 @@
+-	s.selected = name
++	s.selected.Store(name)
+@@ -104,0 +106 @@
++	selected := s.selected.Load()
+@@ -106 +108 @@
+-		if proxy.Name() == s.selected {
++		if proxy.Name() == selected {
+@@ -137 +139 @@
+-		selected:   selectorOption.DefaultSelected,
++		selected:   atomic.NewTypedValue(selectorOption.DefaultSelected),
+--- a/adapter/outboundgroup/fallback.go
++++ b/adapter/outboundgroup/fallback.go
+@@ -8,0 +9 @@
++	"github.com/metacubex/mihomo/common/atomic"
+@@ -22 +23 @@
+-	selected       string
++	selected       atomic.TypedValue[string]
+@@ -92 +93 @@
+-		"fixed":          f.selected,
++		"fixed":          f.selected.Load(),
+@@ -106,0 +108 @@
++	selected := f.selected.Load()
+@@ -108 +110 @@
+-		if len(f.selected) == 0 {
++		if len(selected) == 0 {
+@@ -113 +115 @@
+-			if proxy.Name() == f.selected {
++			if proxy.Name() == selected {
+@@ -117 +119,3 @@
+-					f.selected = ""
++					// A concurrent Set may have picked a different live proxy.
++					f.selected.CompareAndSwap(selected, "")
++					selected = ""
+@@ -139 +143 @@
+-	f.selected = name
++	f.selected.Store(name)
+@@ -151 +155 @@
+-	f.selected = name
++	f.selected.Store(name)
+--- a/adapter/outboundgroup/urltest.go
++++ b/adapter/outboundgroup/urltest.go
+@@ -6,0 +7 @@
++	"sync"
+@@ -8,0 +10 @@
++	"github.com/metacubex/mihomo/common/atomic"
+@@ -23 +25 @@
+-	selected       string
++	selected       atomic.TypedValue[string]
+@@ -27,0 +30 @@
++	fastMu         sync.Mutex
+@@ -52 +55 @@
+-	u.selected = name
++	u.selected.Store(name)
+@@ -104,0 +108,4 @@
++		// Reset allows a second cache miss while the first is still computing.
++		// Protect fastNode only on misses. Cache hits and dials stay lock-free here.
++		u.fastMu.Lock()
++		defer u.fastMu.Unlock()
+@@ -106 +113 @@
+-		if u.selected != "" {
++		if selected := u.selected.Load(); selected != "" {
+@@ -111 +118 @@
+-				if proxy.Name() == u.selected {
++				if proxy.Name() == selected {
+@@ -176 +183 @@
+-		"fixed":          u.selected,
++		"fixed":          u.selected.Load(),

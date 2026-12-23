@@ -9,13 +9,40 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/metacubex/http"
 	C "github.com/metacubex/mihomo/constant"
+
+	"clashx/core/internal/storage"
 )
 
 const maxControllerBody = 16 << 20
+
+// These exact GET handlers finish serializing their single JSON snapshot
+// before the first body write. Release the lock before the socket can block,
+// without copying a second large proxy or connection list into memory.
+type snapshotWriter struct {
+	http.ResponseWriter
+	release func()
+}
+
+func (w snapshotWriter) Write(data []byte) (int, error) {
+	w.release()
+	return w.ResponseWriter.Write(data)
+}
+
+func singleSnapshot(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch r.URL.EscapedPath() {
+	case "/proxies", "/providers/proxies", "/connections", "/configs", "/cx/v1/snapshot", "/cx/info", "/version":
+		return true
+	}
+	return false
+}
 
 func isReadOnlyStream(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -61,11 +88,17 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if r.Method == http.MethodGet {
+			if target, ok := matchDelayTarget(r.URL.EscapedPath()); ok {
+				c.probeDelay(w, r, target)
+				return
+			}
+		}
 		change := r.Method == http.MethodPatch || r.Method == http.MethodPut || r.Method == http.MethodPost
 		var body []byte
 		if change {
 			limit := int64(64 << 10)
-			if endpoint == "/configs" && r.Method == http.MethodPut {
+			if (endpoint == "/configs" || endpoint == "/cx/v1/runtime") && r.Method == http.MethodPut {
 				limit = maxControllerBody
 			}
 			var err error
@@ -81,10 +114,15 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
-		mutate := change && (endpoint == "/configs" || endpoint == "/cx/mode")
+		mutate := change && (endpoint == "/configs" || endpoint == "/cx/mode" || endpoint == "/cx/v1/runtime")
 		if mutate {
 			coreMu.Lock()
 			defer coreMu.Unlock()
+		} else if singleSnapshot(r) {
+			coreMu.RLock()
+			release := sync.OnceFunc(coreMu.RUnlock)
+			defer release()
+			w = snapshotWriter{w, release}
 		} else {
 			coreMu.RLock()
 			defer coreMu.RUnlock()
@@ -93,9 +131,28 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 			writeJSONError(w, r, http.StatusServiceUnavailable, "内核已停止或会话已更换")
 			return
 		}
+		if endpoint == "/cx/v1/snapshot" && r.Method == http.MethodGet {
+			c.snapshot(w, r)
+			return
+		}
 		if !mutate {
 			next.ServeHTTP(w, r)
 			return
+		}
+		if c.runtime.uncertain {
+			writeMutationError(w, r, errRestoreRuntime)
+			return
+		}
+		if endpoint == "/cx/v1/runtime" {
+			if r.Method != http.MethodPut {
+				writeJSONError(w, r, http.StatusMethodNotAllowed, "仅支持 PUT")
+				return
+			}
+			c.command(w, r, body)
+			return
+		}
+		if c.web == nil && !c.mobile {
+			c.control.Supersede()
 		}
 		if endpoint == "/cx/mode" {
 			if c.web != nil {
@@ -132,6 +189,7 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				}
 				raw = data
 			}
+			c.probes.interrupt()
 			cfg, err := parseRuntime(raw)
 			if err != nil {
 				writeJSONError(w, r, 400, "配置无效，未应用")
@@ -188,7 +246,7 @@ func readConfigPath(name string, limit int64) ([]byte, error) {
 	if !filepath.IsAbs(name) || !C.Path.IsSafePath(name) {
 		return nil, errInvalidProfiles
 	}
-	root, err := openExistingRoot(C.Path.HomeDir())
+	root, err := storage.OpenExistingRoot(C.Path.HomeDir())
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +259,7 @@ func readConfigPath(name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return readRegularFile(root, rel, info, limit, false)
+	return storage.ReadRegular(root, rel, info, limit, false)
 }
 
 func asText(v any) string { s, _ := v.(string); return s }

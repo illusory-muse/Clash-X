@@ -80,6 +80,9 @@ class Profile {
 
 const routingModes = {'rule': '规则', 'global': '全局', 'direct': '直连'};
 
+/// A frozen routing decision for preview, apply and rollback.
+typedef RuntimeRouting = ({String mode, bool tunEnabled});
+
 class AppSettings {
   static const defaultWindowWidth = 1040;
   static const defaultWindowHeight = 720;
@@ -113,6 +116,8 @@ class AppSettings {
   List<String> perAppSelected;
   int windowWidth;
   int windowHeight;
+
+  RuntimeRouting get routing => (mode: mode, tunEnabled: tunEnabled);
 
   String get effectivePerAppMode => perAppProxy ? perAppMode : 'all';
 

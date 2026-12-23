@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode"
 
-	"clashx/core/internal/cxcore"
+	"clashx/core/internal/policy"
 )
 
 const (
@@ -153,7 +153,7 @@ func parseSubscriptionURL(raw string) (*url.URL, error) {
 	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) }) >= 0 {
 		return nil, errors.New("subscription URL contains whitespace")
 	}
-	return cxcore.ParseSubscriptionURL(raw)
+	return policy.ParseSubscriptionURL(raw)
 }
 
 // Static ingress check only. Never resolve an inactive provider or make a

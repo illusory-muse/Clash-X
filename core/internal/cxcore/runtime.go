@@ -10,6 +10,8 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/listener"
 	"github.com/metacubex/mihomo/tunnel"
+
+	"clashx/core/internal/application"
 )
 
 // All operations on the process-wide Mihomo runtime run under coreMu's write
@@ -17,14 +19,15 @@ import (
 type runtimeState struct {
 	// The network coordinator is joined under coreMu during shutdown. Its
 	// callback must never acquire coreMu, but cannot race executor.ApplyConfig.
-	changes sync.Mutex
-	active  *config.Config
-	dns     *dnsListener
+	changes   sync.Mutex
+	active    *config.Config
+	dns       *dnsListener
+	uncertain bool
 }
 
 var (
 	errListener = errors.New("监听器未就绪")
-	errPublish  = errors.New("无法保存配置")
+	errPublish  = application.ErrPublish
 )
 
 func normalizeBind(g *config.General) error {
@@ -69,6 +72,9 @@ func (s *runtimeState) snapshot() config.Config {
 func (s *runtimeState) replace(next *config.Config, publish func() error) error {
 	s.changes.Lock()
 	defer s.changes.Unlock()
+	if s.uncertain {
+		return errRestoreRuntime
+	}
 	if err := normalizeBind(next.General); err != nil {
 		return err
 	}
@@ -76,45 +82,29 @@ func (s *runtimeState) replace(next *config.Config, publish func() error) error 
 	if err := preflightListeners(&previous, next); err != nil {
 		return fmt.Errorf("%w: %v", errListener, err)
 	}
-	err := s.handoff(&previous, next)
-	if err == nil {
-		err = verifyAndPublish(next, publish)
-	}
-	if err != nil {
-		if rollback := s.handoff(next, &previous); rollback != nil {
-			recordExitProxy(nil, nil)
-			return fmt.Errorf("%w: %v", errRestoreRuntime, rollback)
-		}
-		return s.restored(&previous, err)
-	}
-	s.accept(next)
-	return nil
+	return s.change(s.handoff).Commit(&previous, next, publish)
 }
 
-func verifyAndPublish(cfg *config.Config, publish func() error) error {
-	if err := checkListeners(cfg, true); err != nil {
-		return fmt.Errorf("%w: %v", errListener, err)
+func (s *runtimeState) change(apply func(from, to *config.Config) error) application.RuntimeChange[*config.Config] {
+	return application.RuntimeChange[*config.Config]{
+		Apply: apply,
+		Verify: func(cfg *config.Config) error {
+			if err := checkListeners(cfg, true); err != nil {
+				return fmt.Errorf("%w: %v", errListener, err)
+			}
+			return nil
+		},
+		Accept: s.accept,
+		Invalidate: func() {
+			s.uncertain = true
+			recordExitProxy(nil, nil)
+		},
 	}
-	if publish != nil {
-		if err := publish(); err != nil {
-			return fmt.Errorf("%w: %v", errPublish, err)
-		}
-	}
-	return nil
 }
 
 func (s *runtimeState) accept(cfg *config.Config) {
 	s.active = cfg
 	recordExitProxy(cfg.General, cfg.Users)
-}
-
-func (s *runtimeState) restored(previous *config.Config, cause error) error {
-	if err := checkListeners(previous, true); err != nil {
-		recordExitProxy(nil, nil)
-		return fmt.Errorf("%w: %v", errRestoreRuntime, err)
-	}
-	s.accept(previous)
-	return cause
 }
 
 // A mode switch must not reload providers or recycle established connections.
@@ -142,6 +132,9 @@ func (p runtimePatch) valid() bool {
 func (s *runtimeState) patch(p runtimePatch, publish func() error) error {
 	s.changes.Lock()
 	defer s.changes.Unlock()
+	if s.uncertain {
+		return errRestoreRuntime
+	}
 	before := s.snapshot()
 	g := *before.General
 	if p.Mode != nil {
@@ -169,7 +162,8 @@ func (s *runtimeState) patch(p runtimePatch, publish func() error) error {
 			return fmt.Errorf("%w: %v", errListener, err)
 		}
 	}
-	apply := func(value *config.General) {
+	apply := func(_, to *config.Config) error {
+		value := to.General
 		if p.movesListener() {
 			listener.SetAllowLan(value.AllowLan)
 			listener.SetBindAddress(value.BindAddress)
@@ -183,12 +177,7 @@ func (s *runtimeState) patch(p runtimePatch, publish func() error) error {
 		if p.Mode != nil {
 			tunnel.SetMode(value.Mode)
 		}
+		return nil
 	}
-	apply(&g)
-	if err := verifyAndPublish(&next, publish); err != nil {
-		apply(before.General)
-		return s.restored(&before, err)
-	}
-	s.accept(&next)
-	return nil
+	return s.change(apply).Commit(&before, &next, publish)
 }

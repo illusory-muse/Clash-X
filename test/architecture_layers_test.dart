@@ -25,15 +25,32 @@ void _expectNoImport(String dir, List<String> forbidden) {
 }
 
 void main() {
-  test('UI layer only depends on state/models/theme/widgets, not infrastructure', () {
-    _expectNoImport('lib/ui', ['/services/', 'package:file_picker']);
-  });
+  test(
+    'UI layer only depends on state/models/theme/widgets, not infrastructure',
+    () {
+      _expectNoImport('lib/ui', ['/services/', 'package:file_picker']);
+    },
+  );
 
-  test('application state never reaches into UI or platform plugins directly', () {
-    _expectNoImport('lib/state', [
-      '../ui/',
-      'package:file_picker',
-      'package:shared_preferences',
+  test(
+    'application state never reaches into UI or platform plugins directly',
+    () {
+      _expectNoImport('lib/state', [
+        '../ui/',
+        'package:file_picker',
+        'package:shared_preferences',
+      ]);
+    },
+  );
+
+  test('control protocol and reconciliation stay independent of adapters', () {
+    _expectNoImport('lib/client', [
+      '/services/',
+      '/state/',
+      '/ui/',
+      'dart:io',
+      'package:flutter',
+      'package:dio',
     ]);
   });
 
@@ -41,14 +58,17 @@ void main() {
     _expectNoImport('lib/services', ['/state/', '/ui/']);
   });
 
-  test('domain logic is independent from services, state, UI and Flutter plugins', () {
-    _expectNoImport('lib/domain', [
-      '/services/',
-      '/state/',
-      '/ui/',
-      'package:flutter',
-      'package:shared_preferences',
-      'package:file_picker',
-    ]);
-  });
+  test(
+    'domain logic is independent from services, state, UI and Flutter plugins',
+    () {
+      _expectNoImport('lib/domain', [
+        '/services/',
+        '/state/',
+        '/ui/',
+        'package:flutter',
+        'package:shared_preferences',
+        'package:file_picker',
+      ]);
+    },
+  );
 }

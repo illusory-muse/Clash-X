@@ -1,3 +1,4 @@
+import '../../client/control_client.dart';
 import '../../models/models.dart';
 import '../../services/android_vpn.dart';
 import '../../services/key_value_store.dart';
@@ -19,7 +20,7 @@ class ProfileTransaction {
 
   Future<void> repairAndroidCatalog() async {
     candidate();
-    await commit(AndroidVpnBridge.repairCatalog);
+    await commit((stage) => AndroidVpnBridge.repairCatalog(stage.path));
   }
 
   Future<void> run(LocalCoreSession? session, Profile? active) async {
@@ -30,22 +31,27 @@ class ProfileTransaction {
     }
     if (session is AndroidCoreSession) {
       final runtime = AndroidRuntime(next, active);
-      await commit((file) => session.publishProfile(runtime, file));
+      await commit((stage) => session.publishProfile(runtime, stage.path));
       return;
     }
     final old = previous();
-    await session.api.putConfigsPayload(next);
-    try {
-      await commit();
-    } catch (_) {
-      if (!session.closed) {
-        try {
-          await session.api.putConfigsPayload(old);
-        } catch (_) {
-          throw CoreException('配置未保存，且内核还原失败。请检查磁盘和内核状态');
+    await commit((stage) async {
+      final applied = await session.api.control.replace(next);
+      try {
+        await stage.publish();
+      } on ProfilePublicationUncertain {
+        // The durable selection must be reloaded before deciding what to run.
+        rethrow;
+      } catch (_) {
+        if (!session.closed) {
+          try {
+            await session.api.control.replace(old, expected: applied);
+          } catch (_) {
+            throw RuntimeUncertain('配置未保存，且内核还原失败。请检查磁盘和内核状态');
+          }
         }
+        rethrow;
       }
-      rethrow;
-    }
+    });
   }
 }

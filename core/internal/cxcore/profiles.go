@@ -7,64 +7,29 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"regexp"
-	"slices"
-	"strings"
 	"sync"
-	"time"
-	"unicode"
 
-	"go.yaml.in/yaml/v3"
+	"clashx/core/internal/application"
+	"clashx/core/internal/profiles"
+	"clashx/core/internal/storage"
 )
 
 const (
-	ProfilesFile      = "profiles.json"
-	maxProfiles       = 256
-	maxProfileYAML    = 4 << 20
+	ProfilesFile = "profiles.json"
+
 	maxProfileRequest = 24 << 20
 	maxProfilesFile   = 64 << 20
 )
 
 var (
-	profileID           = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
-	errRevision         = errors.New("服务器配置已更新，请刷新后重试")
-	errInvalidProfiles  = errors.New("配置库格式错误")
-	errProfilesTooLarge = errors.New("配置库或配置内容过大")
-	errMissingRuntime   = errors.New("切换或修改当前配置需要运行时配置")
-	errRestoreRuntime   = errors.New("配置未保存，旧配置恢复失败，请重启服务")
+	errRevision         = profiles.ErrRevision
+	errInvalidProfiles  = profiles.ErrInvalid
+	errProfilesTooLarge = profiles.ErrTooLarge
+	errMissingRuntime   = profiles.ErrMissingRuntime
+	errRestoreRuntime   = application.ErrRestore
 )
 
-type webProfile struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	URL       *string   `json:"url"` // required, empty for a local file
-	RawYAML   string    `json:"rawYaml"`
-	UpdatedAt time.Time `json:"updatedAt"`
-}
-
-// A URL edit is metadata only while the profile stays in the same trust class.
-func (p webProfile) runtimeChanged(old webProfile) bool {
-	return p.RawYAML != old.RawYAML || (*p.URL == "") != (*old.URL == "")
-}
-
-type profileCatalog struct {
-	Revision string       `json:"revision"`
-	ActiveID string       `json:"activeProfileId"`
-	Profiles []webProfile `json:"profiles"`
-}
-
-type profileState struct {
-	profileCatalog
-	Runtime string `json:"runtime"`
-}
-
-type profileChange struct {
-	Revision string      `json:"revision"`
-	ActiveID *string     `json:"activeProfileId"`
-	Profile  *webProfile `json:"profile"`
-	DeleteID *string     `json:"deleteId"`
-	Payload  *string     `json:"payload"`
-}
+type webProfile = profiles.Profile
 
 // Lock order: coreMu, then mu. Readers copy the immutable catalog before writing
 // a response. The explicit startup override is not the saved default runtime.
@@ -72,56 +37,23 @@ type WebProfiles struct {
 	mu       sync.Mutex
 	home     string
 	validURL func(string) bool
-	state    profileState
+	state    profiles.State
 	liveYAML string
-	override *profileState
+	override *profiles.State
 }
 
-func (s *WebProfiles) validateProfile(p *webProfile) error {
-	if len(p.RawYAML) > maxProfileYAML || len(p.Name) > 512 {
-		return errProfilesTooLarge
+func (s *WebProfiles) policy() profiles.Policy {
+	return profiles.Policy{
+		ValidURL:          s.validURL,
+		ValidSubscription: s.subscriptionPolicy().ValidDocument,
+		MaxRuntime:        maxControllerBody,
 	}
-	if !profileID.MatchString(p.ID) || strings.TrimSpace(p.Name) == "" || strings.IndexFunc(p.Name, unicode.IsControl) >= 0 ||
-		p.URL == nil || (*p.URL != "" && !s.validURL(*p.URL)) || p.UpdatedAt.IsZero() {
-		return errInvalidProfiles
-	}
-	p.UpdatedAt = p.UpdatedAt.UTC()
-	// The source is not the effective runtime. Check its shape without creating
-	// proxy adapters, opening files or initializing providers for inactive items.
-	var doc map[string]any
-	dec := yaml.NewDecoder(strings.NewReader(p.RawYAML))
-	if dec.Decode(&doc) != nil || len(doc) == 0 || dec.Decode(new(yaml.Node)) != io.EOF {
-		return errInvalidProfiles
-	}
-	if *p.URL != "" && !s.validSubscription(doc) {
-		return errInvalidProfiles
-	}
-	return nil
-}
-
-func (c profileCatalog) find(id string) int {
-	return slices.IndexFunc(c.Profiles, func(p webProfile) bool { return p.ID == id })
-}
-
-func (c profileCatalog) activeLocal() bool {
-	i := c.find(c.ActiveID)
-	return i >= 0 && *c.Profiles[i].URL == ""
 }
 
 func (s *WebProfiles) load(data []byte) error {
-	var state profileState
-	if decodeObject(data, &state) != nil || state.Revision == "0" || !profileID.MatchString(state.Revision) ||
-		state.Profiles == nil || len(state.Profiles) > maxProfiles || len(state.Runtime) > maxControllerBody ||
-		(state.ActiveID != "" && (state.Runtime == "" || state.find(state.ActiveID) < 0)) {
+	var state profiles.State
+	if decodeObject(data, &state) != nil || s.policy().ValidateStored(&state) != nil {
 		return errInvalidProfiles
-	}
-	seen := make(map[string]bool)
-	for i := range state.Profiles {
-		p := &state.Profiles[i]
-		if seen[p.ID] || s.validateProfile(p) != nil {
-			return errInvalidProfiles
-		}
-		seen[p.ID] = true
 	}
 	s.state = state
 	return nil
@@ -134,7 +66,7 @@ func OpenWebProfiles(home string, explicit bool, validURL func(string) bool) (*W
 	s := &WebProfiles{home: home, validURL: validURL}
 	s.state.Revision = "0"
 	s.state.Profiles = []webProfile{}
-	root, err := openExistingRoot(home)
+	root, err := storage.OpenExistingRoot(home)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +81,7 @@ func OpenWebProfiles(home string, explicit bool, validURL func(string) bool) (*W
 	if err != nil {
 		return nil, err
 	}
-	data, err := readRegularFile(root, ProfilesFile, info, maxProfilesFile, false)
+	data, err := storage.ReadRegular(root, ProfilesFile, info, maxProfilesFile, false)
 	if err != nil || s.load(data) != nil {
 		return nil, errInvalidProfiles
 	}
@@ -172,7 +104,7 @@ func (s *WebProfiles) HasRuntime() bool { return s.state.Runtime != "" }
 
 func (s *WebProfiles) Start(fallback []byte, addr, secret string) error {
 	// Without a selection, the operator's config.yaml may carry a mode/TUN patch.
-	if s.state.ActiveID != "" && !s.state.activeLocal() {
+	if s.state.ActiveID != "" && !s.state.ActiveLocal() {
 		raw, err := decodeRuntime([]byte(s.state.Runtime))
 		if err != nil || !s.validSubscriptionRuntime(raw) {
 			return errInvalidProfiles
@@ -181,77 +113,29 @@ func (s *WebProfiles) Start(fallback []byte, addr, secret string) error {
 	return startRuntime(fallback, addr, secret, s)
 }
 
-func (s *WebProfiles) changed(req profileChange) (profileState, error) {
-	if req.ActiveID == nil || (req.Profile != nil && req.DeleteID != nil) {
-		return profileState{}, errInvalidProfiles
-	}
-	next := s.state
-	next.Profiles = slices.Clone(next.Profiles)
-	needsApply := *req.ActiveID != next.ActiveID
-	if p := req.Profile; p != nil {
-		i := next.find(p.ID)
-		if err := s.validateProfile(p); err != nil {
-			return profileState{}, err
-		}
-		if i >= 0 {
-			if p.ID == next.ActiveID && p.runtimeChanged(next.Profiles[i]) {
-				needsApply = true
-			}
-			next.Profiles[i] = *p
-		} else {
-			if len(next.Profiles) >= maxProfiles {
-				return profileState{}, errProfilesTooLarge
-			}
-			next.Profiles = slices.Insert(next.Profiles, 0, *p)
-		}
-	}
-	if req.DeleteID != nil {
-		i := next.find(*req.DeleteID)
-		if i < 0 {
-			return profileState{}, errInvalidProfiles
-		}
-		next.Profiles = slices.Delete(next.Profiles, i, i+1)
-	}
-	next.ActiveID = *req.ActiveID
-	if next.ActiveID != "" && next.find(next.ActiveID) < 0 {
-		return profileState{}, errInvalidProfiles
-	}
-	if req.Payload != nil {
-		if len(*req.Payload) > maxControllerBody {
-			return profileState{}, errProfilesTooLarge
-		}
-		if strings.TrimSpace(*req.Payload) == "" || (!needsApply && (req.DeleteID != nil || (req.Profile != nil && req.Profile.ID != next.ActiveID))) {
-			return profileState{}, errInvalidProfiles
-		}
-		next.Runtime = *req.Payload
-	} else if needsApply {
-		return profileState{}, errMissingRuntime
-	}
-	next.Revision = rand.Text()
-	return next, nil
-}
-
-func (s *WebProfiles) put(req profileChange) (int, string) {
+func (s *WebProfiles) put(req profiles.Change) (int, string) {
 	coreMu.Lock()
 	defer coreMu.Unlock()
 	if currentController == nil || currentController.web != s {
 		return http.StatusServiceUnavailable, "内核尚未启动"
+	}
+	if currentController.runtime.uncertain {
+		return http.StatusInternalServerError, errRestoreRuntime.Error()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if req.Revision == "" {
 		return http.StatusBadRequest, "缺少配置版本"
 	}
-	if req.Revision != s.state.Revision {
-		return http.StatusConflict, errRevision.Error()
-	}
-	next, err := s.changed(req)
+	next, err := s.policy().Change(s.state, req, rand.Text())
 	if err == nil {
 		err = s.commit(next, req.Payload != nil)
 	}
 	switch {
 	case err == nil:
 		return http.StatusOK, next.Revision
+	case errors.Is(err, errRevision):
+		return http.StatusConflict, errRevision.Error()
 	case errors.Is(err, errProfilesTooLarge):
 		return http.StatusRequestEntityTooLarge, err.Error()
 	case errors.Is(err, errInvalidProfiles), errors.Is(err, errListener):
@@ -279,9 +163,16 @@ func (s *WebProfiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
+		coreMu.RLock()
+		uncertain := currentController != nil && currentController.web == s && currentController.runtime.uncertain
 		s.mu.Lock()
-		catalog := s.state.profileCatalog
+		catalog := s.state.Catalog
 		s.mu.Unlock()
+		coreMu.RUnlock()
+		if uncertain && r.URL.Query().Has("revision") {
+			respond(http.StatusServiceUnavailable, errRestoreRuntime.Error())
+			return
+		}
 		if r.URL.Query().Get("revision") == catalog.Revision {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -293,7 +184,7 @@ func (s *WebProfiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(http.StatusRequestEntityTooLarge, "配置请求过大")
 			return
 		}
-		var req profileChange
+		var req profiles.Change
 		if err != nil || decodeObject(body, &req) != nil {
 			respond(http.StatusBadRequest, "请求格式错误")
 			return

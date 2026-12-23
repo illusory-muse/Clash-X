@@ -13,6 +13,9 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener"
+
+	"clashx/core/internal/policy"
+	"clashx/core/internal/storage"
 )
 
 const (
@@ -24,7 +27,7 @@ const (
 
 // ReadMobileRuntimeFile allows room for the origin tag on saved VPN snapshots.
 func ReadMobileRuntimeFile(name string) ([]byte, error) {
-	return readStartupFile(name, int64(maxMobileSnapshot), false)
+	return storage.ReadStartup(name, int64(maxMobileSnapshot), false)
 }
 
 // ParseMobileConfig binds the controller and the current VpnService descriptor
@@ -48,7 +51,8 @@ func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 		return nil, err
 	}
 	defaults := config.DefaultRawConfig()
-	if !local && (!validSubscriptionHost(raw, defaults) || !validSubscriptionProviders(raw, validMobileProvider)) {
+	if !local && (!validSubscriptionHost(raw, defaults) ||
+		!mobileSubscriptionPolicy().ValidRuntimeProviders(raw.ProxyProvider, raw.RuleProvider)) {
 		return nil, errInvalidProfiles
 	}
 	raw.Tun = defaults.Tun
@@ -67,16 +71,14 @@ func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	return parseWithListeners(raw)
 }
 
-func validMobileProvider(source providerSource) bool {
-	switch source.kind {
-	case "file":
+func mobileSubscriptionPolicy() policy.Subscription {
+	return policy.Subscription{
 		// validateRuntime also checks reserved names and symlinks.
-		return strings.TrimSpace(source.path) != "" && filepath.IsLocal(source.path)
-	case "http":
-		u, err := ParseSubscriptionURL(source.url)
-		return err == nil && !strings.HasSuffix(u.Host, ":")
-	default:
-		return false
+		AllowFile: filepath.IsLocal,
+		AllowURL: func(raw string) bool {
+			u, err := policy.ParseSubscriptionURL(raw)
+			return err == nil && !strings.HasSuffix(u.Host, ":")
+		},
 	}
 }
 
@@ -138,6 +140,10 @@ func ApplyMobileConfig(cfg *config.Config, networkHook func()) error {
 	return startCore(cfg, true, networkHook, nil)
 }
 
+// ErrMobileReloadRejected guarantees the previous configuration is still
+// authoritative. Other errors require the host to invalidate this engine.
+var ErrMobileReloadRejected = errors.New("配置重载失败，未应用")
+
 // ReloadMobileConfig runs only on the VpnService worker. The sole owner of
 // the detached fd is the current listener; applying YAML must not close it.
 func ReloadMobileConfig(name string) error {
@@ -147,15 +153,22 @@ func ReloadMobileConfig(name string) error {
 	if ctrl == nil || !ctrl.mobile {
 		return errors.New("Android 内核尚未启动")
 	}
+	if ctrl.runtime.uncertain {
+		return errRestoreRuntime
+	}
+	if name == "" {
+		return ErrMobileReloadRejected
+	}
 	data, err := readConfigPath(name, int64(maxMobileSnapshot))
 	if err != nil {
-		return errors.New("无法读取待应用的配置")
+		return ErrMobileReloadRejected
 	}
 	active := ctrl.runtime.active
 	tun := listener.LastTunConf
+	ctrl.probes.interrupt()
 	cfg, err := ParseMobileConfig(data, active.Controller.ExternalController, active.Controller.Secret, tun.FileDescriptor)
 	if err != nil {
-		return errors.New("配置无效，已保留原配置")
+		return ErrMobileReloadRejected
 	}
 	// Publish the new request for the next real start, but do not move a live
 	// listener. Mirror the runtime YAML builder for duplicate managed ports.
@@ -171,9 +184,9 @@ func ReloadMobileConfig(name string) error {
 	cfg.General.Tun = tun
 	if err := ctrl.runtime.replace(cfg, nil); err != nil {
 		if errors.Is(err, errRestoreRuntime) {
-			return errors.New("旧配置恢复失败，请重新连接内核")
+			return err
 		}
-		return errors.New("配置或端口不可用，已保留原配置")
+		return ErrMobileReloadRejected
 	}
 	return nil
 }

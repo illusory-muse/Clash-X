@@ -388,7 +388,7 @@ void main() {
           text,
           buildRuntimeConfig(
             profile: other,
-            settings: c.settings,
+            routing: c.settings.routing,
             isAndroid: target == CoreTarget.android,
             mixedPort: target == CoreTarget.web ? 7777 : null,
           ),

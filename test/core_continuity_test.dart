@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:clashx/client/runtime_snapshot.dart';
 import 'package:clashx/models/models.dart';
+import 'package:clashx/services/key_value_store.dart';
 import 'package:clashx/services/mihomo_api.dart';
 import 'package:clashx/services/platform_adapter.dart';
 import 'package:clashx/state/core/core_launcher.dart';
@@ -16,12 +18,26 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/memory_store.dart';
 
-// Fail only the control-plane probe. The process and TCP tunnel are real.
+// Only the reply and health probes are fault-injected. The process, command
+// handler, receipt read-back and TCP tunnel are real.
 class _ProbeApi extends MihomoApi {
   _ProbeApi(String baseUrl, String secret)
     : super(baseUrl: baseUrl, secret: secret);
 
   bool offline = false;
+  bool loseReply = false;
+  int submitted = 0;
+
+  @override
+  Future<ControlState> sendCommand(Map<String, dynamic> command) async {
+    submitted++;
+    final receipt = await super.sendCommand(command);
+    if (loseReply) {
+      loseReply = false;
+      throw ApiException.timeout();
+    }
+    return receipt;
+  }
 
   @override
   Future<String> getVersion() {
@@ -141,11 +157,12 @@ void main() {
         ProfileTransaction(
           candidate: () => yaml,
           previous: () => before,
-          commit: ([publish]) async {
-            expect(publish, isNull);
-            commits++;
-            throw const FileSystemException('simulated disk full');
-          },
+          commit: ([publish]) => publish!(
+            StagedProfile('test-catalog', () async {
+              commits++;
+              throw const FileSystemException('simulated rename failure');
+            }),
+          ),
         ),
       );
       final conflict = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
@@ -157,11 +174,20 @@ void main() {
         throwsA(isA<ApiException>()),
       );
       expect(commits, 0);
+      // Only one candidate write is allowed despite losing its response.
+      // The disk error must then compensate the exact accepted version.
+      final attempts = api.submitted;
+      api.loseReply = true;
       await expectLater(
         replace(candidate),
         throwsA(isA<FileSystemException>()),
       );
       expect(commits, 1);
+      expect(api.loseReply, isFalse);
+      expect(api.submitted - attempts, 2);
+      final live = await api.control.snapshot();
+      expect(live.mode, 'rule');
+      expect(live.lastOperation?.outcome, CommandOutcome.applied);
       expect((await api.getConfigs())['mode'], 'rule');
       expect((await api.getProxies()).containsKey('temporary'), isFalse);
       for (var sample = 0; sample < 6; sample++) {

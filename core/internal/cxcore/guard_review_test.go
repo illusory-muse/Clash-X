@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	controllerTest "github.com/metacubex/http/httptest"
 	"github.com/metacubex/mihomo/constant"
 )
 
@@ -219,4 +220,32 @@ func TestPathConfigReloadPreflightsAndRefreshesExitSnapshot(t *testing.T) {
 		t.Fatalf("exit proxy snapshot not refreshed: %+v", snap)
 	}
 	assertMixedBound(t, nextPort)
+}
+
+// Attempt a writer lock at the instant the real controller sends the response.
+// If this fails a client that stopped reading can hold up every runtime change.
+type slowSnapshotClient struct {
+	*controllerTest.ResponseRecorder
+	unlocked bool
+}
+
+func (w *slowSnapshotClient) Write(data []byte) (int, error) {
+	if coreMu.TryLock() {
+		w.unlocked = true
+		coreMu.Unlock()
+	}
+	return w.ResponseRecorder.Write(data)
+}
+
+func TestSnapshotWritesOutsideRuntimeLock(t *testing.T) {
+	_, addr, secret := startControlTestCore(t, "")
+	for _, path := range []string{"/proxies", "/providers/proxies", "/connections", "/configs", "/cx/v1/snapshot", "/cx/info", "/version"} {
+		req := controllerTest.NewRequest("GET", "http://"+addr+path, nil)
+		req.Header.Set("Authorization", "Bearer "+secret)
+		client := &slowSnapshotClient{ResponseRecorder: controllerTest.NewRecorder()}
+		currentController.server.Handler.ServeHTTP(client, req)
+		if !client.unlocked || client.Code != 200 || !json.Valid(client.Body.Bytes()) {
+			t.Errorf("%s: status=%d unlocked=%v", path, client.Code, client.unlocked)
+		}
+	}
 }

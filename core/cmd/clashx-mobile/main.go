@@ -117,21 +117,29 @@ func startCore(env, vpn unsafe.Pointer, fd int, home, path, controller, secret s
 	return nil
 }
 
+// JNI and Binder share the same nullable String contract. Only a confirmed
+// rejection allows the service to keep advertising the old endpoint.
+const (
+	reloadRejected    = "rejected"
+	reloadUnconfirmed = "unconfirmed"
+)
+
 //export Java_com_clashx_core_NativeCore_reload
 func Java_com_clashx_core_NativeCore_reload(env unsafe.Pointer, thiz unsafe.Pointer, pathJ unsafe.Pointer) unsafe.Pointer {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	if runningMixedPort == 0 {
-		return javaString(env, "内核服务已停止")
+		return javaString(env, reloadUnconfirmed)
 	}
-	path := goString(env, pathJ)
-	if path == "" {
-		return javaString(env, "缺少待应用的配置")
+	err := cxcore.ReloadMobileConfig(goString(env, pathJ))
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, cxcore.ErrMobileReloadRejected):
+		return javaString(env, reloadRejected)
+	default:
+		return javaString(env, reloadUnconfirmed)
 	}
-	if err := cxcore.ReloadMobileConfig(path); err != nil {
-		return javaString(env, err.Error())
-	}
-	return nil
 }
 
 //export Java_com_clashx_core_NativeCore_onNetworkChanged

@@ -57,11 +57,6 @@ int? runtimeMixedPort(Profile? profile) => _validMixedPort(profile?.mixedPort);
 
 bool runtimeUnifiedDelay(Profile? profile) => profile?.unifiedDelay ?? false;
 
-bool? runtimeTunEnabled(Map<String, dynamic> config) {
-  final tun = config['tun'];
-  return tun is Map ? tun['enable'] == true : null;
-}
-
 // Only local YAML can opt into new inbound services or privileged changes.
 // Keep the original subscription intact for editing and sanitize the expanded
 // document, including inherited fields, on every application and preview.
@@ -126,10 +121,31 @@ bool _safeProviderPath(Object? path) {
       parts.last.trim().toLowerCase() != 'runtime.yaml';
 }
 
+// Match the host's policy in previews and Android recovery files. Mihomo's
+// implicit COMPATIBLE endpoint would dial directly if a provider is empty.
+void _normalizeEmptyFallback(Object? groups) {
+  if (groups is! List) return;
+  const field = 'empty-fallback';
+  for (final group in groups.whereType<Map>()) {
+    final keys = group.keys
+        .where((key) => key.toString().toLowerCase() == field)
+        .toList();
+    if (keys.length > 1) {
+      throw const FormatException('代理组的 empty-fallback 字段重复');
+    }
+    final key = keys.firstOrNull;
+    if (key != null && key != field) group[field] = group.remove(key);
+    final value = group[field];
+    if (value == null || value is String && value.trim().isEmpty) {
+      group[field] = 'REJECT';
+    }
+  }
+}
+
 /// Generates the YAML submitted to the core without mutating the source profile.
 String buildRuntimeConfig({
   required Profile? profile,
-  required AppSettings settings,
+  required RuntimeRouting routing,
   required bool isAndroid,
   int? mixedPort,
 }) {
@@ -140,6 +156,7 @@ String buildRuntimeConfig({
       : tryParseYamlMap(profile.rawYaml);
   if (config == null || config.isEmpty) throw const FormatException('配置文件内容为空');
   if (profile?.isSubscription == true) _restrictSubscription(config);
+  _normalizeEmptyFallback(config['proxy-groups']);
   // The local controller address and credentials are assigned in memory.
   for (final key in [
     'external-controller',
@@ -150,7 +167,7 @@ String buildRuntimeConfig({
   ]) {
     config.remove(key);
   }
-  config['mode'] = settings.mode;
+  config['mode'] = routing.mode;
   final port =
       mixedPort ?? _validMixedPort(config['mixed-port']) ?? defaultMixedPort;
   config['mixed-port'] = port;
@@ -176,16 +193,16 @@ String buildRuntimeConfig({
   } else {
     final existingTun = config['tun'];
     config['tun'] = <String, dynamic>{
-      if (settings.tunEnabled) ...{
+      if (routing.tunEnabled) ...{
         'stack': 'mixed',
         'auto-route': true,
         'auto-detect-interface': true,
         'dns-hijack': ['any:53'],
       },
       if (existingTun is Map<String, dynamic>) ...existingTun,
-      'enable': settings.tunEnabled,
+      'enable': routing.tunEnabled,
     }..remove('file-descriptor');
-    if (settings.tunEnabled) {
+    if (routing.tunEnabled) {
       final existingDns = config['dns'];
       if (existingDns == null) {
         config['dns'] = _mergeTunDns(null);

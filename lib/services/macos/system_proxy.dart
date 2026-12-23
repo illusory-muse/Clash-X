@@ -36,6 +36,16 @@ class MacProxy extends ProxyBackend {
   List<String> get mode => _automatic;
 
   @override
+  bool mayUseLoopback(ProxyValues live, List<String> endpoint, int port) {
+    // SystemConfiguration hides authenticated hosts from the restore logic.
+    // A matching active port therefore needs manual confirmation.
+    final host = live[endpoint[1]];
+    return live[endpoint[0]] == 1 &&
+        live[endpoint[2]] == port &&
+        (host == MacProxyEndpoint.authenticated || isLoopbackProxyHost(host));
+  }
+
+  @override
   Future<ProxyServices> read(Set<String>? services) => query(services);
 
   @override

@@ -1,36 +1,20 @@
 package cxcore
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/metacubex/mihomo/listener"
 	"go.yaml.in/yaml/v3"
+
+	"clashx/core/internal/profiles"
+	"clashx/core/internal/storage"
 )
 
-// A temporary --config changes what is running, not which library profile
-// the operator chose for the next normal boot. Only an explicit apply takes over.
-func (s *WebProfiles) persisted(next profileState, apply bool) (profileState, error) {
-	if s.override == nil || apply {
-		return next, nil
-	}
-	old := s.override
-	if old.ActiveID != "" {
-		i := next.find(old.ActiveID)
-		previous := old.Profiles[old.find(old.ActiveID)]
-		if i < 0 || next.Profiles[i].runtimeChanged(previous) {
-			return profileState{}, errMissingRuntime
-		}
-	}
-	next.ActiveID = old.ActiveID
-	next.Runtime = old.Runtime
-	return next, nil
-}
-
-func (s *WebProfiles) stage(next profileState, apply bool, activate func(func() error) error) error {
-	durable, err := s.persisted(next, apply)
+func (s *WebProfiles) stage(next profiles.State, apply bool, activate func(func() error) error) error {
+	durable, err := profiles.Persisted(s.override, next, apply)
 	if err != nil {
 		return err
 	}
@@ -41,30 +25,17 @@ func (s *WebProfiles) stage(next profileState, apply bool, activate func(func() 
 	if len(data) > maxProfilesFile {
 		return errProfilesTooLarge
 	}
-	root, err := openExistingRoot(s.home)
+	root, err := storage.OpenExistingRoot(s.home)
 	if err != nil {
 		return errPublish
 	}
 	defer root.Close()
-	info, err := root.Lstat(ProfilesFile)
-	if (err == nil && !info.Mode().IsRegular()) || (err != nil && !os.IsNotExist(err)) {
-		return errPublish
-	}
-	tmp, f, err := openRootTemp(root, ".", 0o600)
+	staged, err := storage.Stage(root, ProfilesFile, bytes.NewReader(data), 0o600)
 	if err != nil {
 		return errPublish
 	}
-	defer root.Remove(tmp)
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return errPublish
-	}
-	publish := func() error { return root.Rename(tmp, ProfilesFile) }
+	defer staged.Discard()
+	publish := staged.Publish
 	if activate != nil {
 		if err = activate(publish); err != nil {
 			return err
@@ -80,7 +51,7 @@ func (s *WebProfiles) stage(next profileState, apply bool, activate func(func() 
 	return nil
 }
 
-func (s *WebProfiles) commit(next profileState, apply bool) error {
+func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 	if !apply {
 		return s.stage(next, false, nil)
 	}
@@ -91,9 +62,10 @@ func (s *WebProfiles) commit(next profileState, apply bool) error {
 		}
 		// Empty selection is also used when deleting the last profile. Neither
 		// that fallback nor a subscription can request new host privileges.
-		if !next.activeLocal() && (!s.validSubscriptionRuntime(raw) || raw.Tun.Enable != listener.GetTunConf().Enable) {
+		if !next.ActiveLocal() && (!s.validSubscriptionRuntime(raw) || raw.Tun.Enable != listener.GetTunConf().Enable) {
 			return errInvalidProfiles
 		}
+		currentController.probes.interrupt()
 		cfg, err := parseDecodedRuntime(raw)
 		if err != nil {
 			return errInvalidProfiles

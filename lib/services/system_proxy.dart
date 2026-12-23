@@ -20,6 +20,9 @@ abstract class ProxyBackend {
   Future<ProxyServices> read(Set<String>? services);
   ProxyValues takeover(String service, ProxyValues original, int port);
 
+  /// A partially edited endpoint may still send traffic to our listener.
+  bool mayUseLoopback(ProxyValues live, List<String> endpoint, int port);
+
   /// Compare again before committing: writing the journal, or asking for
   /// administrator authorization, can take much longer than the initial read.
   Future<void> write(ProxyServices expected, ProxyServices next);
@@ -27,6 +30,15 @@ abstract class ProxyBackend {
 
 bool validProxyHost(Object? host) =>
     host is String && RegExp(r'^[a-zA-Z0-9._:\[\]%-]*$').hasMatch(host);
+
+bool isLoopbackProxyHost(Object? host) =>
+    host is String &&
+    const {
+      '127.0.0.1',
+      'localhost',
+      '::1',
+      '[::1]',
+    }.contains(host.trim().toLowerCase());
 
 void checkProxyState(bool valid) {
   if (!valid) throw CoreException('无法安全还原此系统代理配置，未接管');
@@ -201,6 +213,7 @@ class ProxyOwnership {
         ? _target(original, lease.from!)
         : original;
     final live = await backend.read(original.keys.toSet());
+    final ports = {lease.port, if ((lease.from ?? 0) > 0) lease.from!};
     final next = <String, ProxyValues>{};
     for (final id in original.keys) {
       final now = live[id];
@@ -214,6 +227,15 @@ class ProxyOwnership {
       var changedEndpoint = false;
       for (final group in backend.endpoints) {
         if (!group.every(ours)) {
+          // Preserve both the external edits and the journal. Closing either
+          // side of an interrupted port change could strand the OS proxy.
+          for (final port in ports) {
+            if (backend.mayUseLoopback(now, group, port)) {
+              throw CoreException(
+                '系统代理已被外部修改，仍可能使用本地端口 $port。请在系统网络设置中关闭或更改该代理后重试',
+              );
+            }
+          }
           changedEndpoint = true;
           continue;
         }

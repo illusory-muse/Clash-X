@@ -1,6 +1,7 @@
 package com.clashx.app
 
 import android.content.Context
+import android.provider.Settings
 import android.util.Log
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -12,6 +13,7 @@ internal class VpnPlan(
     val mode: String,
     val packages: Set<String>,
     val file: String,
+    val recovery: VpnRecovery = VpnRecovery(),
 ) {
     init {
         require(mode in setOf("all", "whitelist", "blacklist"))
@@ -30,6 +32,18 @@ internal class VpnPlan(
         check(saved && epoch.get() == expected) { "无法保存 VPN 恢复设置或授权已更改" }
     }
 
+    fun mayRestore(context: Context) = recovery.mayRestore(bootCount(context))
+
+    fun nextRetry(context: Context) = recovery.nextDelay { bootCount(context) }
+
+    // Keep the policy and its snapshot intact. Only a successful explicit
+    // enable (a new plan) or OFF clears the marker through write().clear().
+    fun persistPause(context: Context, expected: Long): Boolean = storage.submit<Boolean> {
+        if (epoch.get() != expected || read(context) !== this) return@submit true
+        val boot = checkNotNull(recovery.pausedBoot)
+        prefs(context).edit().putInt(PAUSED_BOOT, boot).commit()
+    }.get()
+
     // Only the newest OFF/revoke may bring up a replacement local engine.
     class Disabled(val epoch: Long, val saved: Future<Boolean>)
 
@@ -42,6 +56,13 @@ internal class VpnPlan(
         private const val MODE = "mode"
         private const val PACKAGES = "packages"
         private const val FILE = "runtime"
+        private const val PAUSED_BOOT = "pausedBoot"
+
+        private fun bootCount(context: Context): Int = try {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        } catch (_: RuntimeException) {
+            -1
+        }
 
         // Revocation must not wait behind a long native start. Only this small
         // queue touches preferences; the VPN worker awaits a durable result.
@@ -95,6 +116,7 @@ internal class VpnPlan(
                         requireNotNull(saved.getString(MODE, null)),
                         requireNotNull(saved.getStringSet(PACKAGES, null)).toSet(),
                         requireNotNull(saved.getString(FILE, null)),
+                        VpnRecovery(if (saved.contains(PAUSED_BOOT)) saved.getInt(PAUSED_BOOT, -1) else null),
                     )
                 }
             } catch (_: ClassCastException) {

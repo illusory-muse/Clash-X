@@ -72,18 +72,18 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
         c.supportsProfiles && _sameProfile(c.activeProfileOrNull);
     final list = <_PaletteCommand>[];
 
-    if (!c.isWeb) {
+    if (!c.isWeb && !c.masterBusy && !c.proxyRestoreRequired) {
+      final action = c.powerAction;
       list.add(
-        _PaletteCommand(
-          c.proxyMasterOn
-              ? (c.isAndroid ? '断开 VPN' : '关闭代理')
-              : (c.isAndroid ? '连接 VPN' : '开启代理'),
-          '核心',
-          c.togglePower,
-        ),
+        _PaletteCommand(action, '核心', () {
+          if (action == c.powerAction) c.togglePower();
+        }),
       );
     }
-    if (!c.webReadOnly && c.supportsTun) {
+    if (c.recoveryNotice case final notice?) {
+      list.add(_PaletteCommand(notice.action, '核心', notice.retry));
+    }
+    if (!c.routingReadOnly && c.supportsTun) {
       list.add(
         _PaletteCommand(
           '${c.tunActive ? '关闭' : '开启'} 虚拟网卡 (TUN)',
@@ -92,7 +92,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
         ),
       );
     }
-    if (c.supportsSystemProxy) {
+    if (c.supportsSystemProxy && !c.masterBusy && !c.proxyRestoreRequired) {
       list.add(
         _PaletteCommand(
           '${c.systemProxyActive ? '关闭' : '开启'} 系统代理',
@@ -101,7 +101,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
         ),
       );
     }
-    if (!c.webReadOnly) {
+    if (!c.routingReadOnly) {
       for (final mode in routingModes.entries) {
         list.add(
           _PaletteCommand(

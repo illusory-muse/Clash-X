@@ -1,11 +1,11 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'native_profile_file_stage.dart';
 import 'native_profile_file_stub.dart'
     if (dart.library.io) 'native_profile_file_io.dart';
 
-/// A platform that outlives the UI publishes the staged file itself, in the
-/// same operation as its runtime switch. Other writers publish by rename here.
-typedef PublishStagedProfile = Future<void> Function(String path);
+export 'native_profile_file_stage.dart';
+
 typedef ProfileCommit = Future<void> Function([PublishStagedProfile? publish]);
 
 /// Only settings use preferences. Native profiles are committed as one file.
@@ -37,7 +37,16 @@ class KeyValueStore {
   Future<void> replaceProfiles(
     String snapshot, [
     PublishStagedProfile? publish,
-  ]) => _profileFile.replace(snapshot, publish);
+  ]) async {
+    final file = _profileFile;
+    try {
+      await file.replace(snapshot, publish);
+    } on ProfilePublicationUncertain {
+      // A reload of the in-memory library alone must not revive stale bytes.
+      if (identical(_profiles, file)) _profiles = null;
+      rethrow;
+    }
+  }
 
   Future<void> saveSettings(String snapshot) async {
     final saved = await _prefs.setString(_settingsKey, snapshot);

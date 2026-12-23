@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 
-import '../../domain/runtime_config.dart' show runtimeTunEnabled;
 import '../../models/models.dart';
 import '../../services/platform_adapter.dart';
 import '../../utils/format.dart';
@@ -112,11 +111,12 @@ class DesktopCoreSession extends LocalCoreSession {
     while (!closed && elapsed.elapsed < const Duration(seconds: 8)) {
       _checkProcess(starting: true);
       try {
-        final configs = await api.getConfigs().timeout(
-          const Duration(seconds: 2),
-        );
-        mixedReady = configs['mixed-port'] == mixedPort;
-        if (mixedReady && (!elevated || runtimeTunEnabled(configs) == true)) {
+        final snapshot = await api.control
+            .snapshot(host: host)
+            .timeout(const Duration(seconds: 2));
+        mixedReady = snapshot.mixedPort == mixedPort;
+        if (mixedReady && snapshot.tunEnabled == elevated) {
+          acceptRouting(snapshot);
           if (elevated) {
             // The routes may still be settling when the controller reports TUN up.
             await Future<void>.delayed(const Duration(milliseconds: 350));
@@ -130,6 +130,7 @@ class DesktopCoreSession extends LocalCoreSession {
     }
     final detail = lastError == null ? '' : '（${errorText(lastError)}）';
     if (!mixedReady) throw CoreException('代理端口 $mixedPort 未就绪$detail');
+    if (!elevated) throw CoreException('普通模式下检测到意外的 TUN 接管');
     throw CoreException('TUN 启动失败：内核未能启用虚拟网卡$detail');
   }
 

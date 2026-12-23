@@ -2,66 +2,28 @@ package cxcore
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"go.yaml.in/yaml/v3"
+
+	"clashx/core/internal/policy"
+	"clashx/core/internal/storage"
 )
 
 // ReadRuntimeFile applies the controller's size limit before parsing startup YAML.
 func ReadRuntimeFile(name string) ([]byte, error) {
-	return readStartupFile(name, maxControllerBody, false)
+	return storage.ReadStartup(name, maxControllerBody, false)
 }
 
 // ReadControllerTicket reads the desktop launcher's private credential file.
 func ReadControllerTicket(name string) ([]byte, error) {
-	return readStartupFile(name, 512, true)
-}
-
-func readStartupFile(name string, limit int64, private bool) ([]byte, error) {
-	root, err := os.OpenRoot(filepath.Dir(name))
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	base := filepath.Base(name)
-	info, err := root.Lstat(base)
-	if err != nil {
-		return nil, err
-	}
-	return readRegularFile(root, base, info, limit, private)
-}
-
-func readRegularFile(root *os.Root, name string, info os.FileInfo, limit int64, private bool) ([]byte, error) {
-	valid := func(fi os.FileInfo) bool {
-		return fi.Mode().IsRegular() && fi.Size() <= limit && (!private || runtime.GOOS == "windows" || fi.Mode().Perm()&0o077 == 0)
-	}
-	if !valid(info) {
-		return nil, errors.New("invalid startup file")
-	}
-	// A replacement FIFO must not stall startup. Check the opened object, not
-	// just its old directory entry, before reading any bytes.
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !valid(opened) || !os.SameFile(info, opened) {
-		return nil, errors.New("invalid or replaced startup file")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if int64(len(data)) > limit {
-		return nil, errProfilesTooLarge
-	}
-	return data, err
+	return storage.ReadStartup(name, 512, true)
 }
 
 func decodeRuntime(payload []byte) (*config.RawConfig, error) {
@@ -76,6 +38,11 @@ func decodeRuntime(payload []byte) (*config.RawConfig, error) {
 	raw := config.DefaultRawConfig()
 	if doc.Decode(raw) != nil {
 		return nil, errInvalidProfiles
+	}
+	for _, group := range raw.ProxyGroup {
+		if !policy.NormalizeGroupFallback(group) {
+			return nil, errInvalidProfiles
+		}
 	}
 	return raw, nil
 }
@@ -114,48 +81,15 @@ func validateRuntime(raw *config.RawConfig, home string) error {
 	return nil
 }
 
-type providerSource struct {
-	kind, path, url string
-}
-
-// Match Mihomo's case folding, but never let two spellings compete for a field.
-func readProviderSource(node map[string]any) (providerSource, bool) {
-	var source providerSource
-	var hasType, hasPath, hasURL, nullURL bool
-	for key, value := range node {
-		text, ok := value.(string)
-		switch {
-		case strings.EqualFold(key, "type"):
-			if !ok || hasType {
-				return providerSource{}, false
-			}
-			source.kind, hasType = text, true
-		case strings.EqualFold(key, "path"):
-			if !ok || hasPath {
-				return providerSource{}, false
-			}
-			source.path, hasPath = text, true
-		case strings.EqualFold(key, "url"):
-			if hasURL || (!ok && value != nil) {
-				return providerSource{}, false
-			}
-			source.url, hasURL, nullURL = text, true, value == nil
-		}
-	}
-	// Mihomo ignores a single null URL on non-HTTP sources. It still counts
-	// as a field for duplicate detection, regardless of map iteration order.
-	return source, !nullURL || source.kind == "inline" || source.kind == "file"
-}
-
 func validProviderPaths(home, dir string, providers map[string]map[string]any) bool {
 	for _, provider := range providers {
-		source, ok := readProviderSource(provider)
+		source, ok := policy.ParseProviderSource(provider)
 		if !ok {
 			return false
 		}
-		name := source.path
-		if source.kind == "http" && name == "" {
-			name = C.Path.GetPathByHash(dir, source.url)
+		name := source.Path
+		if source.Kind == "http" && name == "" {
+			name = C.Path.GetPathByHash(dir, source.URL)
 		}
 		if !safeProviderPath(home, name) {
 			return false

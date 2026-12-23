@@ -54,7 +54,7 @@ class CoreLauncher {
     final port = await PlatformAdapter.pickFreePort(excluding: mixedPort);
     final yaml = buildRuntimeConfig(
       profile: profile,
-      settings: settings,
+      routing: (mode: settings.mode, tunEnabled: elevated),
       isAndroid: android,
       mixedPort: mixedPort,
     );

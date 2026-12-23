@@ -4,8 +4,10 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
-import 'platform_adapter.dart';
+import '../client/api_exception.dart';
 import 'android_vpn.dart';
+import 'native_profile_file_stage.dart';
+import 'platform_adapter.dart';
 import 'private_file_io.dart';
 
 /// Unlike preferences (which may truncate on write and cache failed changes),
@@ -50,10 +52,7 @@ class NativeProfileFile {
   // with disk under the writer lock, not just the caller's in-memory snapshot.
   static final _writing = <String>{};
 
-  Future<void> replace(
-    String next,
-    Future<void> Function(String)? publish,
-  ) async {
+  Future<void> replace(String next, PublishStagedProfile? publish) async {
     if (!_writing.add(_file.path)) throw StateError('配置库正在保存，请稍后重试');
     try {
       if (await _read(_file, _maxBytes) != current) {
@@ -62,20 +61,75 @@ class NativeProfileFile {
       if (publish == null) {
         await PlatformAdapter.writeText(_file.path, next);
       } else {
-        await _file.parent.create(recursive: true);
-        final stage = await _file.parent.createTemp('.catalog-');
-        try {
-          final candidate = File(p.join(stage.path, 'profiles-v2.json'));
-          await PlatformAdapter.writeText(candidate.path, next);
-          await publish(candidate.path);
-        } finally {
-          // The service takes ownership by rename at publication.
-          await removeStaging(stage);
-        }
+        await _stage(next, publish);
       }
       current = next;
     } finally {
       _writing.remove(_file.path);
+    }
+  }
+
+  Future<void> _stage(String next, PublishStagedProfile publish) async {
+    await _file.parent.create(recursive: true);
+    final directory = await _file.parent.createTemp('.catalog-');
+    var canRename = true;
+    try {
+      final candidate = File(p.join(directory.path, 'profiles-v2.json'));
+      // The engine must never see a candidate before its private sibling
+      // file has been written, flushed and closed under the writer lock.
+      await PlatformAdapter.writeText(candidate.path, next);
+      Future<void> rename() async {
+        if (!canRename) throw StateError('配置事务已结束');
+        canRename = false;
+        await _rename(candidate, next);
+      }
+
+      try {
+        await publish(
+          Platform.isAndroid
+              ? StagedProfile.service(candidate.path)
+              : StagedProfile(candidate.path, rename),
+        );
+        if (canRename && await candidate.exists()) {
+          throw StateError('配置事务未完成发布');
+        }
+      } on ApiException {
+        // Desktop engine failures are not lost Android acknowledgements.
+        rethrow;
+      } on AndroidSessionSuperseded {
+        rethrow;
+      } on Exception {
+        if (!canRename) rethrow; // The desktop rename was already reconciled.
+        // A lost Binder reply can follow the service's commit rename.
+        // Queue behind any in-flight publication before removing its file.
+        if (Platform.isAndroid) await AndroidVpnBridge.syncCatalog();
+        if (next == current ||
+            await candidate.exists() ||
+            await _read(_file, _maxBytes) != next) {
+          rethrow;
+        }
+      }
+    } finally {
+      canRename = false;
+      await removeStaging(directory);
+    }
+  }
+
+  Future<void> _rename(File candidate, String next) async {
+    try {
+      await candidate.rename(_file.path);
+    } on FileSystemException {
+      // Compensation is safe only when the original bytes still own the
+      // target. Do not overwrite a third version or an unreadable catalog.
+      final String? observed;
+      try {
+        observed = await _read(_file, _maxBytes);
+      } on Exception {
+        throw ProfilePublicationUncertain();
+      }
+      if (next != current && observed == next) return;
+      if (next != current && observed == current) rethrow;
+      throw ProfilePublicationUncertain();
     }
   }
 }

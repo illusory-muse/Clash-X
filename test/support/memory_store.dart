@@ -14,7 +14,7 @@ class MemoryStore implements KeyValueStore {
     String snapshot, [
     PublishStagedProfile? publish,
   ]) async {
-    await publish?.call('test-catalog');
+    await publish?.call(StagedProfile('test-catalog', () async {}));
     profileSnapshot = snapshot;
   }
 

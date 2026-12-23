@@ -13,6 +13,53 @@ Profile _profile(String yaml, {String url = ''}) => Profile(
 );
 
 void main() {
+  for (final url in ['', 'https://example.org/profile']) {
+    test(
+      'empty groups reject unless the profile explicitly requests a fallback: $url',
+      () {
+        const raw = '''
+proxy-groups:
+  - {name: Implicit, type: select, use: [remote]}
+  - {name: Blank, type: select, empty-fallback: ' '}
+  - {name: Null, type: select, empty-fallback: null}
+  - {name: Explicit, type: select, EMPTY-FALLBACK: DIRECT}
+  - {name: Named, type: select, empty-fallback: Backup}
+rules: [MATCH]
+''';
+        final profile = _profile(raw, url: url);
+        final rendered = buildRuntimeConfig(
+          profile: profile,
+          routing: AppSettings().routing,
+          isAndroid: false,
+        );
+        final groups = tryParseYamlMap(rendered)!['proxy-groups'] as List;
+        expect(groups.map((g) => g['empty-fallback']), [
+          'REJECT',
+          'REJECT',
+          'REJECT',
+          'DIRECT',
+          'Backup',
+        ]);
+        expect(groups[3], isNot(contains('EMPTY-FALLBACK')));
+        expect(profile.rawYaml, raw);
+        expect(
+          () => buildRuntimeConfig(
+            profile: _profile(
+              raw.replaceFirst(
+                "empty-fallback: ' '",
+                'empty-fallback: REJECT, Empty-Fallback: DIRECT',
+              ),
+              url: url,
+            ),
+            routing: AppSettings().routing,
+            isAndroid: true,
+          ),
+          throwsFormatException,
+        );
+      },
+    );
+  }
+
   test('keeps the original routing rules and applies runtime settings', () {
     final profile = _profile('''
 mode: rule
@@ -26,7 +73,7 @@ rules:
     final settings = AppSettings(mode: 'global');
     final yaml = buildRuntimeConfig(
       profile: profile,
-      settings: settings,
+      routing: settings.routing,
       mixedPort: 7899,
       isAndroid: false,
     );
@@ -58,7 +105,7 @@ rules: ['MATCH,TRUE']
       final profile = _profile(raw);
       final yaml = buildRuntimeConfig(
         profile: profile,
-        settings: AppSettings(),
+        routing: AppSettings().routing,
         isAndroid: false,
       );
       final source = tryParseYamlMap(raw)!;
@@ -127,7 +174,7 @@ rules: ['MATCH,DIRECT']
       final profile = _profile(raw);
       final yaml = buildRuntimeConfig(
         profile: profile,
-        settings: AppSettings(),
+        routing: AppSettings().routing,
         isAndroid: false,
       );
       expect(yaml, isNot(contains('hidden')));
@@ -173,7 +220,7 @@ rules: ['MATCH,DIRECT']
       final rest = tryParseYamlMap(
         buildRuntimeConfig(
           profile: null,
-          settings: AppSettings(),
+          routing: AppSettings().routing,
           isAndroid: false,
         ),
       )!;
@@ -197,7 +244,7 @@ rules: ['MATCH,DIRECT']
       Map<String, dynamic> runtime(int? override) => tryParseYamlMap(
         buildRuntimeConfig(
           profile: source,
-          settings: settings,
+          routing: settings.routing,
           isAndroid: false,
           mixedPort: override,
         ),
@@ -230,7 +277,7 @@ log-level: warning
 find-process-mode: strict
 rules: ['MATCH,DIRECT']
 '''),
-          settings: AppSettings(mode: 'rule'),
+          routing: AppSettings(mode: 'rule').routing,
           isAndroid: false,
         ),
       )!;
@@ -284,7 +331,7 @@ rules: ['MATCH,DIRECT']
       final config = tryParseYamlMap(
         buildRuntimeConfig(
           profile: source,
-          settings: AppSettings(tunEnabled: true),
+          routing: AppSettings(tunEnabled: true).routing,
           isAndroid: false,
         ),
       )!;
@@ -307,7 +354,7 @@ rules: ['MATCH,DIRECT']
       final partial = tryParseYamlMap(
         buildRuntimeConfig(
           profile: _profile('tun: {mtu: 1380}\nrules: []'),
-          settings: AppSettings(tunEnabled: true),
+          routing: AppSettings(tunEnabled: true).routing,
           isAndroid: false,
         ),
       )!;
@@ -349,7 +396,7 @@ rules: ['MATCH,DIRECT']
     Map<String, dynamic> runtime(int port) => tryParseYamlMap(
       buildRuntimeConfig(
         profile: profile,
-        settings: AppSettings(),
+        routing: AppSettings().routing,
         isAndroid: false,
         mixedPort: port,
       ),
@@ -380,7 +427,7 @@ rules: ["MATCH,DIRECT"]
       for (final android in [true, false]) {
         final yaml = buildRuntimeConfig(
           profile: profile,
-          settings: AppSettings(),
+          routing: AppSettings().routing,
           isAndroid: android,
         );
         expect(yaml, isNot(contains('external-controller')));
@@ -437,7 +484,7 @@ rules: ['MATCH,DIRECT']
           final config = tryParseYamlMap(
             buildRuntimeConfig(
               profile: remote,
-              settings: AppSettings(tunEnabled: tun),
+              routing: AppSettings(tunEnabled: tun).routing,
               isAndroid: android,
             ),
           )!;
@@ -485,7 +532,7 @@ rules: ['MATCH,DIRECT']
       final local = tryParseYamlMap(
         buildRuntimeConfig(
           profile: _profile(raw),
-          settings: AppSettings(),
+          routing: AppSettings().routing,
           isAndroid: false,
         ),
       )!;
@@ -525,7 +572,7 @@ rule-providers: {rules: {URL: null, TYPE: file, PATH: rules/safe.yaml}}
 ''';
       String render(String raw) => buildRuntimeConfig(
         profile: _profile(raw, url: 'https://example.org'),
-        settings: AppSettings(),
+        routing: AppSettings().routing,
         isAndroid: true,
       );
       expect(validateProfileYaml(yaml, subscription: true), isNull);
@@ -572,7 +619,7 @@ rule-providers: {rules: {URL: null, TYPE: file, PATH: rules/safe.yaml}}
     final implicit = tryParseYamlMap(
       buildRuntimeConfig(
         profile: null,
-        settings: AppSettings(),
+        routing: AppSettings().routing,
         isAndroid: true,
       ),
     )!;
@@ -580,7 +627,7 @@ rule-providers: {rules: {URL: null, TYPE: file, PATH: rules/safe.yaml}}
     final explicit = tryParseYamlMap(
       buildRuntimeConfig(
         profile: profile,
-        settings: AppSettings(),
+        routing: AppSettings().routing,
         isAndroid: true,
       ),
     )!;
@@ -590,7 +637,7 @@ rule-providers: {rules: {URL: null, TYPE: file, PATH: rules/safe.yaml}}
   test('android local-only runtime still prepares DNS for later VPN mode', () {
     final yaml = buildRuntimeConfig(
       profile: null,
-      settings: AppSettings(),
+      routing: AppSettings().routing,
       isAndroid: true,
     );
     final map = tryParseYamlMap(yaml)!;
@@ -615,7 +662,7 @@ rules:
 """);
     final yaml = buildRuntimeConfig(
       profile: profile,
-      settings: AppSettings(),
+      routing: AppSettings().routing,
       isAndroid: true,
     );
     final dns = (tryParseYamlMap(yaml)!['dns'] as Map);
@@ -632,7 +679,7 @@ rules:
       );
       final yaml = buildRuntimeConfig(
         profile: profile,
-        settings: AppSettings(),
+        routing: AppSettings().routing,
         isAndroid: true,
       );
       expect(tryParseYamlMap(yaml)!['tun'], {'enable': false});
@@ -643,7 +690,7 @@ rules:
   test('empty runtime config starts core without a profile', () {
     final yaml = buildRuntimeConfig(
       profile: null,
-      settings: AppSettings(),
+      routing: AppSettings().routing,
       isAndroid: false,
     );
     expect(yaml, contains('MATCH,DIRECT'));

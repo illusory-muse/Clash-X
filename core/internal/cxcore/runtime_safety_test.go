@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	C "github.com/metacubex/mihomo/constant"
+
+	"clashx/core/internal/storage"
 )
 
 func TestStartupFileIdentityAndBounds(t *testing.T) {
@@ -32,7 +34,7 @@ func TestStartupFileIdentityAndBounds(t *testing.T) {
 	if err := os.WriteFile(name, []byte("mode: rule"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRegularFile(root, "profile.yaml", before, maxControllerBody, false); err == nil {
+	if _, err := storage.ReadRegular(root, "profile.yaml", before, maxControllerBody, false); err == nil {
 		t.Fatal("read a different file than the one checked")
 	}
 	if err := os.Truncate(name, maxControllerBody+1); err != nil {

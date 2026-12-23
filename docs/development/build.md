@@ -26,7 +26,8 @@ flutter run -d linux --no-pub
 
 ```bash
 python3 -I -B scripts/test_release.py
-(cd core && go mod verify && go vet ./... && go test ./... && go test -race ./...)
+bash scripts/test_android_runtime.sh
+(cd core && go mod verify && go vet ./... && go test ./...)
 bash scripts/build_core.sh test
 bash scripts/build_core.sh test-android
 flutter analyze --no-pub
@@ -34,6 +35,10 @@ CLASHX_CORE_BIN="$PWD/core/bin/clashx-core" flutter test --no-pub --concurrency=
 flutter build linux --release --no-pub
 install -m 755 core/bin/clashx-core build/linux/x64/release/bundle/clashx-core
 ```
+
+[`test_android_runtime.sh`](../../scripts/test_android_runtime.sh) 需要 `java` 和 `kotlinc`，在普通 JVM 上验证 Android 配置事务和自动恢复预算。设备上的授权、隧道、通知和进程回收仍需另测。
+
+`go vet` 和普通 Go 测试使用锁定的原始模块。默认构建和 `with_gvisor` 两组完整竞态检测都由 `bash scripts/build_core.sh test` 执行，在临时副本中加载与发行包一致的补丁。直接对原始模块执行 `go test -race ./...` 会绕过这些修复，可复现上游 v1.19.35 的日志等级或入站过滤并发读写。Android 的竞态检测还应用套接字补丁。
 
 完整应用在 `build/linux/x64/release/bundle/`。保留 `data/` 和 `lib/`，不要只复制启动程序。
 

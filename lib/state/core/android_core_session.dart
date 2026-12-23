@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../client/runtime_snapshot.dart';
 import '../../models/models.dart';
 import '../../services/android_vpn.dart';
 import '../../services/mihomo_api.dart' show ApiException;
@@ -22,6 +23,9 @@ class AndroidCoreSession extends LocalCoreSession {
        attached = initial == null,
        _initial = initial,
        super(mixedPort: mixedPort);
+
+  @override
+  RuntimeHost get host => RuntimeHost.android;
 
   final bool attached;
   final String _lease;
@@ -96,7 +100,14 @@ class AndroidCoreSession extends LocalCoreSession {
     Future<CoreStatus> poll() async {
       while (!closed && !expired) {
         try {
-          return await checkHealth();
+          final status = await checkHealth();
+          // This read follows the service's serialized state query. A lost
+          // command reply or a recreated Activity may have stale preferences.
+          final snapshot = await api.control.snapshot(host: host);
+          if (closed || expired) throw CoreStopped('内核服务已停止');
+          if (snapshot.mixedPort != status.mixedPort) throw _Starting();
+          acceptRouting(snapshot);
+          return status;
         } on _Starting {
           // The service has not yet committed the new endpoint.
         } on ApiException {
@@ -157,7 +168,7 @@ class AndroidCoreSession extends LocalCoreSession {
   }
 
   @override
-  Future<void> setMode(String mode) => _bridge.setMode(_epoch, mode);
+  Future<void> changeMode(String mode) => _bridge.setMode(_epoch, mode);
 
   Future<void> publishProfile(AndroidRuntime runtime, String catalogPath) =>
       _bridge.applyConfig(_epoch, runtime, catalogPath);
