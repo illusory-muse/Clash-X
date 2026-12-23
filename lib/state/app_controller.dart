@@ -165,17 +165,50 @@ class AppController extends ChangeNotifier {
     if (isWeb && _webTabs.contains(tab)) PlatformAdapter.browserTab = tab;
   }
 
-  ValueChanged<String>? _mobileSearch;
-  bool get mobileSearchOpen => _mobileSearch != null;
+  // An Android window may narrow while its always-visible search has text.
+  // The query stays in its feature store, even when the toolbar changes.
+  bool _searchExpanded = false;
+  int _searchEpoch = 0;
+  ({String text, ValueChanged<String> update, Listenable listenable})?
+  get _activeSearch => switch (activeTab) {
+    'proxies' => (
+      text: proxySearch,
+      update: setProxySearch,
+      listenable: proxyList,
+    ),
+    'connections' => (
+      text: connections.search,
+      update: connections.setSearch,
+      listenable: connections,
+    ),
+    'logs' => (
+      text: logs.search,
+      update: logs.setSearch,
+      listenable: logs.criteria,
+    ),
+    'perapp' => (
+      text: perApp.search,
+      update: perApp.setSearch,
+      listenable: perApp,
+    ),
+    _ => null,
+  };
+
+  Listenable? get searchListenable => _activeSearch?.listenable;
+  bool get hasSearchText => _activeSearch?.text.isNotEmpty == true;
+  bool get mobileSearchOpen =>
+      activeTab != 'perapp' && (_searchExpanded || isAndroid && hasSearchText);
 
   ValueChanged<String> searchInput(
-    ValueChanged<String> desktop, {
+    ValueChanged<String> update, {
     required bool mobile,
   }) {
-    if (!mobile) return desktop;
-    final session = _mobileSearch;
+    if (!mobile && !isAndroid) return update;
+    final epoch = _searchEpoch;
     return (text) {
-      if (identical(session, _mobileSearch)) session?.call(text);
+      if (_closed || epoch != _searchEpoch) return;
+      _searchExpanded = mobile;
+      update(text);
     };
   }
 
@@ -183,21 +216,23 @@ class AppController extends ChangeNotifier {
     if (mobileSearchOpen) {
       _closeMobileSearch();
     } else {
-      final update = switch (activeTab) {
-        'proxies' => setProxySearch,
-        'connections' => connections.setSearch,
-        'logs' => logs.setSearch,
-        _ => throw StateError('No search on $activeTab'),
-      };
-      _mobileSearch = (text) => update(text);
+      if (_activeSearch == null || activeTab == 'perapp') {
+        throw StateError('No search toggle on $activeTab');
+      }
+      _searchExpanded = true;
     }
     _publish();
   }
 
   void _closeMobileSearch() {
-    final update = _mobileSearch;
-    _mobileSearch = null;
-    update?.call('');
+    if (isAndroid || _searchExpanded) clearSearch();
+  }
+
+  void clearSearch() {
+    // Retire callbacks even if a wide field has not received any text yet.
+    _searchEpoch++;
+    _searchExpanded = false;
+    _activeSearch?.update('');
   }
 
   late final _editor = ProfileEditor(

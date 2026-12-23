@@ -9,6 +9,7 @@ class _ProfileStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
+    final actionHeight = c.isAndroid && !isMobile ? 48.0 : 28.0;
     final p = c.activeProfileOrNull;
     if (p == null) {
       return GlassCard(
@@ -41,7 +42,7 @@ class _ProfileStrip extends StatelessWidget {
             PrimaryButton(
               label: isMobile ? '添加' : '添加配置',
               icon: isMobile ? null : LucideIcons.plus,
-              height: 28,
+              height: actionHeight,
               padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 14),
               iconGap: 4,
               textWeight: FontWeight.w500,
@@ -118,7 +119,7 @@ class _ProfileStrip extends StatelessWidget {
               icon: LucideIcons.refreshCw,
               bg: cx.glassSubtle,
               border: false,
-              height: 28,
+              height: actionHeight,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               iconGap: 4,
               textWeight: FontWeight.w400,

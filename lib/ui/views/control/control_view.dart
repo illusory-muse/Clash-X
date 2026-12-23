@@ -46,7 +46,7 @@ class ControlView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (isMobile) return LayoutBuilder(builder: _buildMobile);
-    final c = controller;
+    final c = AppScope.of(context);
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -54,8 +54,8 @@ class ControlView extends StatelessWidget {
         spacing: 14,
         children: [
           if (c.recoveryNotice case final notice?) _ErrorBanner(notice: notice),
-          const _DesktopHero(),
-          const _DesktopControls(),
+          const _WideHero(),
+          const _WideControls(),
           const _ProfileStrip(isMobile: false),
           const _BottomStrip(),
         ],
@@ -90,7 +90,6 @@ class ControlView extends StatelessWidget {
               _CardRow(
                 minHeight: compact ? 235 : 251,
                 spacing: gap,
-                stackWhenNarrow: false,
                 children: [
                   Column(
                     spacing: gap,
@@ -134,23 +133,40 @@ class _CardRow extends StatelessWidget {
     required this.minHeight,
     required this.children,
     this.spacing = 14,
-    this.stackWhenNarrow = true,
-  });
+    this.leading,
+    this.trailing,
+  }) : assert(leading == null || trailing == null);
 
   final double minHeight;
   final List<Widget> children;
   final double spacing;
-  final bool stackWhenNarrow;
+  final Widget? leading;
+  final Widget? trailing;
+
+  Widget _row(List<Widget> cards) => ConstrainedBox(
+    constraints: BoxConstraints(minHeight: minHeight),
+    child: IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: spacing,
+        children: [for (final card in cards) Expanded(child: card)],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      if (stackWhenNarrow && bounds.maxWidth < 620) {
+      if (leading == null && trailing == null) return _row(children);
+      final cards = [?leading, ...children, ?trailing];
+      final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+      if (bounds.maxWidth >= 620 * math.max(1.0, scale)) return _row(cards);
+      if (bounds.maxWidth < 400) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: spacing,
           children: [
-            for (final card in children)
+            for (final card in cards)
               ConstrainedBox(
                 constraints: BoxConstraints(minHeight: minHeight),
                 child: card,
@@ -158,15 +174,11 @@ class _CardRow extends StatelessWidget {
           ],
         );
       }
-      return ConstrainedBox(
-        constraints: BoxConstraints(minHeight: minHeight),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: spacing,
-            children: [for (final card in children) Expanded(child: card)],
-          ),
-        ),
+      // Keep the paired cards together when the third needs its own line.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: spacing,
+        children: [?leading, _row(children), ?trailing],
       );
     },
   );
@@ -217,6 +229,7 @@ class _ErrorBanner extends StatelessWidget {
           SoftButton(
             label: notice.action,
             icon: LucideIcons.refreshCw,
+            height: !compact && AppScope.of(context).isAndroid ? 48 : 34,
             onTap: notice.retry,
           ),
         ],

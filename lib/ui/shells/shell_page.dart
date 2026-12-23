@@ -11,23 +11,35 @@ import '../views/tools/tools_view.dart';
 import '../widgets/navigation.dart';
 
 /// Names match the controller's tab IDs. Declaration order drives the mobile
-/// slide transition. Tool pages share the Tools tab and its back destination.
+/// slide transition. Only compact layouts group secondary pages under Tools.
 enum ShellPage {
-  control('首页', cxIconHome),
+  control('控制', cxIconControl, mobileLabel: '首页', mobileIcon: cxIconHome),
   proxies('节点', cxIconProxies),
   profiles('配置', cxIconProfiles),
   tools('工具', cxIconTools),
-  connections.tool('活跃连接'),
-  logs.tool('内核日志'),
-  perapp.tool('分应用代理');
+  connections.tool('连接', cxIconConnections, '活跃连接'),
+  logs.tool('日志', cxIconLogs, '内核日志'),
+  perapp.tool('分应用', cxIconPerApp, '分应用代理');
 
-  const ShellPage(this.mobileLabel, this.mobileIcon);
-  const ShellPage.tool(this.mobileLabel) : mobileIcon = null;
+  const ShellPage(
+    this.label,
+    this.icon, {
+    String? mobileLabel,
+    IconData? mobileIcon,
+  }) : mobileLabel = mobileLabel ?? label,
+       mobileIcon = mobileIcon ?? icon;
+  const ShellPage.tool(this.label, this.icon, this.mobileLabel)
+    : mobileIcon = null;
 
+  final String label;
+  final IconData icon;
   final String mobileLabel;
   final IconData? mobileIcon;
   bool get toolSubpage => mobileIcon == null;
   ShellPage get mobileTab => toolSubpage ? tools : this;
+
+  static Iterable<ShellPage> destinations(AppController c) =>
+      values.where((page) => page != tools && (page != perapp || c.isAndroid));
 
   static final _byTab = values.asNameMap();
   static ShellPage fromTab(String tab) => _byTab[tab] ?? control;
@@ -43,22 +55,18 @@ enum ShellPage {
         ? c.toggleMobileSearch
         : null;
     return switch (this) {
-      proxies =>
-        isMobile
-            ? ProxiesView(
-                isMobile: true,
-                onCloseMobileSearch: closeSearch,
-                compactSearch: compactSearch,
-              )
-            : const ProxiesView(isMobile: false),
-      profiles =>
-        isMobile
-            ? const ProfilesView(isMobile: true)
-            : const ProfilesView(isMobile: false),
-      connections =>
-        isMobile
-            ? ConnectionsView(isMobile: true, onCloseMobileSearch: closeSearch)
-            : const ConnectionsView(isMobile: false),
+      proxies => ProxiesView(
+        isMobile: isMobile,
+        onCloseMobileSearch: closeSearch,
+        compactSearch: compactSearch,
+      ),
+      profiles => ProfilesView(isMobile: isMobile),
+      connections => ConnectionsView(
+        isMobile: isMobile,
+        onCloseMobileSearch: closeSearch,
+      ),
+      // Log rows listen to their own store. Preserve the const view across
+      // unrelated controller notifications while the search bar is closed.
       logs when closeSearch != null => LogsView(
         isMobile: true,
         onCloseMobileSearch: closeSearch,
@@ -67,8 +75,8 @@ enum ShellPage {
         isMobile
             ? const LogsView(isMobile: true)
             : const LogsView(isMobile: false),
-      tools when isMobile => const MobileToolsView(),
-      perapp when isMobile => const MobilePerAppView(),
+      tools => ToolsView(isMobile: isMobile),
+      perapp when c.isAndroid => PerAppView(isMobile: isMobile),
       _ => ControlView(controller: c, isMobile: isMobile),
     };
   }

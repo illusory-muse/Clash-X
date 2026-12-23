@@ -61,7 +61,10 @@ class _RefreshActionState extends State<_RefreshAction>
             color: hover ? cx.text1 : cx.text3,
           ),
         );
-        final padded = Padding(padding: const EdgeInsets.all(4), child: icon);
+        final padded = SizedBox.square(
+          dimension: AppScope.of(context).isAndroid ? 48 : widget.size + 8,
+          child: Center(child: icon),
+        );
         if (widget.tooltip == null) return padded;
         return Tooltip(message: widget.tooltip!, child: padded);
       },
@@ -79,8 +82,8 @@ String _exitRegion(AppController c, String prompt) {
   return c.exitIpError ?? (c.running ? prompt : '内核未运行');
 }
 
-class _DesktopHero extends _TrafficPanel {
-  const _DesktopHero();
+class _WideHero extends _TrafficPanel {
+  const _WideHero();
 
   @override
   Widget buildPanel(BuildContext context, AppController c) {
@@ -152,7 +155,8 @@ class _DesktopHero extends _TrafficPanel {
                   _SpeedBlock(label: '↑ 上传', value: up.value, unit: up.unit),
                 ],
               );
-              if (constraints.maxWidth <= 470) {
+              final scale = MediaQuery.textScalerOf(context).scale(20) / 20;
+              if (constraints.maxWidth <= 470 * math.max(1.0, scale)) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 10,

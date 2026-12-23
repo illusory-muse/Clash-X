@@ -37,6 +37,20 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 接入原版 [Mihomo v1.19.35
 
 [`architecture_layers_test.dart`](../../test/architecture_layers_test.dart) 和 [`layers_test.go`](../../core/internal/architecture/layers_test.go) 检查依赖方向。公共控件不依赖功能页面，两者都不依赖平台布局。界面不直接调用服务，服务不反向依赖页面或业务状态。跨层变化用构造函数参数、操作方法或监听器传递。
 
+## 窗口与导航
+
+[AdaptiveShell](../../lib/ui/shells/adaptive_shell.dart) 根据运行平台选择窗口和快捷键。[ShellPage](../../lib/ui/shells/shell_page.dart) 统一定义页面、图标和导航名称，侧栏、顶部栏和命令面板共用同一份页面列表。
+
+| 运行环境 | 导航 | 平台职责 |
+| --- | --- | --- |
+| Windows、macOS、Linux | [WideShell](../../lib/ui/shells/wide_shell.dart) 左侧栏 | [DesktopShell](../../lib/ui/shells/desktop_shell.dart) 提供标题栏、拖动、窗口按钮和侧滑编辑器。系统代理和 TUN 由桌面端控制 |
+| Android | 当前窗口短边达到 600 dp 时复用左侧栏，低于 600 dp 时显示底栏 | [MobileShell](../../lib/ui/shells/mobile_shell.dart) 处理系统返回、键盘、安全区域和全屏编辑器。两种布局都使用 Android VPN 和分应用代理 |
+| Web / Docker | 顶部导航，窄窗口分两行 | [WebShell](../../lib/ui/shells/web_shell.dart) 负责登录、重连提示和弹窗编辑器。浏览器预览其他布局时仍使用 Web 权限 |
+
+Android 从 [MediaQuery 的逻辑尺寸](../../lib/ui/widgets/navigation.dart) 判断可用窗口。横屏手机仍用底栏，平板分屏可自动收窄。键盘只改变内容的可用高度。页面内部根据实际宽度决定卡片列数。
+
+窗口变化不调用 `setTab`，也不重建 `AppController` 或触发内核命令。搜索词保存在各功能状态中。Android 编辑器位于两种导航布局之外，调整窗口时保留草稿、选区和放弃修改确认框。回归测试覆盖[窗口变化](../../test/adaptive_shell_test.dart)、[搜索](../../test/adaptive_search_test.dart)和[平板首页](../../test/tablet_control_test.dart)。
+
 ## 操作顺序与等待时间
 
 每个客户端共用一条 [CoreOperationQueue](../../lib/state/core/operation_queue.dart) 异步队列。启动、停止、接管开关、模式、配置提交和选节点按提交顺序执行。停止请求一提交就作废之前排队的启动和配置修改。已经开始的配置发布要先确认结果。配置库持有队列时直接调用同一次操作的内核变更，避免排队等待自己。

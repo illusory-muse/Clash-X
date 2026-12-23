@@ -172,7 +172,7 @@ class _ToastHostState extends State<ToastHost> {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = widget.controller;
-    final mobile = c.isAndroid || (c.isWeb && c.previewShell == 'mobile');
+    final mobile = usesBottomNavigation(context, c);
     final bottom =
         MediaQuery.viewPaddingOf(context).bottom +
         (mobile ? mobileNavigationSpace : 14);

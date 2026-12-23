@@ -8,8 +8,8 @@ class _BottomStrip extends StatelessWidget {
     final c = AppScope.of(context);
     return _CardRow(
       minHeight: 69.5,
+      leading: const _SessionTrafficCard(),
       children: [
-        const _SessionTrafficCard(),
         GlassCard(
           padding: const EdgeInsets.all(14),
           hoverable: true,

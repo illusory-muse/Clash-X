@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../state/app_controller.dart';
+
 const IconData cxIconControl = LucideIcons.slidersHorizontal;
 const IconData cxIconProxies = LucideIcons.globe;
 const IconData cxIconProfiles = LucideIcons.fileCode2;
 const IconData cxIconConnections = LucideIcons.arrowLeftRight;
 const IconData cxIconLogs = LucideIcons.terminal;
 const IconData cxIconHome = LucideIcons.house;
+const IconData cxIconPerApp = LucideIcons.layers;
 const IconData cxIconTools = LucideIcons.layoutGrid;
 
 class DesktopWindowRequest extends Notification {
@@ -16,13 +19,11 @@ class DesktopWindowRequest extends Notification {
   final bool quit;
 }
 
-const wideNavigation = [
-  ('control', '控制', cxIconControl),
-  ('proxies', '节点', cxIconProxies),
-  ('profiles', '配置', cxIconProfiles),
-  ('connections', '连接', cxIconConnections),
-  ('logs', '日志', cxIconLogs),
-];
+/// The current window in logical pixels, independent of the keyboard inset.
+/// A landscape phone is still compact. A tablet in split screen can be too.
+bool usesBottomNavigation(BuildContext context, AppController c) => c.isAndroid
+    ? MediaQuery.sizeOf(context).shortestSide < 600
+    : c.isWeb && c.supportsProfiles && c.previewShell == 'mobile';
 
 /// Bottom offset for mobile FABs inside the body area, which already reserves
 /// the floating navigation bar and its spacing.

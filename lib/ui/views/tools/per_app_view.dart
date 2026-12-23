@@ -7,29 +7,32 @@ import '../../../state/features/per_app_proxy.dart';
 import '../../app_scope.dart';
 import '../../widgets/common.dart';
 
-class MobilePerAppView extends StatefulWidget {
-  const MobilePerAppView({super.key});
+class PerAppView extends StatelessWidget {
+  const PerAppView({super.key, required this.isMobile});
 
-  @override
-  State<MobilePerAppView> createState() => _MobilePerAppViewState();
-}
-
-class _MobilePerAppViewState extends State<MobilePerAppView> {
-  String _search = '';
+  final bool isMobile;
 
   @override
   Widget build(BuildContext context) {
     final apps = AppScope.read(context).perApp;
     return ListenableBuilder(
       listenable: apps,
-      builder: (context, _) => _picker(context, apps),
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, bounds) =>
+            _picker(context, apps, short: bounds.maxHeight < 320),
+      ),
     );
   }
 
-  Widget _picker(BuildContext context, PerAppProxy apps) {
+  Widget _picker(
+    BuildContext context,
+    PerAppProxy apps, {
+    required bool short,
+  }) {
     final cx = context.cx;
+    final c = AppScope.read(context);
     final mode = apps.mode;
-    late final filtered = apps.matching(_search);
+    late final filtered = apps.matching;
     final selected = apps.selected;
     final desc = switch (mode) {
       'all' => '所有应用均按当前出站规则分流',
@@ -37,15 +40,26 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
       _ => '以下勾选的 ${selected.length} 个应用绕过代理',
     };
 
-    const padding = EdgeInsets.fromLTRB(16, 4, 16, 12);
+    // A floating or split-screen window can have very little height once
+    // the keyboard opens. Keep the search and results reachable together.
+    final padding = isMobile || short
+        ? const EdgeInsets.fromLTRB(16, 4, 16, 12)
+        : const EdgeInsets.all(20);
     return Padding(
       padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (!isMobile && !short) ...[
+            Text(
+              '分应用代理',
+              style: context.text(size: 16, weight: FontWeight.w600),
+            ),
+            const SizedBox(height: 16),
+          ],
           AppleSegmented<String>(
             value: mode,
-            height: 34,
+            height: isMobile || short ? 34 : 48,
             onChanged: apps.setMode,
             items: const [
               SegItem(value: 'all', label: '全部应用'),
@@ -53,11 +67,13 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
               SegItem(value: 'blacklist', label: '黑名单'),
             ],
           ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text(desc, style: context.text(size: 11, color: cx.text3)),
-          ),
+          if (!short) ...[
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(desc, style: context.text(size: 11, color: cx.text3)),
+            ),
+          ],
           const SizedBox(height: 12),
           if (mode == 'all')
             Expanded(
@@ -105,23 +121,32 @@ class _MobilePerAppViewState extends State<MobilePerAppView> {
             )
           else ...[
             CxSearchField(
-              value: _search,
+              value: apps.search,
               hint: '搜索应用或包名...',
-              onChanged: (v) => setState(() => _search = v),
+              onChanged: c.searchInput(apps.setSearch, mobile: false),
             ),
             const SizedBox(height: 12),
             if (apps.loading && apps.empty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 40),
-                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+              const Flexible(
+                child: SizedBox(
+                  height: 96,
+                  child: Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
               )
             else if (filtered.isEmpty)
-              GlassCard(
-                padding: const EdgeInsets.all(32),
-                child: Center(
-                  child: Text(
-                    apps.empty ? '没有获取到已安装应用' : '无匹配应用',
-                    style: context.text(size: 12, color: cx.text3),
+              Flexible(
+                child: GlassCard(
+                  padding: EdgeInsets.zero,
+                  child: SizedBox(
+                    height: 84,
+                    child: Center(
+                      child: Text(
+                        apps.empty ? '没有获取到已安装应用' : '无匹配应用',
+                        style: context.text(size: 12, color: cx.text3),
+                      ),
+                    ),
                   ),
                 ),
               )

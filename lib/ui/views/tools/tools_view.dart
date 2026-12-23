@@ -5,8 +5,10 @@ import '../../../theme/cx_theme.dart';
 import '../../app_scope.dart';
 import '../../widgets/common.dart';
 
-class MobileToolsView extends StatelessWidget {
-  const MobileToolsView({super.key});
+class ToolsView extends StatelessWidget {
+  const ToolsView({super.key, required this.isMobile});
+
+  final bool isMobile;
 
   @override
   Widget build(BuildContext context) {
@@ -48,11 +50,15 @@ class MobileToolsView extends StatelessWidget {
     );
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+      padding: isMobile
+          ? const EdgeInsets.fromLTRB(16, 8, 16, 120)
+          : const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 16,
         children: [
+          if (!isMobile)
+            Text('工具', style: context.text(size: 16, weight: FontWeight.w600)),
           section('观测', [
             _ToolTile(
               icon: cxIconConnections,
@@ -69,13 +75,14 @@ class MobileToolsView extends StatelessWidget {
             ),
           ]),
           section('偏好', [
-            _ToolTile(
-              icon: cxIconTools,
-              accent: mode != 'all',
-              title: '分应用代理',
-              subtitle: perAppSubtitle,
-              onTap: () => c.setTab('perapp'),
-            ),
+            if (c.isAndroid)
+              _ToolTile(
+                icon: cxIconPerApp,
+                accent: mode != 'all',
+                title: '分应用代理',
+                subtitle: perAppSubtitle,
+                onTap: () => c.setTab('perapp'),
+              ),
             _ToolTile(
               icon: isDark ? LucideIcons.moon : LucideIcons.sun,
               title: '深色模式',

@@ -9,6 +9,7 @@ import '../widgets/app_logo.dart';
 import '../views/profiles/profile_editor_dismissal.dart';
 import '../views/profiles/web_profile_editor_modal.dart';
 import '../widgets/common.dart';
+import 'shell_page.dart';
 import 'wide_content.dart';
 
 class WebShell extends StatelessWidget {
@@ -25,12 +26,12 @@ class WebShell extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       spacing: 4,
       children: [
-        for (final (tab, label, icon) in wideNavigation)
+        for (final page in ShellPage.destinations(c))
           _WebNavItem(
-            icon: icon,
-            label: label,
-            active: c.activeTab == tab,
-            onTap: () => selectTab(context, c, tab),
+            icon: page.icon,
+            label: page.label,
+            active: c.activeTab == page.name,
+            onTap: () => selectTab(context, c, page.name),
           ),
       ],
     );
@@ -157,9 +158,7 @@ class WebShell extends StatelessWidget {
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1120),
-                    child: const SizedBox.expand(
-                      child: WideContent(modalEditor: true),
-                    ),
+                    child: const SizedBox.expand(child: WideContent()),
                   ),
                 ),
         ),

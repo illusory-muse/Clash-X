@@ -1,7 +1,7 @@
 part of 'control_view.dart';
 
-class _DesktopControls extends StatelessWidget {
-  const _DesktopControls();
+class _WideControls extends StatelessWidget {
+  const _WideControls();
 
   @override
   Widget build(BuildContext context) {
@@ -9,56 +9,148 @@ class _DesktopControls extends StatelessWidget {
     final supported = c.supportsSystemProxy;
     return _CardRow(
       minHeight: 112.5,
-      children: [
-        _SwitchCard(
-          icon: LucideIcons.shieldCheck,
-          title: '虚拟网卡',
-          detail: '代理全部流量',
-          value: c.tunActive,
-          onChanged: c.canSetTun ? c.setTun : null,
-        ),
-        Opacity(
-          opacity: supported ? 1 : 0.72,
-          child: _SwitchCard(
-            icon: LucideIcons.laptop,
-            title: '系统代理',
-            detail: c.proxyRestoreRequired
-                ? '待还原'
-                : supported
-                ? '127.0.0.1:${c.mixedPort}'
-                : '仅在桌面客户端可用',
-            mono: supported && !c.proxyRestoreRequired,
-            value: c.systemProxyActive,
-            onChanged: c.canSetSystemProxy ? c.setSystemProxy : null,
-          ),
-        ),
-        const _ModeCard(),
-      ],
+      trailing: const _ModeCard(),
+      children: c.isAndroid
+          ? const [_VpnCard(), _PerAppCard()]
+          : [
+              _ControlCard(
+                icon: LucideIcons.shieldCheck,
+                title: '虚拟网卡',
+                detail: '代理全部流量',
+                active: c.tunActive,
+                trailing: MacSwitch(
+                  value: c.tunActive,
+                  onChanged: c.canSetTun ? c.setTun : null,
+                ),
+              ),
+              Opacity(
+                opacity: supported ? 1 : 0.72,
+                child: _ControlCard(
+                  icon: LucideIcons.laptop,
+                  title: '系统代理',
+                  detail: c.proxyRestoreRequired
+                      ? '待还原'
+                      : supported
+                      ? '127.0.0.1:${c.mixedPort}'
+                      : '仅在桌面客户端可用',
+                  mono: supported && !c.proxyRestoreRequired,
+                  active: c.systemProxyActive,
+                  trailing: MacSwitch(
+                    value: c.systemProxyActive,
+                    onChanged: c.canSetSystemProxy ? c.setSystemProxy : null,
+                  ),
+                ),
+              ),
+            ],
     );
   }
 }
 
-class _SwitchCard extends StatelessWidget {
-  const _SwitchCard({
+class _VpnCard extends StatelessWidget {
+  const _VpnCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppScope.of(context);
+    final enabled = c.canTogglePower;
+    final on = c.proxyMasterOn;
+    final unconfirmed = c.vpnUnconfirmed;
+    final recovering = c.cleanupPending || c.reloadRequired;
+    final String status;
+    final Widget indicator;
+    if (c.masterBusy && !recovering) {
+      status = '处理中…';
+      indicator = const SizedBox.square(
+        dimension: 18,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    } else if (!enabled || unconfirmed) {
+      status = enabled ? '状态待确认' : '等待恢复';
+      indicator = Icon(
+        LucideIcons.triangleAlert,
+        size: 18,
+        color: context.cx.bad,
+      );
+    } else {
+      status = on ? '当前已连接' : '当前未连接';
+      indicator = StatusOrb(on: on);
+    }
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: Tooltip(
+        message: enabled ? c.powerAction : status,
+        excludeFromSemantics: true,
+        child: _ControlCard(
+          icon: unconfirmed ? LucideIcons.refreshCw : LucideIcons.power,
+          title: enabled ? c.powerAction : 'VPN',
+          detail: status,
+          active: enabled && !on,
+          onTap: enabled ? c.togglePower : null,
+          trailing: indicator,
+        ),
+      ),
+    );
+  }
+}
+
+class _PerAppCard extends StatelessWidget {
+  const _PerAppCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppScope.of(context);
+    return ListenableBuilder(
+      listenable: c.perApp,
+      builder: (context, _) {
+        final mode = c.perApp.mode;
+        final count = c.settings.perAppSelected.length;
+        return Semantics(
+          button: true,
+          child: _ControlCard(
+            icon: cxIconPerApp,
+            title: '分应用代理',
+            detail: mode == 'all'
+                ? '全部应用'
+                : '${mode == 'whitelist' ? '白名单' : '黑名单'} · 已选 $count 个应用',
+            active: mode != 'all',
+            onTap: () => c.setTab('perapp'),
+            trailing: Icon(
+              LucideIcons.chevronRight,
+              size: 18,
+              color: context.cx.text3,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ControlCard extends StatelessWidget {
+  const _ControlCard({
     required this.icon,
     required this.title,
     required this.detail,
-    required this.value,
-    required this.onChanged,
+    required this.active,
+    required this.trailing,
+    this.onTap,
     this.mono = false,
   });
 
   final IconData icon;
   final String title;
   final String detail;
-  final bool value;
-  final ValueChanged<bool>? onChanged;
+  final bool active;
+  final Widget trailing;
+  final VoidCallback? onTap;
   final bool mono;
 
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
     return GlassCard(
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
@@ -71,9 +163,9 @@ class _SwitchCard extends StatelessWidget {
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: value ? cx.accent : cx.glassSubtle,
+                  color: active ? cx.accent : cx.glassSubtle,
                   shape: BoxShape.circle,
-                  boxShadow: value
+                  boxShadow: active
                       ? [
                           BoxShadow(
                             color: cx.accentGlow,
@@ -87,10 +179,10 @@ class _SwitchCard extends StatelessWidget {
                 child: Icon(
                   icon,
                   size: 16,
-                  color: value ? Colors.white : cx.text2,
+                  color: active ? Colors.white : cx.text2,
                 ),
               ),
-              MacSwitch(value: value, onChanged: onChanged),
+              trailing,
             ],
           ),
           Column(
@@ -175,6 +267,7 @@ class _ModeCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        spacing: 6,
         children: [
           Text(
             '出站模式',
@@ -186,7 +279,7 @@ class _ModeCard extends StatelessWidget {
               items: _modes,
               value: mode,
               onChanged: c.setMode,
-              height: 28,
+              height: c.isAndroid ? 48 : 28,
             ),
           ),
         ],

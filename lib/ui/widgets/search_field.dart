@@ -98,10 +98,16 @@ class _CxSearchFieldState extends State<CxSearchField> {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
+    // A resize can replace this field while an input event is in flight.
+    final onChanged = widget.onChanged;
+    void update(String value) {
+      if (mounted) onChanged(value);
+    }
+
     return TextField(
       controller: _controller,
       autofocus: widget.autofocus,
-      onChanged: widget.onChanged,
+      onChanged: update,
       cursorColor: cx.accent,
       textAlignVertical: widget.toolbar ? TextAlignVertical.center : null,
       style: context.text(
@@ -138,7 +144,7 @@ class _CxSearchFieldState extends State<CxSearchField> {
                   iconSize: 13,
                   tooltip: '清除搜索',
                   bg: Colors.transparent,
-                  onTap: () => widget.onChanged(''),
+                  onTap: () => update(''),
                 ),
               ),
         suffixIconConstraints: const BoxConstraints(),

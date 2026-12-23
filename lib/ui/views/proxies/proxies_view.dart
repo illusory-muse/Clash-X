@@ -278,7 +278,7 @@ class ProxiesView extends StatelessWidget {
             hint: '筛选节点',
             fieldWidth: 160,
             clearable: false,
-            onChanged: c.setProxySearch,
+            onChanged: c.searchInput(c.setProxySearch, mobile: false),
             action: SoftIconButton(
               icon: LucideIcons.arrowUpDown,
               size: 36,

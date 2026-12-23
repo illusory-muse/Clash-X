@@ -104,8 +104,7 @@ void main() {
         expect(nameRect.left, closeTo(cardRect.left + 17, 0.1));
         expect(subtitleRect.left, closeTo(nameRect.left, 0.1));
         expect(subtitleRect.top, greaterThan(nameRect.bottom));
-        expect(menuRect.width, 32);
-        expect(menuRect.height, 32);
+        expect(menuRect.size, Size.square(mobile ? 48 : 32));
         expect(menuRect.right, closeTo(cardRect.right - 17, 0.1));
         expect(menuRect.center.dy, closeTo(cardRect.center.dy, 0.1));
         expect(subtitleRect.right, lessThan(menuRect.left));

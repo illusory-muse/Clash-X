@@ -32,7 +32,15 @@ class PerAppProxy extends ChangeNotifier {
   Timer? _timer;
   bool _disposed = false;
 
-  List<InstalledApp> matching(String search) {
+  String _search = '';
+  String get search => _search;
+  void setSearch(String value) {
+    if (_disposed || mode == 'all' || _search == value) return;
+    _search = value;
+    notifyListeners();
+  }
+
+  List<InstalledApp> get matching {
     final apps = _apps ?? const <InstalledApp>[];
     final query = search.trim().toLowerCase();
     if (query.isEmpty) return apps;
@@ -67,6 +75,7 @@ class PerAppProxy extends ChangeNotifier {
         !const ['all', 'whitelist', 'blacklist'].contains(next)) {
       return;
     }
+    if (next == 'all') _search = '';
     _settings.perAppProxy = next != 'all';
     if (_settings.perAppProxy) {
       _settings.perAppMode = next;

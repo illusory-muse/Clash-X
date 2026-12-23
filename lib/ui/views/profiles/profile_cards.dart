@@ -110,7 +110,7 @@ class _ProfileMenuState extends State<_ProfileMenu> {
       },
       child: SoftIconButton(
         icon: LucideIcons.moreVertical,
-        size: 32,
+        size: mobile ? 48 : 32,
         iconSize: 16,
         radius: 8,
         bg: Colors.transparent,
@@ -215,6 +215,8 @@ class _MenuRow extends StatelessWidget {
     return HoverRegion(
       onTap: onTap,
       builder: (context, hover) => Container(
+        constraints: mobile ? const BoxConstraints(minHeight: 48) : null,
+        alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
           color: solid
               ? const Color(0xFFDC2626)
@@ -354,7 +356,10 @@ class ProfileCard extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           if (updating)
-            const ProfileUpdateSpinner()
+            Padding(
+              padding: EdgeInsets.all(mobile ? 8 : 0),
+              child: const ProfileUpdateSpinner(),
+            )
           else
             _ProfileMenu(
               mobile: mobile,

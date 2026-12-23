@@ -6,9 +6,13 @@ import '../../theme/cx_theme.dart';
 import '../app_scope.dart';
 import '../views/profiles/profile_editor_dismissal.dart';
 import '../views/profiles/profile_editor_view.dart';
+import '../widgets/app_logo.dart';
 import '../widgets/common.dart';
 import 'shell_page.dart';
+import 'wide_shell.dart';
 
+/// Android owns a single back handler and full-screen editor across window
+/// sizes. Only the navigation and page layout change when resizing.
 class MobileShell extends StatelessWidget {
   const MobileShell({super.key});
 
@@ -20,30 +24,39 @@ class MobileShell extends StatelessWidget {
     final editor = c.editorSession;
     final editing = profile != null && editor != null;
     final page = ShellPage.fromTab(c.activeTab);
-    final hasSecondaryPage = editing || page.toolSubpage || c.mobileSearchOpen;
+    final compact = usesBottomNavigation(context, c);
+    final toolChild = compact && page.toolSubpage;
+    final widePage = !compact && !editing;
 
-    return PopScope(
-      canPop: !hasSecondaryPage,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (editing) {
-          dismissProfileEditor(context, c, editor);
-          return;
-        }
-        if (c.mobileSearchOpen) {
-          c.toggleMobileSearch();
-          return;
-        }
-        if (page.toolSubpage) c.setTab(page.mobileTab.name);
+    return ListenableBuilder(
+      // A search can change back handling without rebuilding the whole UI.
+      listenable: c.searchListenable ?? c,
+      builder: (context, child) {
+        final searchOpen = compact && c.mobileSearchOpen;
+        return PopScope(
+          canPop: !editing && !toolChild && !searchOpen && !c.hasSearchText,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            if (editing) {
+              dismissProfileEditor(context, c, editor);
+            } else if (searchOpen) {
+              c.toggleMobileSearch();
+            } else if (c.hasSearchText) {
+              c.clearSearch();
+            } else if (toolChild) {
+              c.setTab(page.mobileTab.name);
+            }
+          },
+          child: child!,
+        );
       },
       child: Scaffold(
-        backgroundColor: cx.glassContent,
-        // Full-height pages keep FABs and bottom bars anchored while the
-        // keyboard overlays them. Focused editors and lists add the inset
-        // where their content must stay reachable.
-        resizeToAvoidBottomInset: false,
+        backgroundColor: widePage ? Colors.transparent : cx.glassContent,
+        // On compact pages the bottom bar stays anchored. The editor also
+        // handles its own keyboard inset. Wide pages use the resized viewport.
+        resizeToAvoidBottomInset: widePage,
         body: SafeArea(
-          bottom: false,
+          bottom: widePage,
           child: CxPageSwitcher(
             pageKey: editor ?? 'shell',
             order: editing ? 100 : 0,
@@ -54,14 +67,21 @@ class MobileShell extends StatelessWidget {
                     session: editor,
                     isMobile: true,
                   )
-                : _buildShellContent(context, c, page),
+                : compact
+                ? _buildCompactContent(context, c, page)
+                : const WideShell(
+                    leading: Padding(
+                      padding: EdgeInsets.only(top: 14, bottom: 16),
+                      child: AppLogo(size: 28),
+                    ),
+                  ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildShellContent(
+  Widget _buildCompactContent(
     BuildContext context,
     AppController c,
     ShellPage page,

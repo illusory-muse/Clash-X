@@ -26,7 +26,7 @@ class ProfilesView extends StatelessWidget {
     final ordered = c.profiles.reversed;
     return isMobile
         ? _buildMobile(context, c, ordered)
-        : _buildDesktop(context, c, ordered);
+        : _buildWide(context, c, ordered);
   }
 
   Widget _card(BuildContext context, AppController c, Profile profile) {
@@ -34,7 +34,8 @@ class ProfilesView extends StatelessWidget {
     final active = id == c.activeProfileId;
     return ProfileCard(
       key: isMobile ? ValueKey(id) : null,
-      mobile: isMobile,
+      // The grid changes with available width. Android menus remain touch-sized.
+      mobile: isMobile || c.isAndroid,
       profile: profile,
       active: active,
       updating: c.updatingProfiles.contains(id),
@@ -46,14 +47,14 @@ class ProfilesView extends StatelessWidget {
     );
   }
 
-  Widget _buildDesktop(
+  Widget _buildWide(
     BuildContext context,
     AppController c,
     Iterable<Profile> ordered,
   ) {
     const padding = EdgeInsets.fromLTRB(20, 20, 20, 24);
     const gap = 14.0;
-    const headerHeight = 34.0;
+    final headerHeight = c.isAndroid ? 48.0 : 34.0;
     const headerGap = 16.0;
     return LayoutBuilder(
       builder: (context, constraints) {

@@ -9,6 +9,7 @@ import '../views/profiles/edit_profile_modal.dart';
 import '../views/profiles/profile_editor_dismissal.dart';
 import '../widgets/buttons.dart';
 import '../widgets/navigation.dart';
+import 'shell_page.dart';
 
 class _PaletteCommand {
   _PaletteCommand(this.label, this.tag, this.run);
@@ -123,8 +124,12 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
           _PaletteCommand('更新当前订阅', '配置', () => c.updateProfile(profile.id)),
       ],
       _PaletteCommand('添加订阅...', '配置', () => showAddProfileModal(host, c)),
-      for (final (tab, label, _) in wideNavigation)
-        _PaletteCommand('前往 $label', '导航', () => selectTab(host, c, tab)),
+      for (final page in ShellPage.destinations(c))
+        _PaletteCommand(
+          '前往 ${page.label}',
+          '导航',
+          () => selectTab(host, c, page.name),
+        ),
       _PaletteCommand('切换 浅色 / 深色外观', '外观', c.toggleTheme),
       if (c.isDesktopNative)
         _PaletteCommand(
