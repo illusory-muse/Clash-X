@@ -12,7 +12,7 @@ typedef RecoveryNotice = ({
 extension ControlActions on AppController {
   bool get canTogglePower => !isWeb && !masterBusy && !proxyRestoreRequired;
 
-  bool get canSetTun => supportsTun && !masterBusy && !routingReadOnly;
+  bool get canSetTun => supportsTun && !masterBusy && !webReadOnly;
 
   bool get canSetSystemProxy =>
       supportsSystemProxy && running && !masterBusy && !proxyRestoreRequired;
@@ -21,7 +21,7 @@ extension ControlActions on AppController {
   bool get canSetMode => !routingReadOnly;
 
   // The monitor also consults _canProbeExit while its probe is running.
-  bool get canCheckExit => _canProbeExit && !routingReadOnly && !checkingExitIp;
+  bool get canCheckExit => _canProbeExit && !checkingExitIp;
 
   bool canUpdateProfile(Profile profile) =>
       profile.isSubscription &&

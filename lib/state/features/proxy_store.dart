@@ -408,8 +408,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   void invalidateIfProfileChanged() {
     final current = _activeProfile();
     if (_profile?.id != current?.id ||
-        _profile?.rawYaml != current?.rawYaml ||
-        _profile?.isSubscription != current?.isSubscription) {
+        _profile?.runtimeContent != current?.runtimeContent) {
       invalidate();
     }
   }

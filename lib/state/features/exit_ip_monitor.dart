@@ -45,22 +45,22 @@ class ExitIpMonitor {
     required bool silent,
     List<int> retries = const [],
   }) async {
-    if (checking) {
-      _pending = true;
-      return;
-    }
+    if (checking || _disposed) return;
     final api = _apiProvider();
     if (!_canProbe() || api == null) {
       if (!silent) _onToast('内核未运行');
       return;
     }
-    final epoch = _epoch;
+    // An immediate check also satisfies a pending refresh on this route.
+    _timer?.cancel();
+    _timer = null;
+    final epoch = ++_epoch;
+    final direct = _probeDirect();
     checking = true;
     error = null;
     _onChanged();
     try {
       for (var attempt = 0; _isCurrent(epoch); attempt++) {
-        final direct = _probeDirect();
         ExitIpInfo result;
         try {
           result = await api.checkExitIp(direct: direct);
@@ -72,50 +72,43 @@ class ExitIpMonitor {
             );
             continue;
           }
-          if (retries.isEmpty && direct != _probeDirect()) {
-            _pending = true;
-            return;
-          }
           info = null;
           error = errorText(e);
           if (!silent) _onToast(error!);
           return;
         }
         if (!_isCurrent(epoch)) return;
-        if (direct != _probeDirect()) {
-          _pending = true;
-          return;
-        }
         info = result;
         return;
       }
     } finally {
       if (epoch == _epoch) {
         checking = false;
+        if (_pending) {
+          _pending = false;
+          schedule(120);
+        }
         _onChanged();
-        _rescheduleIfPending();
       }
     }
   }
 
   void schedule([int delayMs = 450]) {
+    if (_disposed) return;
+    if (checking) {
+      // Retire the old result immediately, but let the request finish before
+      // issuing one probe for the latest route.
+      _pending = true;
+      return;
+    }
     _timer?.cancel();
     _timer = Timer(Duration(milliseconds: delayMs), () {
       _timer = null;
-      if (_disposed) return;
       unawaited(check(silent: true));
     });
   }
 
-  bool _isCurrent(int epoch) => !_disposed && epoch == _epoch && _canProbe();
-
-  void _rescheduleIfPending() {
-    if (_disposed) return;
-    if (_pending && _canProbe()) {
-      _pending = false;
-      schedule(120);
-    }
-  }
+  bool _isCurrent(int epoch) => epoch == _epoch && !_pending && _canProbe();
 
   /// Cancels scheduled work and makes in-flight probe results stale.
   void invalidate({bool keepResult = false}) {

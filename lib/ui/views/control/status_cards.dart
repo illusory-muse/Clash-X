@@ -91,7 +91,7 @@ class _SessionTrafficCard extends _TrafficPanel {
   @override
   Widget buildPanel(BuildContext context, AppController c) {
     final cx = context.cx;
-    final total = c.hasRuntimeSnapshot ? c.downTotal + c.upTotal : 0;
+    final total = c.downTotal + c.upTotal;
     final totalUnit = formatBytesUnit(total, decimals: 2);
     return GlassCard(
       padding: const EdgeInsets.all(14),
@@ -146,7 +146,7 @@ class _SessionTrafficCard extends _TrafficPanel {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '↓ ${_compactBytes(c.hasRuntimeSnapshot ? c.downTotal : 0)}',
+                '↓ ${_compactBytes(c.downTotal)}',
                 style: context.text(
                   size: 11,
                   color: cx.text3,
@@ -155,7 +155,7 @@ class _SessionTrafficCard extends _TrafficPanel {
                 ),
               ),
               Text(
-                '↑ ${_compactBytes(c.hasRuntimeSnapshot ? c.upTotal : 0)}',
+                '↑ ${_compactBytes(c.upTotal)}',
                 style: context.text(
                   size: 11,
                   color: cx.text3,
@@ -330,8 +330,8 @@ class _MobileTrafficCard extends _TrafficPanel {
   @override
   Widget buildPanel(BuildContext context, AppController c) {
     final cx = context.cx;
-    final down = c.hasRuntimeSnapshot ? c.downTotal : 0;
-    final up = c.hasRuntimeSnapshot ? c.upTotal : 0;
+    final down = c.downTotal;
+    final up = c.upTotal;
     final total = down + up;
     final totalUnit = formatBytesUnit(total, decimals: 2);
     final downUnit = formatBytesUnit(down, decimals: 1);

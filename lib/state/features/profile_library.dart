@@ -195,8 +195,7 @@ class ProfileLibrary {
     final needsApply =
         reapply ||
         sharedCore && activeProfileId != nextId ||
-        previous?.rawYaml != active?.rawYaml ||
-        previous?.isSubscription != active?.isSubscription;
+        previous?.runtimeContent != active?.runtimeContent;
     final remote = commitRemote;
     if (remote != null) {
       final session = _generation;

@@ -209,7 +209,9 @@ class _Api extends MihomoApi {
   }
 
   Map<String, dynamic> info = {};
-  int exitChecks = 0;
+  Completer<ExitIpInfo>? pendingExit;
+  final exitRoutes = <bool>[];
+  int get exitChecks => exitRoutes.length;
 
   final proxies = <String, dynamic>{};
   final connections = <String, dynamic>{};
@@ -232,7 +234,8 @@ class _Api extends MihomoApi {
 
   @override
   Future<ExitIpInfo> checkExitIp({bool direct = false}) async {
-    exitChecks++;
+    exitRoutes.add(direct);
+    if (pendingExit case final request?) return request.future;
     return ExitIpInfo(ip: '192.0.2.1', region: 'Test');
   }
 
@@ -1646,6 +1649,228 @@ void main() {
     await c.shutdown();
   });
 
+  testWidgets('manual exit check replaces a scheduled check', (tester) async {
+    final api = _ProxyApi()
+      ..configs = () async => {
+        'tun': {'enable': true},
+      };
+    final c = _webController(api);
+    await c.connectWeb();
+    await tester.pump();
+    await c.selectNode('Old');
+    await c.checkExitIp();
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.exitRoutes, [false, false]);
+    await c.shutdown();
+  });
+
+  testWidgets('switching nodes retires a slow exit result and probes once', (
+    tester,
+  ) async {
+    final api = _ProxyApi()
+      ..configs = () async => {
+        'tun': {'enable': true},
+      };
+    final pending = api.pendingExit = Completer<ExitIpInfo>();
+    final c = _webController(api);
+    await c.connectWeb();
+    await tester.pump();
+    await c.selectNode('Old');
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.exitChecks, 1);
+    api.pendingExit = null;
+    pending.complete(ExitIpInfo(ip: '192.0.2.2', region: 'Old'));
+    await tester.pump();
+    expect(c.exitIpInfo?.ip, isNot('192.0.2.2'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.exitChecks, 2);
+    expect(c.exitIpInfo?.ip, '192.0.2.1');
+    await c.shutdown();
+  });
+
+  testWidgets(
+    'desktop TUN restart probes once and ignores unchanged switches',
+    (tester) async {
+      final first = _Api();
+      final next = _Api()
+        ..configs = () async => {
+          'tun': {'enable': true},
+        };
+      final c = AppController(
+        target: CoreTarget.desktop,
+        launcher: _Launcher([_Session(api: first), _Session(api: next)]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+        writeProxy:
+            ({
+              required enable,
+              required host,
+              required port,
+              fast = false,
+            }) async {},
+      );
+      addTearDown(c.dispose);
+      await c.startLocal();
+      await tester.pump();
+      await c.setTun(true);
+      await tester.pump(const Duration(seconds: 1));
+      expect(first.exitRoutes, [true]);
+      expect(next.exitRoutes, [false]);
+      await c.setTun(true);
+      await c.setSystemProxy(true);
+      await tester.pump(const Duration(seconds: 1));
+      expect(next.exitRoutes, [false]);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets('Web exit checks follow confirmed TUN, including other tabs', (
+    tester,
+  ) async {
+    final api = _ProxyApi();
+    var tun = false;
+    api.configs = () async => {
+      'tun': {'enable': tun},
+    };
+    api.patch = (data) async => tun = data['tun']['enable'] as bool;
+    final c = _webController(api);
+    await c.connectWeb();
+    await tester.pump();
+    expect(api.exitRoutes, [true]);
+    await c.checkExitIp();
+    expect(api.exitRoutes, [true, true]);
+    await c.selectNode('Old');
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.exitChecks, 2);
+
+    await c.setTun(true);
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.exitRoutes, [true, true, false]);
+    await c.checkExitIp();
+    expect(api.exitRoutes.last, isFalse);
+
+    tun = false;
+    api.catalog = const ProfileCatalog(
+      revision: '2',
+      activeProfileId: '',
+      profiles: [],
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(c.tunActive, isFalse);
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.exitRoutes, [true, true, false, false, true]);
+    await c.shutdown();
+  });
+
+  testWidgets(
+    'a Web profile change waits for the confirmed route before probing',
+    (tester) async {
+      final api = _ProxyApi();
+      final pending = Completer<Map<String, dynamic>>();
+      const live = {
+        'tun': {'enable': true},
+      };
+      api.configs = () async =>
+          api.catalog.revision == '0' ? live : pending.future;
+      final c = _webController(api);
+      await c.connectWeb();
+      await tester.pump();
+      expect(api.exitRoutes, [false]);
+      final nodes = api.pendingProxies = Completer<Map<String, dynamic>>();
+      await c.addLocalProfile(name: 'new', content: 'rules: []');
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitChecks, 1);
+      pending.complete(live);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitRoutes, [false, false]);
+      nodes.complete(api.proxies);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitChecks, 2);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'a remote profile and TUN change share one probe despite slow nodes',
+    (tester) async {
+      final api = _ProxyApi();
+      final c = _webController(api);
+      await c.connectWeb();
+      await tester.pump();
+      final nodes = api.pendingProxies = Completer<Map<String, dynamic>>();
+      api.configs = () async => {
+        'tun': {'enable': true},
+      };
+      api.catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'new',
+        profiles: [
+          Profile(
+            id: 'new',
+            name: 'New',
+            rawYaml: 'rules: []',
+            updatedAt: DateTime(2026),
+          ),
+        ],
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitRoutes, [true, false]);
+      expect(c.proxyGroups, isEmpty);
+      api.info = {
+        'lanIps': ['192.0.2.7'],
+      };
+      await c.fetchConfigs();
+      expect(c.lanIp, '192.0.2.7');
+      nodes.complete(api.proxies);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitRoutes, [true, false]);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'Web skips metadata edits but refreshes a changed profile source',
+    (tester) async {
+      ProfileCatalog catalog(String revision, String name, {String url = ''}) =>
+          ProfileCatalog(
+            revision: revision,
+            activeProfileId: 'id',
+            profiles: [
+              Profile(
+                id: 'id',
+                name: name,
+                url: url,
+                rawYaml: 'rules: []',
+                updatedAt: DateTime(2026),
+              ),
+            ],
+          );
+      final api = _ProxyApi()
+        ..catalog = catalog('1', 'Local')
+        ..configs = () async => {
+          'tun': {'enable': true},
+        };
+      final c = _webController(api);
+      await c.connectWeb();
+      await tester.pump();
+      api.catalog = catalog('2', 'Renamed');
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 1));
+      expect(c.activeProfile.name, 'Renamed');
+      expect(api.exitChecks, 1);
+      api.catalog = catalog('3', 'Renamed', url: 'https://example.invalid/sub');
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 1));
+      expect(c.proxyList.ready, isTrue);
+      expect(api.exitRoutes, [false, false]);
+      await c.shutdown();
+    },
+  );
+
   testWidgets(
     'Web TUN response synchronizes the routing mode before applying a profile',
     (tester) async {
@@ -1665,6 +1890,9 @@ void main() {
       final c = _webController(api);
       await c.connectWeb();
       expect(reads, 1);
+      expect(c.canCheckExit, isFalse);
+      await c.checkExitIp();
+      expect(api.exitRoutes, isEmpty);
       await c.setTun(true);
       first.complete({
         'mode': 'rule',
@@ -1918,12 +2146,15 @@ void main() {
       await c.connectWeb();
       await tester.pump();
       expect(c.webReadOnly, isTrue);
+      expect(api.exitRoutes, isEmpty);
       await c.setMode('direct');
       expect(api.catalog.revision, '0');
       api.configs = () async => {'mode': 'global'};
       await tester.pump(const Duration(seconds: 4));
       expect(c.webReadOnly, isFalse);
       expect(c.routingMode, 'global');
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitRoutes, [true]);
       await c.shutdown();
     },
   );
@@ -2701,6 +2932,29 @@ void main() {
     expect(c.lanIp, '172.16.0.9');
     await c.shutdown();
   });
+
+  testWidgets(
+    'a network change during a Web mode write still refreshes direct exit',
+    (tester) async {
+      final streams = _Streams();
+      final patch = Completer<void>();
+      final api = _Api()..patch = (_) => patch.future;
+      final c = _webController(api, streams: streams);
+      await c.connectWeb();
+      await tester.pump();
+      final changing = c.setMode('global');
+      await tester.pump();
+      streams.network!({'revision': 2, 'reason': 'system'});
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitRoutes, [true]);
+      api.configs = () async => {'mode': 'global'};
+      patch.complete();
+      await changing;
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitRoutes, [true, true]);
+      await c.shutdown();
+    },
+  );
 
   testWidgets('network baseline survives hiding but resets on a new session', (
     tester,
@@ -3607,6 +3861,35 @@ void main() {
           initial: AndroidRuntime('mode: rule', null),
           settings: settings,
         );
+
+    testWidgets('exit checks follow native VPN changes and ignore rejection', (
+      tester,
+    ) async {
+      final settings = AppSettings();
+      final api = _Api();
+      final c = AppController(
+        target: CoreTarget.android,
+        launcher: _Launcher([session(api, settings)]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+      )..settings = settings;
+      addTearDown(c.dispose);
+      await c.reconnect();
+      await tester.pump();
+      rejectVpn = true;
+      await c.togglePower();
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitRoutes, [true]);
+      rejectVpn = false;
+      await c.togglePower();
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitRoutes, [true, false]);
+      vpn = false;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.exitRoutes, [true, false, true]);
+      await c.shutdown();
+    });
 
     testWidgets(
       'an attached VPN reuses verified routing before the first profile write',

@@ -62,8 +62,8 @@ class AppController extends ChangeNotifier {
     );
     _exitMonitor = ExitIpMonitor(
       apiProvider: () => _api,
-      canProbe: () => _canProbeExit && !_closed && _visible,
-      probeDirect: () => _exitProbeDirect,
+      canProbe: () => _canProbeExit,
+      probeDirect: () => !proxyMasterOn,
       onChanged: _publish,
       onToast: showToast,
     );
@@ -77,7 +77,7 @@ class AppController extends ChangeNotifier {
       activeProfile: () => activeProfileOrNull,
       onChanged: _publish,
       onToast: showToast,
-      onProxySelected: () => _scheduleExitCheck(500),
+      onProxySelected: _proxyRouteChanged,
       onCatalogConflict: isWeb ? () => _web.selectionConflict() : null,
     );
     connections = ConnectionFeed(
@@ -90,11 +90,7 @@ class AppController extends ChangeNotifier {
       storage: _storage,
       applyActiveProfile: applyActiveProfile,
       commitRemote: isWeb ? commitWebProfile : null,
-      onRemoteApplied: () {
-        if (_api == null || _closed) return;
-        _web.profileApplied();
-        unawaited(_refreshWebState(true));
-      },
+      onRemoteApplied: _refreshWebProfile,
       onUnauthorized: _core.authenticationExpired,
       onChanged: () {
         if (_closed) return;
@@ -110,8 +106,11 @@ class AppController extends ChangeNotifier {
         core: _core,
         profiles: _profiles,
         applyLive: _applyWebState,
-        onUnavailable: _publish,
-        onCatalogChanged: _refreshWebState,
+        onUnavailable: _invalidateWebRoute,
+        onProfileChanged: () {
+          _proxyRouteChanged();
+          return fetchProxies(silent: true);
+        },
         onError: showToast,
         diagnostic: logs.addSystem,
       );
@@ -231,6 +230,7 @@ class AppController extends ChangeNotifier {
   String? _webVersion;
   String get coreVersion => isWeb ? _webVersion ?? '' : _core.version;
   RuntimeSnapshot? _webSnapshot;
+  ({bool? takeover, String mode})? _lastRoute;
   int get mixedPort => isWeb
       ? _webSnapshot?.mixedPort ?? defaultMixedPort
       : _core.mixedPort ??
@@ -247,8 +247,8 @@ class AppController extends ChangeNotifier {
   Listenable get traffic => _traffic;
   int get upSpeed => _traffic.up;
   int get downSpeed => _traffic.down;
-  int get upTotal => _traffic.upTotal;
-  int get downTotal => _traffic.downTotal;
+  int get upTotal => hasRuntimeSnapshot ? _traffic.upTotal : 0;
+  int get downTotal => hasRuntimeSnapshot ? _traffic.downTotal : 0;
   List<int> get downHistory => _traffic.downHistory;
   List<int> get upHistory => _traffic.upHistory;
 
@@ -286,7 +286,7 @@ class AppController extends ChangeNotifier {
 
   Profile get activeProfile => activeProfileOrNull!;
 
-  bool get supportsTun => isDesktopNative || isWeb;
+  bool get supportsTun => !isAndroid;
   bool get supportsSystemProxy => isDesktopNative;
   // Show the last authorized snapshot even while the transport is reconnecting.
   bool get supportsProfiles => !isWeb || hasRuntimeSnapshot;
@@ -312,11 +312,14 @@ class AppController extends ChangeNotifier {
   bool _switchPending = false;
   bool get masterBusy =>
       _switchPending || _core.busy || cleanupPending || reloadRequired;
-  bool get _canProbeExit => running && !proxyRestoreRequired && !cleanupPending;
-
-  /// When the master proxy switch is off the system's real egress is direct,
-  /// so exit detection should bypass the core's mixed proxy port.
-  bool get _exitProbeDirect => !isWeb && !proxyMasterOn;
+  // A missing Web snapshot does not mean that TUN is off.
+  bool get _canProbeExit =>
+      running &&
+      _visible &&
+      !_closed &&
+      !proxyRestoreRequired &&
+      !routingReadOnly &&
+      (!isWeb || _web.snapshotCurrent);
 
   int get leafNodeCount => _proxyStore.leafNodeCount;
 
@@ -495,7 +498,6 @@ class AppController extends ChangeNotifier {
 
   void _coreChanged() {
     if (_closed) return;
-    if (proxyRestoreRequired) _exitMonitor.invalidate();
     final api = webNeedsLogin ? null : _core.api;
     if (_api != null && !identical(_api, api)) _stopSession();
     if (webNeedsLogin) {
@@ -504,6 +506,9 @@ class AppController extends ChangeNotifier {
       _resetRuntimeState(keepProxies: isDesktopNative);
     }
     if (isWeb && api != null) _webVersion = _core.version;
+    if (!isWeb && (!running || _core.phase == CorePhase.running)) {
+      _syncRouting();
+    }
     if (_core.phase == CorePhase.running && api != null && _api == null) {
       _api = api;
       if (isWeb) {
@@ -566,7 +571,6 @@ class AppController extends ChangeNotifier {
     _publish();
     try {
       await action();
-      _scheduleExitCheck();
     } finally {
       _switchPending = false;
       _publish();
@@ -581,11 +585,10 @@ class AppController extends ChangeNotifier {
     if (isWeb) return _web.refreshSnapshot(silent: silent);
     if (_api == null) return;
     final revision = ++_infoRevision;
-    final previous = routingMode;
     try {
       final configs = await _core.observeLocal();
       if (configs == null || revision != _infoRevision || _closed) return;
-      if (previous != routingMode) _proxyStore.syncActiveGroupForMode();
+      _syncRouting();
       _unifiedDelay = configs.unifiedDelay;
       unawaited(_updateLan(configs, revision));
       _publish();
@@ -617,10 +620,15 @@ class AppController extends ChangeNotifier {
   void _handleNetworkChange() {
     if (_closed || !running) return;
     logs.addSystem('检测到网络变化，已刷新内核网络与 DNS 缓存');
-    _exitMonitor.invalidate();
-    unawaited(fetchConfigs(silent: true));
     unawaited(fetchConnections(silent: true));
-    _scheduleExitCheck(300);
+    unawaited(fetchConfigs(silent: true));
+    if (isWeb) {
+      _invalidateWebRoute();
+    } else {
+      // Native sessions know their route even if the LAN read fails.
+      _exitMonitor.invalidate();
+      _scheduleExitCheck(300);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -630,6 +638,7 @@ class AppController extends ChangeNotifier {
   void _stopSession() {
     _infoRevision++;
     _api = null;
+    _lastRoute = null;
     _telemetry.stop();
     if (isWeb) _web.disconnect();
     _exitMonitor.invalidate(keepResult: webReconnecting);
@@ -640,15 +649,8 @@ class AppController extends ChangeNotifier {
 
   Future<void> setMode(String mode) async {
     if (!canSetMode || !routingModes.containsKey(mode)) return;
-    if (isWeb) {
-      await _web.change({'mode': mode});
-    } else {
-      await _core.setMode(mode);
-    }
-    if (_closed || routingMode != mode) return;
-    _proxyStore.syncActiveGroupForMode();
-    _scheduleExitCheck(500);
-    _publish();
+    if (isWeb) return _web.change({'mode': mode});
+    await _core.setMode(mode);
   }
 
   Future<void> setTun(bool value) async {
@@ -668,8 +670,38 @@ class AppController extends ChangeNotifier {
     await _runSwitch(() => _core.setSystemProxy(value));
   }
 
+  // The next confirmed route must trigger a probe, even if a write takes
+  // precedence over the snapshot requested by a network change.
+  void _invalidateWebRoute() {
+    _lastRoute = (takeover: null, mode: routingMode);
+    _exitMonitor.invalidate();
+    _publish();
+  }
+
+  void _syncRouting() {
+    final previous = _lastRoute;
+    final modeChanged = previous?.mode != routingMode;
+    if (modeChanged) _proxyStore.syncActiveGroupForMode();
+    // Offline mode preferences also control the cached group list.
+    if (!running) return;
+    final takeover = proxyRestoreRequired ? null : proxyMasterOn;
+    _lastRoute = (takeover: takeover, mode: routingMode);
+    // A new session already gets its initial probe from _startTelemetry.
+    if (previous == null) return;
+    if (previous.takeover != takeover) {
+      _exitMonitor.invalidate();
+      _scheduleExitCheck(300);
+    } else if (modeChanged) {
+      _proxyRouteChanged();
+    }
+  }
+
+  void _proxyRouteChanged() {
+    if (proxyMasterOn) _scheduleExitCheck();
+  }
+
   void _scheduleExitCheck([int delayMs = 450]) {
-    if (!_closed && running && _visible) _exitMonitor.schedule(delayMs);
+    if (_canProbeExit) _exitMonitor.schedule(delayMs);
   }
 
   Future<void> checkExitIp({bool silent = false}) async {
@@ -726,20 +758,21 @@ class AppController extends ChangeNotifier {
   }
 
   void _applyWebState(RuntimeSnapshot live) {
-    final previous = routingMode;
     _webSnapshot = live;
     _infoRevision++;
     _unifiedDelay = live.unifiedDelay;
-    if (previous != routingMode) _proxyStore.syncActiveGroupForMode();
+    _syncRouting();
     unawaited(_updateLan(live, _infoRevision));
     _publish();
   }
 
-  Future<void> _refreshWebState(bool changed) async {
-    if (!changed) return;
+  void _refreshWebProfile() {
+    if (_api == null || _closed) return;
+    // Explicit reapplication must also refresh an unchanged profile.
     _proxyStore.invalidate();
-    if (_visible) await fetchProxies(silent: true);
-    _scheduleExitCheck(400);
+    unawaited(fetchProxies(silent: true));
+    unawaited(_web.refreshSnapshot(silent: true));
+    if (proxyMasterOn) _invalidateWebRoute();
   }
 
   @protected
@@ -786,7 +819,7 @@ class AppController extends ChangeNotifier {
     // replies superseded by a later operation.
     unawaited(fetchConfigs(silent: true));
     unawaited(fetchProxies(silent: true));
-    _scheduleExitCheck(400);
+    _proxyRouteChanged();
   }
 
   Future<void> saveProfile({

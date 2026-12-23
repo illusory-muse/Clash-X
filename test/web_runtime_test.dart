@@ -114,7 +114,7 @@ void main() {
       profiles: profiles,
       applyLive: (snapshot) => observed.add(snapshot.mode),
       onUnavailable: () => unavailable++,
-      onCatalogChanged: (_) async {},
+      onProfileChanged: () async {},
       onError: (_) {},
       diagnostic: (_) {},
     );

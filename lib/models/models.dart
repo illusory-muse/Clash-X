@@ -27,6 +27,10 @@ class Profile {
   bool get unifiedDelay => _summary.unifiedDelay;
   bool get isSubscription => url.trim().isNotEmpty;
 
+  // Renaming a profile or updating its timestamp leaves the runtime intact.
+  ({String yaml, bool subscription}) get runtimeContent =>
+      (yaml: rawYaml, subscription: isSubscription);
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,

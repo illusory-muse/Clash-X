@@ -25,7 +25,7 @@ class WebRuntime {
     required ProfileLibrary profiles,
     required this.applyLive,
     required this.onUnavailable,
-    required this.onCatalogChanged,
+    required this.onProfileChanged,
     required this.onError,
     required this.diagnostic,
   }) : _core = core,
@@ -35,7 +35,7 @@ class WebRuntime {
   final ProfileLibrary _profiles;
   final void Function(RuntimeSnapshot) applyLive;
   final void Function() onUnavailable;
-  final Future<void> Function(bool profileChanged) onCatalogChanged;
+  final Future<void> Function() onProfileChanged;
   final void Function(String) onError;
   final void Function(String) diagnostic;
 
@@ -44,6 +44,7 @@ class WebRuntime {
   _Snapshot _state = _Snapshot.pending;
 
   bool get snapshotUnavailable => _state == _Snapshot.unavailable;
+  bool get snapshotCurrent => _state == _Snapshot.current;
 
   void _failed({bool report = false}) {
     if (snapshotUnavailable) return;
@@ -67,9 +68,6 @@ class WebRuntime {
     _state = _Snapshot.pending;
     _profiles.disconnect(clear: !_core.reconnecting);
   }
-
-  // Called after ProfileLibrary installs the acknowledged revision.
-  void profileApplied() => unawaited(refreshSnapshot(silent: true));
 
   Future<void> sync() => _read(catalog: true, silent: true);
 
@@ -114,7 +112,7 @@ class WebRuntime {
           : null;
       if (!current() || revision != _profiles.revision) return;
       // A 204 confirms only the catalog. It cannot clear a failed snapshot.
-      if (catalog == null && _state == _Snapshot.current) return;
+      if (catalog == null && snapshotCurrent) return;
       final live = await api.control.snapshot(
         revision: catalog?.revision ?? revision,
       );
@@ -135,11 +133,15 @@ class WebRuntime {
       if (!accepted || !current() || catalog.revision != _profiles.revision) {
         return;
       }
+      // A selection conflict waits for the new nodes. Later snapshot
+      // requests must not join a read that has already returned its data.
+      _reading = null;
       _accept(live);
       final active = _profiles.activeProfileOrNull;
-      await onCatalogChanged(
-        previous?.id != active?.id || previous?.rawYaml != active?.rawYaml,
-      );
+      if (previous?.id != active?.id ||
+          previous?.runtimeContent != active?.runtimeContent) {
+        await onProfileChanged();
+      }
     } on ApiException catch (error) {
       if (!current() || revision != _profiles.revision) return;
       if (error.statusCode == 401) {

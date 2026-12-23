@@ -67,6 +67,11 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 接入原版 [Mihomo v1.19.35
 - **Web**：[`clashx-web`](../../core/cmd/clashx-web/) 内嵌 Flutter 构建目录。[`webhost`](../../core/internal/webhost/) 提供静态资源、登录和同源 `/api/` 反向代理。浏览器断开不会停止服务，也不能调用 `/api/cx/shutdown`。
 
 三个入口共享 [`cxcore`](../../core/internal/cxcore/) 的监听器、地理数据和扩展路由。`/cx/info` 返回版本和端口，`/cx/exit-ip` 执行出口探测，`/cx/mode` 处理嵌入模式切换，`/cx/shutdown` 用于受控退出。
+
+首页按实际接管状态选择出口检测路径。桌面以系统代理或 TUN 为准，Android 以 VPN 为准，Web 以服务端确认的 TUN 状态为准。未接管时发送 `direct=1`，检测请求绕过 Mihomo 监听端口。接管时请求经过 Mihomo，最终出口由模式和规则决定。Docker 中显示的是容器发起请求的出口。Web 在运行状态尚未同步或同步失败时暂停检测，恢复后重新确认出口。
+
+内核启动和网络变化会触发检测。开关操作按实际接管状态的变化触发检测，切换节点、模式或生效配置只在已接管时重测。手动检测会取消排队中的自动检测。切换节点时，旧请求的结果会被丢弃，连续切换只补测最后确认的线路。Web 应用配置后，出口检测只等待运行状态确认，节点列表独立加载。
+
 界面订阅 `/cx/network`、`/cx/traffic` 和 `/cx/logs`，共用 WebSocket 控制帧处理。即使没有新日志，也要响应关闭帧并及时取消订阅。
 
 ## 控制协议与故障恢复

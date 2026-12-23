@@ -103,6 +103,31 @@ void main() {
     api.close();
   });
 
+  test('only a direct exit check requests the Web proxy bypass', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final paths = <String>[];
+    server.listen((request) async {
+      paths.add(request.uri.toString());
+      request.response.headers.contentType = ContentType.json;
+      request.response.write('{"ip":"192.0.2.1","region":"Test"}');
+      await request.response.close();
+    });
+    final old = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() async {
+      HttpOverrides.global = old;
+      await server.close(force: true);
+    });
+    final api = MihomoApi(
+      baseUrl: 'http://127.0.0.1:${server.port}/api',
+      secret: '',
+    );
+    addTearDown(api.close);
+    await api.checkExitIp(direct: true);
+    await api.checkExitIp();
+    expect(paths, ['/api/cx/exit-ip?direct=1', '/api/cx/exit-ip']);
+  });
+
   test(
     'proxy selection sends a quoted Web revision only when supplied',
     () async {
