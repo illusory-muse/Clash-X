@@ -6,7 +6,7 @@
 
 **0.x 不迁移旧格式。** 更新前请备份订阅地址和原始 YAML，必要时重新导入。不要把含密码的配置放进公开仓库。
 
-- **Android**：官方包名 `com.clashx.app`，选与设备匹配的 ABI 和相同发布签名。更新后请确认 VPN 状态，必要时手动开启。遇到签名冲突先核实来源，不要直接卸载，卸载会删除本地数据。
+- **Android 从 v0.6.0 起更换发布签名，包名仍为 `com.clashx.app`。** v0.5.5 及更早版本无法直接覆盖安装。先把订阅地址、原始 YAML 和需要保留的分应用设置记录在应用外的安全位置。确认备份可读取、新包来源和证书无误后，断开 VPN，卸载旧版，再安装新版。**卸载会清空本地数据。** 重新导入配置，恢复分应用设置并授权 VPN。已使用新证书的后续版本可以正常覆盖升级。
 - **桌面**：从托盘退出旧版，再把新包解压到新目录，保留所有文件。不要只替换 `clashx.exe` 或 `clashx-core`。打开时只出现旧窗口，通常是旧版仍在运行。
 - **Web**：备份 `profiles.json` 和 `config.yaml`，确认启动参数后运行 `clashx-web`。
 - **Docker**：保留原来的 `/data` 数据目录挂载与固定的 `CLASHX_SECRET`，拉取新版本标签后重建容器；不要删除数据卷，否则会丢失服务端配置和缓存。
@@ -26,7 +26,15 @@ sha256sum Clash-X-0.5.1-linux-amd64.tar.gz
 shasum -a 256 Clash-X-0.5.1-macos-arm64.dmg
 ```
 
-Windows 未使用 Authenticode 签名，macOS 使用临时签名且未经 Apple 公证。来源无法确认时不要关闭系统安全保护。Android 发布证书 SHA-256：
+Windows 未使用 Authenticode 签名，macOS 使用临时签名且未经 Apple 公证。来源无法确认时不要关闭系统安全保护。可用 Android SDK 的 `apksigner verify --print-certs 文件名.apk` 核对以下 SHA-256 证书指纹。
+
+**Android v0.6.0 起**
+
+```text
+E0:62:2D:97:2F:1A:2A:B2:C0:C8:C8:C8:E0:A2:22:AB:D1:25:C3:4A:77:8D:C2:B8:E9:B3:44:07:78:85:DF:83
+```
+
+**Android v0.1.0 至 v0.5.5**
 
 ```text
 B9:C2:98:05:09:47:4B:19:18:20:94:96:E8:81:87:89:FB:E2:1F:82:F9:F0:21:AE:F9:A7:6D:54:A4:27:65:F5

@@ -14,7 +14,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release
 
-FINGERPRINT = 'b9c2980509474b1918209496e8818789fbe21f82f9f021aef9a76d54a42765f5'
+FINGERPRINT = 'e0622d972f1a2ab2c0c8c8c8e0a222abd125c34a778dc2b8e9b344077885df83'
 ABI_OFFSETS = {'arm64-v8a': 2000, 'armeabi-v7a': 1000, 'x86_64': 4000}
 
 

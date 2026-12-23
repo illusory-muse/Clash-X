@@ -8,6 +8,8 @@
 
 ## 下载
 
+> **Android 从 v0.6.0 起更换签名，旧版无法直接覆盖安装。** 请先把订阅地址和原始 YAML 备份到应用外，确认能读取后再卸载旧版、安装新版并重新导入。卸载会清空本地数据。请先[核对证书和升级步骤](docs/guide/faq.md#如何安全升级)。
+
 | 平台 | 选择 |
 | --- | --- |
 | Windows x64 | [下载 ZIP](https://github.com/myflv/Clash-X/releases/download/v0.6.0/Clash-X-0.6.0-windows-amd64.zip) |
