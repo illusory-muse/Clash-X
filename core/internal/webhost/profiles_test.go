@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -235,9 +236,16 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 	cxcore.StopAll()
 	h = startProfiles(t, home, "")
 	mode("rule")
-	if got := get(); got["activeProfileId"] != "p_a" || got["revision"] != rev {
-		t.Fatal("did not restore committed selection")
+	// A tab that went offline after the rename still knows the override's
+	// revision. It must refresh before it can mutate the restored runtime.
+	got = profileAPI(t, h, "GET", profilesPath+"?revision="+rev, nil, 200)
+	if got["activeProfileId"] != "p_a" || got["revision"] == rev || got["profiles"].([]any)[0].(profileJSON)["name"] != b["name"] {
+		t.Fatal("did not restore committed selection and persist the rename under a fresh revision")
 	}
+	patch(rev, 409)
+	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": rev, "activeProfileId": "", "payload": directYAML}, 409)
+	mode("rule")
+	rev = got["revision"].(string)
 	put("p_b", profileJSON{"payload": directYAML})
 	mode("direct")
 	put("p_a", profileJSON{"deleteId": "p_b", "payload": activeYAML})
@@ -252,6 +260,47 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 	mode("direct")
 	if got := get(); got["activeProfileId"] != "" || got["revision"] != rev || len(got["profiles"].([]any)) != 0 {
 		t.Fatal("last deletion not persisted")
+	}
+}
+
+func TestWebPatchKeepsAliasValuesAcrossRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+	}{
+		{"mode", "mode: &original rule\nmetadata: *original\ntun: {enable: false}"},
+		{"enabled", "mode: rule\ntun: {enable: &original false}\nallow-lan: *original"},
+		{"tun", "mode: rule\ntun: &original {enable: false, mtu: 1400}\nmetadata: *original"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(tc.source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			h := startProfiles(t, home, "")
+			r := httptest.NewRequest("PATCH", "/api/configs", strings.NewReader(`{"mode":"global","tun":{"enable":false}}`))
+			r.Header.Set("Authorization", "Bearer login")
+			r.Header.Set("If-Match", `"0"`)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			cxcore.StopAll()
+			if w.Code != 204 {
+				t.Fatalf("patch: %d %s", w.Code, w.Body.String())
+			}
+			data, err := os.ReadFile(filepath.Join(home, cxcore.ProfilesFile))
+			var saved struct{ Runtime string }
+			if err != nil || json.Unmarshal(data, &saved) != nil {
+				t.Fatal("missing committed runtime")
+			}
+			before := decodeTopLevel(t, []byte(tc.source))
+			doc := decodeTopLevel(t, []byte(saved.Runtime))
+			if !reflect.DeepEqual(doc["metadata"], before["metadata"]) || doc["allow-lan"] != before["allow-lan"] {
+				t.Fatalf("changed aliased value: %v", doc)
+			}
+			h = startProfiles(t, home, "")
+			if got := profileAPI(t, h, "GET", "/api/configs", nil, 200); got["mode"] != "global" || got["allow-lan"] != false {
+				t.Fatalf("unexpected state after restart: %v", got)
+			}
+		})
 	}
 }
 
@@ -522,5 +571,43 @@ func TestProfileMutationErrorsAndConcurrentSessions(t *testing.T) {
 	}
 	if files, _ := filepath.Glob(filepath.Join(home, ".cx-*.tmp")); len(files) > 0 {
 		t.Fatal("leaked temporary file")
+	}
+}
+
+// Two tabs can have different catalogs with an identically named group and
+// members. Rechecking only the group and node names would change the new one.
+func TestProxySelectionRequiresCurrentCatalog(t *testing.T) {
+	home := t.TempDir()
+	const group = "profile: {store-selected: false}\nproxy-groups: [{name: Shared, type: select, proxies: [DIRECT, REJECT]}]\n"
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(activeYAML+group), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := startProfiles(t, home, "")
+	old := profileAPI(t, h, "GET", profilesPath, nil, 200)["revision"].(string)
+	p := newProfile("new")
+	p["url"] = ""
+	p["rawYaml"] = directYAML + group
+	current := profileAPI(t, h, "PUT", profilesPath, profileJSON{
+		"revision": old, "activeProfileId": "new", "profile": p, "payload": directYAML + group,
+	}, 200)["revision"].(string)
+	for _, tc := range []struct {
+		revision string
+		code     int
+		choice   string
+	}{{old, 409, "DIRECT"}, {"", 409, "DIRECT"}, {current, 204, "REJECT"}} {
+		r := httptest.NewRequest(http.MethodPut, "/api/proxies/Shared", strings.NewReader(`{"name":"REJECT"}`))
+		r.Header.Set("Authorization", "Bearer login")
+		if tc.revision != "" {
+			r.Header.Set("If-Match", `"`+tc.revision+`"`)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.code {
+			t.Errorf("selection for %q: got %d, want %d", tc.revision, w.Code, tc.code)
+		}
+		proxies := profileAPI(t, h, "GET", "/api/proxies", nil, 200)["proxies"].(profileJSON)
+		if got := proxies["Shared"].(profileJSON)["now"]; got != tc.choice {
+			t.Errorf("choice for %q: got %v, want %s", tc.revision, got, tc.choice)
+		}
 	}
 }

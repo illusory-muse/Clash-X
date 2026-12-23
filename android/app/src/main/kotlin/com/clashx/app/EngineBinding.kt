@@ -7,9 +7,11 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import android.os.SystemClock
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** This binding belongs to one native process generation. Only the VPN worker
  * may open/close it. Callbacks on Android's main looper never wait for Go. */
@@ -22,20 +24,44 @@ internal class EngineBinding(
     private val ready = CompletableFuture<IRuntimeEngine>()
     private var bound = false
     @Volatile private var closed = false
-    @Volatile var lost = false
-        private set
+    private val lossReported = AtomicBoolean(false)
+    val lost get() = lossReported.get()
     private lateinit var remote: IRuntimeEngine
 
     fun start(file: File, tunnel: ParcelFileDescriptor?, endpoint: CoreEndpoint, beforeStart: () -> Unit): Int {
-        bound = context.bindService(Intent(context, EngineService::class.java), this, Context.BIND_AUTO_CREATE)
-        check(bound)
+        // A failed bind can still register a ServiceDispatcher.
+        bound = true
+        check(context.bindService(Intent(context, EngineService::class.java), this, Context.BIND_AUTO_CREATE))
         remote = ready.get(8, TimeUnit.SECONDS)
-        beforeStart()
-        return remote.start(file.absolutePath, tunnel, endpoint.controller, endpoint.secret)
+        return call(EngineDeadline.CONFIG_MS) { deadline ->
+            beforeStart()
+            remote.start(file.absolutePath, tunnel, endpoint.controller, endpoint.secret, deadline)
+        }
     }
 
-    fun reload(file: File): RuntimeChange = RuntimeChange.fromReloadCode(remote.reload(file.absolutePath))
-    fun networkChanged() = remote.networkChanged()
+    fun reload(file: File): RuntimeChange = try {
+        RuntimeChange.fromReloadCode(call(EngineDeadline.CONFIG_MS) { remote.reload(file.absolutePath, it) })
+    } catch (_: RemoteException) {
+        // A lost reply can follow a successful apply. Do not issue a second
+        // reload against this generation, even if the binder is still alive.
+        RuntimeChange.UNCONFIRMED
+    }
+
+    fun networkChanged() = call(EngineDeadline.CONTROL_MS) { remote.networkChanged(it) }
+
+    private fun <T> call(timeoutMs: Long, invoke: (Long) -> T): T {
+        if (lost) throw RemoteException("内核连接已断开")
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        return try {
+            EngineDeadline.call(timeoutMs + EngineDeadline.REPLY_GRACE_MS) {
+                check(!lost && SystemClock.elapsedRealtime() < deadline)
+                invoke(deadline)
+            }.also { check(!lost && SystemClock.elapsedRealtime() <= deadline + EngineDeadline.REPLY_GRACE_MS) }
+        } catch (_: Exception) {
+            disconnected()
+            throw RemoteException("内核调用超时或连接已断开")
+        }
+    }
 
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
         ready.complete(IRuntimeEngine.Stub.asInterface(binder))
@@ -46,8 +72,7 @@ internal class EngineBinding(
     override fun onNullBinding(name: ComponentName) = disconnected()
 
     private fun disconnected() {
-        if (lost || closed) return
-        lost = true
+        if (closed || !lossReported.compareAndSet(false, true)) return
         ready.completeExceptionally(IllegalStateException("内核进程已退出"))
         onLost(this)
     }
@@ -56,7 +81,7 @@ internal class EngineBinding(
         if (closed) return
         closed = true
         try {
-            if (!lost && ::remote.isInitialized) remote.stop()
+            if (!lost && ::remote.isInitialized) call(EngineDeadline.CONTROL_MS) { remote.stop(it) }
         } catch (_: RemoteException) {
             // Even when Binder cannot acknowledge stop, release this generation.
         } finally {

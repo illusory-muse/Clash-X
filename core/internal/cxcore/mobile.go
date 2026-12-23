@@ -33,6 +33,15 @@ func ReadMobileRuntimeFile(name string) ([]byte, error) {
 // ParseMobileConfig binds the controller and the current VpnService descriptor
 // in memory, without writing it back to the reusable runtime file.
 func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.Config, error) {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	if err := canStartLocked(); err != nil {
+		return nil, err
+	}
+	return parseMobileConfig(data, controller, secret, fd)
+}
+
+func parseMobileConfig(data []byte, controller, secret string, fd int) (*config.Config, error) {
 	if fd != 0 && fd <= 2 {
 		return nil, fmt.Errorf("无效的 VPN 文件描述符: %d", fd)
 	}
@@ -137,7 +146,12 @@ func SelectMobileMixedPort(cfg *config.Config) error {
 // ApplyMobileConfig checks the listener after the synchronous apply. Mihomo
 // logs TUN initialization errors and disables the listener without returning an error.
 func ApplyMobileConfig(cfg *config.Config, networkHook func()) error {
-	return startCore(cfg, true, networkHook, nil)
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	if err := canStartLocked(); err != nil {
+		return err
+	}
+	return startCoreLocked(cfg, true, networkHook, nil)
 }
 
 // ErrMobileReloadRejected guarantees the previous configuration is still
@@ -165,8 +179,10 @@ func ReloadMobileConfig(name string) error {
 	}
 	active := ctrl.runtime.active
 	tun := listener.LastTunConf
-	ctrl.probes.interrupt()
-	cfg, err := ParseMobileConfig(data, active.Controller.ExternalController, active.Controller.Secret, tun.FileDescriptor)
+	if err := ctrl.probes.interrupt(); err != nil {
+		return ErrMobileReloadRejected
+	}
+	cfg, err := parseMobileConfig(data, active.Controller.ExternalController, active.Controller.Secret, tun.FileDescriptor)
 	if err != nil {
 		return ErrMobileReloadRejected
 	}

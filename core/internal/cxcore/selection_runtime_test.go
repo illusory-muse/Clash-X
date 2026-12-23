@@ -1,97 +1,174 @@
-//go:build cx_runtime
-
 package cxcore
 
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	controllerTest "github.com/metacubex/http/httptest"
-	"github.com/metacubex/mihomo/adapter/outboundgroup"
-	"github.com/metacubex/mihomo/tunnel"
 )
 
-// A selector can be read while routing traffic or serializing a controller
-// snapshot. Serializing HTTP writes alone would leave the data plane exposed.
-func TestRuntimeConcurrentProxySelection(t *testing.T) {
-	_, _, secret := startControlTestCore(t, `profile: {store-selected: false}
+const manualGroupConfig = `profile: {store-selected: false}
 proxy-groups:
-  - {name: Example, type: select, proxies: [DIRECT, REJECT]}`)
+  - {name: Example, type: select, proxies: [DIRECT, REJECT]}`
+
+// Exercise both concurrent list requests made by the UI, other controller
+// views and two clients selecting members in the same group.
+func TestRuntimeConcurrentProxySelection(t *testing.T) {
+	_, addr, secret := startControlTestCore(t, manualGroupConfig)
 	handler := currentController.server.Handler
-	group := tunnel.Proxies()["Example"].Adapter().(*outboundgroup.Selector)
-	names := [2]string{"DIRECT", "REJECT"}
 	var wg sync.WaitGroup
-	for range 4 {
+	for _, path := range []string{"/proxies", "/providers/proxies", "/group", "/proxies/Example", "/providers/proxies/default"} {
 		wg.Go(func() {
-			for range 80 {
-				req := controllerTest.NewRequest(http.MethodGet, "/proxies", nil)
+			for range 32 {
+				req := controllerTest.NewRequest(http.MethodGet, path, nil)
 				req.Header.Set("Authorization", "Bearer "+secret)
 				w := controllerTest.NewRecorder()
 				handler.ServeHTTP(w, req)
-				var view struct {
-					Proxies map[string]struct{ Now string }
-				}
-				if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil {
-					t.Errorf("proxy list: %d", w.Code)
+				if w.Code != 200 || !json.Valid(w.Body.Bytes()) {
+					t.Errorf("GET %s: %d %s", path, w.Code, w.Body.String())
 					return
 				}
-				if got := view.Proxies["Example"].Now; got != "DIRECT" && got != "REJECT" {
-					t.Errorf("invalid selection %q", got)
+				if path == "/proxies" {
+					var view struct {
+						Proxies map[string]struct{ Now string }
+					}
+					if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+						t.Error(err)
+						return
+					}
+					if got := view.Proxies["Example"].Now; got != "DIRECT" && got != "REJECT" {
+						t.Errorf("invalid selection %q", got)
+						return
+					}
+				}
+			}
+		})
+	}
+	for _, name := range []string{"DIRECT", "REJECT"} {
+		wg.Go(func() {
+			for range 48 {
+				req := controllerTest.NewRequest(http.MethodPut, "/proxies/Example", strings.NewReader(`{"name":"`+name+`"}`))
+				req.Header.Set("Authorization", "Bearer "+secret)
+				w := controllerTest.NewRecorder()
+				handler.ServeHTTP(w, req)
+				if w.Code != 204 {
+					t.Errorf("select %s: %d %s", name, w.Code, w.Body.String())
 					return
 				}
 			}
 		})
 	}
-	for i := range 80 {
-		body := `{"name":"` + names[i%2] + `"}`
-		req := controllerTest.NewRequest(http.MethodPut, "/proxies/Example", strings.NewReader(body))
+	wg.Wait()
+	url := "http://" + addr + "/proxies/Example"
+	if resp, data := controlRequest(t, "PUT", url, secret, []byte(`{"name":"REJECT"}`)); resp.StatusCode != 204 {
+		t.Fatalf("last selection: %s %s", resp.Status, data)
+	}
+	resp, data := controlRequest(t, "GET", url, secret, nil)
+	var group struct{ Now string }
+	if resp.StatusCode != 200 || json.Unmarshal(data, &group) != nil || group.Now != "REJECT" {
+		t.Fatalf("last selection lost: %s %s", resp.Status, data)
+	}
+}
+
+// Simulate backpressure at the first write, including a bodyless PUT reply.
+type blockedGroupResponse struct {
+	*controllerTest.ResponseRecorder
+	block func()
+}
+
+func (w blockedGroupResponse) Write(data []byte) (int, error) {
+	w.block()
+	return w.ResponseRecorder.Write(data)
+}
+
+func (w blockedGroupResponse) WriteHeader(code int) {
+	w.block()
+	w.ResponseRecorder.WriteHeader(code)
+}
+
+func TestSlowGroupResponseDoesNotBlockSelectionOrStop(t *testing.T) {
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/providers/proxies", ""},
+		{"PUT", "/proxies/Example", `{"name":"REJECT"}`},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			_, _, secret := startControlTestCore(t, manualGroupConfig)
+			handler := currentController.server.Handler
+			blocked, release := make(chan struct{}), make(chan struct{})
+			w := blockedGroupResponse{controllerTest.NewRecorder(), sync.OnceFunc(func() {
+				close(blocked)
+				<-release
+			})}
+			req := controllerTest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer "+secret)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				handler.ServeHTTP(w, req)
+			}()
+			defer func() { close(release); <-done }()
+			select {
+			case <-blocked:
+			case <-time.After(2 * time.Second):
+				t.Fatal("response did not reach client")
+			}
+			stopped := make(chan int, 1)
+			go func() {
+				req := controllerTest.NewRequest("PUT", "/proxies/Example", strings.NewReader(`{"name":"DIRECT"}`))
+				req.Header.Set("Authorization", "Bearer "+secret)
+				next := controllerTest.NewRecorder()
+				handler.ServeHTTP(next, req)
+				StopAll()
+				stopped <- next.Code
+			}()
+			select {
+			case status := <-stopped:
+				if status != 204 {
+					t.Fatalf("selection: %d", status)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("slow client blocked selection or stop")
+			}
+		})
+	}
+}
+
+func TestSelectionDuringLeafProbe(t *testing.T) {
+	_, addr, secret := startControlTestCore(t, manualGroupConfig)
+	started, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer target.Close()
+	defer resume()
+	handler := currentController.server.Handler
+	finished := make(chan int, 1)
+	go func() {
+		req := controllerTest.NewRequest("GET", probeURL(addr, directDelay, target.URL, 5000), nil)
 		req.Header.Set("Authorization", "Bearer "+secret)
 		w := controllerTest.NewRecorder()
 		handler.ServeHTTP(w, req)
-		if w.Code != 204 {
-			t.Errorf("update: %d %s", w.Code, w.Body.String())
-			break
-		}
+		finished <- w.Code
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("probe failed to reach local server")
 	}
-	wg.Wait()
-	if group.Now() != "REJECT" {
-		t.Fatal("last selection lost")
+	resp, data := controlRequest(t, "PUT", "http://"+addr+"/proxies/Example", secret, []byte(`{"name":"REJECT"}`))
+	resume()
+	if resp.StatusCode != 204 {
+		t.Fatalf("selection failed during leaf probe: %s %s", resp.Status, data)
 	}
-
-	// Reuse the static selector's provider so no health probes leave the test.
-	option := outboundgroup.GroupCommonOption{Name: "automatic"}
-	fallback, err := outboundgroup.NewFallback(option, outboundgroup.FallbackOption{}, group.EmptyFallback(), group.Providers())
-	if err != nil {
-		t.Fatal(err)
-	}
-	urlTest, err := outboundgroup.NewURLTest(option, outboundgroup.URLTestOption{}, group.EmptyFallback(), group.Providers())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, auto := range []outboundgroup.ProxyGroup{fallback, urlTest} {
-		selection := auto.(outboundgroup.SelectAble)
-		for range 4 {
-			wg.Go(func() {
-				for range 80 {
-					if _, err := auto.MarshalJSON(); err != nil {
-						t.Error(err)
-					}
-					auto.Unwrap(nil, true)
-				}
-			})
-		}
-		for i := range 128 {
-			selection.ForceSet("")
-			if err := selection.Set(names[i%2]); err != nil {
-				t.Error(err)
-			}
-		}
-		wg.Wait()
-		if got := auto.Now(); got != "REJECT" {
-			t.Errorf("%s final choice: %s", auto.Type(), got)
-		}
+	if code := <-finished; code != 200 {
+		t.Fatalf("selection interrupted leaf probe: %d", code)
 	}
 }

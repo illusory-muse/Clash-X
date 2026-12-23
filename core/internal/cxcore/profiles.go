@@ -102,14 +102,13 @@ func (s *WebProfiles) beginOverride() {
 // HasRuntime is consulted before startup, before the store is shared.
 func (s *WebProfiles) HasRuntime() bool { return s.state.Runtime != "" }
 
+func (s *WebProfiles) revision() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.Revision
+}
+
 func (s *WebProfiles) Start(fallback []byte, addr, secret string) error {
-	// Without a selection, the operator's config.yaml may carry a mode/TUN patch.
-	if s.state.ActiveID != "" && !s.state.ActiveLocal() {
-		raw, err := decodeRuntime([]byte(s.state.Runtime))
-		if err != nil || !s.validSubscriptionRuntime(raw) {
-			return errInvalidProfiles
-		}
-	}
 	return startRuntime(fallback, addr, secret, s)
 }
 
@@ -134,8 +133,8 @@ func (s *WebProfiles) put(req profiles.Change) (int, string) {
 	switch {
 	case err == nil:
 		return http.StatusOK, next.Revision
-	case errors.Is(err, errRevision):
-		return http.StatusConflict, errRevision.Error()
+	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy):
+		return http.StatusConflict, err.Error()
 	case errors.Is(err, errProfilesTooLarge):
 		return http.StatusRequestEntityTooLarge, err.Error()
 	case errors.Is(err, errInvalidProfiles), errors.Is(err, errListener):

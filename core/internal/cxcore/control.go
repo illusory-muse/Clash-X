@@ -40,9 +40,7 @@ func (c *controller) snapshot(w http.ResponseWriter, r *http.Request) {
 		view.Host = "android"
 	} else if c.web != nil {
 		view.Host = "web"
-		c.web.mu.Lock()
-		view.CatalogRevision = c.web.state.Revision
-		c.web.mu.Unlock()
+		view.CatalogRevision = c.web.revision()
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	render.JSON(w, r, view)
@@ -68,7 +66,9 @@ func (c *controller) command(w http.ResponseWriter, r *http.Request, body []byte
 			}
 			return c.runtime.patch(runtimePatch{Mode: &mode}, nil)
 		}
-		c.probes.interrupt()
+		if err := c.probes.interrupt(); err != nil {
+			return err
+		}
 		cfg, err := parseRuntime([]byte(*cmd.Payload))
 		if err != nil {
 			return errInvalidProfiles

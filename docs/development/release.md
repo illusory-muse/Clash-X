@@ -15,8 +15,9 @@
 
 - 在 `pubspec.yaml` 递增 `X.Y.Z+构建号`；检查各 ABI 的 Android 版本号均高于各自旧包。始终保留 `--split-per-abi`（ARM64 偏移 +2000）。准备 `docs/releases/vX.Y.Z.md`、下载链接、升级说明、许可证和第三方声明。使用模拟数据制作截图，删除个人路径、凭据、日志和预览专用代码。
 - 审查完整变更，在干净工作树执行[本地检查](build.md)。提交后记录完整 SHA。手动从该分支运行 **Build release candidate**，确认渠道、全部任务成功、`head_sha`、仓库、工作流路径、事件类型和运行编号正确。只接受首次运行（`run_attempt == 1`）；需要重试时重新手动发起新运行，代码修复后用新提交。不要混用不同运行的附件。
-- 两个渠道的 `source` 任务都会运行 `go mod verify`、`go vet`、普通和 race 测试、打补丁的 Android 测试、Flutter 分析和带真实临时内核的完整测试，核对锁文件。随后 [`package_source.sh`](../../scripts/package_source.sh) 使用 `git archive HEAD`，在临时目录生成 `core/vendor` 并核对 Go 依赖许可清单。未提交的变更不会出现在源码包中。更新依赖时应重新审核许可证，而非仅更新校验值。
-- 在七天保留期内下载同次运行的全部 `artifact-<channel>-<run>-<target>`。逐个核对 Actions 提供的 SHA-256；每个下载及解压使用独立空目录，解压前检查成员名、类型、大小与重复项。不要在解压目录执行脚本。将解压目录按产物原名放在同一空目录下，不要混入下载的 ZIP。两个渠道都有 `android`、`windows`、`web`、`source`；正式版另有 `linux`、`macos-x64`、`macos-arm64`。按渠道核验桌面程序及内核架构、macOS 的 DMG 和 ZIP、Web 归档只有一个可执行文件、源码包包含 `core/vendor` 及补丁，并检查许可证。
+- 两个渠道的 `source` 任务都会运行 `go mod verify`、`go vet`、完整功能测试、宿主竞态测试、Android 回调和切网测试、Flutter 分析和带真实临时内核的完整测试，核对锁文件。随后 [`package_source.sh`](../../scripts/package_source.sh) 使用 `git archive HEAD`，在临时目录生成 `core/vendor` 并核对 Go 依赖许可清单。未提交的变更不会出现在源码包中。更新依赖时应重新审核许可证，而非仅更新校验值。
+- 上传候选包前还会执行三组[完整竞态检测](build.md#linux-桌面与回归测试)。仅对 Mihomo v1.19.35 已复现的日志、认证和入站访问列表竞态保留警告，其他失败会阻止发布。
+- 在七天保留期内下载同次运行的全部 `artifact-<channel>-<run>-<target>`。逐个核对 Actions 提供的 SHA-256；每个下载及解压使用独立空目录，解压前检查成员名、类型、大小与重复项。不要在解压目录执行脚本。将解压目录按产物原名放在同一空目录下，不要混入下载的 ZIP。两个渠道都有 `android`、`windows`、`web`、`source`；正式版另有 `linux`、`macos-x64`、`macos-arm64`。按渠道核验桌面程序及内核架构、macOS 的 DMG 和 ZIP、Web 归档只有一个可执行文件、源码包包含原版 `core/vendor` 和构建脚本，并检查许可证。
 
 ## 本地签名与清单
 

@@ -9,7 +9,7 @@ flutter doctor -v
 flutter pub get --enforce-lockfile
 ```
 
-若锁文件与 Flutter 内置依赖不匹配，先核对 SDK，不要在发布构建中直接升级依赖。下列脚本使用 Bash、`patch` 和 Python 3.11+。所有平台均在临时副本中应用[内核并发与监听补丁](../../scripts/mihomo-runtime.patch)，不改写模块缓存和分发的 `vendor`。直接执行 `go build` 不包含这些修复，请使用 `scripts/build_core.sh`。候选构建默认选 `prerelease`（Android ARM64、Windows x64、Web 和源码），只有显式选 `stable` 才打全平台包。两者的验证要求相同，见[发布流程](release.md)和 [`build.yml`](../../.github/workflows/build.yml)。
+若锁文件与 Flutter 内置依赖不匹配，先核对 SDK，不要在发布构建中直接升级依赖。下列脚本使用 Bash 和 Python 3.11+。所有平台直接使用 `go.mod` 锁定的原版 Mihomo 或发行源码包中的 `vendor`。Web 在临时目录准备嵌入资源。可用 `go version -m <内核文件>` 检查模块版本。候选构建默认选 `prerelease`（Android ARM64、Windows x64、Web 和源码），只有显式选 `stable` 才打全平台包。两者的验证要求相同，见[发布流程](release.md)和 [`build.yml`](../../.github/workflows/build.yml)。
 
 ## Linux 桌面与回归测试
 
@@ -17,7 +17,7 @@ flutter pub get --enforce-lockfile
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev patch
+sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev
 bash scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
 flutter run -d linux --no-pub
 ```
@@ -27,7 +27,7 @@ flutter run -d linux --no-pub
 ```bash
 python3 -I -B scripts/test_release.py
 bash scripts/test_android_runtime.sh
-(cd core && go mod verify && go vet ./... && go test ./...)
+(cd core && go mod verify && go vet ./...)
 bash scripts/build_core.sh test
 bash scripts/build_core.sh test-android
 flutter analyze --no-pub
@@ -36,9 +36,13 @@ flutter build linux --release --no-pub
 install -m 755 core/bin/clashx-core build/linux/x64/release/bundle/clashx-core
 ```
 
-[`test_android_runtime.sh`](../../scripts/test_android_runtime.sh) 需要 `java` 和 `kotlinc`，在普通 JVM 上验证 Android 配置事务和自动恢复预算。设备上的授权、隧道、通知和进程回收仍需另测。
+[`test_android_runtime.sh`](../../scripts/test_android_runtime.sh) 在普通 JVM 上验证 Android 配置事务、调用超时、策略持久化和自动恢复预算。CI 使用 JDK 21 和 Kotlin 2.1.0，并在解压编译器前校验 SHA-256。设备上的授权、隧道、通知和进程回收仍需另测。
 
-`go vet` 和普通 Go 测试使用锁定的原始模块。默认构建和 `with_gvisor` 两组完整竞态检测都由 `bash scripts/build_core.sh test` 执行，在临时副本中加载与发行包一致的补丁。直接对原始模块执行 `go test -race ./...` 会绕过这些修复，可复现上游 v1.19.35 的日志等级或入站过滤并发读写。Android 的竞态检测还应用套接字补丁。
+`test` 运行默认和 `with_gvisor` 两组完整功能测试，并对宿主包、手动选择、控制器快照和测速执行竞态检测。关键的引擎场景分进程运行，避免上个测试的代理回收与下个测试的初始化交叠。`test-android` 在 Linux 主机测试 `cmfa` 配置、套接字保护回调、DNS 地址去重和切网时的连接保持。它不覆盖 Android 系统服务和真实 TUN。
+
+`bash scripts/build_core.sh test-race` 对默认、`with_gvisor` 和 Android 主机配置执行完整竞态检测，检测到冲突时返回非零。原版 v1.19.35 在配置热重载期间可能报告认证、入站访问列表读写冲突，跨会话测试还可能报告代理回收日志与日志等级更新冲突。独立复现日志问题可在 `core/` 运行 `go test -race -tags upstream_diagnostics -run '^TestRuntimeConcurrentLogLevel$' ./internal/cxcore`。
+
+发布流程中的 `test-race-ci` 运行相同的三组测试，保留完整失败日志。[检查脚本](../../scripts/check_race_reports.py)只把上述 v1.19.35 已复现的读写函数对列为警告。出现新竞态、其他测试失败或无法识别的报告会阻止构建。升级内核后要重新核对报告。前面的 `test` 和 `test-android` 不使用该例外。
 
 完整应用在 `build/linux/x64/release/bundle/`。保留 `data/` 和 `lib/`，不要只复制启动程序。
 
@@ -76,7 +80,7 @@ codesign --verify --deep --strict "$app"
 
 ## Android 7.0+（API 24）
 
-CI 使用 Ubuntu 24.04 x64、JDK 21、Android SDK 和 `patch`。Go 交叉编译与 Gradle 分别使用不同 NDK。先配置 `ANDROID_HOME`、接受 SDK 许可，再执行：
+CI 使用 Ubuntu 24.04 x64、JDK 21 和 Android SDK。Go 交叉编译与 Gradle 分别使用不同 NDK。先配置 `ANDROID_HOME`、接受 SDK 许可，再执行：
 
 ```bash
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
@@ -97,7 +101,7 @@ bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006" stable
 flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64,android-x64 --no-pub
 ```
 
-[`build_core.sh`](../../scripts/build_core.sh) 在临时模块中应用 [Android 适配补丁](../../scripts/mihomo-android.patch)，不改写 Go 模块缓存或分发的 vendor。输出到 `android/app/src/main/jniLibs/<ABI>/libclashx_core.so`。第三个参数必须明确指定 `prerelease` 或 `stable`。修改 Go、JNI 或补丁后需要重新生成；切换渠道时使用干净的构建和 JNI 输出目录，不要混入旧包。
+[`build_core.sh`](../../scripts/build_core.sh) 编译[Android 桥接层](../../core/cmd/clashx-mobile/)，输出到 `android/app/src/main/jniLibs/<ABI>/libclashx_core.so`。第三个参数必须明确指定 `prerelease` 或 `stable`。修改 Go、JNI 或依赖后需要重新生成；切换渠道时使用干净的构建和 JNI 输出目录，不要混入旧包。
 
 `build/app/outputs/flutter-apk/` 下的发布 APK **未签名**。调试可用 `flutter run -d <设备ID> --no-pub`；测试设备不要和使用不同证书的正式安装共用包名及数据。需要分发时请使用自己的证书，见[发布流程](release.md)。
 

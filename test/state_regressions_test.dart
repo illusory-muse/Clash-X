@@ -104,6 +104,38 @@ void main() {
   });
 
   test(
+    'proxy selection sends a quoted Web revision only when supplied',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final tags = <String?>[];
+      final sub = server.listen((request) async {
+        tags.add(request.headers.value(HttpHeaders.ifMatchHeader));
+        await request.drain<void>();
+        request.response.statusCode = tags.length == 1 ? 204 : 409;
+        await request.response.close();
+      });
+      final old = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() async {
+        HttpOverrides.global = old;
+        await sub.cancel();
+        await server.close(force: true);
+      });
+      final api = MihomoApi(
+        baseUrl: 'http://127.0.0.1:${server.port}',
+        secret: 'test',
+      );
+      addTearDown(api.close);
+      await api.selectProxy('Group', 'A');
+      await expectLater(
+        api.selectProxy('Group', 'B', revision: 'r2'),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 409)),
+      );
+      expect(tags, [null, '"r2"']);
+    },
+  );
+
+  test(
     'provider endpoint failure is not silently treated as no providers',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

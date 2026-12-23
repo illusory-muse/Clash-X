@@ -1,5 +1,3 @@
-//go:build cx_runtime
-
 package cxcore
 
 import (
@@ -13,7 +11,6 @@ import (
 	"time"
 )
 
-// Reusing an active listener after a reload requires the production inbound filter patch.
 func TestProxyGroupForwarding(t *testing.T) {
 	const missing = "type: file, path: ./providers/missing.yaml"
 	const payload = ", payload: [{name: Available, type: direct}]"

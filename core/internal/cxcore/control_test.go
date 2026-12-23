@@ -44,6 +44,22 @@ func TestDesktopControlReceipt(t *testing.T) {
 	if applied.Mode != mode || applied.Sequence != 1 || applied.Last == nil || applied.Last.ID != cmd.ID || applied.Last.Outcome != "applied" {
 		t.Fatal(applied)
 	}
+	for _, tc := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"PUT", "/configs", `{"payload":"bad: ["}`, 400},
+		{"PATCH", "/configs", `{"unrecognized":true}`, 400},
+		{"PATCH", "/configs", `{"mixed-port":-1}`, 409},
+		{"POST", "/configs", `{}`, 405},
+		{"POST", "/cx/mode", `{"mode":"invalid"}`, 400},
+	} {
+		resp, _ := controlRequest(t, tc.method, "http://"+addr+tc.path, secret, []byte(tc.body))
+		view := read()
+		if resp.StatusCode != tc.want || view.Sequence != applied.Sequence || view.Last == nil || *view.Last != *applied.Last || view.Mode != applied.Mode {
+			t.Fatalf("%s %s: %s, rejected request changed receipt: %+v", tc.method, tc.path, resp.Status, view)
+		}
+	}
 	bad := "bad: ["
 	cmd = application.Command{SessionID: v.SessionID, Expected: &applied.Sequence, ID: "second_command_123", Payload: &bad}
 	write(400)
@@ -52,8 +68,12 @@ func TestDesktopControlReceipt(t *testing.T) {
 		t.Fatal(rejected)
 	}
 	resp, _ := controlRequest(t, http.MethodPatch, "http://"+addr+"/configs", secret, []byte(`{"mode":"rule"}`))
-	if resp.StatusCode != 204 || read().Last != nil {
+	if view := read(); resp.StatusCode != 204 || view.Last != nil || view.Sequence != rejected.Sequence+1 {
 		t.Fatal("legacy change left a stale receipt")
+	}
+	resp, _ = controlRequest(t, http.MethodPost, "http://"+addr+"/cx/mode", secret, []byte(`{"mode":"global"}`))
+	if view := read(); resp.StatusCode != 200 || view.Sequence != rejected.Sequence+2 || view.Mode != "global" {
+		t.Fatal("legacy mode change failed to supersede command sequence")
 	}
 	dialMixed(t, port)
 }

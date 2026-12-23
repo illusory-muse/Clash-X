@@ -1,5 +1,3 @@
-//go:build cx_runtime
-
 package cxcore
 
 import (
@@ -9,8 +7,6 @@ import (
 	"testing"
 )
 
-// Exercising one accepting mixed listener across repeated ApplyConfig calls
-// requires the atomic inbound filter/auth patch used by production builds.
 func TestDNSRepeatedHandoffWithActiveProxy(t *testing.T) {
 	b := freePort(t)
 	a, ctrl, secret := startControlTestCore(t, dnsConfig(b, "192.0.2.1"), b)
@@ -50,6 +46,36 @@ func TestPartialMultiPortBindReturnsPortToDNS(t *testing.T) {
 	for _, config := range []string{"type: sudoku, key: fixture-only", "type: hysteria2-realm, token: fixture-only"} {
 		candidate := fmt.Sprintf("listeners: [{name: multi, %s, listen: 127.0.0.1, port: '%d/%d'}]", config, port, mixed)
 		putListeners(t, ctrl, secret, mixed, candidate, 409)
+		dialMixed(t, mixed)
+		checkDNS(t, port, "192.0.2.1")
+	}
+}
+
+func TestInvalidForwardKeepsDNSAndProxy(t *testing.T) {
+	port := freePort(t)
+	mixed, ctrl, secret := startControlTestCore(t, dnsConfig(port, "192.0.2.1"), port)
+	before := currentController.runtime.dns
+	for _, invalid := range []string{
+		fmt.Sprintf("tunnels: ['tcp,127.0.0.1:%d,example.test:70000,DIRECT']", port),
+		fmt.Sprintf("listeners: [{name: fwd, type: tunnel, network: [udp], listen: 127.0.0.1, port: %d, target: 'example.test:bad'}]", port),
+		fmt.Sprintf("listeners: [{name: fwd, type: tunnel, network: [unknown], listen: 127.0.0.1, port: %d, target: 'example.test:80'}]", port),
+	} {
+		putListeners(t, ctrl, secret, mixed, invalid, 400)
+		if currentController.runtime.dns != before {
+			t.Fatal("an invalid forward displaced the active DNS listener")
+		}
+		dialMixed(t, mixed)
+		checkDNS(t, port, "192.0.2.1")
+	}
+}
+
+func TestCustomTLSFailureReturnsSocketsToDNS(t *testing.T) {
+	port := freePort(t)
+	mixed, ctrl, secret := startControlTestCore(t, dnsConfig(port, "192.0.2.1"), port)
+	for _, kind := range []string{"mixed", "http", "socks"} {
+		// Each of these constructors validates TLS only after taking the TCP socket.
+		invalid := fmt.Sprintf("listeners: [{name: tls, type: %s, listen: 127.0.0.1, port: %d, certificate: invalid, private-key: invalid}]", kind, port)
+		putListeners(t, ctrl, secret, mixed, invalid, 409)
 		dialMixed(t, mixed)
 		checkDNS(t, port, "192.0.2.1")
 	}

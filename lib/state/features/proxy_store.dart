@@ -16,12 +16,14 @@ class ProxyStore {
     required VoidCallback onChanged,
     required void Function(String message) onToast,
     VoidCallback? onProxySelected,
+    Future<void> Function()? onCatalogConflict,
   }) : _apiProvider = apiProvider,
        _modeProvider = modeProvider,
        _activeProfile = activeProfile,
        _onChanged = onChanged,
        _onToast = onToast,
-       _onProxySelected = onProxySelected;
+       _onProxySelected = onProxySelected,
+       _onCatalogConflict = onCatalogConflict;
 
   final MihomoApi? Function() _apiProvider;
   final String Function() _modeProvider;
@@ -29,11 +31,14 @@ class ProxyStore {
   final VoidCallback _onChanged;
   final void Function(String message) _onToast;
   final VoidCallback? _onProxySelected;
+  final Future<void> Function()? _onCatalogConflict;
 
   int _leafNodeCount = 0;
   // A selection or delay batch advances _revision. Always publish the first
   // authoritative poll after a local change, even if the values agree.
   int? _lastPollRevision;
+  MihomoApi? _snapshotApi;
+  Profile? _profile;
   OutboundTypes outboundTypes = const {};
   List<ProxyGroup> groups = [];
   String activeGroup = '';
@@ -75,6 +80,7 @@ class ProxyStore {
   Future<void> fetch({bool silent = false}) async {
     final api = _apiProvider();
     if (api == null || _fetching || _selecting || testingLatency) return;
+    _profile = _activeProfile();
     final epoch = _epoch;
     final revision = _revision;
     _fetching = true;
@@ -87,7 +93,7 @@ class ProxyStore {
       final parsed = parseProxies(
         results[0],
         results[1],
-        _activeProfile()?.groupOrder ?? const [],
+        _profile?.groupOrder ?? const [],
       );
       final count = parsed.leafNodeCount;
       final changed =
@@ -95,6 +101,7 @@ class ProxyStore {
           count != _leafNodeCount ||
           !_sameGroups(parsed.groups);
       _lastPollRevision = revision;
+      _snapshotApi = api;
       _leafNodeCount = count;
       outboundTypes = parsed.outboundTypes;
       groups = parsed.groups;
@@ -154,11 +161,17 @@ class ProxyStore {
     _onChanged();
   }
 
-  Future<void> selectNode(String nodeName) async {
+  Future<void> selectNode(String nodeName, {String? revision}) async {
     final api = _apiProvider();
     final group = currentGroup;
-    if (api == null || group == null) {
+    if (api == null) {
       _onToast('内核未运行');
+      return;
+    }
+    if (!identical(api, _snapshotApi) ||
+        group == null ||
+        !group.nodes.any((node) => node.name == nodeName)) {
+      _onToast('节点列表已变化，请刷新后重试');
       return;
     }
     if (!group.canSelect) {
@@ -167,21 +180,34 @@ class ProxyStore {
     }
     final epoch = _epoch;
     await _selections.run(() async {
-      if (epoch != _epoch) return;
+      if (epoch != _epoch || !identical(api, _apiProvider())) return;
       final index = groups.indexWhere((g) => g.name == group.name);
-      if (index < 0) return;
+      if (index < 0 ||
+          !groups[index].canSelect ||
+          !groups[index].nodes.any((node) => node.name == nodeName)) {
+        return;
+      }
       final previous = groups[index].now;
       if (previous == nodeName) return;
       _revision++;
       _selecting = true;
       _setSelection(index, nodeName);
       try {
-        await api.selectProxy(group.name, nodeName);
+        await api.selectProxy(group.name, nodeName, revision: revision);
         if (epoch == _epoch) _onProxySelected?.call();
       } catch (e) {
         if (epoch != _epoch) return;
+        final conflict =
+            revision != null && e is ApiException && e.statusCode == 409;
+        if (conflict) invalidate(keepSnapshot: true);
+        final refreshEpoch = _epoch;
         _setSelection(index, previous);
         _onToast(errorText(e));
+        if (conflict) {
+          await _onCatalogConflict?.call();
+          // A changed profile already started a refresh in its own epoch.
+          if (refreshEpoch == _epoch) await fetch(silent: true);
+        }
       } finally {
         if (epoch == _epoch) _selecting = false;
       }
@@ -201,7 +227,7 @@ class ProxyStore {
       return;
     }
     if (testingLatency) return;
-    if (group == null) {
+    if (group == null || !identical(api, _snapshotApi)) {
       _onToast('当前没有可测试的分组');
       return;
     }
@@ -274,14 +300,24 @@ class ProxyStore {
 
   void invalidate({bool keepSnapshot = false}) {
     pause();
+    // A reconnect may display its last groups, but the new session has
+    // to confirm its own members before any selection or delay request.
+    _snapshotApi = null;
     outboundTypes = const {};
-    if (!keepSnapshot) _lastPollRevision = null;
-  }
-
-  void clearGroups() {
+    if (keepSnapshot) return;
+    _profile = null;
     groups = [];
-    outboundTypes = const {};
+    activeGroup = '';
     _leafNodeCount = 0;
     _lastPollRevision = null;
+  }
+
+  void invalidateIfProfileChanged() {
+    final current = _activeProfile();
+    if (_profile?.id != current?.id ||
+        _profile?.rawYaml != current?.rawYaml ||
+        _profile?.isSubscription != current?.isSubscription) {
+      invalidate();
+    }
   }
 }

@@ -1,4 +1,4 @@
-//go:build cx_runtime
+//go:build upstream_diagnostics
 
 package cxcore
 
@@ -10,7 +10,7 @@ import (
 
 // ApplyConfig changes the global threshold while adapter finalizers can
 // still call Debugln. Exercise both the public getter and the print path
-// against the production runtime patch without relying on GC timing.
+// against the pinned release without relying on GC timing.
 func TestRuntimeConcurrentLogLevel(t *testing.T) {
 	defer log.SetLevel(log.Level())
 	log.SetLevel(log.INFO)

@@ -7,6 +7,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.os.SystemClock
 import com.clashx.core.NativeCore
 import java.io.File
 import java.io.FileInputStream
@@ -24,42 +25,47 @@ class EngineService : VpnService() {
     }
 
     private val bridge = object : IRuntimeEngine.Stub() {
-        override fun start(configPath: String, tun: ParcelFileDescriptor?, controller: String, secret: String): Int =
-            tun.use {
-                checkCaller()
-                synchronized(lock) {
-                    check(!destroyed)
-                    val home = File(filesDir, "ClashX/core").absolutePath
-                    if (tun != null) check(tun.fd > 2)
-                    NativeCore.stop()
-                    owner = this@EngineService
-                    // Before detach, every exception must release Binder's duplicate.
-                    // After JNI entry, only Go may close the descriptor, even on failure.
-                    val fd = tun?.detachFd() ?: 0
-                    try {
-                        NativeCore.startAndGetPort(home, configPath, fd,
-                            if (fd != 0) this@EngineService else null, controller, secret)
-                    } catch (missing: UnsatisfiedLinkError) {
-                        if (fd != 0) ParcelFileDescriptor.adoptFd(fd).close()
-                        throw missing
-                    }
+        override fun start(
+            configPath: String, tun: ParcelFileDescriptor?, controller: String, secret: String, deadlineMs: Long,
+        ): Int = tun.use {
+            checkCaller()
+            guarded(deadlineMs) {
+                check(!destroyed)
+                val home = File(filesDir, "ClashX/core").absolutePath
+                if (tun != null) check(tun.fd > 2)
+                stopCore()
+                owner = this@EngineService
+                // Before detach, every exception must release Binder's duplicate.
+                // After JNI entry, only Go may close the descriptor, even on failure.
+                val fd = tun?.detachFd() ?: 0
+                try {
+                    NativeCore.startAndGetPort(home, configPath, fd,
+                        if (fd != 0) this@EngineService else null, controller, secret)
+                } catch (missing: UnsatisfiedLinkError) {
+                    if (fd != 0) ParcelFileDescriptor.adoptFd(fd).close()
+                    throw missing
                 }
             }
-
-        override fun reload(configPath: String): String? = synchronized(lock) {
-            checkCaller()
-            check(!destroyed && owner === this@EngineService)
-            NativeCore.reload(configPath)
         }
 
-        override fun stop() {
+        override fun reload(configPath: String, deadlineMs: Long): String? {
             checkCaller()
-            stopOwned()
+            return guarded(deadlineMs) {
+                check(!destroyed && owner === this@EngineService)
+                NativeCore.reload(configPath)
+            }
         }
 
-        override fun networkChanged() = synchronized(lock) {
+        override fun stop(deadlineMs: Long) {
             checkCaller()
-            if (!destroyed && owner === this@EngineService) NativeCore.onNetworkChanged()
+            stopOwned(deadlineMs)
+        }
+
+        override fun networkChanged(deadlineMs: Long) {
+            checkCaller()
+            guarded(deadlineMs) {
+                if (!destroyed && owner === this@EngineService) NativeCore.onNetworkChanged()
+            }
         }
     }
 
@@ -72,11 +78,30 @@ class EngineService : VpnService() {
         super.onDestroy()
     }
 
-    private fun stopOwned() = synchronized(lock) {
+    private fun <T> guarded(deadlineMs: Long, operation: () -> T): T = synchronized(lock) {
+        // Recheck after acquiring ownership. A stale Binder invocation must
+        // never reach Go once the supervisor has abandoned its generation.
+        EngineDeadline.supervise(deadlineMs - SystemClock.elapsedRealtime(), ::retireProcess, operation)
+    }
+
+    private fun stopOwned(deadlineMs: Long? = null) = synchronized(lock) {
         if (owner === this) {
-            NativeCore.stop()
-            owner = null
+            guarded(deadlineMs ?: (SystemClock.elapsedRealtime() + EngineDeadline.CONTROL_MS)) {
+                stopCore()
+                owner = null
+            }
         }
+    }
+
+    private fun stopCore() {
+        if (!NativeCore.stop()) retireProcess()
+    }
+
+    // Only this private :engine process owns JNI state and the duplicate
+    // tunnel descriptor. Never signal a PID cached by a different process.
+    private fun retireProcess(): Nothing {
+        Process.killProcess(Process.myPid())
+        error("内核进程无法安全复用")
     }
 
     companion object {

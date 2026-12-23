@@ -45,6 +45,50 @@ func TestRuntimeChange(t *testing.T) {
 
 var errInjected = errors.New("injected failure")
 
+func TestRuntimeChangePanicInvalidatesReceipt(t *testing.T) {
+	for _, phase := range []string{"apply", "verify", "publish", "accept", "rollback"} {
+		t.Run(phase, func(t *testing.T) {
+			var invalidated, attempts int
+			inject := func(step string) {
+				if phase == step {
+					panic("private adapter error")
+				}
+			}
+			change := RuntimeChange[string]{
+				Apply: func(from, to string) error {
+					attempts++
+					if to == "A" {
+						inject("rollback")
+					}
+					inject("apply")
+					return nil
+				},
+				Verify:     func(string) error { inject("verify"); return nil },
+				Accept:     func(string) { inject("accept") },
+				Invalidate: func() { invalidated++ },
+			}
+			control := Control{SessionID: "live"}
+			mode := "rule"
+			cmd := Command{SessionID: "live", Expected: new(uint64), ID: "test_command_1234", Mode: &mode}
+			err := control.Execute(cmd, func() error {
+				return change.Commit("A", "B", func() error {
+					inject("publish")
+					if phase == "rollback" {
+						return errInjected
+					}
+					return nil
+				})
+			})
+			if err != ErrRestore || invalidated != 1 || control.Sequence != 1 || control.Last == nil || control.Last.Outcome != "unknown" {
+				t.Fatalf("err=%v invalidations=%d receipt=%v", err, invalidated, control.Last)
+			}
+			if phase != "rollback" && attempts != 1 {
+				t.Fatalf("unsafe replay after panic, attempts=%d", attempts)
+			}
+		})
+	}
+}
+
 func TestCommandFences(t *testing.T) {
 	c := Control{SessionID: "live"}
 	mode := "rule"

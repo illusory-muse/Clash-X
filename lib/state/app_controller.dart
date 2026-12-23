@@ -89,12 +89,14 @@ class AppController extends ChangeNotifier {
       onToast: showToast,
     );
     _proxyStore = ProxyStore(
-      apiProvider: () => _core.phase == CorePhase.running ? _visibleApi : null,
+      apiProvider: () =>
+          _core.phase == CorePhase.running && !webReadOnly ? _visibleApi : null,
       modeProvider: () => routingMode,
       activeProfile: () => activeProfileOrNull,
       onChanged: _publish,
       onToast: showToast,
       onProxySelected: () => _scheduleExitCheck(500),
+      onCatalogConflict: isWeb ? () => _web.selectionConflict() : null,
     );
     connections = ConnectionFeed(
       apiProvider: () => _visibleApi,
@@ -111,7 +113,12 @@ class AppController extends ChangeNotifier {
         unawaited(_refreshWebState(true));
       },
       onUnauthorized: _core.authenticationExpired,
-      onChanged: _publish,
+      onChanged: () {
+        // Remote installation notifies before WebRuntime starts its refresh.
+        // Never publish a new active profile together with the old choices.
+        if (isWeb) _proxyStore.invalidateIfProfileChanged();
+        _publish();
+      },
       onToast: showToast,
     );
     if (isWeb) {
@@ -406,7 +413,7 @@ class AppController extends ChangeNotifier {
       await _storage.load().timeout(const Duration(seconds: 15));
       if (_closed) return;
       _profiles.load();
-      _proxyStore.clearGroups();
+      _proxyStore.invalidate();
     } catch (_) {
       throw CoreException('无法重新读取配置库，请检查存储空间和访问权限后重试');
     }
@@ -502,7 +509,7 @@ class AppController extends ChangeNotifier {
   Future<void> stopLocal() async {
     if (!isDesktopNative) return;
     await _core.stop();
-    if (!running) _proxyStore.clearGroups();
+    if (!running) _proxyStore.invalidate();
     _publish();
   }
 
@@ -599,7 +606,7 @@ class AppController extends ChangeNotifier {
 
   void _resetRuntimeState({bool keepProxies = false}) {
     _traffic.reset();
-    if (!keepProxies) _proxyStore.clearGroups();
+    if (!keepProxies) _proxyStore.invalidate();
     _exitMonitor.invalidate();
   }
 
@@ -681,7 +688,7 @@ class AppController extends ChangeNotifier {
     if (isWeb) _web.disconnect();
     _exitMonitor.invalidate(keepResult: webReconnecting);
     if (!webReconnecting) _unifiedDelay = false;
-    _proxyStore.invalidate(keepSnapshot: webReconnecting);
+    _proxyStore.invalidate(keepSnapshot: isDesktopNative || webReconnecting);
     connections.reset(keepSnapshot: webReconnecting);
   }
 
@@ -741,7 +748,13 @@ class AppController extends ChangeNotifier {
 
   void toggleProxySort() => _proxyStore.toggleSort();
 
-  Future<void> selectNode(String nodeName) => _proxyStore.selectNode(nodeName);
+  Future<void> selectNode(String nodeName) {
+    // Bind the click to the catalog the user saw, even if another selection
+    // is still queued when a different browser changes the active profile.
+    final revision = _profiles.revision;
+    if (isWeb && revision == null) return Future.value();
+    return _proxyStore.selectNode(nodeName, revision: revision);
+  }
 
   Future<void> testLatency() => _proxyStore.testLatency();
 
@@ -762,12 +775,8 @@ class AppController extends ChangeNotifier {
 
   @protected
   void installWebProfiles(ProfileCatalog catalog) {
-    final previous = activeProfileOrNull;
     _profiles.connect(catalog);
-    final active = activeProfileOrNull;
-    if (previous?.id != active?.id || previous?.rawYaml != active?.rawYaml) {
-      _proxyStore.clearGroups();
-    }
+    _proxyStore.invalidateIfProfileChanged();
   }
 
   void _applyWebState(RuntimeSnapshot live) {
@@ -788,8 +797,10 @@ class AppController extends ChangeNotifier {
   }
 
   @protected
-  Future<String> commitWebProfile(ProfileChange change, Profile? active) =>
-      _web.commit(change, () => _runtimeYaml(active, active: true));
+  Future<String> commitWebProfile(ProfileChange change, Profile? active) {
+    if (change.apply) _proxyStore.pause();
+    return _web.commit(change, () => _runtimeYaml(active, active: true));
+  }
 
   Future<void> selectProfile(String id) => _profiles.select(id);
 
@@ -811,6 +822,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> applyActiveProfile(Profile? active, ProfileCommit commit) async {
+    _proxyStore.pause();
     await _core.applyProfile(
       active,
       ProfileTransaction(

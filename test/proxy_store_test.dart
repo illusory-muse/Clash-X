@@ -41,7 +41,11 @@ class _Api extends MihomoApi {
   }) => (delayed[proxyName] = Completer<int?>()).future;
 
   @override
-  Future<void> selectProxy(String group, String name) async {
+  Future<void> selectProxy(
+    String group,
+    String name, {
+    String? revision,
+  }) async {
     selected.add(name);
     if (name == 'B') await selecting?.future;
   }
@@ -104,6 +108,71 @@ void main() {
     expect(changes, 3);
     await store.fetch();
     expect(changes, 3);
+  });
+
+  test('old polls cannot restore groups after a profile switch', () async {
+    api.polling = Completer();
+    final old = store.fetch();
+    store.invalidate();
+    api.polling!.complete(api.snapshot);
+    await old;
+    expect(store.groups, isEmpty);
+    expect(store.activeGroup, isEmpty);
+    expect(store.leafNodeCount, 0);
+    expect(store.outboundTypes, isEmpty);
+    await store.selectNode('B');
+    await store.testLatency();
+    expect(api.selected, isEmpty);
+    expect(api.delayed, isEmpty);
+  });
+
+  test('reconnect keeps the last list read-only until a fresh poll', () async {
+    final group = store.currentGroup;
+    store.invalidate(keepSnapshot: true);
+    expect(store.currentGroup, same(group));
+    expect(store.leafNodeCount, 2);
+    expect(store.loaded, isTrue);
+    await store.selectNode('B');
+    await store.testLatency();
+    expect(api.selected, isEmpty);
+    expect(api.delayed, isEmpty);
+    await store.fetch();
+    await store.selectNode('B');
+    expect(api.selected, ['B']);
+  });
+
+  test(
+    'queued choices never cross a session or block its replacement',
+    () async {
+      final original = api;
+      addTearDown(original.close);
+      original.selecting = Completer();
+      final first = store.selectNode('B');
+      final queued = store.selectNode('A');
+      await Future<void>.delayed(Duration.zero);
+      expect(original.selected, ['B']);
+      store.invalidate(keepSnapshot: true);
+      api = _Api();
+      await store.fetch();
+      await store.selectNode('B');
+      original.selecting!.completeError(ApiException.timeout());
+      await Future.wait([first, queued]);
+      expect(original.selected, ['B']);
+      expect(api.selected, ['B']);
+      expect(store.currentGroup!.now, 'B');
+      expect(selections, 1);
+      expect(errors, isEmpty);
+    },
+  );
+
+  test('a queued choice checks the session again before dispatch', () async {
+    final original = api;
+    addTearDown(original.close);
+    final queued = store.selectNode('B');
+    api = _Api();
+    await queued;
+    expect(original.selected, isEmpty);
+    expect(api.selected, isEmpty);
   });
 
   test(

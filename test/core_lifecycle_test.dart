@@ -243,6 +243,43 @@ class _Api extends MihomoApi {
   }
 }
 
+class _ProxyApi extends _Api {
+  _ProxyApi() {
+    proxies.addAll({
+      'First': {'type': 'Vless'},
+      'Old': {'type': 'Vmess'},
+      'Group': {
+        'type': 'Selector',
+        'all': ['First', 'Old'],
+        'now': 'First',
+      },
+    });
+  }
+
+  Completer<Map<String, dynamic>>? pendingProxies;
+  final selections = <String>[];
+  final selectionRevisions = <String?>[];
+  Completer<void>? pendingSelection;
+
+  @override
+  Future<Map<String, dynamic>> getProxies() =>
+      pendingProxies?.future ?? super.getProxies();
+
+  @override
+  Future<void> selectProxy(
+    String group,
+    String name, {
+    String? revision,
+  }) async {
+    selections.add(name);
+    selectionRevisions.add(revision);
+    if (host == RuntimeHost.web && revision != catalog.revision) {
+      throw ApiException('配置已更新', statusCode: 409);
+    }
+    await pendingSelection?.future;
+  }
+}
+
 class _DelayApi extends _Api {
   final slow = Completer<int?>();
   final fast = Completer<int?>();
@@ -2188,6 +2225,176 @@ void main() {
       },
     );
   }
+
+  for (final path in ['desktop', 'web', 'remote']) {
+    testWidgets('profile change retires old proxy choices ($path)', (
+      tester,
+    ) async {
+      final api = _ProxyApi();
+      final desktop = path == 'desktop';
+      final c = AppController(
+        target: desktop ? CoreTarget.desktop : CoreTarget.web,
+        launcher: _Launcher([
+          desktop ? _Session(api: api) : WebCoreSession(api),
+        ]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+      );
+      addTearDown(c.dispose);
+      await c.reconnect();
+      await tester.pump();
+      expect(c.currentGroup?.nodes.last.name, 'Old');
+      var publishedStaleGroups = false;
+      c.addListener(() {
+        if (c.activeProfileOrNull?.name == 'New' &&
+            c.currentGroup?.nodes.last.name == 'Old') {
+          publishedStaleGroups = true;
+        }
+      });
+      final pending = api.pendingProxies = Completer<Map<String, dynamic>>();
+      Future<void>? commit;
+      if (path == 'remote') {
+        api.catalog = ProfileCatalog(
+          revision: '1',
+          activeProfileId: 'new',
+          profiles: [
+            Profile(
+              id: 'new',
+              name: 'New',
+              rawYaml: 'rules: []',
+              updatedAt: DateTime(2026),
+            ),
+          ],
+        );
+        await tester.pump(const Duration(seconds: 4));
+      } else {
+        commit = c.addLocalProfile(name: 'New', content: 'rules: []');
+      }
+      await tester.pump();
+      expect(c.activeProfile.name, 'New');
+      expect(publishedStaleGroups, isFalse);
+      await c.selectNode('Old');
+      expect(api.selections, isEmpty);
+      expect(c.proxyGroups, isEmpty);
+      expect(c.leafNodeCount, 0);
+      pending.completeError(ApiException.timeout());
+      await tester.pump();
+      await commit;
+      await c.selectNode('Old');
+      expect(api.selections, isEmpty);
+
+      api.pendingProxies = null;
+      api.proxies['Group']['all'] = ['First', 'New'];
+      await c.fetchProxies();
+      await c.selectNode('Old');
+      await c.selectNode('New');
+      expect(api.selections, ['New']);
+      expect(api.selectionRevisions, [desktop ? null : '1']);
+      await c.shutdown();
+    });
+  }
+
+  testWidgets('Web selections keep the revision captured at click time', (
+    tester,
+  ) async {
+    final api = _ProxyApi()..pendingSelection = Completer();
+    final c = _webController(api);
+    await c.connectWeb();
+    await tester.pump();
+    final first = c.selectNode('Old');
+    final queued = c.selectNode('First');
+    await tester.pump();
+    expect(api.selectionRevisions, ['0']);
+    await c.setMode('global');
+    expect(api.catalog.revision, '1');
+    api.pendingSelection!.complete();
+    await Future.wait([first, queued]);
+    expect(api.selectionRevisions, ['0', '0']);
+    expect(c.toastNotifier.value?.message, '配置已更新');
+    expect(c.webReadOnly, isFalse);
+    await c.selectNode('Old');
+    expect(api.selectionRevisions, ['0', '0', '1']);
+    await c.shutdown();
+  });
+
+  testWidgets('Web selection conflict discards its queue and stale poll', (
+    tester,
+  ) async {
+    final api = _ProxyApi();
+    api.proxies['Group']['all'] = ['First', 'Old', 'Other'];
+    final c = _webController(api);
+    await c.connectWeb();
+    await tester.pump();
+    final pending = api.pendingPoll = Completer<ProfileCatalog?>();
+    await tester.pump(const Duration(seconds: 4));
+    api.pendingPoll = null;
+    api.catalog = ProfileCatalog(
+      revision: '2',
+      activeProfileId: 'other',
+      profiles: [
+        Profile(
+          id: 'other',
+          name: 'Other',
+          rawYaml: 'rules: []',
+          updatedAt: DateTime(2026),
+        ),
+      ],
+    );
+    await Future.wait([c.selectNode('Old'), c.selectNode('Other')]);
+    expect(c.activeProfileId, 'other');
+    expect(c.currentGroup?.now, 'First');
+    expect(c.webReadOnly, isFalse);
+    pending.complete(null);
+    await tester.pump();
+    expect(api.selections, ['Old']);
+    expect(api.selectionRevisions, ['0']);
+    await c.selectNode('Other');
+    expect(api.selectionRevisions, ['0', '2']);
+    await c.shutdown();
+  });
+
+  testWidgets('reconnected Web groups are read-only until confirmed', (
+    tester,
+  ) async {
+    final old = _ProxyApi();
+    final next = _ProxyApi()..pendingProxies = Completer();
+    old.catalog = next.catalog = ProfileCatalog(
+      revision: '1',
+      activeProfileId: 'profile',
+      profiles: [
+        Profile(
+          id: 'profile',
+          name: 'Same',
+          rawYaml: 'rules: []',
+          updatedAt: DateTime(2026),
+        ),
+      ],
+    );
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([WebCoreSession(old), WebCoreSession(next)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    await c.connectWeb();
+    await tester.pump();
+    old.version = () async => throw ApiException.timeout();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 5));
+    expect(c.webReconnecting, isTrue);
+    expect(c.currentGroup?.nodes.last.name, 'Old');
+    await tester.pump(const Duration(seconds: 1));
+    expect(c.running, isTrue);
+    expect(c.currentGroup?.nodes.last.name, 'Old');
+    await c.selectNode('Old');
+    expect(next.selections, isEmpty);
+    next.pendingProxies!.complete(next.proxies);
+    await tester.pump();
+    await c.selectNode('Old');
+    expect(next.selections, ['Old']);
+    await c.shutdown();
+  });
 
   testWidgets('provider profile count waits for live proxies to load', (
     tester,

@@ -81,6 +81,26 @@ func withStreamLifetime(ctx context.Context, next http.Handler) http.Handler {
 
 var currentController *controller
 
+// Protected by coreMu. A stopped process can still have an outbound inside
+// URLTest. Never let a new engine update its shared resolver or dialer until
+// that outbound has actually returned.
+var retiredProbes <-chan struct{}
+
+func canStartLocked() error {
+	if currentController != nil {
+		return errors.New("内核已在运行")
+	}
+	if retiredProbes != nil {
+		select {
+		case <-retiredProbes:
+			retiredProbes = nil
+		default:
+			return errDelayBusy
+		}
+	}
+	return nil
+}
+
 // Start starts a core without persisting configuration changes.
 func Start(data []byte, addr, secret string) error {
 	return startRuntime(data, addr, secret, nil)
@@ -90,7 +110,18 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 	if strings.TrimSpace(secret) == "" {
 		return errors.New("控制 API 密钥不能为空")
 	}
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	if err := canStartLocked(); err != nil {
+		return err
+	}
 	if web != nil {
+		if web.state.ActiveID != "" && !web.state.ActiveLocal() {
+			raw, err := decodeRuntime([]byte(web.state.Runtime))
+			if err != nil || !web.validSubscriptionRuntime(raw) {
+				return errInvalidProfiles
+			}
+		}
 		if web.HasRuntime() {
 			data = []byte(web.state.Runtime)
 		}
@@ -102,15 +133,10 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 	}
 	cfg.Controller.ExternalController = addr
 	cfg.Controller.Secret = secret
-	return startCore(cfg, false, nil, web)
+	return startCoreLocked(cfg, false, nil, web)
 }
 
-func startCore(cfg *config.Config, mobile bool, networkHook func(), web *WebProfiles) error {
-	coreMu.Lock()
-	defer coreMu.Unlock()
-	if currentController != nil {
-		return errors.New("内核已在运行")
-	}
+func startCoreLocked(cfg *config.Config, mobile bool, networkHook func(), web *WebProfiles) error {
 	if err := normalizeBind(cfg.General); err != nil {
 		return err
 	}
@@ -127,7 +153,7 @@ func startCore(cfg *config.Config, mobile bool, networkHook func(), web *WebProf
 		control: application.Control{SessionID: rand.Text()},
 		done:    make(chan struct{}),
 	}
-	err = ctrl.runtime.applyConfig(cfg)
+	err = ctrl.runtime.applyConfig(cfg, true)
 	// A Web host with no TUN device must still expose the console for repair.
 	if err == nil {
 		err = checkListeners(cfg, web == nil)
@@ -184,7 +210,12 @@ func stopController() {
 	if currentController == nil {
 		return
 	}
-	currentController.probes.interrupt()
+	if err := currentController.probes.interrupt(); err != nil {
+		// Teardown only closes listeners. It does not swap DNS, proxy, or
+		// dialer configuration like ParseRawConfig and ApplyConfig do.
+		retiredProbes = currentController.probes.drained
+		logrus.Warn("测速未在限定时间内退出，已阻止同进程内核重启直至测速结束")
+	}
 	if currentController.stopNetworkEvents != nil {
 		currentController.stopNetworkEvents()
 		currentController.stopNetworkEvents = nil

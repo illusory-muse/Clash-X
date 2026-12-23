@@ -6,9 +6,9 @@
 
 ## 共用控制器
 
-Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调用方。[`controller.go`](../../core/internal/cxcore/controller.go) 同步绑定监听器，用 `go:linkname` 复用指定版本的认证路由。它依赖上游非公开签名。升级前核对 `hub/route/server.go` 的 `router`、认证和路由注册顺序，重跑 Go 竞态、移动补丁、桌面进程重启和 Web 登录测试。跨站请求校验依赖 Web 代理层，不依赖上游路由默认值。
+Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调用方。[`controller.go`](../../core/internal/cxcore/controller.go) 同步绑定监听器，用 `go:linkname` 复用指定版本的认证路由。它依赖上游非公开签名。升级前核对 `hub/route/server.go` 的 `router`、认证和路由注册顺序，重跑 Go 竞态、Android 回调、桌面进程重启和 Web 登录测试。跨站请求校验依赖 Web 代理层，不依赖上游路由默认值。
 
-仅关闭 HTTP Server 不会回收已升级的 WebSocket。重启前先取消旧会话的流，结束监听并等待端口释放。常见回归是第二次启动端口占用、旧连接仍推送数据，或旧请求覆盖了新会话。用临时数据目录和空闲端口测试，不要对正在使用的代理发关机请求。先认证、限长并读完请求体，再取生命周期锁。普通请求用读锁，配置写入与停止用写锁，旧控制器不能改写新实例。流式遥测不长期占锁。DNS 对外监听由宿主同步绑定并确认 TCP 和 UDP 均已启动；检查热重载、失败回滚及立即退出时能否正确释放端口。升级 Mihomo 时核对 [`mihomo-runtime.patch`](../../scripts/mihomo-runtime.patch) 并用 `bash scripts/build_core.sh test` 验证并发握手与重载。提权辅助进程的日志、规则数据与缓存复制全部限制在 home 根目录内，不跟随指向外部的符号链接；混合端口预检同时覆盖 TCP/UDP，并沿用 `allow-lan` 与 `bind-address`。
+仅关闭 HTTP Server 不会回收已升级的 WebSocket。重启前先取消旧会话的流，结束监听并等待端口释放。常见回归是第二次启动端口占用、旧连接仍推送数据，或旧请求覆盖了新会话。用临时数据目录和空闲端口测试，不要对正在使用的代理发关机请求。先认证、限长并读完请求体，再取生命周期锁。普通请求用读锁，配置写入与停止用写锁，旧控制器不能改写新实例。流式遥测不长期占锁。DNS 对外监听由宿主同步绑定并确认 TCP 和 UDP 均已启动；检查热重载、失败回滚及立即退出时能否正确释放端口。升级 Mihomo 时用 `bash scripts/build_core.sh test` 验证端口交接、并发握手与重载，另用 `test-race` 检查上游并发行为。提权辅助进程的日志、规则数据与缓存复制全部限制在 home 根目录内，不跟随指向外部的符号链接；混合端口预检同时覆盖 TCP/UDP，并沿用 `allow-lan` 与 `bind-address`。
 
 ## 持续运行验收
 
@@ -30,10 +30,11 @@ Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调�
 
 ## Android
 
-- **编译**：Go 库使用 `with_gvisor cmfa`。缺少 `cmfa` 时可能走读取受保护的 `/data/system/packages.xml` 的路径。补丁只在 VPN 接管时启用套接字保护，关闭接管后应保留原生绑定策略。更新 Mihomo 时检查补丁是否仍适用，不能忽略补丁失败。
+- **编译**：Go 库使用 `with_gvisor cmfa`。缺少 `cmfa` 时可能走读取受保护的 `/data/system/packages.xml` 的路径。与 CMFA 一样，在进程初始化时注册一次 `DefaultSocketHook`。VPN 接管时调用 `VpnService.protect(fd)`，失败则终止该次拨号。本地模式直接放行。原版内核在回调已注册的情况下会跳过指定出站网卡、路由标记和出站 TCP Fast Open。DNS 服务器集合变化时才更新上游系统解析器，锁只覆盖桥接层的写入，无法同步上游内部的读取。
 - **服务所有权**：`RuntimeControlService` 与 VPN 同进程，只接受同 UID 的私有 IPC。新 Activity 重新附着取得新会话凭据；旧会话无权修改或关闭。用户关闭、系统撤权立即使旧操作版本失效，自动恢复和分应用刷新不能请求授权。恢复只读最后成功提交的策略及其私有 YAML，不能用 Flutter 开关推断 VPN 已开启。
-- **描述符**：VPN 进程保留 `Builder.establish()` 的原始 `ParcelFileDescriptor`，通过 AIDL 把副本交给绑定的引擎进程。只有副本 `detachFd()` 交给 JNI。内核进程退出后由 VPN 工作线程退避重建，重试期间保持隧道；同一计划按 0.8、1.6、3.2 秒退避，连续运行满 60 秒再发生故障时重置计数。用尽预算后释放资源，并把当前开机计数写入计划。同次开机内界面重连和系统自动恢复均须遵守暂停。手动成功开启会创建新计划，重启设备后可按已有授权恢复。无法读取开机计数时只允许手动重试。每次尝试的计数保存在 VPN 进程内，暂停标记持久化失败时仅当前进程能保证暂停。旧 TCP 连接属于已退出的内核，不能承诺保留。VPN 进程自身退出则依赖 Android 调度，可能产生新的网络 ID；`START_STICKY` 不是永不掉线保证，强行停止不属于恢复场景。
-- **路由和解析**：`VpnService.Builder` 使用 `198.18.0.1/30`，DNS 为 `198.18.0.2`，对应 `fake-ip-range: 198.18.0.1/16`。本地模式提前准备 DNS，原生层在 VPN 启动时接入描述符。`protect` 避免出站回环，`systemDns` 不应返回当前 VPN 的 DNS。修改 `resolveUid`、`resolvePackage` 等 JNI 回调时同步检查 R8 保留规则。查询连接 UID 需要 Android 10+。
+- [`EngineBinding`](../../android/app/src/main/kotlin/com/clashx/app/EngineBinding.kt) 等待绑定最多 8 秒。启动和重载各限 12 秒，停止和网络通知各限 2 秒，VPN 进程额外留出 500 毫秒接收回复。每次调用各有时限，一次切换可能包含多次调用。超时后丢弃迟到结果，旧命令在引擎取得执行权时必须仍在有效期内。若 JNI 卡死，独立的 `:engine` 看门狗会结束自己的进程。若停机时测速仍未退出，引擎也会退出以释放原生状态。VPN 进程继续负责原始描述符及有上限的恢复。设备测试应分别检查引擎无响应时关闭 VPN、系统撤权、重载超时及旧回复迟到。
+- **隧道描述符和自动恢复**由 VPN 进程管理。它保留 `Builder.establish()` 的原始 `ParcelFileDescriptor`，通过 AIDL 把副本交给引擎进程。只有副本通过 `detachFd()` 交给 JNI。引擎退出后，VPN 工作线程保留隧道，依次等待 0.8、1.6、3.2 秒后重试。每次调度前将开机计数和已用次数写回最后成功提交的计划。恢复过程中 VPN 进程也退出时，系统或界面再次拉起 VPN 会占用下一次机会。同一引擎连续运行满 60 秒后清空重试次数。次数用尽后释放资源，并记录本次开机内暂停自动恢复。手动开启成功会创建新计划，重启设备后可按已有授权恢复。无法读取开机计数时，暂停后须手动开启。写入恢复记录失败时会暂停重试，此时仅当前进程能保证暂停。旧 TCP 连接随引擎退出而中断。VPN 进程自身退出后依赖 Android 调度，可能产生新的网络 ID。`START_STICKY` 无法保证持续在线，强行停止不属于恢复场景。
+- **路由和解析**：`VpnService.Builder` 使用 `198.18.0.1/30`，DNS 为 `198.18.0.2`，对应 `fake-ip-range: 198.18.0.1/16`。当前只接管 IPv4。按 Android [`allowFamily`](https://developer.android.com/reference/android/net/VpnService.Builder#allowFamily(int)) 的约定，未配置 IPv6 地址、路由、DNS，也未放行该地址族，因此受管应用的 IPv6 默认被系统阻断。Android 10 及以上的 [`setMetered(false)`](https://developer.android.com/reference/android/net/VpnService.Builder#setMetered(boolean)) 让 VPN 继承底层网络的计费属性。本地模式提前准备 DNS，原生层在 VPN 启动时接入描述符。`protect` 避免出站回环，`systemDns` 不应返回当前 VPN 的 DNS。修改 `resolveUid`、`resolvePackage` 等 JNI 回调时同步检查 R8 保留规则。查询连接 UID 需要 Android 10+。
 - **热重载**：嵌入模式切换出站使用 `POST /cx/mode`。配置切换由服务调用 `NativeCore.reload`，原始描述符和控制端点都不变；只在 VPN 策略变化时重新建立隧道。若 VPN 初始化失败，回退到本地内核；不要用上次保存的偏好伪造连接成功。
 - **前台通知**：同一 VPN 会话固定通知 ID 和 `when`，只在速率文本改变时更新。每次 `startForegroundService(ACTION_VPN_ON)` 都必须调用 `startForeground`，并在原生命令完成后重新确认前台状态；启动失败必须 `stopSelf` 清除超时。`setShowWhen(false)` 只隐藏时钟，`setOnlyAlertOnce(true)` 只控制提醒，均不能锁定系统排序。网速来自回环 `/traffic` 流，不需要为通知每秒读取全部连接；关闭监控时主动断开阻塞连接。Android 14 的 `specialUse` 子类型使用 `<property>` 声明。复测时同时运行另一个低重要性下载通知，检查实际速率变化、排序时间、首次允许通知、关闭 VPN 和系统撤销授权后的行为。不同系统的通知分区由系统控制。
 

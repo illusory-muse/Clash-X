@@ -69,7 +69,10 @@ func TestStageCleansUpAfterPartialWriteAndFailedRename(t *testing.T) {
 	if err := root.Mkdir("profiles.json", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := staged.Publish(); err == nil {
+	if err := staged.publish(func(*os.Root, string) error {
+		t.Fatal("sync called after failed rename")
+		return nil
+	}); err == nil {
 		t.Fatal("rename unexpectedly replaced a directory")
 	}
 	staged.Discard()
@@ -78,6 +81,39 @@ func TestStageCleansUpAfterPartialWriteAndFailedRename(t *testing.T) {
 	}
 	if files, err := fs.ReadDir(root.FS(), "."); err != nil || len(files) != 1 || !files[0].IsDir() {
 		t.Fatalf("failed rename leaked or replaced files: %v %v", files, err)
+	}
+}
+
+func TestDirectorySyncFailureKeepsPublishedFile(t *testing.T) {
+	root := testRoot(t)
+	if err := root.Mkdir("nested", 0700); err != nil {
+		t.Fatal(err)
+	}
+	const name = "nested/profiles.json"
+	if err := root.WriteFile(name, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stage, err := Stage(root, name, strings.NewReader("next"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stage.Discard()
+	called := false
+	err = stage.publish(func(r *os.Root, dir string) error {
+		called = true
+		if r != root || dir != "nested" {
+			t.Fatalf("wrong parent directory: %s", dir)
+		}
+		if got, err := r.ReadFile(name); err != nil || string(got) != "next" {
+			t.Fatalf("sync before rename: %q %v", got, err)
+		}
+		return io.ErrUnexpectedEOF
+	})
+	if err != nil || !called {
+		t.Fatalf("published write reported as failed or skipped sync: %v", err)
+	}
+	if err := stage.Publish(); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("published candidate was still writable: %v", err)
 	}
 }
 

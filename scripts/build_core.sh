@@ -7,37 +7,16 @@ VERSION="$(awk '/github.com\/metacubex\/mihomo v/{print $2; exit}' "$CORE_DIR/go
 [[ "$VERSION" == v* ]] || { echo 'Missing Mihomo version' >&2; exit 1; }
 LDFLAGS="-s -w -X github.com/metacubex/mihomo/constant.Version=${VERSION}"
 
-prepare_module() {
-  local module=github.com/metacubex/mihomo
-  # Build below the checkout so Go still stamps the revision. Never patch the
-  # module cache or the source archive's original vendor tree.
+# Web is the only target that needs a staging directory. Its static files
+# must be inside the package for go:embed. All targets use the locked module
+# or the source archive's unmodified vendor tree.
+prepare_web() {
   mkdir -p "$ROOT/core/bin"
   MK="$(mktemp -d "$ROOT/core/bin/.build.XXXXXXXX")"
   trap 'cd "$ROOT" && rm -rf "$MK"' EXIT
-  mkdir "$MK/core"
-  cp -R "$CORE_DIR"/{go.mod,go.sum,cmd,internal} "$MK/core/"
-  if [[ -d "$CORE_DIR/vendor" ]]; then cp -R "$CORE_DIR/vendor" "$MK/core/"; fi
-  CORE_DIR="$MK/core"
-  cd "$CORE_DIR"
-  if [[ -d vendor ]]; then
-    source_dir="$CORE_DIR/vendor/$module"
-  else
-    go mod download "$module"
-    cp -R "$(go list -m -f '{{.Dir}}' "$module")" mihomo
-    go mod edit -replace="$module=./mihomo"
-    source_dir="$CORE_DIR/mihomo"
-  fi
-  chmod -R u+w "$source_dir"
-  patch -s -F 0 -p1 -d "$source_dir" < "$ROOT/scripts/mihomo-runtime.patch"
-}
-
-prepare_android() {
-  prepare_module
-  patch -s -F 0 -p1 -d "$source_dir" < "$ROOT/scripts/mihomo-android.patch"
-  if grep -q 'DefaultSocketHook != nil' "$source_dir/component/dialer/dialer.go"; then
-    echo 'Review the socket policy patch for this Mihomo version.' >&2
-    exit 1
-  fi
+  cp -R "$CORE_DIR"/{go.mod,go.sum,cmd,internal} "$MK/"
+  if [[ -d "$CORE_DIR/vendor" ]]; then cp -R "$CORE_DIR/vendor" "$MK/"; fi
+  cd "$MK"
 }
 
 build_abi() {
@@ -64,7 +43,7 @@ case "${1:-}" in
     if [[ "$OUT" != /* && ! "$OUT" =~ ^[A-Za-z]: ]]; then OUT="$ROOT/$OUT"; fi
     mkdir -p "$(dirname "$OUT")"
     echo "Building desktop core: $GOOS_TARGET/$GOARCH_TARGET -> $OUT"
-    prepare_module
+    cd "$CORE_DIR"
     CGO_ENABLED=0 GOOS="$GOOS_TARGET" GOARCH="$GOARCH_TARGET" \
       go build -tags with_gvisor -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-core
     ;;
@@ -77,22 +56,44 @@ case "${1:-}" in
       [[ -s "$WEB_DIR/$asset" ]] || { printf 'Missing Web asset: %s\n' "$asset" >&2; exit 1; }
     done
     mkdir -p "$(dirname "$OUT")"
-    prepare_module
+    prepare_web
     cp -R "$WEB_DIR" cmd/clashx-web/web
     python3 -I "$ROOT/scripts/embed_web_fonts.py" cmd/clashx-web/web/assets
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
       go build -tags 'with_gvisor cx_web' -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-web
     ;;
   test)
-    prepare_module
-    # Both race suites need the same atomic log and listener access as the
-    # binaries. The unmodified module cache remains available for go vet/test.
-    go test -race "${@:2}" ./...
-    go test -race -tags 'with_gvisor cx_runtime' "${@:2}" ./...
+    cd "$CORE_DIR"
+    go test "${@:2}" ./...
+    go test -tags with_gvisor "${@:2}" ./...
+    # Keep race detection mandatory for host packages. Run the live engine
+    # scenarios in separate processes so an old provider's finalizer cannot
+    # overlap the next engine's initialization of Mihomo's global log level.
+    go test -race ./cmd/clashx-core ./internal/{application,architecture,netrefresh,policy,profiles,storage,telemetry,webhost}
+    for scenario in LiveSelectorRouting RuntimeConcurrentProxySelection SlowGroupResponseDoesNotBlockSelectionOrStop SelectionDuringLeafProbe DelayProbeCapacity DesktopControlReceipt; do
+      go test -race -tags with_gvisor -run "^Test${scenario}$" ./internal/cxcore
+    done
     ;;
   test-android)
-    prepare_android
-    go test -race -tags 'with_gvisor cmfa cx_runtime cx_android_dialer' ./internal/cxcore
+    cd "$CORE_DIR"
+    tags='with_gvisor cmfa cx_android_dialer'
+    go test -tags "$tags" ./internal/cxcore
+    go test -race -tags "$tags" ./cmd/clashx-mobile
+    go test -race -tags "$tags" -run '^TestNetworkChangeRunsHookAndPushesEvent$' ./internal/cxcore
+    ;;
+  test-race|test-race-ci)
+    cd "$CORE_DIR"
+    # Keep local diagnostics unfiltered. CI also examines the full output,
+    # distinguishing previously reproduced upstream reports from new failures.
+    runner=(go test -race)
+    if [[ "$1" == test-race-ci ]]; then
+      runner=(python3 -I "$ROOT/scripts/check_race_reports.py")
+    fi
+    result=0
+    for tags in '' with_gvisor 'with_gvisor cmfa cx_android_dialer'; do
+      "${runner[@]}" -tags "$tags" "${@:2}" ./... || result=$?
+    done
+    exit "$result"
     ;;
   android)
     if (( $# != 3 )) || [[ -z "$2" || ( "$3" != prerelease && "$3" != stable ) ]]; then
@@ -111,7 +112,7 @@ case "${1:-}" in
     TOOLCHAIN="$(cd "$TOOLCHAIN" && pwd)"
     OUT_ROOT="${ANDROID_JNI_OUT:-$ROOT/android/app/src/main/jniLibs}"
     if [[ "$OUT_ROOT" != /* ]]; then OUT_ROOT="$PWD/$OUT_ROOT"; fi
-    prepare_android
+    cd "$CORE_DIR"
     build_abi arm64-v8a arm64 aarch64-linux-android24-clang
     if [[ "$channel" == stable ]]; then
       build_abi armeabi-v7a arm armv7a-linux-androideabi24-clang 7
@@ -119,7 +120,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] | android <ndk-dir> <prerelease|stable> | test [go-test-flags] | test-android\n' "$0" >&2
+    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] | android <ndk-dir> <prerelease|stable> | test [go-test-flags] | test-android | test-race | test-race-ci\n' "$0" >&2
     exit 1
     ;;
 esac

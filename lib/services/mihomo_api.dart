@@ -230,11 +230,18 @@ class MihomoApi {
     graceMs: 2000,
   );
 
-  Future<void> selectProxy(String group, String name) async {
+  Future<void> selectProxy(
+    String group,
+    String name, {
+    String? revision,
+  }) async {
     try {
       await _dio.put(
         '/proxies/${Uri.encodeComponent(group)}',
         data: {'name': name},
+        options: revision == null
+            ? null
+            : Options(headers: {'If-Match': '"$revision"'}),
       );
     } catch (e) {
       _fail(e, '切换节点失败');

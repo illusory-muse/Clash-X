@@ -59,10 +59,20 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        if: matrix.target == 'android'
+        if: matrix.target == 'android' || matrix.target == 'source'
         with:
           distribution: temurin
           java-version: '21'
+      - name: Install the Kotlin compiler used by the Android project
+        if: matrix.target == 'source'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --output kotlin.zip \
+            https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip
+          echo 'b6698d5728ad8f9edcdd01617d638073191d8a03139cc538a391b4e3759ad297  kotlin.zip' | sha256sum --check -
+          unzip -q kotlin.zip
+          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           channel: stable
@@ -72,7 +82,7 @@ jobs:
         if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev patch
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev
       - name: Resolve Flutter dependencies
         run: flutter pub get --enforce-lockfile
       - name: Build unsigned Android APKs
@@ -96,7 +106,7 @@ jobs:
         run: |
           python3 -I -B scripts/test_release.py
           bash scripts/test_android_runtime.sh
-          (cd core && go mod verify && go vet ./... && go test ./...)
+          (cd core && go mod verify && go vet ./...)
           bash scripts/build_core.sh test
           bash scripts/build_core.sh test-android
           bash scripts/build_core.sh desktop linux amd64 "$RUNNER_TEMP/clashx-core"
@@ -104,6 +114,12 @@ jobs:
           CLASHX_CORE_BIN="$RUNNER_TEMP/clashx-core" flutter test --no-pub --concurrency=2
           git diff --exit-code -- pubspec.lock
           bash scripts/package_source.sh
+      - name: Check full race reports against the pinned Mihomo version
+        if: matrix.target == 'source'
+        shell: bash
+        run: |
+          python3 -I -B scripts/test_race_reports.py
+          bash scripts/build_core.sh test-race-ci
       - name: Build Linux desktop and its native core
         if: matrix.target == 'linux'
         shell: bash

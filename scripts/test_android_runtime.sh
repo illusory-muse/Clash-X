@@ -6,10 +6,10 @@ cd "$root/android"
 src=app/src/main/kotlin/com/clashx/app
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-kotlinc "$src/RuntimeTransaction.kt" "$src/VpnRecovery.kt" \
-  test/RuntimeTransactionTest.kt test/VpnRecoveryTest.kt \
+kotlinc "$src/EngineDeadline.kt" "$src/RuntimeTransaction.kt" "$src/VpnRecovery.kt" "$src/VpnPlan.kt" \
+  test/fixtures/*.kt test/EngineDeadlineTest.kt test/RuntimeTransactionTest.kt test/VpnRecoveryTest.kt test/VpnPlanTest.kt \
   -include-runtime -d "$tmp/checks.jar"
-for test in RuntimeTransactionTest VpnRecoveryTest; do
+for test in EngineDeadlineTest RuntimeTransactionTest VpnRecoveryTest VpnPlanTest; do
   java -cp "$tmp/checks.jar" "com.clashx.app.${test}Kt"
   echo "$test passed"
 done

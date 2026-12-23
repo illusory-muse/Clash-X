@@ -73,6 +73,13 @@ class WebRuntime {
 
   Future<void> sync() => _read(catalog: true, silent: true);
 
+  Future<void> selectionConflict() {
+    // A poll already in progress can predate the rejected selection.
+    pauseSync();
+    _failed();
+    return sync();
+  }
+
   Future<void> refreshSnapshot({bool silent = false}) {
     if (!snapshotUnavailable) _state = _Snapshot.pending;
     return _read(catalog: false, silent: silent);

@@ -3,6 +3,9 @@ package cxcore
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
@@ -20,7 +23,7 @@ func TestNetworkChangeRunsHookAndPushesEvent(t *testing.T) {
 	mixedPort := freePort(t)
 	ctrlPort := freePort(t, mixedPort)
 	ctrlAddr := fmt.Sprintf("127.0.0.1:%d", ctrlPort)
-	data := []byte(subscriptionSnapshot + fmt.Sprintf("mixed-port: %d\nallow-lan: false\nrules:\n  - MATCH,DIRECT\n", mixedPort))
+	data := []byte(subscriptionSnapshot + fmt.Sprintf("mixed-port: %d\nallow-lan: false\n%s\nrules:\n  - MATCH,Example\n", mixedPort, manualGroupConfig))
 	cfg, err := ParseMobileConfig(data, ctrlAddr, "test-secret", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -45,8 +48,35 @@ func TestNetworkChangeRunsHookAndPushesEvent(t *testing.T) {
 	if resp, _ := controlRequest(t, "PUT", base+"runtime", "test-secret", []byte("{}")); resp.StatusCode != 403 {
 		t.Fatalf("desktop command on mobile: %s", resp.Status)
 	}
+	// A platform hint must not rebuild the proxy group or tear down an
+	// established connection that can still use the underlying network.
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Peer", r.RemoteAddr)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer target.Close()
+	proxy := &url.URL{Scheme: "socks5", Host: fmt.Sprintf("127.0.0.1:%d", mixedPort)}
+	client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}, Timeout: 3 * time.Second}
+	defer client.CloseIdleConnections()
+	peer := func() string {
+		t.Helper()
+		resp, err := client.Get(target.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent || resp.Header.Get("Peer") == "" {
+			t.Fatalf("proxy request: %s", resp.Status)
+		}
+		return resp.Header.Get("Peer")
+	}
+	originalPeer := peer()
 	NotifyNetworkChanged("before-socket")
-	<-hooks
+	select {
+	case <-hooks:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing initial network refresh")
+	}
 	stream, err := websocket.Dial(
 		fmt.Sprintf("ws://%s/cx/network?token=test-secret", ctrlAddr),
 		"", "http://127.0.0.1/",
@@ -83,5 +113,8 @@ func TestNetworkChangeRunsHookAndPushesEvent(t *testing.T) {
 	}
 	if info.App != "clashx" || info.MixedPort != mixedPort {
 		t.Fatalf("info response = %+v", info)
+	}
+	if got := peer(); got != originalPeer || currentController.runtime.active != cfg {
+		t.Fatalf("network hint replaced the configuration or proxy connection: %s -> %s", originalPeer, got)
 	}
 }

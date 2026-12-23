@@ -1,14 +1,104 @@
 package cxcore
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/metacubex/mihomo/constant"
+	custom "github.com/metacubex/mihomo/listener/inbound"
+	"github.com/metacubex/mihomo/tunnel"
 )
+
+func TestRepeatedCustomListenerRestoresOnlyCurrentSockets(t *testing.T) {
+	a := freePort(t)
+	b := freePort(t, a)
+	opt := &custom.MixedOption{
+		BaseOption: custom.BaseOption{Listen: "127.0.0.1", Port: fmt.Sprintf("%d/%d", a, b)},
+		UDP:        true,
+	}
+	original, err := custom.NewMixed(opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		l := &checkedInbound{InboundListener: original}
+		if err := l.Listen(tunnel.Tunnel); err != nil {
+			t.Fatal(err)
+		}
+		if got := l.Address(); got != original.RawAddress() || opt.ListenConfigForAPI != nil {
+			_ = l.Close()
+			t.Fatalf("restored listeners retained previous sockets or reservations: %s", got)
+		}
+		for _, port := range []int{a, b} {
+			assertMixedBound(t, port)
+			if probeSockets(fmt.Sprintf("127.0.0.1:%d", port), false, true) == nil {
+				_ = l.Close()
+				t.Fatalf("claimed UDP socket %d was released", port)
+			}
+		}
+		if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, port := range []int{a, b} {
+			if err := probePort(fmt.Sprintf("127.0.0.1:%d", port), true); err != nil {
+				t.Fatalf("closed custom listener left a socket bound: %v", err)
+			}
+		}
+	}
+}
+
+// Simulate an adapter that accepts just one socket from a multi-port config.
+type firstTCPOnly struct {
+	*custom.Mixed
+	active net.Listener
+}
+
+func (l *firstTCPOnly) Listen(constant.Tunnel) error {
+	addr, _, _ := strings.Cut(l.RawAddress(), ",")
+	var err error
+	l.active, err = l.ListenConfig().Listen(context.Background(), "tcp", addr)
+	return err
+}
+
+func TestCustomListenerReleasesUnclaimedReservations(t *testing.T) {
+	a := freePort(t)
+	b := freePort(t, a)
+	mixed, err := custom.NewMixed(&custom.MixedOption{
+		BaseOption: custom.BaseOption{Listen: "127.0.0.1", Port: fmt.Sprintf("%d/%d", a, b)},
+		UDP:        true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &firstTCPOnly{Mixed: mixed}
+	if err := listenInbound(l, tunnel.Tunnel); err != nil {
+		t.Fatal(err)
+	}
+	defer l.active.Close()
+	for _, port := range []int{a, b} {
+		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		if err := probeSockets(addr, addr != l.active.Addr().String(), true); err != nil {
+			t.Fatalf("unused reservation leaked: %v", err)
+		}
+	}
+	assertMixedBound(t, listenPort(l.active.Addr().String()))
+}
+
+func TestTProxyPreflightRejectsCompetingUDPForward(t *testing.T) {
+	port := freePort(t)
+	cfg, err := parseRuntime([]byte(fmt.Sprintf("tproxy-port: %d\ntunnels: ['udp,127.0.0.1:%d,127.0.0.1:1,DIRECT']", port, port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preflightListeners(nil, cfg) == nil {
+		t.Fatal("TProxy and a UDP forward claimed the same address")
+	}
+}
 
 func TestMixedListenerConflictAndRecovery(t *testing.T) {
 	for _, mobile := range []bool{false, true} {

@@ -12,9 +12,6 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
-	"strings"
-	"sync"
-	"syscall"
 	"unsafe"
 
 	"github.com/metacubex/mihomo/component/dialer"
@@ -23,49 +20,32 @@ import (
 	"github.com/metacubex/mihomo/dns"
 )
 
-var vpnMu sync.RWMutex
+var vpnState vpnCallbacks
 
 // Mihomo's dialer may invoke its global callback after a restart. Keep the
 // functions stable and pin the JNI reference only for the duration of each call.
 func init() {
-	dialer.DefaultSocketHook = protectSocket
+	dialer.DefaultSocketHook = vpnState.protectSocket
 	process.DefaultPackageNameResolver = resolvePackageName
 }
 
 func attachVPN(env, vpn unsafe.Pointer) error {
-	vpnMu.Lock()
-	defer vpnMu.Unlock()
+	vpnState.mu.Lock()
+	defer vpnState.mu.Unlock()
 	if rc := C.cx_jni_attach(env, vpn); rc != 0 {
 		return fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc))
 	}
-	dialer.SocketHookActive.Store(true)
+	vpnState.protect = func(fd uintptr) bool { return C.cx_call_protect(C.jint(fd)) != 0 }
 	updateSystemDNSLocked()
 	return nil
 }
 
 func detachVPN(env unsafe.Pointer) {
-	vpnMu.Lock()
-	defer vpnMu.Unlock()
-	dialer.SocketHookActive.Store(false)
+	vpnState.mu.Lock()
+	defer vpnState.mu.Unlock()
+	vpnState.protect = nil
 	C.cx_jni_release(env)
-	dns.UpdateSystemDNS(nil)
-}
-
-func protectSocket(_, _ string, conn syscall.RawConn) error {
-	vpnMu.RLock()
-	defer vpnMu.RUnlock()
-	if !dialer.SocketHookActive.Load() {
-		return nil
-	}
-	var sockErr error
-	if err := conn.Control(func(fd uintptr) {
-		if C.cx_call_protect(C.jint(fd)) == 0 {
-			sockErr = fmt.Errorf("VpnService.protect failed for fd %d", fd)
-		}
-	}); err != nil {
-		return err
-	}
-	return sockErr
+	vpnState.dns.update("", dns.UpdateSystemDNS)
 }
 
 // resolvePackageName supplies Android UID/package metadata under the CMFA
@@ -73,9 +53,9 @@ func protectSocket(_, _ string, conn syscall.RawConn) error {
 // to process.DefaultPackageNameResolver; without this hook PROCESS-NAME rules
 // and process names in the connections view would stay empty.
 func resolvePackageName(metadata *constant.Metadata) (string, error) {
-	vpnMu.RLock()
-	defer vpnMu.RUnlock()
-	if !dialer.SocketHookActive.Load() {
+	vpnState.mu.RLock()
+	defer vpnState.mu.RUnlock()
+	if vpnState.protect == nil {
 		return "", process.ErrPlatformNotSupport
 	}
 	if metadata == nil {
@@ -165,21 +145,17 @@ func callResolvePackage(uid int) string {
 }
 
 func updateSystemDNS() {
-	vpnMu.RLock()
-	defer vpnMu.RUnlock()
-	updateSystemDNSLocked()
+	vpnState.mu.RLock()
+	defer vpnState.mu.RUnlock()
+	if vpnState.protect != nil {
+		updateSystemDNSLocked()
+	}
 }
 
 func updateSystemDNSLocked() {
 	if ptr := C.cx_call_system_dns(); ptr != nil {
 		raw := C.GoString(ptr)
 		C.cx_free(unsafe.Pointer(ptr))
-		servers := make([]string, 0, 4)
-		for _, part := range strings.Split(raw, ",") {
-			if addr := strings.TrimSpace(part); addr != "" {
-				servers = append(servers, net.JoinHostPort(addr, "53"))
-			}
-		}
-		dns.UpdateSystemDNS(servers)
+		vpnState.dns.update(raw, dns.UpdateSystemDNS)
 	}
 }

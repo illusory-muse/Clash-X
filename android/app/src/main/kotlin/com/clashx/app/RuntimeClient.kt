@@ -59,8 +59,13 @@ internal class RuntimeClient(private val context: Context) : ServiceConnection {
         waiting[id] = call
         if (bound) return
         val intent = Intent(context, RuntimeControlService::class.java)
-        bound = context.bindService(intent, this, Context.BIND_AUTO_CREATE)
-        if (!bound) disconnected()
+        // Android may allocate a dispatcher even when the bind fails.
+        bound = true
+        try {
+            if (!context.bindService(intent, this, Context.BIND_AUTO_CREATE)) disconnected()
+        } catch (_: SecurityException) {
+            disconnected()
+        }
     }
 
     private fun transmit(target: Messenger, id: Int, call: MethodCall) {

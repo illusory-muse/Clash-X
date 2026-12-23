@@ -147,7 +147,13 @@ func handleMode(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, r, 400, "无效的模式")
 		return
 	}
-	tunnel.SetMode(mode)
+	if tunnel.Mode() != mode {
+		tunnel.SetMode(mode)
+	}
+	// The controller guard holds coreMu until the command is published.
+	if currentController != nil && !currentController.mobile {
+		currentController.control.Supersede()
+	}
 	render.JSON(w, r, render.M{"mode": mode.String()})
 }
 

@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"sync"
 )
 
 func OpenExistingRoot(dir string) (*os.Root, error) {
@@ -76,7 +79,30 @@ func Stage(root *os.Root, name string, reader io.Reader, perm fs.FileMode) (*Sta
 	return staged, nil
 }
 
+func syncDirectory(root *os.Root, name string) error {
+	if runtime.GOOS == "windows" {
+		// File.Sync does not support flushing directory handles on Windows.
+		return nil
+	}
+	dir, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+var warnDirectorySync = sync.OnceFunc(func() {
+	log.Print("WARN: 文件已替换，但目录同步失败，无法保证断电后保留本次写入")
+})
+
+// Publish reports a failure only before the replacement is visible. Callers
+// use that distinction to decide whether to restore the previous runtime.
 func (s *StagedFile) Publish() error {
+	return s.publish(syncDirectory)
+}
+
+func (s *StagedFile) publish(syncDir func(*os.Root, string) error) error {
 	if s.tmp == "" {
 		return fs.ErrClosed
 	}
@@ -84,6 +110,9 @@ func (s *StagedFile) Publish() error {
 		return err
 	}
 	s.tmp = ""
+	if err := syncDir(s.root, filepath.Dir(s.name)); err != nil {
+		warnDirectorySync()
+	}
 	return nil
 }
 

@@ -8,7 +8,7 @@ import (
 
 var (
 	ErrPublish = errors.New("无法保存配置")
-	ErrRestore = errors.New("配置未保存，旧配置恢复失败，请重启服务")
+	ErrRestore = errors.New("无法确认当前运行配置，请重启服务")
 )
 
 // RuntimeChange runs under the host's exclusive runtime lock. Apply may fail
@@ -22,7 +22,15 @@ type RuntimeChange[T any] struct {
 
 // Commit publishes only verified state. A failed restore takes precedence over
 // the original error so callers cannot mistake it for a normal rejection.
-func (c RuntimeChange[T]) Commit(before, next T, publish func() error) error {
+func (c RuntimeChange[T]) Commit(before, next T, publish func() error) (result error) {
+	// A panic may happen after publication or with an engine lock still held.
+	// A blind reverse transition could diverge from disk or block forever.
+	defer func() {
+		if recover() != nil {
+			c.Invalidate()
+			result = ErrRestore
+		}
+	}()
 	transition := func(from, to T) error {
 		if err := c.Apply(from, to); err != nil {
 			return err

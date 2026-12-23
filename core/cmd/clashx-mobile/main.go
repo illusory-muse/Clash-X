@@ -148,12 +148,16 @@ func Java_com_clashx_core_NativeCore_onNetworkChanged(env unsafe.Pointer, thiz u
 }
 
 //export Java_com_clashx_core_NativeCore_stop
-func Java_com_clashx_core_NativeCore_stop(env unsafe.Pointer, thiz unsafe.Pointer) {
+func Java_com_clashx_core_NativeCore_stop(env unsafe.Pointer, thiz unsafe.Pointer) C.jboolean {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	if runningMixedPort != 0 {
-		cxcore.StopAll()
+		reusable := cxcore.StopForRestart()
 		detachVPN(env)
 		runningMixedPort = 0
+		if !reusable {
+			return 0
+		}
 	}
+	return 1
 }

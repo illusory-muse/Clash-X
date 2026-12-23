@@ -112,6 +112,9 @@ class ClashXVpnService : VpnService() {
         } else if (config != saved) {
             throw Failure("本地配置与 VPN 恢复配置不同，请手动开启")
         }
+        // A process restart during recovery is another attempt. A normal
+        // Always-on launch with no interrupted recovery costs no retries.
+        if (plan.interrupted(this)) reserveRetry(plan, epoch)
         transition(plan, epoch, persist = false)
     }
 
@@ -374,7 +377,7 @@ class ClashXVpnService : VpnService() {
         if (plan != null) {
             notifications.startConnecting()
             startTraffic(plan)
-            plan.recovery.ready(SystemClock.elapsedRealtime())
+            markReady(plan)
         }
     }
 
@@ -382,6 +385,23 @@ class ClashXVpnService : VpnService() {
         traffic = VpnTrafficMonitor(endpoint.controller, endpoint.secret) { up, down ->
             if (!stopping && CoreRuntime.current.plan === plan) notifications.updateSpeed(up, down)
         }.also { it.start() }
+    }
+
+    private fun markReady(plan: VpnPlan) {
+        plan.recovery.ready(SystemClock.elapsedRealtime())
+        if (plan.recovery.retries == 0) return
+        val binding = requireNotNull(engine)
+        retry.postDelayed({
+            operations.execute {
+                val state = CoreRuntime.current
+                // An older engine may have used this very same plan.
+                if (stopping || engine !== binding || binding.lost || state.service !== this ||
+                    state.plan !== plan || !state.started) return@execute
+                if (plan.clearRetries(this, state.epoch) == VpnPlan.Update.FAILED && state.started) {
+                    warn("无法保存内核稳定运行状态，请检查存储空间")
+                }
+            }
+        }, VpnRecovery.STABLE_MS)
     }
 
     private fun launchEngine(file: File, epoch: Long) {
@@ -429,18 +449,26 @@ class ClashXVpnService : VpnService() {
         scheduleEngine(recovering)
     }
 
+    private fun reserveRetry(plan: VpnPlan, epoch: Long): Long {
+        requireCurrent(epoch)
+        return when (val result = plan.reserveRetry(this, epoch)) {
+            is VpnRetry.Reserved -> result.delay
+            VpnRetry.Paused -> throw Failure(RECOVERY_PAUSED)
+            VpnRetry.StorageFailure -> throw Failure("无法保存内核恢复状态，已暂停重试，请检查存储空间")
+            VpnRetry.Superseded -> throw Failure("内核或 VPN 授权状态已更改")
+        }
+    }
+
     private fun scheduleEngine(current: CoreRuntime) {
         val plan = requireNotNull(current.plan)
-        val delay = plan.nextRetry(this)
-        if (delay == null) {
+        val delay = try {
+            reserveRetry(plan, current.epoch)
+        } catch (failure: Failure) {
+            // Let a concurrent OFF/revoke handle its own cleanup and reply.
+            if (stopping || current.epoch != VpnPlan.epoch.get()) return
             stopNative()
-            val saved = try {
-                plan.persistPause(this, current.epoch)
-            } catch (_: Exception) {
-                false
-            }
-            CoreRuntime.current = CoreRuntime(error = if (saved) RECOVERY_PAUSED
-                else "内核恢复失败，无法保存暂停状态，请检查存储空间")
+            if (stopping || current.epoch != VpnPlan.epoch.get()) return
+            CoreRuntime.current = CoreRuntime(error = failure.message)
             settle()
             return
         }
@@ -450,7 +478,7 @@ class ClashXVpnService : VpnService() {
                 try {
                     launchEngine(config, current.epoch)
                     startTraffic(plan)
-                    plan.recovery.ready(SystemClock.elapsedRealtime())
+                    markReady(plan)
                     CoreRuntime.current = CoreRuntime(this, endpoint, plan, epoch = current.epoch)
                 } catch (_: Exception) {
                     engine?.close()

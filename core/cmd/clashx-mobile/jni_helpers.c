@@ -1,3 +1,5 @@
+//go:build android && cgo
+
 #include "jni_helpers.h"
 
 #include <stdlib.h>

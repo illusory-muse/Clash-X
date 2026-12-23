@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
@@ -14,18 +15,24 @@ import (
 
 	"github.com/metacubex/http"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel"
 
 	"clashx/core/internal/storage"
 )
 
 const maxControllerBody = 16 << 20
 
-// These exact GET handlers finish serializing their single JSON snapshot
-// before the first body write. Release the lock before the socket can block,
+// Single-response handlers finish serializing or applying the selection
+// before sending a status or body. Release locks before the socket can block,
 // without copying a second large proxy or connection list into memory.
 type snapshotWriter struct {
 	http.ResponseWriter
 	release func()
+}
+
+func (w snapshotWriter) WriteHeader(status int) {
+	w.release()
+	w.ResponseWriter.WriteHeader(status)
 }
 
 func (w snapshotWriter) Write(data []byte) (int, error) {
@@ -38,10 +45,40 @@ func singleSnapshot(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.EscapedPath() {
-	case "/proxies", "/providers/proxies", "/connections", "/configs", "/cx/v1/snapshot", "/cx/info", "/version":
+	case "/connections", "/configs", "/cx/v1/snapshot", "/cx/info", "/version":
 		return true
 	}
 	return false
+}
+
+// Delay and health-check requests have already been dispatched separately.
+// All of these views can serialize the same group, including through a
+// compatible provider. Even Fallback.Now may clear an unhealthy choice.
+func groupSnapshot(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	route := r.URL.EscapedPath()
+	for _, root := range []string{"/proxies", "/providers/proxies", "/group"} {
+		if route == root || strings.HasPrefix(route, root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// Match chi's route path and Mihomo's getEscapeParam. A group name may
+// contain an escaped slash, including at its end.
+func selectionName(r *http.Request) string {
+	route := r.URL.RawPath
+	if route == "" {
+		route = r.URL.Path
+	}
+	name := strings.TrimSuffix(strings.TrimPrefix(route, "/proxies/"), "/")
+	if decoded, err := url.PathUnescape(name); err == nil {
+		return decoded
+	}
+	return name
 }
 
 func isReadOnlyStream(r *http.Request) bool {
@@ -70,6 +107,9 @@ func authorized(r *http.Request, secret string) bool {
 }
 
 func (c *controller) guard(next http.Handler, secret string) http.Handler {
+	// This lock only covers controller access. Mihomo routes live connections
+	// independently. Never queue behind another group request holding coreMu.
+	var groups sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r, secret) {
 			writeJSONError(w, r, http.StatusUnauthorized, "未授权")
@@ -115,12 +155,22 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		mutate := change && (endpoint == "/configs" || endpoint == "/cx/mode" || endpoint == "/cx/v1/runtime")
+		selecting := (r.Method == http.MethodPut || r.Method == http.MethodDelete) && strings.HasPrefix(r.URL.EscapedPath(), "/proxies/")
+		groupRequest := selecting || groupSnapshot(r)
 		if mutate {
 			coreMu.Lock()
 			defer coreMu.Unlock()
-		} else if singleSnapshot(r) {
+		} else if groupRequest || singleSnapshot(r) {
+			if groupRequest {
+				groups.Lock()
+			}
 			coreMu.RLock()
-			release := sync.OnceFunc(coreMu.RUnlock)
+			release := sync.OnceFunc(func() {
+				coreMu.RUnlock()
+				if groupRequest {
+					groups.Unlock()
+				}
+			})
 			defer release()
 			w = snapshotWriter{w, release}
 		} else {
@@ -135,12 +185,31 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 			c.snapshot(w, r)
 			return
 		}
-		if !mutate {
-			next.ServeHTTP(w, r)
+		if c.runtime.uncertain && (mutate || selecting) {
+			writeMutationError(w, r, errRestoreRuntime)
 			return
 		}
-		if c.runtime.uncertain {
-			writeMutationError(w, r, errRestoreRuntime)
+		// Keep the read lock through the upstream selector write. A profile
+		// replacement cannot slip between the version check and the selection.
+		if selecting && c.web != nil && r.Header.Get("If-Match") != `"`+c.web.revision()+`"` {
+			writeMutationError(w, r, errRevision)
+			return
+		}
+		if selecting && r.Method == http.MethodPut {
+			// Match the UI. Fallback.Set can synchronously probe a dead
+			// candidate and would otherwise hold both locks across the dial.
+			group := tunnel.Proxies()[selectionName(r)]
+			if group == nil {
+				writeJSONError(w, r, http.StatusNotFound, "代理组不存在")
+				return
+			}
+			if group.Type() != C.Selector {
+				writeJSONError(w, r, http.StatusForbidden, "仅手动选择组支持切换节点")
+				return
+			}
+		}
+		if !mutate {
+			next.ServeHTTP(w, r)
 			return
 		}
 		if endpoint == "/cx/v1/runtime" {
@@ -150,9 +219,6 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 			}
 			c.command(w, r, body)
 			return
-		}
-		if c.web == nil && !c.mobile {
-			c.control.Supersede()
 		}
 		if endpoint == "/cx/mode" {
 			if c.web != nil {
@@ -189,13 +255,16 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				}
 				raw = data
 			}
-			c.probes.interrupt()
+			if err := c.probes.interrupt(); err != nil {
+				writeMutationError(w, r, err)
+				return
+			}
 			cfg, err := parseRuntime(raw)
 			if err != nil {
 				writeJSONError(w, r, 400, "配置无效，未应用")
 				return
 			}
-			if err = c.runtime.replace(cfg, r.Context().Err); err != nil {
+			if err = c.legacyChange(c.runtime.replace(cfg, r.Context().Err)); err != nil {
 				writeMutationError(w, r, err)
 				return
 			}
@@ -212,7 +281,7 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 					return
 				}
 				w.Header().Set("ETag", `"`+revision+`"`)
-			} else if err := c.runtime.patch(patch, r.Context().Err); err != nil {
+			} else if err := c.legacyChange(c.runtime.patch(patch, r.Context().Err)); err != nil {
 				writeMutationError(w, r, err)
 				return
 			}
@@ -224,14 +293,23 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 	})
 }
 
+// Rejected requests leave the last command authoritative. A failed rollback
+// cannot make that promise, even when the legacy request returned an error.
+func (c *controller) legacyChange(err error) error {
+	if err == nil || errors.Is(err, errRestoreRuntime) {
+		c.control.Supersede()
+	}
+	return err
+}
+
 func writeMutationError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, errRestoreRuntime):
 		writeJSONError(w, r, 500, errRestoreRuntime.Error())
 	case errors.Is(err, errPublish):
 		writeJSONError(w, r, 500, "无法保存配置，已恢复上次配置")
-	case errors.Is(err, errRevision):
-		writeJSONError(w, r, 409, errRevision.Error())
+	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy):
+		writeJSONError(w, r, 409, err.Error())
 	case errors.Is(err, errListener):
 		writeJSONError(w, r, 409, "配置已恢复，"+err.Error())
 	default:

@@ -34,15 +34,43 @@ internal class VpnPlan(
 
     fun mayRestore(context: Context) = recovery.mayRestore(bootCount(context))
 
-    fun nextRetry(context: Context) = recovery.nextDelay { bootCount(context) }
+    fun interrupted(context: Context) = recovery.interrupted(bootCount(context))
 
-    // Keep the policy and its snapshot intact. Only a successful explicit
-    // enable (a new plan) or OFF clears the marker through write().clear().
-    fun persistPause(context: Context, expected: Long): Boolean = storage.submit<Boolean> {
-        if (epoch.get() != expected || read(context) !== this) return@submit true
-        val boot = checkNotNull(recovery.pausedBoot)
-        prefs(context).edit().putInt(PAUSED_BOOT, boot).commit()
-    }.get()
+    /** Charge before scheduling. Losing the VPN process mid-attempt must not
+     * let Always-on or a new Activity start over with a fresh budget. */
+    fun reserveRetry(context: Context, expected: Long): VpnRetry {
+        val boot = bootCount(context)
+        var delay: Long? = null
+        return when (updateRecovery(context, expected) { delay = recovery.nextDelay(boot) }) {
+            Update.SAVED -> delay?.let { VpnRetry.Reserved(it) } ?: VpnRetry.Paused
+            Update.SUPERSEDED -> VpnRetry.Superseded
+            Update.FAILED -> {
+                recovery.pause(boot)
+                VpnRetry.StorageFailure
+            }
+        }
+    }
+
+    fun clearRetries(context: Context, expected: Long) =
+        updateRecovery(context, expected) { recovery.resetRetries() }
+
+    enum class Update { SAVED, FAILED, SUPERSEDED }
+
+    private fun updateRecovery(context: Context, expected: Long, change: () -> Unit): Update {
+        val result = try {
+            storage.submit<Update> {
+                if (epoch.get() != expected || read(context) !== this) return@submit Update.SUPERSEDED
+                change()
+                // Even a failed SharedPreferences commit updates its memory
+                // map. Never merge recovery fields into a rejected policy.
+                if (write(context, this)) Update.SAVED else Update.FAILED
+            }.get()
+        } catch (_: Exception) {
+            Update.FAILED
+        }
+        // OFF/revoke may have advanced the epoch during the disk commit.
+        return if (epoch.get() == expected) result else Update.SUPERSEDED
+    }
 
     // Only the newest OFF/revoke may bring up a replacement local engine.
     class Disabled(val epoch: Long, val saved: Future<Boolean>)
@@ -57,6 +85,8 @@ internal class VpnPlan(
         private const val PACKAGES = "packages"
         private const val FILE = "runtime"
         private const val PAUSED_BOOT = "pausedBoot"
+        private const val RETRY_BOOT = "retryBoot"
+        private const val RETRIES = "retries"
 
         private fun bootCount(context: Context): Int = try {
             Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
@@ -83,6 +113,10 @@ internal class VpnPlan(
                 edit.putString(MODE, plan.mode)
                     .putStringSet(PACKAGES, plan.packages)
                     .putString(FILE, plan.file)
+                plan.recovery.pausedBoot?.let { edit.putInt(PAUSED_BOOT, it) }
+                plan.recovery.retryBoot?.let {
+                    edit.putInt(RETRY_BOOT, it).putInt(RETRIES, plan.recovery.retries)
+                }
             }
             return edit.commit()
         }
@@ -116,7 +150,11 @@ internal class VpnPlan(
                         requireNotNull(saved.getString(MODE, null)),
                         requireNotNull(saved.getStringSet(PACKAGES, null)).toSet(),
                         requireNotNull(saved.getString(FILE, null)),
-                        VpnRecovery(if (saved.contains(PAUSED_BOOT)) saved.getInt(PAUSED_BOOT, -1) else null),
+                        VpnRecovery(
+                            if (saved.contains(PAUSED_BOOT)) saved.getInt(PAUSED_BOOT, -1) else null,
+                            if (saved.contains(RETRY_BOOT)) saved.getInt(RETRY_BOOT, -1) else null,
+                            saved.getInt(RETRIES, 0),
+                        ),
                     )
                 }
             } catch (_: ClassCastException) {

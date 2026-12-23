@@ -211,6 +211,12 @@ rules: ["MATCH,DIRECT"]
             if result.get('ETag') != f'"{rev}"' or result['ETag'] == old['If-Match']:
                 raise RuntimeError('Changing mode did not advance the server revision')
             api_request(port, '/api/configs', 409, old, 'PATCH', '{"mode":"direct"}')
+            selector = '/api/proxies/restored'
+            api_request(port, selector, 409, old, 'PUT', '{"name":"local-node"}')
+            api_request(port, selector, 204, {**peer, 'If-Match': f'"{rev}"'}, 'PUT', '{"name":"provider-node"}')
+            _, body = api_request(port, '/api/proxies', headers=headers)
+            if json.loads(body)['proxies']['restored']['now'] != 'provider-node':
+                raise RuntimeError('Version-checked selection did not reach the active group')
             api_request(port, '/api/cx/v1/runtime', 403, peer, 'PUT', '{}')
             _, body = api_request(port, '/api/cx/v1/snapshot', headers=peer)
             snapshot = json.loads(body)

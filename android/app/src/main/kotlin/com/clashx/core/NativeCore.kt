@@ -19,7 +19,8 @@ object NativeCore {
 
     external fun reload(configPath: String): String?
 
-    external fun stop()
+    /** False if a stalled probe still owns process-wide native state. */
+    external fun stop(): Boolean
 
     external fun onNetworkChanged()
 }

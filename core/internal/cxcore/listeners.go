@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -16,6 +16,7 @@ import (
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
 	custom "github.com/metacubex/mihomo/listener/inbound"
+	"github.com/metacubex/mihomo/transport/socks5"
 	"github.com/metacubex/mihomo/tunnel"
 )
 
@@ -26,19 +27,27 @@ func parseWithListeners(raw *config.RawConfig) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	prepareSelectors(cfg.Proxies)
+	for _, l := range cfg.Listeners {
+		if opt, ok := l.Config().(*custom.TunnelOption); ok {
+			if err := validateForward(opt.Network, opt.Target); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, t := range cfg.Tunnels {
 		host, _, err := net.SplitHostPort(t.Address)
 		port := listenPort(t.Address)
-		if err != nil || port == 0 || len(t.Network) == 0 {
-			return nil, errors.New("端口转发监听地址或协议无效")
+		if err != nil || port == 0 {
+			return nil, errors.New("端口转发监听地址无效")
+		}
+		if err := validateForward(t.Network, t.Target); err != nil {
+			return nil, err
 		}
 		if host == "localhost" {
 			host = "127.0.0.1"
 		}
 		for _, proto := range t.Network {
-			if proto != "tcp" && proto != "udp" {
-				return nil, errors.New("端口转发协议无效")
-			}
 			key := "\x00forward/" + proto + "/" + t.Address
 			if _, exists := cfg.Listeners[key]; exists {
 				return nil, errors.New("端口转发地址重复")
@@ -57,24 +66,21 @@ func parseWithListeners(raw *config.RawConfig) (*config.Config, error) {
 	return cfg, nil
 }
 
-// PatchInboundListeners only logs Listen errors. Capture them synchronously
-// without rebinding unchanged listeners or probing ports owned by other apps.
-type checkedInbound struct {
-	constant.InboundListener
-	err error
-}
-
-func (l *checkedInbound) Listen(tunnel constant.Tunnel) error {
-	l.err = l.InboundListener.Listen(tunnel)
-	if l.err != nil {
-		// These multi-socket listeners retain partial binds on failure. Other
-		// types may have no underlying server until Listen succeeds.
-		switch l.InboundListener.(type) {
-		case *custom.Mixed, *custom.HTTP, *custom.Socks, *custom.Redir, *custom.TProxy, *custom.Tunnel, *custom.Sudoku:
-			_ = l.Close()
+// Tunnel listeners in 1.19.35 parse their destination only after opening the
+// socket. Validate both forms of forwarding before handing over any ports.
+func validateForward(network []string, target string) error {
+	if socks5.ParseAddr(target) == nil || listenPort(target) == 0 {
+		return errors.New("端口转发目标地址无效")
+	}
+	if len(network) == 0 {
+		return errors.New("端口转发协议无效")
+	}
+	for _, proto := range network {
+		if proto != "tcp" && proto != "udp" {
+			return errors.New("端口转发协议无效")
 		}
 	}
-	return l.err
+	return nil
 }
 
 // Mihomo binds custom listeners before the standard ones and removes obsolete
@@ -99,10 +105,14 @@ func (s *runtimeState) handoff(from, to *config.Config) error {
 		}
 		listener.PatchInboundListeners(keep, tunnel.Tunnel, true)
 	}
-	return s.applyConfig(to)
+	// ApplyConfig always refreshes proxies, rules, TUN and custom listeners.
+	// Its force flag also republishes the process-wide access lists read by
+	// active handshakes. Leave those alone during a rules-only reload.
+	refreshInbound := !reflect.DeepEqual(from.General.Inbound, to.General.Inbound)
+	return s.applyConfig(to, refreshInbound)
 }
 
-func (s *runtimeState) applyConfig(cfg *config.Config) error {
+func (s *runtimeState) applyConfig(cfg *config.Config, refreshInbound bool) error {
 	applying := *cfg
 	dns := *cfg.DNS
 	dns.Listen = ""
@@ -111,7 +121,7 @@ func (s *runtimeState) applyConfig(cfg *config.Config) error {
 	for name, l := range cfg.Listeners {
 		applying.Listeners[name] = &checkedInbound{InboundListener: l}
 	}
-	executor.ApplyConfig(&applying, true)
+	executor.ApplyConfig(&applying, refreshInbound)
 	for _, l := range applying.Listeners {
 		if l.(*checkedInbound).err != nil {
 			return fmt.Errorf("%w: 自定义监听器启动失败", errListener)
@@ -228,28 +238,19 @@ func overlaps(a, b string) bool {
 	return x.IsValid() && y.IsValid() && (x == y || x.IsUnspecified() || y.IsUnspecified())
 }
 
-func inboundProtocols(cfg constant.InboundConfig) (tcp, udp bool) {
-	switch opt := cfg.(type) {
-	case *custom.HTTPOption, *custom.RedirOption, *custom.SudokuOption, *custom.Hysteria2RealmServerOption,
-		*custom.AnyTLSOption, *custom.VlessOption, *custom.TrojanOption:
-		return true, false
-	case *custom.TuicOption, *custom.Hysteria2Option, *custom.ShadowQuicOption:
-		return false, true
-	case *custom.MixedOption:
-		return true, opt.UDP
-	case *custom.SocksOption:
-		return true, opt.UDP
-	case *custom.TProxyOption:
-		return true, opt.UDP
-	case *custom.TunnelOption:
-		return slices.Contains(opt.Network, "tcp"), slices.Contains(opt.Network, "udp")
-	default:
-		// Other adapters select transports internally. Defer to the real bind.
-		return true, true
-	}
-}
-
 func preflightListeners(previous, next *config.Config) error {
+	// ReCreateTProxy reports the TCP port even when a custom UDP inbound
+	// took the same address earlier in this apply. Both protocols are required.
+	if port := next.General.TProxyPort; port != 0 {
+		addr := inboundAddress(next.General, port)
+		for _, l := range next.Listeners {
+			for a := range strings.SplitSeq(l.RawAddress(), ",") {
+				if overlaps(a, addr) {
+					return fmt.Errorf("TProxy 端口 %d 与自定义监听器冲突", port)
+				}
+			}
+		}
+	}
 	type binding struct {
 		address  string
 		tcp, udp bool
@@ -272,7 +273,7 @@ func preflightListeners(previous, next *config.Config) error {
 			if keep := next.Listeners[name]; keep != nil && l.Config().Equal(keep.Config()) {
 				continue
 			}
-			tcp, udp := inboundProtocols(l.Config())
+			tcp, udp, _ := inboundSockets(l)
 			for address := range strings.SplitSeq(l.RawAddress(), ",") {
 				add(address, tcp, udp)
 			}
@@ -334,13 +335,15 @@ func checkListeners(cfg *config.Config, requireTun bool) error {
 	return nil
 }
 
-// GetPorts keeps returning Address after a failed UDP bind. A real accepted
-// probe would race with Mihomo's unsynchronized inbound filters on reload.
+// A failed UDP bind may leave a closed TCP handle (mixed) or a live TCP
+// listener (TProxy). Probe both without opening a client connection.
 func listenerReady(g *config.General, in requiredPort) error {
-	probe, err := inbound.NewListenConfig().Listen(context.Background(), "tcp", inboundAddress(g, in.port))
-	if err != nil {
-		return nil
+	addr := inboundAddress(g, in.port)
+	if probeSockets(addr, true, false) == nil {
+		return fmt.Errorf("%s TCP 端口 %d 未监听", in.name, in.port)
 	}
-	_ = probe.Close()
-	return fmt.Errorf("%s端口 %d 未监听", in.name, in.port)
+	if probeSockets(addr, false, true) == nil {
+		return fmt.Errorf("%s UDP 端口 %d 未监听", in.name, in.port)
+	}
+	return nil
 }

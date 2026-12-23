@@ -18,6 +18,11 @@ func (s *WebProfiles) stage(next profiles.State, apply bool, activate func(func(
 	if err != nil {
 		return err
 	}
+	if s.override != nil && !apply {
+		// A stale tab must not mistake the default selection on the next
+		// normal boot for the temporary runtime it just edited.
+		durable.Revision = rand.Text()
+	}
 	data, err := json.Marshal(durable)
 	if err != nil {
 		return errInvalidProfiles
@@ -65,7 +70,9 @@ func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 		if !next.ActiveLocal() && (!s.validSubscriptionRuntime(raw) || raw.Tun.Enable != listener.GetTunConf().Enable) {
 			return errInvalidProfiles
 		}
-		currentController.probes.interrupt()
+		if err := currentController.probes.interrupt(); err != nil {
+			return err
+		}
 		cfg, err := parseDecodedRuntime(raw)
 		if err != nil {
 			return errInvalidProfiles
@@ -95,13 +102,26 @@ func (s *WebProfiles) patch(p runtimePatch, match string) (string, error) {
 		s.state.Revision = next.Revision
 		return next.Revision, nil
 	}
+	raw, err := patchRuntimeYAML(s.liveYAML, p)
+	if err != nil {
+		return "", err
+	}
+	next.Runtime = raw
+	err = s.stage(next, true, func(publish func() error) error { return state.patch(p, publish) })
+	if err != nil {
+		return "", err
+	}
+	return next.Revision, nil
+}
+
+func patchRuntimeYAML(source string, p runtimePatch) (string, error) {
 	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(s.liveYAML), &doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+	if err := yaml.Unmarshal([]byte(source), &doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return "", errInvalidProfiles
 	}
 	root := doc.Content[0]
 	if p.Mode != nil {
-		setYAMLField(root, "mode", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: p.Mode.String()})
+		setYAMLField(&doc, root, "mode", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: p.Mode.String()})
 	}
 	if p.Tun != nil {
 		tun := yamlField(root, "tun")
@@ -115,23 +135,32 @@ func (s *WebProfiles) patch(p runtimePatch, match string) (string, error) {
 			if root.Decode(&inherited) != nil || tun.Encode(inherited.Tun) != nil {
 				return "", errInvalidProfiles
 			}
-			setYAMLField(root, "tun", tun)
+			setYAMLField(&doc, root, "tun", tun)
 		}
 		if tun.Kind != yaml.MappingNode {
 			return "", errInvalidProfiles
 		}
-		setYAMLField(tun, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(*p.Tun.Enable)})
+		if tun.Anchor != "" {
+			// Other aliases still need the original mapping, including its
+			// nested anchors. Override only this use of it.
+			original := *tun
+			*tun = yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!merge", Value: "<<"}, &original,
+			}}
+		}
+		setYAMLField(&doc, tun, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(*p.Tun.Enable)})
 	}
 	raw, err := yaml.Marshal(&doc)
 	if err != nil || len(raw) > maxControllerBody {
 		return "", errInvalidProfiles
 	}
-	next.Runtime = string(raw)
-	err = s.stage(next, true, func(publish func() error) error { return state.patch(p, publish) })
-	if err != nil {
-		return "", err
+	// A live patch bypasses full engine parsing. Validate the serialized
+	// document before it can become the next boot's only runtime.
+	actual, err := decodeRuntime(raw)
+	if err != nil || (p.Mode != nil && actual.Mode != *p.Mode) || (p.Tun != nil && actual.Tun.Enable != *p.Tun.Enable) {
+		return "", errInvalidProfiles
 	}
-	return next.Revision, nil
+	return string(raw), nil
 }
 
 func yamlField(root *yaml.Node, key string) *yaml.Node {
@@ -143,12 +172,30 @@ func yamlField(root *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-func setYAMLField(root *yaml.Node, key string, value *yaml.Node) {
+func setYAMLField(doc, root *yaml.Node, key string, value *yaml.Node) {
 	for i := 0; i < len(root.Content); i += 2 {
 		if root.Content[i].Value == key {
+			if old := root.Content[i+1]; old.Anchor != "" {
+				moveAnchorToFirstUse(doc, old)
+			}
 			root.Content[i+1] = value
 			return
 		}
 	}
 	root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
+}
+
+// Removing an anchored scalar would leave dangling aliases. Make the first
+// reference define the old value so all later aliases keep resolving to it.
+func moveAnchorToFirstUse(node, old *yaml.Node) bool {
+	for i, child := range node.Content {
+		if child.Kind == yaml.AliasNode && child.Alias == old {
+			node.Content[i] = old
+			return true
+		}
+		if moveAnchorToFirstUse(child, old) {
+			return true
+		}
+	}
+	return false
 }

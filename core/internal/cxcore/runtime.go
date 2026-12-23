@@ -174,7 +174,7 @@ func (s *runtimeState) patch(p runtimePatch, publish func() error) error {
 		if p.Tun != nil {
 			listener.ReCreateTun(value.Tun, tunnel.Tunnel)
 		}
-		if p.Mode != nil {
+		if p.Mode != nil && tunnel.Mode() != value.Mode {
 			tunnel.SetMode(value.Mode)
 		}
 		return nil
