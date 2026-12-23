@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import '../client/runtime_snapshot.dart';
 import '../models/models.dart';
 import '../models/profile_catalog.dart';
-import '../services/android_vpn.dart';
 import '../services/key_value_store.dart';
 import '../services/mihomo_api.dart';
 import '../services/mihomo_stream_client.dart';
@@ -19,45 +18,25 @@ import 'core/core_session.dart';
 import 'core/desktop_proxy.dart';
 import 'core/profile_transaction.dart';
 import 'features/settings_store.dart';
+import 'features/per_app_proxy.dart';
 import 'features/connection_feed.dart';
 import 'features/exit_ip_monitor.dart';
 import 'features/log_store.dart';
 import 'features/profile_library.dart';
+import 'features/profile_editor.dart';
 import 'features/proxy_store.dart';
 import 'features/traffic_store.dart';
 import 'features/session_telemetry.dart';
 import 'features/web_runtime.dart';
 
-typedef RecoveryNotice = ({
-  String title,
-  String message,
-  String action,
-  Future<void> Function() retry,
-});
+export 'features/profile_editor.dart' show ProfileEditSession;
+
+part 'features/control_actions.dart';
 
 class ToastData {
   ToastData(this.message, this.id);
   final String message;
   final int id;
-}
-
-class ProfileEditSession {
-  ProfileEditSession.edit(this.profile, String? draft)
-    : original = profile.rawYaml,
-      initialText = draft ?? profile.rawYaml;
-
-  ProfileEditSession.preview(this.profile, this.initialText) : original = null;
-
-  final Profile profile;
-  String get id => profile.id;
-  String? original;
-  final String initialText;
-  late String text = initialText;
-  bool saving = false;
-  bool get readOnly => original == null;
-  bool get modified => !readOnly && text != original;
-
-  void textChanged(String value) => text = value;
 }
 
 class AppController extends ChangeNotifier {
@@ -83,12 +62,15 @@ class AppController extends ChangeNotifier {
     );
     _exitMonitor = ExitIpMonitor(
       apiProvider: () => _api,
-      canProbe: () => canCheckExit && !_closed && _visible,
+      canProbe: () => _canProbeExit && !_closed && _visible,
       probeDirect: () => _exitProbeDirect,
       onChanged: _publish,
       onToast: showToast,
     );
     _proxyStore = ProxyStore(
+      operations: _core.operations,
+      // Hiding a native window stops automatic polls. Explicit reads (e.g.
+      // confirming an in-flight selection) still have a live local session.
       apiProvider: () =>
           _core.phase == CorePhase.running && !webReadOnly ? _visibleApi : null,
       modeProvider: () => routingMode,
@@ -104,6 +86,7 @@ class AppController extends ChangeNotifier {
       onToast: showToast,
     );
     _profiles = ProfileLibrary(
+      operations: _core.operations,
       storage: _storage,
       applyActiveProfile: applyActiveProfile,
       commitRemote: isWeb ? commitWebProfile : null,
@@ -114,6 +97,7 @@ class AppController extends ChangeNotifier {
       },
       onUnauthorized: _core.authenticationExpired,
       onChanged: () {
+        if (_closed) return;
         // Remote installation notifies before WebRuntime starts its refresh.
         // Never publish a new active profile together with the old choices.
         if (isWeb) _proxyStore.invalidateIfProfileChanged();
@@ -217,17 +201,17 @@ class AppController extends ChangeNotifier {
     update?.call('');
   }
 
-  ProfileEditSession? _editor;
-  ProfileEditSession? get editorSession => _editor;
-  bool get editorHasChanges => _editor?.modified ?? false;
-  bool get hasProtectedDraft => editorHasChanges || _editor?.saving == true;
-  Profile? get editingProfile {
-    final session = _editor;
-    if (session == null) return null;
-    return _profiles.find(session.id) ?? session.profile;
-  }
+  late final _editor = ProfileEditor(
+    library: _profiles,
+    onChanged: _publish,
+    onToast: showToast,
+  );
+  ProfileEditSession? get editorSession => _editor.session;
+  bool get editorHasChanges => _editor.modified;
+  bool get hasProtectedDraft => _editor.protected;
+  Profile? get editingProfile => _editor.profile;
+  String? get editingProfileId => editorSession?.id;
 
-  String? get editingProfileId => _editor?.id;
   final ValueNotifier<ToastData?> toastNotifier = ValueNotifier(null);
   int _toastSeq = 0;
 
@@ -277,6 +261,7 @@ class AppController extends ChangeNotifier {
   late final WebRuntime _web;
   bool _visible = true;
 
+  ProxyListState get proxyList => _proxyStore;
   List<ProxyGroup> get proxyGroups => _proxyStore.groups;
   set proxyGroups(List<ProxyGroup> value) => _proxyStore.groups = value;
   String get activeGroup => _proxyStore.activeGroup;
@@ -286,13 +271,15 @@ class AppController extends ChangeNotifier {
   bool get testingLatency => _proxyStore.testingLatency;
   bool isLatencyPending(String name) => _proxyStore.isLatencyPending(name);
 
-  // Per-app proxy
-  List<InstalledApp> installedApps = [];
-  bool appsLoading = false;
-  bool appsLoaded = false;
+  late final perApp = PerAppProxy(
+    settings: _settings,
+    persist: _persistSettings,
+    canApply: () => isAndroid && proxyMasterOn && !_closed,
+    apply: _core.refreshPerAppRules,
+    onToast: showToast,
+  );
 
   // Internal plumbing
-  Timer? _perAppApplyTimer;
   bool _disposed = false;
   bool get _closed => _disposed || _core.closed;
   int _sessionId = 0;
@@ -324,44 +311,10 @@ class AppController extends ChangeNotifier {
       isAndroid ? _core.vpnActive : systemProxyActive || tunActive;
   bool get reloadRequired => _core.reloadRequired;
   bool get routingReadOnly => webReadOnly || cleanupPending || reloadRequired;
-  bool get masterBusy => _core.busy || cleanupPending || reloadRequired;
-  bool get canCheckExit => running && !proxyRestoreRequired && !cleanupPending;
-  bool get vpnUnconfirmed => isAndroid && !running && coreError != null;
-
-  String get powerAction {
-    if (isAndroid) {
-      if (vpnUnconfirmed) return '重新连接并开启 VPN';
-      return proxyMasterOn ? '断开 VPN' : '连接 VPN';
-    }
-    if (!_core.desktopMasterRequested) return '开启代理';
-    return running ? '关闭代理' : '取消代理恢复';
-  }
-
-  RecoveryNotice? get recoveryNotice {
-    if (connecting) return null;
-    if (proxyRestoreRequired) {
-      return (
-        title: '系统代理待还原',
-        message: '部分应用可能无法联网。请重试还原，若仍失败，请检查系统网络设置中的本地代理地址。',
-        action: '还原代理',
-        retry: running ? () => setSystemProxy(false) : stopLocal,
-      );
-    }
-    final message = coreError;
-    if (running || message == null) return null;
-    return (
-      title: cleanupPending
-          ? '内核退出待确认'
-          : reloadRequired
-          ? '配置库待核对'
-          : vpnUnconfirmed
-          ? 'VPN 状态待确认'
-          : '内核未运行',
-      message: message,
-      action: reloadRequired ? '重新加载' : '重试',
-      retry: reconnect,
-    );
-  }
+  bool _switchPending = false;
+  bool get masterBusy =>
+      _switchPending || _core.busy || cleanupPending || reloadRequired;
+  bool get _canProbeExit => running && !proxyRestoreRequired && !cleanupPending;
 
   /// When the master proxy switch is off the system's real egress is direct,
   /// so exit detection should bypass the core's mixed proxy port.
@@ -507,8 +460,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> stopLocal() async {
-    if (!isDesktopNative) return;
+    if (!isDesktopNative || _closed) return;
+    _proxyStore.cancelPending();
     await _core.stop();
+    if (_closed) return;
     if (!running) _proxyStore.invalidate();
     _publish();
   }
@@ -575,7 +530,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _clearWebWorkspace() {
-    _editor = null;
+    _editor.reset();
     _webVersion = null;
     _webSnapshot = null;
     lanIp = '—';
@@ -610,10 +565,21 @@ class AppController extends ChangeNotifier {
     _exitMonitor.invalidate();
   }
 
+  Future<void> _runSwitch(Future<void> Function() action) async {
+    // The core phase changes only once the command reaches the queue head.
+    _switchPending = true;
+    _publish();
+    try {
+      await action();
+      _scheduleExitCheck();
+    } finally {
+      _switchPending = false;
+      _publish();
+    }
+  }
+
   Future<void> togglePower() async {
-    if (isWeb || masterBusy) return;
-    await _core.toggleMaster();
-    _scheduleExitCheck();
+    if (canTogglePower) await _runSwitch(_core.toggleMaster);
   }
 
   Future<void> fetchConfigs({bool silent = false}) async {
@@ -693,7 +659,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setMode(String mode) async {
-    if (!routingModes.containsKey(mode)) return;
+    if (!canSetMode || !routingModes.containsKey(mode)) return;
     if (isWeb) {
       await _web.change({'mode': mode});
     } else {
@@ -706,21 +672,20 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setTun(bool value) async {
-    if (isAndroid || masterBusy) return;
-    if (isWeb) {
-      await _web.change({
-        'tun': {'enable': value},
-      });
-    } else {
-      await _core.setTun(value);
-    }
-    _scheduleExitCheck();
+    if (!canSetTun) return;
+    await _runSwitch(
+      () => isWeb
+          ? _web.change({
+              'tun': {'enable': value},
+            })
+          : _core.setTun(value),
+    );
   }
 
   Future<void> setSystemProxy(bool value) async {
-    if (masterBusy) return;
-    await _core.setSystemProxy(value);
-    _scheduleExitCheck();
+    final restoring = !value && proxyRestoreRequired && !masterBusy;
+    if (!canSetSystemProxy && !restoring) return;
+    await _runSwitch(() => _core.setSystemProxy(value));
   }
 
   void _scheduleExitCheck([int delayMs = 450]) {
@@ -732,6 +697,7 @@ class AppController extends ChangeNotifier {
       if (!silent) showToast('请先还原系统代理，再检查出口');
       return;
     }
+    if (!silent && !canCheckExit) return;
     await _exitMonitor.check(silent: silent);
   }
 
@@ -798,7 +764,7 @@ class AppController extends ChangeNotifier {
 
   @protected
   Future<String> commitWebProfile(ProfileChange change, Profile? active) {
-    if (change.apply) _proxyStore.pause();
+    if (change.apply) _proxyStore.cancelPending();
     return _web.commit(change, () => _runtimeYaml(active, active: true));
   }
 
@@ -822,21 +788,24 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> applyActiveProfile(Profile? active, ProfileCommit commit) async {
-    _proxyStore.pause();
-    await _core.applyProfile(
+    _proxyStore.cancelPending();
+    await _core.applyQueuedProfile(
       active,
       ProfileTransaction(
         candidate: () => _runtimeYaml(active, active: true),
         previous: () => _runtimeYaml(activeProfileOrNull, active: true),
         commit: ([publish]) async {
           await commit(publish);
-          _proxyStore.invalidate();
+          if (!_closed) _proxyStore.invalidate();
         },
       ),
     );
     _unifiedDelay = runtimeUnifiedDelay(activeProfileOrNull);
     if (_closed || !running || !_visible) return;
-    await Future.wait([fetchConfigs(silent: true), fetchProxies(silent: true)]);
+    // Refresh the two read models outside the write queue. Both discard
+    // replies superseded by a later operation.
+    unawaited(fetchConfigs(silent: true));
+    unawaited(fetchProxies(silent: true));
     _scheduleExitCheck(400);
   }
 
@@ -864,19 +833,23 @@ class AppController extends ChangeNotifier {
     required String content,
   }) => _profiles.addLocal(name: name, content: content);
 
-  Future<bool> updateProfile(String id) => _profiles.update(id);
+  Future<bool> updateProfile(String id) async {
+    final profile = _profiles.find(id);
+    if (profile == null || !canUpdateProfile(profile)) return false;
+    return _profiles.update(id);
+  }
 
   Future<void> updateAllProfiles() => _profiles.updateAll();
 
   Future<void> deleteProfile(String id) async {
-    final session = _editor;
+    final session = editorSession;
     if (session?.id == id && hasProtectedDraft) {
       showToast('请先保存或放弃正在编辑的配置');
       return;
     }
     await _profiles.delete(id);
     if (session?.id == id &&
-        identical(_editor, session) &&
+        identical(editorSession, session) &&
         _profiles.find(id) == null) {
       closeEditor();
     }
@@ -903,107 +876,14 @@ class AppController extends ChangeNotifier {
   }
 
   void _showEditor(ProfileEditSession session) {
-    if (!supportsProfiles) return;
-    if (hasProtectedDraft) {
-      showToast('编辑器有未保存的修改，请先保存或返回');
-      return;
-    }
-    _editor = session;
+    if (!supportsProfiles || !_editor.open(session)) return;
     _closeMobileSearch();
     activeTab = 'profiles';
     _publish();
   }
 
-  void closeEditor({bool discard = false}) {
-    if (_editor?.saving == true || (editorHasChanges && !discard)) return;
-    _editor = null;
-    _publish();
-  }
-
-  Future<void> saveEditor(ProfileEditSession session) async {
-    if (!identical(_editor, session) || session.readOnly || session.saving) {
-      return;
-    }
-    final submitted = session.text;
-    session.saving = true;
-    _publish();
-    try {
-      await saveProfile(
-        profileId: session.id,
-        rawYaml: submitted,
-        expectedRawYaml: session.original,
-      );
-      session.original = submitted;
-      if (identical(_editor, session) && session.text == submitted) {
-        _editor = null;
-      }
-    } catch (error) {
-      if (identical(_editor, session)) showToast(errorText(error));
-    } finally {
-      session.saving = false;
-      _publish();
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Per-app proxy (Android)
-  // ---------------------------------------------------------------------------
-
-  Future<void> _loadInstalledApps() async {
-    if (!isAndroid || settings.effectivePerAppMode == 'all') return;
-    if (appsLoading || appsLoaded) return;
-    appsLoading = true;
-    _publish();
-    try {
-      installedApps = await AndroidVpnBridge.getInstalledApps();
-      appsLoaded = true;
-    } catch (_) {
-      installedApps = [];
-    } finally {
-      appsLoading = false;
-      _publish();
-    }
-  }
-
-  Future<void> setPerAppMode(String mode) async {
-    if (!isAndroid) return;
-    if (!const ['all', 'whitelist', 'blacklist'].contains(mode)) return;
-    if (settings.effectivePerAppMode == mode) return;
-    settings.perAppProxy = mode != 'all';
-    if (settings.perAppProxy) {
-      settings.perAppMode = mode;
-      if (settings.perAppSelected.isNotEmpty) {
-        settings.perAppSelected = [];
-        showToast('已切换为${mode == 'whitelist' ? '白名单' : '黑名单'}，已清空已选应用');
-      }
-      if (activeTab == 'perapp') unawaited(_loadInstalledApps());
-    }
-    await _persistSettings();
-    _publish();
-    _scheduleVpnApply();
-  }
-
-  Future<void> togglePerApp(String packageName) async {
-    if (!isAndroid) return;
-    final selected = settings.perAppSelected.toSet();
-    if (selected.contains(packageName)) {
-      selected.remove(packageName);
-    } else {
-      selected.add(packageName);
-    }
-    settings.perAppSelected = selected.toList();
-    await _persistSettings();
-    _publish();
-    _scheduleVpnApply();
-  }
-
-  void _scheduleVpnApply() {
-    if (!isAndroid || !proxyMasterOn || _closed) return;
-    _perAppApplyTimer?.cancel();
-    _perAppApplyTimer = Timer(const Duration(milliseconds: 450), () {
-      unawaited(_core.refreshPerAppRules());
-    });
-  }
+  void closeEditor({bool discard = false}) => _editor.close(discard: discard);
+  Future<void> saveEditor(ProfileEditSession session) => _editor.save(session);
 
   // ---------------------------------------------------------------------------
   // UI helpers
@@ -1017,13 +897,13 @@ class AppController extends ChangeNotifier {
     _closeMobileSearch();
     activeTab = tab;
     if (isWeb && tab == 'profiles') unawaited(_web.sync());
-    if (tab != 'profiles') _editor = null;
+    if (tab != 'profiles') _editor.reset();
     _publish();
     if (_needsProxyMetadata(tab)) {
       unawaited(fetchProxies(silent: true));
     }
     if (tab == 'connections') unawaited(fetchConnections(silent: true));
-    if (tab == 'perapp') unawaited(_loadInstalledApps());
+    if (isAndroid && tab == 'perapp') unawaited(perApp.load());
   }
 
   void toggleTheme() {
@@ -1034,22 +914,23 @@ class AppController extends ChangeNotifier {
 
   Future<void> shutdown({bool fast = false}) async {
     if (isDesktopNative) _profiles.pauseWrites();
-    _perAppApplyTimer?.cancel();
+    perApp.cancelPending();
     try {
       await _core.shutdown(fast: fast);
     } catch (_) {
       if (isDesktopNative) _profiles.resumeWrites();
       rethrow;
     }
-    _stopSession();
+    if (!_disposed) _stopSession();
   }
 
   @override
   void dispose() {
     _disposed = true;
-    _perAppApplyTimer?.cancel();
+    perApp.dispose();
     _stopSession();
     _core.dispose();
+    _proxyStore.dispose();
     _exitMonitor.dispose();
     _traffic.dispose();
     connections.dispose();

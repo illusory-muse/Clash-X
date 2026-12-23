@@ -8,7 +8,7 @@ import '../../models/profile_catalog.dart';
 import '../../services/key_value_store.dart';
 import '../../services/subscription.dart';
 import '../../utils/format.dart';
-import '../../utils/serial_executor.dart';
+import '../core/operation_queue.dart';
 
 typedef RemoteProfileCommit =
     Future<String> Function(ProfileChange change, Profile? active);
@@ -26,11 +26,13 @@ class ProfileLibrary {
     required ApplyActiveProfile applyActiveProfile,
     required VoidCallback onChanged,
     required void Function(String message) onToast,
+    CoreOperationQueue? operations,
     this.commitRemote,
     this.onRemoteApplied,
     this.onUnauthorized,
     Future<String> Function(String)? fetch,
-  }) : _storage = storage,
+  }) : _changes = operations ?? CoreOperationQueue(),
+       _storage = storage,
        _applyActiveProfile = applyActiveProfile,
        _onChanged = onChanged,
        _onToast = onToast,
@@ -64,7 +66,12 @@ class ProfileLibrary {
   final VoidCallback _onChanged;
   final void Function(String message) _onToast;
   final Future<String> Function(String)? _fetch;
-  final _changes = SerialExecutor();
+  final CoreOperationQueue _changes;
+
+  // Stop or a lost command can retire the runtime without changing the
+  // library. Do not turn an edit from that runtime into an offline save.
+  ({int catalog, int runtime}) get _generation =>
+      (catalog: _session, runtime: _changes.epoch);
 
   List<Profile> profiles = const [];
   String activeProfileId = '';
@@ -161,9 +168,9 @@ class ProfileLibrary {
     String expectedRevision, {
     required bool Function() isCurrent,
   }) {
-    final session = _session;
+    final session = _generation;
     return _changes.run(() async {
-      if (session != _session ||
+      if (session != _generation ||
           _revision != expectedRevision ||
           !isCurrent()) {
         return false;
@@ -192,7 +199,7 @@ class ProfileLibrary {
         previous?.isSubscription != active?.isSubscription;
     final remote = commitRemote;
     if (remote != null) {
-      final session = _session;
+      final session = _generation;
       final revision = _revision;
       if (revision == null) throw CoreException('服务器配置尚未加载');
       final change = ProfileChange(
@@ -203,7 +210,7 @@ class ProfileLibrary {
         apply: needsApply,
       );
       final saved = await remote(change, active);
-      if (session != _session || !advanceRevision(revision, saved)) {
+      if (session != _generation || !advanceRevision(revision, saved)) {
         throw CoreException('服务或配置已更改，请确认当前配置');
       }
       profiles = List.unmodifiable(next);
@@ -261,10 +268,10 @@ class ProfileLibrary {
   }
 
   Future<void> _enqueue(Future<void> Function() action, {bool report = false}) {
-    final session = _session;
+    final session = _generation;
     return _changes.run(() async {
-      if (_session != session) {
-        if (report) throw CoreException('服务已重连，请重试');
+      if (_generation != session) {
+        if (report) throw CoreException('运行状态已变化，配置未保存，请重试');
         return;
       }
       await action();
@@ -356,7 +363,7 @@ class ProfileLibrary {
 
   Future<String> _download(String url) async {
     _checkWritable();
-    final session = _session;
+    final session = _generation;
     final trimmed = SubscriptionFetcher.validateUrl(url);
     try {
       if (_fetch case final fetch?) {
@@ -366,7 +373,7 @@ class ProfileLibrary {
           ? SubscriptionFetcher.fetchFromServer(trimmed)
           : SubscriptionFetcher.fetch(trimmed));
     } on SubscriptionFetchException catch (error) {
-      if (sharedCore && session == _session && error.statusCode == 401) {
+      if (sharedCore && session == _generation && error.statusCode == 401) {
         onUnauthorized?.call();
       }
       rethrow;
@@ -374,9 +381,9 @@ class ProfileLibrary {
   }
 
   Future<void> addUrl({required String name, required String url}) async {
-    final session = _session;
+    final session = _generation;
     final raw = await _download(url);
-    if (session != _session) throw CoreException('服务已重连，请重新添加订阅');
+    if (session != _generation) throw CoreException('运行状态已变化，请重新添加订阅');
     final trimmed = url.trim();
     final host = Uri.parse(trimmed).host;
     final customName = name.trim();
@@ -412,16 +419,16 @@ class ProfileLibrary {
       _onToast('「${profile.name}」是本地配置，无法在线更新');
       return false;
     }
-    final session = _session;
+    final session = _generation;
     updatingProfiles.add(id);
     _onChanged();
     try {
       return await _refresh(profile);
     } catch (e) {
-      if (session == _session) _onToast('更新失败：${errorText(e)}');
+      if (session == _generation) _onToast('更新失败：${errorText(e)}');
       return false;
     } finally {
-      if (session == _session) {
+      if (session.catalog == _session) {
         updatingProfiles.remove(id);
         _onChanged();
       }
@@ -429,10 +436,10 @@ class ProfileLibrary {
   }
 
   Future<bool> _refresh(Profile source) async {
-    final session = _session;
+    final session = _generation;
     final raw = await _download(source.url);
     return _changes.run(() async {
-      if (session != _session) return false;
+      if (session != _generation) return false;
       final current = find(source.id);
       if (current == null) return false;
       if (current.url != source.url) {
@@ -458,27 +465,34 @@ class ProfileLibrary {
     }
     targets.removeWhere((p) => updatingProfiles.contains(p.id));
     if (targets.isEmpty) return;
-    final session = _session;
+    final session = _generation;
     updatingProfiles.addAll(targets.map((p) => p.id));
     _onChanged();
     var success = 0;
     var failed = 0;
     String? firstError;
-    for (final target in targets) {
-      if (session != _session) return;
+    for (final (index, target) in targets.indexed) {
+      if (session.catalog != _session) return;
+      if (session.runtime != _changes.epoch) {
+        // Completed items may already belong to a new update. Release only
+        // this batch's unstarted items, preserving any newer reservations.
+        updatingProfiles.removeAll(targets.skip(index).map((p) => p.id));
+        _onChanged();
+        return;
+      }
       try {
         if (await _refresh(target)) success++;
       } catch (e) {
         failed++;
         firstError ??= '「${target.name}」${errorText(e)}';
       } finally {
-        if (session == _session) {
+        if (session.catalog == _session) {
           updatingProfiles.remove(target.id);
           _onChanged();
         }
       }
     }
-    if (firstError != null && session == _session) {
+    if (firstError != null && session == _generation) {
       _onToast('已更新 $success 个订阅，$failed 个失败：$firstError');
     }
   }

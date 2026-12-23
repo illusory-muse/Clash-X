@@ -3,20 +3,20 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../models/models.dart' show routingModes;
-import '../../state/app_controller.dart';
-import '../../theme/cx_theme.dart';
-import '../../utils/format.dart';
-import '../app_scope.dart';
-import '../widgets/common.dart';
-import '../widgets/speed_chart.dart';
-import 'profiles_view.dart' show showAddProfileModal;
+import '../../../models/models.dart' show routingModes;
+import '../../../state/app_controller.dart';
+import '../../../theme/cx_theme.dart';
+import '../../../utils/format.dart';
+import '../../app_scope.dart';
+import '../../widgets/common.dart';
+import '../../widgets/speed_chart.dart';
+import '../profiles/add_profile_modal.dart';
 
-part 'control/power_button.dart';
-part 'control/profile_strip.dart';
-part 'control/routing_cards.dart';
-part 'control/speed_panel.dart';
-part 'control/status_cards.dart';
+part 'power_button.dart';
+part 'profile_strip.dart';
+part 'routing_cards.dart';
+part 'speed_panel.dart';
+part 'status_cards.dart';
 
 abstract class _TrafficPanel extends StatelessWidget {
   const _TrafficPanel();

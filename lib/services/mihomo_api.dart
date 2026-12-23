@@ -85,10 +85,7 @@ class MihomoApi {
 
   Future<String> getVersion() async {
     try {
-      final res = await _dio.get(
-        '/version',
-        options: Options(receiveTimeout: const Duration(seconds: 3)),
-      );
+      final res = await _controlRequest('/version', seconds: 3);
       final data = res.data;
       if (data case {'version': String version} when version.isNotEmpty) {
         return version;
@@ -111,9 +108,43 @@ class MihomoApi {
 
   late final control = ControlClient(read: getSnapshot, send: sendCommand);
 
+  // Dio's receive timeout restarts on incoming data. Bound the whole exchange
+  // too, so a partial response cannot hold the client's only writer forever.
+  // Cancelling HTTP does not undo a server-side commit. Callers reconcile it.
+  Future<Response<dynamic>> _controlRequest(
+    String path, {
+    String method = 'GET',
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+    String? revision,
+    int seconds = 12,
+  }) {
+    final cancel = CancelToken();
+    final timeout = Duration(seconds: seconds);
+    return _dio
+        .request<dynamic>(
+          path,
+          data: data,
+          queryParameters: queryParameters,
+          cancelToken: cancel,
+          options: Options(
+            method: method,
+            headers: revision == null ? null : {'If-Match': '"$revision"'},
+            receiveTimeout: timeout,
+          ),
+        )
+        .timeout(
+          timeout,
+          onTimeout: () {
+            cancel.cancel();
+            throw ApiException.timeout();
+          },
+        );
+  }
+
   Future<RuntimeSnapshot> getSnapshot() async {
     try {
-      final response = await _dio.get('/cx/v1/snapshot');
+      final response = await _controlRequest('/cx/v1/snapshot');
       return RuntimeSnapshot.fromJson(response.data);
     } on FormatException catch (error) {
       throw ApiException(error.message);
@@ -124,10 +155,11 @@ class MihomoApi {
 
   Future<ControlState> sendCommand(Map<String, dynamic> command) async {
     try {
-      final response = await _dio.put(
+      final response = await _controlRequest(
         '/cx/v1/runtime',
+        method: 'PUT',
         data: command,
-        options: Options(receiveTimeout: const Duration(seconds: 20)),
+        seconds: 20,
       );
       return parseControl(response.data);
     } on DioException catch (error) {
@@ -140,13 +172,12 @@ class MihomoApi {
     required String revision,
   }) async {
     try {
-      final response = await _dio.patch(
+      final response = await _controlRequest(
         '/configs',
+        method: 'PATCH',
         data: patch,
-        options: Options(
-          headers: {'If-Match': '"$revision"'},
-          receiveTimeout: const Duration(seconds: 30),
-        ),
+        revision: revision,
+        seconds: 30,
       );
       final tag = response.headers.value('etag');
       final match = tag == null
@@ -161,7 +192,7 @@ class MihomoApi {
 
   Future<ProfileCatalog?> getProfiles({String? revision}) async {
     try {
-      final response = await _dio.get(
+      final response = await _controlRequest(
         '/cx/profiles',
         queryParameters: {if (revision != null) 'revision': revision},
       );
@@ -176,10 +207,11 @@ class MihomoApi {
 
   Future<String> putProfile(ProfileChange change, String? payload) async {
     try {
-      final response = await _dio.put(
+      final response = await _controlRequest(
         '/cx/profiles',
+        method: 'PUT',
         data: change.toJson(payload),
-        options: Options(receiveTimeout: const Duration(seconds: 45)),
+        seconds: 45,
       );
       if (response.data case {
         'revision': String revision,
@@ -194,7 +226,7 @@ class MihomoApi {
 
   Future<Map<String, dynamic>> getProxies() async {
     try {
-      final res = await _dio.get('/proxies');
+      final res = await _controlRequest('/proxies');
       final data = res.data;
       if (data case {'proxies': Map<String, dynamic> proxies}) {
         return proxies;
@@ -207,7 +239,7 @@ class MihomoApi {
 
   Future<Map<String, dynamic>> getProviderProxies() async {
     try {
-      final res = await _dio.get('/providers/proxies');
+      final res = await _controlRequest('/providers/proxies');
       final data = res.data;
       if (data case {'providers': Map<String, dynamic> providers}) {
         return providers;
@@ -236,14 +268,14 @@ class MihomoApi {
     String? revision,
   }) async {
     try {
-      await _dio.put(
+      await _controlRequest(
         '/proxies/${Uri.encodeComponent(group)}',
+        method: 'PUT',
         data: {'name': name},
-        options: revision == null
-            ? null
-            : Options(headers: {'If-Match': '"$revision"'}),
+        revision: revision,
+        seconds: 5,
       );
-    } catch (e) {
+    } on DioException catch (e) {
       _fail(e, '切换节点失败');
     }
   }

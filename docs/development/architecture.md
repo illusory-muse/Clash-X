@@ -22,10 +22,10 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 接入原版 [Mihomo v1.19.35
 
 | 想改的内容 | 入口和职责 |
 | --- | --- |
-| 窗口、初始化、快捷键 | [`lib/main.dart`](../../lib/main.dart)、[`lib/app.dart`](../../lib/app.dart) 负责启动和应用外层；[`ui/shells`](../../lib/ui/shells/) 组织桌面、移动和 Web 导航。 |
-| 页面和样式 | [`ui/views`](../../lib/ui/views/) 组合业务页面，`control/` 和 `profiles/` 按功能拆分；[`ui/widgets`](../../lib/ui/widgets/) 放跨页控件，[`theme`](../../lib/theme/) 放颜色、字体和主题。 |
-| 操作和状态 | [`AppScope`](../../lib/ui/app_scope.dart) 提供 [`AppController`](../../lib/state/app_controller.dart)。控制器协调功能，不直接实现文件、网络、插件或进程操作。 |
-| 配置、节点、连接、日志、速度、出口 | [`state/features`](../../lib/state/features/) 按功能管理快照、更新、失效和通知。日志有独立的批量刷新和筛选通知，不靠整页重新渲染追踪每条消息。 |
+| 窗口、初始化、快捷键 | [`lib/main.dart`](../../lib/main.dart)、[`lib/app.dart`](../../lib/app.dart) 负责启动和应用外层。[`ui/shells`](../../lib/ui/shells/) 组织平台布局和命令面板，手机和宽屏通过 [ShellPage](../../lib/ui/shells/shell_page.dart) 选择页面。 |
+| 页面和样式 | [`ui/views`](../../lib/ui/views/) 下的 `control/`、`proxies/`、`profiles/`、`connections/`、`logs/`、`tools/` 各自放页面与专用组件。[`ui/widgets`](../../lib/ui/widgets/) 放跨页控件，[`theme`](../../lib/theme/) 放颜色、字体和主题。 |
+| 操作和状态 | [`AppScope`](../../lib/ui/app_scope.dart) 提供 [`AppController`](../../lib/state/app_controller.dart)。控制器装配各功能并协调会话。首页、命令面板和实际执行入口共用 [ControlActions](../../lib/state/features/control_actions.dart) 的可用性判断。 |
+| 配置、节点、连接、日志、速度、出口 | [`state/features`](../../lib/state/features/) 按功能管理快照、更新、失效和通知。配置草稿由 `ProfileEditor` 管理。节点搜索、排序、测速进度、连接与日志筛选、流量和分应用勾选由对应组件单独监听。 |
 | 平台会话 | [`state/core`](../../lib/state/core/) 的 `CoreLauncher` 创建会话，`CoreOperationQueue` 串行执行命令并在提交停止时撤销旧的重试。`CoreLifecycle` 持有会话，`CoreSupervisor` 只报告健康状态，`RecoveryPolicy` 决定重试、等前台或等用户处理。 |
 | 网络变化与刷新 | 平台适配器只上报“网络发生变化”；Go 的 `cxcore`/`netrefresh` 负责合并事件、刷新 Mihomo 缓存与 DNS，再通过 `/cx/network` WebSocket 推送；Flutter 只同步界面状态。 |
 | 数据与转换 | [`models`](../../lib/models/) 定义数据结构；[`domain`](../../lib/domain/) 生成运行时 YAML、解析节点和连接、计算重启退避。这里不访问 Flutter 或平台插件。 |
@@ -35,7 +35,28 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 接入原版 [Mihomo v1.19.35
 | 文件与遥测 | [`storage`](../../core/internal/storage/) 提供受限读取、同目录暂存、替换和写入者锁。[`telemetry`](../../core/internal/telemetry/) 负责 WebSocket 推送、控制帧和写入超时。 |
 | 外部接口 | [`services`](../../lib/services/) 封装 REST、WebSocket、订阅、持久化、文件选择、托盘及平台适配。Windows 的原生进程和系统代理代码在 `services/windows/`。 |
 
-[`architecture_layers_test.dart`](../../test/architecture_layers_test.dart) 和 [`layers_test.go`](../../core/internal/architecture/layers_test.go) 检查依赖方向。界面不直接调用服务，服务不反向依赖页面或业务状态。跨层变化用构造函数参数、操作方法或监听器传递。
+[`architecture_layers_test.dart`](../../test/architecture_layers_test.dart) 和 [`layers_test.go`](../../core/internal/architecture/layers_test.go) 检查依赖方向。公共控件不依赖功能页面，两者都不依赖平台布局。界面不直接调用服务，服务不反向依赖页面或业务状态。跨层变化用构造函数参数、操作方法或监听器传递。
+
+## 操作顺序与等待时间
+
+每个客户端共用一条 [CoreOperationQueue](../../lib/state/core/operation_queue.dart) 异步队列。启动、停止、接管开关、模式、配置提交和选节点按提交顺序执行。停止请求一提交就作废之前排队的启动和配置修改。已经开始的配置发布要先确认结果。配置库持有队列时直接调用同一次操作的内核变更，避免排队等待自己。
+
+流量转发由内核执行。界面请求快照、下载订阅、测速和接收日志都不占用写入队列。下载结束后，配置库重新核对会话、地址和原文，再提交变更。界面切到后台时停止轮询，保留已发出的节点切换，避免回到前台时把较早读到的结果当成最终选择。
+
+[MihomoApi](../../lib/services/mihomo_api.dart) 为每次控制请求设置总时限。分段返回数据不会延长这个时限。一次操作可能包含多次请求。
+
+| 请求 | 单次最长等待 |
+| --- | --- |
+| 版本检查 | 3 秒 |
+| 选节点 | 5 秒 |
+| 运行快照、Web 配置库读取、节点和提供者列表 | 12 秒 |
+| 桌面运行命令 | 20 秒 |
+| Web 模式或 TUN 变更 | 30 秒 |
+| Web 配置提交 | 45 秒 |
+
+取消 HTTP 请求后，服务端可能已经写入。选节点时，界面清掉剩余的切换请求，保留上次确认的结果并重新查询，核对失败时列表保持只读。桌面命令核对回执，Web 核对配置库版本与运行快照。核对需要安装新目录时，先让当前写操作结束再等待安装。
+
+普通偏好保存最多等待 5 秒，底层仍依次写入，避免迟到的旧设置覆盖较新的值。配置文件发布无法安全地强制取消，磁盘无响应时后续写入会等待。Android 的 VPN 授权对话框等待用户决定，原生服务调用另有时限。
 
 ## 同一个内核，三种入口
 

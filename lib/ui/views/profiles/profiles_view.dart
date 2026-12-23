@@ -39,7 +39,7 @@ class ProfilesView extends StatelessWidget {
       active: active,
       updating: c.updatingProfiles.contains(id),
       onSelect: c.webReadOnly ? null : () => c.selectProfile(id),
-      onUpdate: c.webReadOnly ? null : () => c.updateProfile(id),
+      onUpdate: c.canUpdateProfile(profile) ? () => c.updateProfile(id) : null,
       onEdit: () => showEditProfileModal(context, c, profile),
       onPreview: () => c.previewProfile(id),
       onDelete: c.webReadOnly ? null : () => c.deleteProfile(id),

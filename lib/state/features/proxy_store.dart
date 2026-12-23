@@ -8,13 +8,23 @@ import '../../domain/proxy_parser.dart';
 import '../../utils/format.dart';
 import '../../utils/serial_executor.dart';
 
-class ProxyStore {
+/// Read-only state for the proxy page. Only metadata shared by other pages
+/// needs the controller's application-wide notification.
+abstract interface class ProxyListState implements Listenable {
+  bool get ready;
+  String? selectionUnavailable(ProxyGroup group);
+  String? pendingNode(String groupName);
+  ValueListenable<ProxyEntry?>? latencyResult(String nodeName);
+}
+
+class ProxyStore extends ChangeNotifier implements ProxyListState {
   ProxyStore({
     required MihomoApi? Function() apiProvider,
     required String Function() modeProvider,
     required Profile? Function() activeProfile,
     required VoidCallback onChanged,
     required void Function(String message) onToast,
+    SerialExecutor? operations,
     VoidCallback? onProxySelected,
     Future<void> Function()? onCatalogConflict,
   }) : _apiProvider = apiProvider,
@@ -22,6 +32,8 @@ class ProxyStore {
        _activeProfile = activeProfile,
        _onChanged = onChanged,
        _onToast = onToast,
+       _operations = operations ?? SerialExecutor(),
+       _ownsOperations = operations == null,
        _onProxySelected = onProxySelected,
        _onCatalogConflict = onCatalogConflict;
 
@@ -44,13 +56,37 @@ class ProxyStore {
   String activeGroup = '';
   String search = '';
   bool sortLatency = false;
-  Map<String, ProxyEntry> _pendingLatency = {};
-  int _epoch = 0;
+  // A notifier is allocated only for a node that becomes visible in this batch.
+  final _pendingLatency = <String, ValueNotifier<ProxyEntry?>?>{};
+  final _pendingSelections = <String, ({int request, String node})>{};
+  int _readEpoch = 0;
+  int _selectionEpoch = 0;
   int _revision = 0;
   bool _fetching = false;
 
-  SerialExecutor _selections = SerialExecutor();
-  bool _selecting = false;
+  SerialExecutor _operations;
+  final bool _ownsOperations;
+
+  @override
+  bool get ready =>
+      _snapshotApi != null && identical(_snapshotApi, _apiProvider());
+
+  @override
+  String? selectionUnavailable(ProxyGroup group) {
+    if (!group.canSelect) return '${group.displayType}分组由内核管理，无法手动切换';
+    if (_apiProvider() == null) return '内核暂不可用，当前节点仅供查看';
+    if (!ready) return '正在同步节点列表，暂时无法切换';
+    return null;
+  }
+
+  @override
+  String? pendingNode(String groupName) => _pendingSelections[groupName]?.node;
+
+  @override
+  ValueListenable<ProxyEntry?>? latencyResult(String nodeName) {
+    if (!isLatencyPending(nodeName)) return null;
+    return _pendingLatency[nodeName] ??= ValueNotifier<ProxyEntry?>(null);
+  }
 
   int get leafNodeCount => _leafNodeCount;
   bool get loaded => _lastPollRevision != null;
@@ -79,9 +115,14 @@ class ProxyStore {
 
   Future<void> fetch({bool silent = false}) async {
     final api = _apiProvider();
-    if (api == null || _fetching || _selecting || testingLatency) return;
+    if (api == null ||
+        _fetching ||
+        _pendingSelections.isNotEmpty ||
+        testingLatency) {
+      return;
+    }
     _profile = _activeProfile();
-    final epoch = _epoch;
+    final epoch = _readEpoch;
     final revision = _revision;
     _fetching = true;
     try {
@@ -89,16 +130,21 @@ class ProxyStore {
         api.getProxies(),
         api.getProviderProxies(),
       ]);
-      if (epoch != _epoch || revision != _revision) return;
+      if (epoch != _readEpoch ||
+          revision != _revision ||
+          !identical(api, _apiProvider())) {
+        return;
+      }
       final parsed = parseProxies(
         results[0],
         results[1],
         _profile?.groupOrder ?? const [],
       );
       final count = parsed.leafNodeCount;
+      final metadataChanged = !loaded || count != _leafNodeCount;
       final changed =
+          !identical(_snapshotApi, api) ||
           _lastPollRevision != revision ||
-          count != _leafNodeCount ||
           !_sameGroups(parsed.groups);
       _lastPollRevision = revision;
       _snapshotApi = api;
@@ -106,11 +152,12 @@ class ProxyStore {
       outboundTypes = parsed.outboundTypes;
       groups = parsed.groups;
       activeGroup = currentGroup?.name ?? '';
-      if (changed) _onChanged();
+      if (changed) notifyListeners();
+      if (metadataChanged) _onChanged();
     } catch (e) {
-      if (epoch == _epoch && !silent) _onToast(errorText(e));
+      if (epoch == _readEpoch && !silent) _onToast(errorText(e));
     } finally {
-      if (epoch == _epoch) _fetching = false;
+      if (epoch == _readEpoch) _fetching = false;
     }
   }
 
@@ -148,17 +195,18 @@ class ProxyStore {
   void selectGroup(String name) {
     if (activeGroup == name) return;
     activeGroup = name;
-    _onChanged();
+    notifyListeners();
   }
 
   void setSearch(String value) {
+    if (search == value) return;
     search = value;
-    _onChanged();
+    notifyListeners();
   }
 
   void toggleSort() {
     sortLatency = !sortLatency;
-    _onChanged();
+    notifyListeners();
   }
 
   Future<void> selectNode(String nodeName, {String? revision}) async {
@@ -168,55 +216,71 @@ class ProxyStore {
       _onToast('内核未运行');
       return;
     }
-    if (!identical(api, _snapshotApi) ||
-        group == null ||
-        !group.nodes.any((node) => node.name == nodeName)) {
+    if (group == null || !group.nodes.any((node) => node.name == nodeName)) {
       _onToast('节点列表已变化，请刷新后重试');
       return;
     }
-    if (!group.canSelect) {
-      _onToast('「${group.name}」是${group.displayType}分组，无法手动切换');
+    final reason = selectionUnavailable(group);
+    if (reason != null) {
+      _onToast(reason);
       return;
     }
-    final epoch = _epoch;
-    await _selections.run(() async {
-      if (epoch != _epoch || !identical(api, _apiProvider())) return;
-      final index = groups.indexWhere((g) => g.name == group.name);
-      if (index < 0 ||
-          !groups[index].canSelect ||
-          !groups[index].nodes.any((node) => node.name == nodeName)) {
-        return;
-      }
-      final previous = groups[index].now;
-      if (previous == nodeName) return;
-      _revision++;
-      _selecting = true;
-      _setSelection(index, nodeName);
+    // A second click can choose the original node while the first request
+    // is still pending. Show the latest intent, keep now server-confirmed.
+    final name = group.name;
+    if ((pendingNode(name) ?? group.now) == nodeName) return;
+    final epoch = _selectionEpoch;
+    final request = ++_revision;
+    _pendingSelections[name] = (request: request, node: nodeName);
+    notifyListeners();
+
+    int? refreshEpoch;
+    var catalogConflict = false;
+    await _operations.run(() async {
+      if (epoch != _selectionEpoch) return;
       try {
-        await api.selectProxy(group.name, nodeName, revision: revision);
-        if (epoch == _epoch) _onProxySelected?.call();
-      } catch (e) {
-        if (epoch != _epoch) return;
-        final conflict =
-            revision != null && e is ApiException && e.statusCode == 409;
-        if (conflict) invalidate(keepSnapshot: true);
-        final refreshEpoch = _epoch;
-        _setSelection(index, previous);
-        _onToast(errorText(e));
-        if (conflict) {
-          await _onCatalogConflict?.call();
-          // A changed profile already started a refresh in its own epoch.
-          if (refreshEpoch == _epoch) await fetch(silent: true);
+        if (!identical(api, _apiProvider()) || !identical(api, _snapshotApi)) {
+          return;
         }
+        final index = groups.indexWhere((g) => g.name == name);
+        if (index < 0 ||
+            !groups[index].canSelect ||
+            groups[index].now == nodeName ||
+            !groups[index].nodes.any((node) => node.name == nodeName)) {
+          return;
+        }
+        await api.selectProxy(name, nodeName, revision: revision);
+        if (epoch != _selectionEpoch) return;
+        groups = List.of(groups)
+          ..[index] = groups[index].withSelection(nodeName);
+        _onProxySelected?.call();
+      } catch (e) {
+        if (epoch != _selectionEpoch) return;
+        final status = e is ApiException ? e.statusCode : null;
+        catalogConflict = revision != null && status == 409;
+        // A lost response may hide a successful write. Retire queued clicks
+        // and confirm the server's selection before accepting another one.
+        final uncertain = status == null || status == 408 || status >= 500;
+        if (catalogConflict || uncertain) {
+          invalidate(keepSnapshot: true);
+          refreshEpoch = _selectionEpoch;
+        }
+        _onToast(uncertain ? '${errorText(e)}，正在核对当前节点' : errorText(e));
       } finally {
-        if (epoch == _epoch) _selecting = false;
+        if (epoch == _selectionEpoch) {
+          if (_pendingSelections[name]?.request == request) {
+            _pendingSelections.remove(name);
+          }
+          notifyListeners();
+        }
       }
     });
-  }
-
-  void _setSelection(int index, String name) {
-    groups = List.of(groups)..[index] = groups[index].withSelection(name);
-    _onChanged();
+    // Catalog synchronization can itself enqueue a write. Never await it from
+    // inside the shared executor, and don't refresh a replacement session.
+    if (refreshEpoch == _selectionEpoch) {
+      if (catalogConflict) await _onCatalogConflict?.call();
+      if (refreshEpoch == _selectionEpoch) await fetch(silent: true);
+    }
   }
 
   Future<void> testLatency() async {
@@ -239,9 +303,11 @@ class ProxyStore {
       return;
     }
     final targets = byName.values.toList();
-    final epoch = _epoch;
+    final epoch = _readEpoch;
     _revision++;
-    _pendingLatency = byName;
+    for (final name in byName.keys) {
+      _pendingLatency[name] = null;
+    }
     // Index once per batch. A node can occur in several groups, including GLOBAL.
     final slots = <String, List<(List<ProxyEntry>, int)>>{};
     for (final g in groups) {
@@ -251,11 +317,11 @@ class ProxyStore {
         }
       }
     }
-    _onChanged();
+    notifyListeners();
     var cursor = 0;
 
     Future<void> worker() async {
-      while (epoch == _epoch) {
+      while (epoch == _readEpoch) {
         final idx = cursor++;
         if (idx >= targets.length) break;
         final node = targets[idx];
@@ -269,13 +335,12 @@ class ProxyStore {
         } catch (_) {
           delay = 0;
         }
-        if (epoch != _epoch) return;
+        if (epoch != _readEpoch) return;
         final result = node.withDelay(delay);
         for (final (nodes, index) in slots[node.name]!) {
           nodes[index] = result;
         }
-        byName.remove(node.name);
-        _onChanged();
+        _pendingLatency.remove(node.name)?.value = result;
       }
     }
 
@@ -283,33 +348,61 @@ class ProxyStore {
       final workers = List.generate(min(6, targets.length), (_) => worker());
       await Future.wait(workers);
     } finally {
-      if (epoch == _epoch && byName.isNotEmpty) {
-        byName.clear();
-        _onChanged();
+      if (epoch == _readEpoch) {
+        _pendingLatency.clear();
+        // Reorder a latency-sorted list only after the last worker finishes.
+        notifyListeners();
       }
     }
   }
 
-  void pause() {
-    _epoch++;
-    _selections = SerialExecutor();
-    _selecting = false;
+  void _retireReads() {
+    _readEpoch++;
     _fetching = false;
     _pendingLatency.clear();
   }
 
+  // Hiding the view stops polling and probes. A selection already submitted
+  // can still take effect, so keep its confirmation ahead of the next poll.
+  void pause() {
+    final busy = testingLatency;
+    _retireReads();
+    if (busy) notifyListeners();
+  }
+
+  void _retireRequests() {
+    _retireReads();
+    _selectionEpoch++;
+    if (_ownsOperations) _operations = SerialExecutor();
+    _pendingSelections.clear();
+  }
+
+  void cancelPending() {
+    final busy = testingLatency || _pendingSelections.isNotEmpty;
+    _retireRequests();
+    if (busy) notifyListeners();
+  }
+
   void invalidate({bool keepSnapshot = false}) {
-    pause();
+    _retireRequests();
     // A reconnect may display its last groups, but the new session has
     // to confirm its own members before any selection or delay request.
     _snapshotApi = null;
     outboundTypes = const {};
-    if (keepSnapshot) return;
-    _profile = null;
-    groups = [];
-    activeGroup = '';
-    _leafNodeCount = 0;
-    _lastPollRevision = null;
+    if (!keepSnapshot) {
+      _profile = null;
+      groups = [];
+      activeGroup = '';
+      _leafNodeCount = 0;
+      _lastPollRevision = null;
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _retireRequests();
+    super.dispose();
   }
 
   void invalidateIfProfileChanged() {

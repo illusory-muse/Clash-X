@@ -54,7 +54,8 @@ Android 是成本最高的决策。先用两个进程验证 Go 库体积、冷�
 
 | 目标模块 | 独占职责 | 边界 |
 | --- | --- | --- |
-| lib/features + lib/shell | 配置、控制、节点、连接、日志、设置页面及导航 | 页面只持有草稿、筛选、加载与错误状态 |
+| lib/ui/shells、lib/ui/views、lib/ui/widgets | 平台布局、功能页面与公共控件 | 页面负责展示和收集输入，公共控件不依赖页面和平台布局 |
+| lib/state/core、lib/state/features | 客户端会话与控制写入顺序，各功能的草稿、筛选和运行状态 | 各功能独立通知界面，涉及运行状态的变更共用一条写入队列 |
 | lib/client | 生成的协议类型、连接、快照缓存、事件订阅 | 不拼运行 YAML，不决定重启或补偿 |
 | core/internal/application | 启停、配置发布、切换模式、接管、恢复、任务编排 | 依赖领域和自身声明的端口，不引用 HTTP、JNI 或 Mihomo |
 | core/internal/profiles | 原文、来源、编辑版本、订阅更新策略、当前选择 | 下载只产生候选，禁止直接覆盖生效版本 |

@@ -1,4 +1,4 @@
-part of '../control_view.dart';
+part of 'control_view.dart';
 
 class _VpnFab extends StatefulWidget {
   const _VpnFab({required this.controller});
@@ -52,7 +52,7 @@ class _VpnFabState extends State<_VpnFab> {
           onTapDown: (_) => setState(() => _pressed = true),
           onTapCancel: () => setState(() => _pressed = false),
           onTapUp: (_) => setState(() => _pressed = false),
-          onTap: busy ? null : c.togglePower,
+          onTap: c.canTogglePower ? c.togglePower : null,
           child: AnimatedScale(
             scale: _pressed ? 0.95 : (_hover ? 1.05 : 1.0),
             duration: const Duration(milliseconds: 150),

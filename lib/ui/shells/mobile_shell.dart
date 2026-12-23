@@ -3,16 +3,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
-import '../views/connections_view.dart';
 import '../app_scope.dart';
-import '../views/control_view.dart';
-import '../views/logs_view.dart';
 import '../views/profiles/profile_editor_dismissal.dart';
 import '../views/profiles/profile_editor_view.dart';
-import '../views/profiles_view.dart';
-import '../views/proxies_view.dart';
-import '../views/tools_view.dart';
 import '../widgets/common.dart';
+import 'shell_page.dart';
 
 class MobileShell extends StatelessWidget {
   const MobileShell({super.key});
@@ -24,12 +19,8 @@ class MobileShell extends StatelessWidget {
     final profile = c.editingProfile;
     final editor = c.editorSession;
     final editing = profile != null && editor != null;
-    final currentTab = _currentMobileTab(c);
-    final toolSubpage =
-        c.activeTab == 'connections' ||
-        c.activeTab == 'logs' ||
-        c.activeTab == 'perapp';
-    final hasSecondaryPage = editing || toolSubpage || c.mobileSearchOpen;
+    final page = ShellPage.fromTab(c.activeTab);
+    final hasSecondaryPage = editing || page.toolSubpage || c.mobileSearchOpen;
 
     return PopScope(
       canPop: !hasSecondaryPage,
@@ -43,7 +34,7 @@ class MobileShell extends StatelessWidget {
           c.toggleMobileSearch();
           return;
         }
-        if (toolSubpage) c.setTab('tools');
+        if (page.toolSubpage) c.setTab(page.mobileTab.name);
       },
       child: Scaffold(
         backgroundColor: cx.glassContent,
@@ -63,7 +54,7 @@ class MobileShell extends StatelessWidget {
                     session: editor,
                     isMobile: true,
                   )
-                : _buildShellContent(context, c, currentTab),
+                : _buildShellContent(context, c, page),
           ),
         ),
       ),
@@ -73,7 +64,7 @@ class MobileShell extends StatelessWidget {
   Widget _buildShellContent(
     BuildContext context,
     AppController c,
-    String currentTab,
+    ShellPage page,
   ) {
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0.5;
     final compactSearch =
@@ -82,8 +73,8 @@ class MobileShell extends StatelessWidget {
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final header = compactSearch
         ? const SizedBox.shrink()
-        : _buildHeader(context, c);
-    final body = _buildBody(context, c, compactSearch);
+        : _buildHeader(context, c, page);
+    final body = page.content(c, isMobile: true, compactSearch: compactSearch);
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final bodyBottom = bottomInset + mobileNavigationSpace;
     return Stack(
@@ -96,7 +87,7 @@ class MobileShell extends StatelessWidget {
               Expanded(
                 child: CxPageSwitcher(
                   pageKey: c.activeTab,
-                  order: _mobilePageOrder(c),
+                  order: page.index,
                   child: MobileListInsets(bottom: bodyBottom, child: body),
                 ),
               ),
@@ -109,7 +100,7 @@ class MobileShell extends StatelessWidget {
           bottom: bottomInset + 12,
           child: _MobileBottomNav(
             key: const ValueKey('mobile-bottom-nav'),
-            currentTab: currentTab,
+            currentTab: page.mobileTab,
             onSelect: (tab) => selectTab(context, c, tab),
           ),
         ),
@@ -117,179 +108,90 @@ class MobileShell extends StatelessWidget {
     );
   }
 
-  static const _pageOrder = [
-    'control',
-    'proxies',
-    'profiles',
-    'tools',
-    'connections',
-    'logs',
-    'perapp',
-  ];
-
-  int _mobilePageOrder(AppController c) {
-    final idx = _pageOrder.indexOf(c.activeTab);
-    return idx < 0 ? 0 : idx;
-  }
-
-  String _currentMobileTab(AppController c) {
-    final tab = c.activeTab;
-    if (tab == 'control' || tab == 'proxies' || tab == 'profiles') return tab;
-    return 'tools';
-  }
-
-  Widget _buildHeader(BuildContext context, AppController c) {
+  Widget _buildHeader(BuildContext context, AppController c, ShellPage page) {
     final cx = context.cx;
-    final tab = c.activeTab;
-    Widget title(String text, {double size = 18}) => Text(
-      text,
-      style: context.text(
-        size: size,
-        weight: FontWeight.w700,
-        letterSpacing: -0.3,
-      ),
+    final proxies = page == ShellPage.proxies;
+    final searchTarget = switch (page) {
+      ShellPage.proxies when c.profiles.isNotEmpty => '节点',
+      ShellPage.connections => '连接',
+      ShellPage.logs => '日志',
+      _ => null,
+    };
+    Widget button(
+      IconData icon,
+      String tooltip,
+      VoidCallback? onTap, {
+      bool active = false,
+      bool danger = false,
+    }) => SoftIconButton(
+      icon: icon,
+      size: 32,
+      iconSize: proxies ? 15 : 16,
+      radius: 999,
+      bg: cx.glassSubtle,
+      active: active,
+      danger: danger,
+      tooltip: tooltip,
+      onTap: onTap,
     );
-
-    if (tab == 'connections' || tab == 'logs' || tab == 'perapp') {
-      final titleText = tab == 'connections'
-          ? '活跃连接'
-          : tab == 'logs'
-          ? '内核日志'
-          : '分应用代理';
-      return Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            SoftIconButton(
-              icon: LucideIcons.chevronLeft,
-              size: 32,
-              iconSize: 16,
-              radius: 999,
-              bg: cx.glassSubtle,
-              tooltip: '返回',
-              onTap: () => c.setTab('tools'),
-            ),
-            const SizedBox(width: 8),
-            Expanded(child: title(titleText, size: 16)),
-            if (tab == 'connections' || tab == 'logs') ...[
-              SoftIconButton(
-                icon: LucideIcons.search,
-                size: 32,
-                iconSize: 16,
-                radius: 999,
-                bg: cx.glassSubtle,
-                active: c.mobileSearchOpen,
-                tooltip: tab == 'logs' ? '搜索日志' : '搜索连接',
-                onTap: c.toggleMobileSearch,
-              ),
-              const SizedBox(width: 6),
-              SoftIconButton(
-                icon: LucideIcons.trash2,
-                size: 32,
-                iconSize: 16,
-                radius: 999,
-                bg: cx.glassSubtle,
-                tooltip: tab == 'logs' ? '清空日志' : '清空连接',
-                danger: true,
-                onTap: tab == 'logs'
-                    ? c.logs.clear
-                    : c.webReadOnly
-                    ? null
-                    : c.clearConnections,
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    if (tab == 'proxies') {
-      return Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            title('节点'),
-            const Spacer(),
-            if (c.profiles.isNotEmpty) ...[
-              SoftIconButton(
-                icon: LucideIcons.search,
-                size: 32,
-                iconSize: 15,
-                radius: 999,
-                bg: cx.glassSubtle,
-                active: c.mobileSearchOpen,
-                tooltip: '搜索节点',
-                onTap: c.toggleMobileSearch,
-              ),
-              const SizedBox(width: 6),
-              SoftIconButton(
-                icon: LucideIcons.arrowUpDown,
-                size: 32,
-                iconSize: 15,
-                radius: 999,
-                bg: cx.glassSubtle,
-                active: c.proxySortLatency,
-                tooltip: '按延迟排序',
-                onTap: c.toggleProxySort,
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    if (tab == 'profiles' || tab == 'tools') {
-      return Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        alignment: Alignment.centerLeft,
-        child: title(tab == 'profiles' ? '配置' : '工具'),
-      );
-    }
 
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
-          title('Clash-X'),
-          const Spacer(),
-          StatusOrb(on: c.running, size: 8),
+          if (page.toolSubpage) ...[
+            button(
+              LucideIcons.chevronLeft,
+              '返回',
+              () => c.setTab(page.mobileTab.name),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: Text(
+              page == ShellPage.control ? 'Clash-X' : page.mobileLabel,
+              style: context.text(
+                size: page.toolSubpage ? 16 : 18,
+                weight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+          ),
+          if (page == ShellPage.control) StatusOrb(on: c.running, size: 8),
+          if (searchTarget != null) ...[
+            button(
+              LucideIcons.search,
+              '搜索$searchTarget',
+              c.toggleMobileSearch,
+              active: c.mobileSearchOpen,
+            ),
+            const SizedBox(width: 6),
+            if (proxies)
+              ListenableBuilder(
+                listenable: c.proxyList,
+                builder: (_, _) => button(
+                  LucideIcons.arrowUpDown,
+                  '按延迟排序',
+                  c.toggleProxySort,
+                  active: c.proxySortLatency,
+                ),
+              )
+            else
+              button(
+                LucideIcons.trash2,
+                '清空$searchTarget',
+                page == ShellPage.logs
+                    ? c.logs.clear
+                    : c.webReadOnly
+                    ? null
+                    : c.clearConnections,
+                danger: true,
+              ),
+          ],
         ],
       ),
     );
-  }
-
-  Widget _buildBody(BuildContext context, AppController c, bool compactSearch) {
-    final closeSearch = c.mobileSearchOpen ? c.toggleMobileSearch : null;
-    switch (c.activeTab) {
-      case 'proxies':
-        return ProxiesView(
-          isMobile: true,
-          onCloseMobileSearch: closeSearch,
-          compactSearch: compactSearch,
-        );
-      case 'profiles':
-        return const ProfilesView(isMobile: true);
-      case 'connections':
-        return ConnectionsView(
-          isMobile: true,
-          onCloseMobileSearch: closeSearch,
-        );
-      case 'logs':
-        return closeSearch == null
-            ? const LogsView(isMobile: true)
-            : LogsView(isMobile: true, onCloseMobileSearch: closeSearch);
-      case 'perapp':
-        return const MobilePerAppView();
-      case 'tools':
-        return const MobileToolsView();
-      case 'control':
-      default:
-        return ControlView(controller: c, isMobile: true);
-    }
   }
 }
 
@@ -300,15 +202,8 @@ class _MobileBottomNav extends StatelessWidget {
     required this.onSelect,
   });
 
-  final String currentTab;
+  final ShellPage currentTab;
   final ValueChanged<String> onSelect;
-
-  static const _tabs = [
-    ('control', '首页', cxIconHome),
-    ('proxies', '节点', cxIconProxies),
-    ('profiles', '配置', cxIconProfiles),
-    ('tools', '工具', cxIconTools),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -337,15 +232,16 @@ class _MobileBottomNav extends StatelessWidget {
           ),
           child: Row(
             children: [
-              for (final tab in _tabs)
-                Expanded(
-                  child: _NavItem(
-                    label: tab.$2,
-                    icon: tab.$3,
-                    active: currentTab == tab.$1,
-                    onTap: () => onSelect(tab.$1),
+              for (final tab in ShellPage.values)
+                if (tab.mobileIcon case final icon?)
+                  Expanded(
+                    child: _NavItem(
+                      label: tab.mobileLabel,
+                      icon: icon,
+                      active: currentTab == tab,
+                      onTap: () => onSelect(tab.name),
+                    ),
                   ),
-                ),
             ],
           ),
         ),

@@ -27,6 +27,13 @@ class SettingsStore {
 
   Future<void> save() {
     final snapshot = jsonEncode(value.toJson());
-    return _writes.run(() => _storage.saveSettings(snapshot));
+    // Only bound the caller's wait. The preferences writer keeps ownership
+    // until the platform finishes, so a late write cannot overtake a newer one.
+    return _writes
+        .run(() => _storage.saveSettings(snapshot))
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () => throw CoreException('等待系统保存设置超时，结果尚未确认'),
+        );
   }
 }

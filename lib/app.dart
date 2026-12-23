@@ -13,12 +13,12 @@ import 'services/desktop_tray.dart';
 import 'services/platform_adapter.dart';
 import 'state/app_controller.dart';
 import 'theme/cx_theme.dart';
+import 'ui/shells/command_palette.dart';
 import 'ui/shells/desktop_shell.dart';
 import 'ui/shells/mobile_shell.dart';
 import 'ui/shells/web_shell.dart';
 import 'ui/app_scope.dart';
 import 'ui/widgets/app_logo.dart';
-import 'ui/widgets/command_palette.dart';
 import 'ui/widgets/common.dart';
 
 bool get isDesktopNative =>

@@ -5,6 +5,7 @@ import 'package:clashx/ui/shells/mobile_shell.dart';
 import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/widgets/segmented_controls.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/memory_store.dart';
@@ -166,8 +167,11 @@ void main() {
           expect(text.bottom, lessThanOrEqualTo(400 - 260));
         }
         final field = find.byType(TextField);
+        var notifications = 0;
+        c.addListener(() => notifications++);
         await tester.enterText(field, 'e');
         await tester.pumpAndSettle();
+        expect(notifications, 0, reason: 'Search should refresh only $tab');
         final input = tester.widget<TextField>(field).onChanged!;
         c.setTab(tab == 'logs' ? 'connections' : 'logs');
         await tester.pump();
@@ -212,12 +216,17 @@ void main() {
         ..settings = AppSettings(perAppProxy: true, perAppMode: 'whitelist')
         ..profiles = []
         ..activeProfileId = ''
-        ..loaded = true
-        ..appsLoaded = true
-        ..installedApps = List.generate(
+        ..loaded = true;
+      const native = MethodChannel('com.clashx/native');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(native, (call) async {
+        expect(call.method, 'getInstalledApps');
+        return List.generate(
           80,
-          (i) => InstalledApp(name: 'App $i', packageName: 'com.example.app$i'),
+          (i) => {'name': 'App $i', 'packageName': 'com.example.app$i'},
         );
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(native, null));
 
       await _mountPortrait(tester, controller);
       controller.setTab('perapp');

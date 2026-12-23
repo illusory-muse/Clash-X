@@ -190,6 +190,26 @@ void main() {
     expect(web.snapshotUnavailable, isFalse);
   });
 
+  test(
+    'an HTTP timeout blocks queued changes until a fresh snapshot',
+    () async {
+      await web.refreshSnapshot();
+      api.writeError = ApiException('timeout', statusCode: 408);
+      await Future.wait([
+        web.change({'mode': 'global'}),
+        web.change({'mode': 'direct'}),
+      ]);
+      expect(api.writes, 1);
+      expect(web.snapshotUnavailable, isTrue);
+      api.writeError = null;
+      await web.sync();
+      expect(web.snapshotUnavailable, isFalse);
+      await web.change({'mode': 'direct'});
+      expect(api.writes, 2);
+      expect(observed.last, 'direct');
+    },
+  );
+
   test('hiding invalidates a read even if the revision is unchanged', () async {
     final old = api.read = Completer<RuntimeSnapshot>();
     final pending = web.refreshSnapshot();

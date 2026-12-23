@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:clashx/services/mihomo_api.dart';
 import 'package:clashx/state/features/proxy_store.dart';
+import 'package:clashx/utils/serial_executor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Api extends MihomoApi {
@@ -57,57 +58,208 @@ void main() {
   late List<String> errors;
   late int selections;
   late int changes;
+  late int metadata;
+
+  ProxyStore makeStore({
+    SerialExecutor? operations,
+    Future<void> Function()? onCatalogConflict,
+  }) {
+    final created = ProxyStore(
+      operations: operations,
+      apiProvider: () => api,
+      modeProvider: () => 'rule',
+      activeProfile: () => null,
+      onChanged: () => metadata++,
+      onToast: errors.add,
+      onProxySelected: () => selections++,
+      onCatalogConflict: onCatalogConflict,
+    )..addListener(() => changes++);
+    addTearDown(created.dispose);
+    return created;
+  }
 
   setUp(() async {
     api = _Api();
     changes = 0;
     selections = 0;
     errors = [];
-    store = ProxyStore(
-      apiProvider: () => api,
-      modeProvider: () => 'rule',
-      activeProfile: () => null,
-      onChanged: () => changes++,
-      onToast: errors.add,
-      onProxySelected: () => selections++,
-    );
+    metadata = 0;
+    store = makeStore();
     await store.fetch();
   });
   tearDown(() => api.close());
 
-  test('polls notify only for changed groups or leaf counts', () async {
-    expect(changes, 1);
+  test('the shell only needs loading and leaf count changes', () async {
+    expect((changes, metadata), (1, 1));
     await store.fetch();
-    expect(changes, 1);
+    expect((changes, metadata), (1, 1));
     api.snapshot['A'] = {'type': 'Vless', 'alive': false};
     await store.fetch();
-    expect(changes, 2);
+    expect((changes, metadata), (2, 1));
     api.snapshot['G']['all'] = ['B', 'A'];
     await store.fetch();
-    expect(changes, 3);
+    expect((changes, metadata), (3, 1));
     api.snapshot['unused'] = {'type': 'Trojan'};
     await store.fetch();
-    expect(changes, 4);
+    expect((changes, metadata), (3, 2));
     api.snapshot['unused'] = {'type': 'Vmess'};
     await store.fetch();
-    expect(changes, 4);
+    expect((changes, metadata), (3, 2));
     expect(store.outboundTypes[('', 'unused')], 'Vmess');
     store.invalidate();
     expect(store.loaded, isFalse);
     await store.fetch();
     expect(store.loaded, isTrue);
-    expect(changes, 5);
+    expect((changes, metadata), (5, 3));
   });
 
-  test('first poll confirms a local selection even when it matches', () async {
-    await store.selectNode('B');
-    expect(store.loaded, isTrue);
-    expect(changes, 2);
+  test('filters, sorting and tabs only notify the proxy list', () {
+    store.setSearch('b');
+    store.setSearch('b');
+    store.toggleSort();
+    store.selectGroup('other');
+    expect((changes, metadata), (4, 1));
+  });
+
+  test('only a confirmed selection changes the active node', () async {
+    api.selecting = Completer();
+    final selection = store.selectNode('B');
+    expect(store.pendingNode('G'), 'B');
+    expect(store.currentGroup!.now, 'A');
+    await Future<void>.delayed(Duration.zero);
+    expect(api.selected, ['B']);
+    expect(store.currentGroup!.now, 'A');
+    expect(selections, 0);
+    api.selecting!.complete();
+    await selection;
+    expect(store.currentGroup!.now, 'B');
+    expect(store.pendingNode('G'), isNull);
+    expect(selections, 1);
+    expect((changes, metadata), (3, 1));
     api.snapshot['G']['now'] = 'B';
     await store.fetch();
-    expect(changes, 3);
+    expect(changes, 4);
     await store.fetch();
-    expect(changes, 3);
+    expect(changes, 4);
+  });
+
+  test('a rejected selection never presents the target as active', () async {
+    final published = <String>[];
+    store.addListener(() => published.add(store.currentGroup!.now));
+    api.selecting = Completer();
+    final choice = store.selectNode('B');
+    await store.selectNode('B');
+    await Future<void>.delayed(Duration.zero);
+    expect(api.selected, ['B']);
+    api.selecting!.completeError(ApiException('切换失败', statusCode: 400));
+    await choice;
+    expect(published, ['A', 'A']);
+    expect(store.pendingNode('G'), isNull);
+    expect(errors, ['切换失败']);
+    expect(selections, 0);
+    expect(metadata, 1);
+  });
+
+  for (final error in [
+    ApiException.timeout(),
+    ApiException('网络异常'),
+    ApiException('网关超时', statusCode: 504),
+  ]) {
+    test(
+      'unconfirmed write retires queued choices and checks the server ($error)',
+      () async {
+        final queue = SerialExecutor();
+        final shared = makeStore(operations: queue);
+        api.snapshot['G']['all'] = ['A', 'B', 'C'];
+        await shared.fetch();
+        api.selecting = Completer();
+        api.polling = Completer();
+        final first = shared.selectNode('B');
+        final next = shared.selectNode('C');
+        await Future<void>.delayed(Duration.zero);
+        api.selecting!.completeError(error);
+        await Future<void>.delayed(Duration.zero);
+        expect(shared.ready, isFalse);
+        expect(shared.currentGroup!.now, 'A');
+        expect(shared.pendingNode('G'), isNull);
+        expect(api.selected, ['B']);
+        expect(errors.single, contains('正在核对当前节点'));
+        // The read is still outstanding, but unrelated mutations may proceed.
+        await queue.run(() async {}).timeout(const Duration(seconds: 2));
+        api.snapshot['G']['now'] = 'B';
+        api.polling!.complete(api.snapshot);
+        await Future.wait([first, next]);
+        expect(shared.ready, isTrue);
+        expect(shared.currentGroup!.now, 'B');
+        expect(api.selected, ['B']);
+        expect(selections, 0);
+      },
+    );
+  }
+
+  test('failed reconciliation keeps the last selection read-only', () async {
+    api.selecting = Completer();
+    api.polling = Completer();
+    final choice = store.selectNode('B');
+    await Future<void>.delayed(Duration.zero);
+    api.selecting!.completeError(ApiException.timeout());
+    await Future<void>.delayed(Duration.zero);
+    api.polling!.completeError(ApiException.timeout());
+    await choice;
+    expect(store.ready, isFalse);
+    await store.selectNode('B');
+    expect(api.selected, ['B']);
+    api.polling = null;
+    await store.fetch();
+    expect(store.ready, isTrue);
+    expect(store.currentGroup!.now, 'A');
+  });
+
+  test(
+    'invalidation leaves an injected executor and its writes in order',
+    () async {
+      final queue = SerialExecutor();
+      final gate = Completer<void>();
+      final otherWrite = queue.run(() => gate.future);
+      final shared = makeStore(operations: queue);
+      await shared.fetch();
+      final stale = shared.selectNode('B');
+      shared.invalidate(keepSnapshot: true);
+      expect(shared.pendingNode('G'), isNull);
+      await shared.fetch();
+      final next = shared.selectNode('B');
+      await Future<void>.delayed(Duration.zero);
+      expect(api.selected, isEmpty);
+      gate.complete();
+      await Future.wait([otherWrite, stale, next]);
+      expect(api.selected, ['B']);
+      expect(shared.currentGroup!.now, 'B');
+      expect(shared.pendingNode('G'), isNull);
+    },
+  );
+
+  test('catalog conflict releases the shared queue before resync', () async {
+    final queue = SerialExecutor();
+    var synced = false;
+    final shared = makeStore(
+      operations: queue,
+      onCatalogConflict: () => queue.run(() async {
+        synced = true;
+      }),
+    );
+    await shared.fetch();
+    api.selecting = Completer();
+    final choice = shared.selectNode('B', revision: 'before');
+    final queued = shared.selectNode('A', revision: 'before');
+    await Future<void>.delayed(Duration.zero);
+    api.selecting!.completeError(ApiException('配置已更新', statusCode: 409));
+    await Future.wait([choice, queued]).timeout(const Duration(seconds: 2));
+    expect(api.selected, ['B']);
+    expect(errors, ['配置已更新']);
+    expect(synced, isTrue);
+    expect(shared.ready, isTrue);
+    expect(shared.pendingNode('G'), isNull);
+    expect(shared.currentGroup!.now, 'A');
   });
 
   test('old polls cannot restore groups after a profile switch', () async {
@@ -130,13 +282,19 @@ void main() {
     final group = store.currentGroup;
     store.invalidate(keepSnapshot: true);
     expect(store.currentGroup, same(group));
+    expect(store.ready, isFalse);
+    expect(store.selectionUnavailable(group!), isNotNull);
     expect(store.leafNodeCount, 2);
     expect(store.loaded, isTrue);
     await store.selectNode('B');
     await store.testLatency();
     expect(api.selected, isEmpty);
     expect(api.delayed, isEmpty);
+    final before = changes;
     await store.fetch();
+    expect(changes, before + 1);
+    expect(store.ready, isTrue);
+    expect(store.selectionUnavailable(group), isNull);
     await store.selectNode('B');
     expect(api.selected, ['B']);
   });
@@ -182,6 +340,10 @@ void main() {
       final fetch = store.fetch();
       final test = store.testLatency();
       expect(store.testingLatency, isTrue);
+      final a = store.latencyResult('A')!;
+      final b = store.latencyResult('B')!;
+      expect(store.latencyResult('B'), same(b));
+      expect(store.latencyResult('unknown'), isNull);
       api.delayed['B']!.complete(26);
       await Future<void>.delayed(Duration.zero);
       expect(store.currentGroup!.nodes.last.delay, 26);
@@ -190,14 +352,17 @@ void main() {
       expect(store.testingLatency, isTrue);
       expect(store.isLatencyPending('A'), isTrue);
       expect(store.isLatencyPending('B'), isFalse);
-      expect(changes, 3);
+      expect(a.value, isNull);
+      expect(b.value?.delay, 26);
+      expect((changes, metadata), (2, 1));
       api.delayed['A']!.complete(null);
       await test;
       api.polling!.complete(api.snapshot);
       await fetch;
       expect(store.testingLatency, isFalse);
       expect(store.currentGroup!.nodes.map((n) => n.delay), [0, 26]);
-      expect(changes, 4);
+      expect(a.value?.delay, 0);
+      expect((changes, metadata), (3, 1));
       api.snapshot['A'] = {
         'type': 'Vless',
         'alive': false,
@@ -212,9 +377,9 @@ void main() {
         ],
       };
       await store.fetch();
-      expect(changes, 5);
+      expect(changes, 4);
       await store.fetch();
-      expect(changes, 5);
+      expect(changes, 4);
       expect(errors, isEmpty);
     },
   );
@@ -243,17 +408,23 @@ void main() {
       api.polling = Completer();
       final fetch = store.fetch();
       api.selecting = Completer();
+      final observed = <(String, String?)>[];
+      store.addListener(
+        () => observed.add((store.currentGroup!.now, store.pendingNode('G'))),
+      );
       final first = store.selectNode('B');
       final second = store.selectNode('A');
       await Future<void>.delayed(Duration.zero);
       expect(api.selected, ['B']);
-      expect(store.currentGroup!.now, 'B');
+      expect(store.currentGroup!.now, 'A');
+      expect(store.pendingNode('G'), 'A');
       api.polling!.complete(api.snapshot);
       await fetch;
-      expect(store.currentGroup!.now, 'B');
+      expect(store.currentGroup!.now, 'A');
       api.selecting!.complete();
       await Future.wait([first, second]);
       expect(api.selected, ['B', 'A']);
+      expect(observed, [('A', 'B'), ('A', 'A'), ('B', 'A'), ('A', null)]);
       expect(store.currentGroup!.now, 'A');
       expect(selections, 2);
       expect(errors, isEmpty);

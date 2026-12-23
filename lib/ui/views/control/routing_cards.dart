@@ -1,4 +1,4 @@
-part of '../control_view.dart';
+part of 'control_view.dart';
 
 class _DesktopControls extends StatelessWidget {
   const _DesktopControls();
@@ -15,7 +15,7 @@ class _DesktopControls extends StatelessWidget {
           title: '虚拟网卡',
           detail: '代理全部流量',
           value: c.tunActive,
-          onChanged: c.masterBusy || c.routingReadOnly ? null : c.setTun,
+          onChanged: c.canSetTun ? c.setTun : null,
         ),
         Opacity(
           opacity: supported ? 1 : 0.72,
@@ -29,9 +29,7 @@ class _DesktopControls extends StatelessWidget {
                 : '仅在桌面客户端可用',
             mono: supported && !c.proxyRestoreRequired,
             value: c.systemProxyActive,
-            onChanged: supported && !c.masterBusy && !c.proxyRestoreRequired
-                ? c.setSystemProxy
-                : null,
+            onChanged: c.canSetSystemProxy ? c.setSystemProxy : null,
           ),
         ),
         const _ModeCard(),
@@ -164,7 +162,7 @@ class _ModeCard extends StatelessWidget {
                   child: _ModeRow(
                     label: m.label,
                     selected: mode == m.value,
-                    onTap: c.routingReadOnly ? null : () => c.setMode(m.value),
+                    onTap: c.canSetMode ? () => c.setMode(m.value) : null,
                   ),
                 ),
               ),
@@ -183,7 +181,7 @@ class _ModeCard extends StatelessWidget {
             style: context.text(size: 13, weight: FontWeight.w600, height: 1.5),
           ),
           IgnorePointer(
-            ignoring: c.routingReadOnly,
+            ignoring: !c.canSetMode,
             child: AppleSegmented<String>(
               items: _modes,
               value: mode,

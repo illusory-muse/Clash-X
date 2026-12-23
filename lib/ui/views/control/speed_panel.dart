@@ -1,4 +1,4 @@
-part of '../control_view.dart';
+part of 'control_view.dart';
 
 class _RefreshAction extends StatefulWidget {
   const _RefreshAction({
@@ -124,7 +124,7 @@ class _DesktopHero extends _TrafficPanel {
                       const SizedBox(width: 8),
                       _RefreshAction(
                         spinning: c.checkingExitIp,
-                        onTap: c.canCheckExit ? () => c.checkExitIp() : null,
+                        onTap: c.canCheckExit ? c.checkExitIp : null,
                         size: 14,
                         tooltip: '重新检测出口',
                       ),

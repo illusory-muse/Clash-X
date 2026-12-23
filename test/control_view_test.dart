@@ -5,7 +5,7 @@ import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/shells/desktop_shell.dart';
 import 'package:clashx/ui/shells/web_shell.dart';
 import 'package:clashx/ui/app_scope.dart';
-import 'package:clashx/ui/views/control_view.dart';
+import 'package:clashx/ui/views/control/control_view.dart';
 import 'package:clashx/ui/widgets/app_logo.dart';
 import 'package:clashx/ui/widgets/glass_card.dart';
 import 'package:clashx/ui/widgets/segmented_controls.dart';

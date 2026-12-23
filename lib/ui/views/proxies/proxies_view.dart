@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../models/models.dart';
-import '../../state/app_controller.dart';
-import '../../theme/cx_theme.dart';
-import '../../utils/adaptive_columns.dart';
-import '../../utils/format.dart';
-import '../widgets/action_fab.dart';
-import '../widgets/adaptive_grid_scroll.dart';
-import '../widgets/common.dart';
-import '../widgets/proxy_node_card.dart';
-import '../app_scope.dart';
-import 'profiles_view.dart' show showAddProfileModal;
+import '../../../models/models.dart';
+import '../../../state/app_controller.dart';
+import '../../../theme/cx_theme.dart';
+import '../../../utils/adaptive_columns.dart';
+import '../../../utils/format.dart';
+import '../../app_scope.dart';
+import '../../widgets/action_fab.dart';
+import '../../widgets/adaptive_grid_scroll.dart';
+import '../../widgets/common.dart';
+import '../profiles/add_profile_modal.dart' show showAddProfileModal;
+import 'proxy_node_card.dart';
 
 class ProxiesView extends StatelessWidget {
   const ProxiesView({
@@ -32,30 +32,39 @@ class ProxiesView extends StatelessWidget {
     return delay;
   }
 
-  List<ProxyEntry> _filteredNodes(AppController c, ProxyGroup? group) {
-    if (group == null) return [];
-    var nodes = group.nodes;
+  // Keep positions instead of copying entries. Lazy rows can then pick up a
+  // completed delay even if they were offscreen when its worker finished.
+  List<int>? _filteredIndices(AppController c, ProxyGroup? group) {
     final q = c.proxySearch.trim().toLowerCase();
-    if (q.isNotEmpty) {
-      nodes = nodes
-          .where(
-            (n) =>
-                n.name.toLowerCase().contains(q) ||
-                n.type.toLowerCase().contains(q) ||
-                protocolLabel(n.type).toLowerCase().contains(q),
-          )
-          .toList();
-    }
+    if (group == null || (q.isEmpty && !c.proxySortLatency)) return null;
+    final nodes = group.nodes;
+    final indices = [
+      for (final (index, n) in nodes.indexed)
+        if (q.isEmpty ||
+            n.name.toLowerCase().contains(q) ||
+            n.type.toLowerCase().contains(q) ||
+            protocolLabel(n.type).toLowerCase().contains(q))
+          index,
+    ];
     if (c.proxySortLatency) {
-      if (q.isEmpty) nodes = List.of(nodes);
-      nodes.sort((a, b) => _delayRank(a).compareTo(_delayRank(b)));
+      indices.sort((a, b) {
+        final byDelay = _delayRank(nodes[a]).compareTo(_delayRank(nodes[b]));
+        return byDelay != 0 ? byDelay : a.compareTo(b);
+      });
     }
-    return nodes;
+    return indices;
   }
 
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
+    return ListenableBuilder(
+      listenable: c.proxyList,
+      builder: (context, _) => _page(context, c),
+    );
+  }
+
+  Widget _page(BuildContext context, AppController c) {
     final margin = isMobile ? 16.0 : 20.0;
     final groups = c.visibleProxyGroups;
     if (c.profiles.isEmpty && (!c.isWeb || groups.isEmpty)) {
@@ -74,6 +83,9 @@ class ProxiesView extends StatelessWidget {
     final index = groups.indexWhere((g) => g.name == c.activeGroup);
     final order = index == -1 ? 0 : index;
     final group = groups.isEmpty ? null : groups[order];
+    final unavailable = group == null || group.nodes.isEmpty
+        ? null
+        : c.proxyList.selectionUnavailable(group);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -91,13 +103,21 @@ class ProxiesView extends StatelessWidget {
                     ),
               child: _toolbar(context, c, groups),
             ),
+            if (unavailable != null)
+              Padding(
+                padding: EdgeInsets.fromLTRB(margin, 0, margin, 8),
+                child: Text(
+                  unavailable,
+                  style: context.text(size: 12, color: context.cx.text2),
+                ),
+              ),
             Expanded(
               child: group == null
-                  ? _nodeList(c, group, margin)
+                  ? _nodeList(c, group, margin, unavailable == null)
                   : CxPageSwitcher(
                       pageKey: group.name,
                       order: order,
-                      child: _nodeList(c, group, margin),
+                      child: _nodeList(c, group, margin, unavailable == null),
                     ),
             ),
           ],
@@ -111,15 +131,29 @@ class ProxiesView extends StatelessWidget {
               tooltip: c.testingLatency ? '测速中...' : '一键测速',
               size: isMobile ? 48 : 44,
               busy: c.testingLatency,
-              onTap: c.webReadOnly ? null : c.testLatency,
+              onTap: c.proxyList.ready && group != null ? c.testLatency : null,
             ),
           ),
       ],
     );
   }
 
-  Widget _nodeList(AppController c, ProxyGroup? group, double margin) {
-    final nodes = _filteredNodes(c, group);
+  Widget _nodeList(
+    AppController c,
+    ProxyGroup? group,
+    double margin,
+    bool selectable,
+  ) {
+    final indices = _filteredIndices(c, group);
+    final count = indices?.length ?? group?.nodes.length ?? 0;
+    final pending = group == null ? null : c.proxyList.pendingNode(group.name);
+    Widget card(int i) => _nodeCard(
+      c,
+      group!,
+      group.nodes[indices?[i] ?? i],
+      selectable,
+      pending,
+    );
     final filter = (c.proxySearch, c.proxySortLatency);
     return LayoutBuilder(
       key: PageStorageKey((c.activeProfileId, group?.name)),
@@ -129,7 +163,7 @@ class ProxiesView extends StatelessWidget {
         final columns = isMobile
             ? 1
             : adaptiveColumnCount(width: width, minItemWidth: 220, gap: gap);
-        final rows = (nodes.length + columns - 1) ~/ columns;
+        final rows = (count + columns - 1) ~/ columns;
         final bottom = compactSearch
             ? 2.0
             : isMobile
@@ -158,7 +192,7 @@ class ProxiesView extends StatelessWidget {
               if (group == null || group.nodes.isEmpty) {
                 return _ProxyNoNodesCard(controller: c, mobile: isMobile);
               }
-              if (nodes.isEmpty) {
+              if (count == 0) {
                 return _SearchEmptyProxyCard(controller: c);
               }
               final start = row * columns;
@@ -167,14 +201,14 @@ class ProxiesView extends StatelessWidget {
                   bottom: row == rows - 1 ? trailingGap : gap,
                 ),
                 child: columns == 1
-                    ? _nodeCard(c, group, nodes[row])
+                    ? card(row)
                     : Row(
                         spacing: gap,
                         children: [
                           for (var col = 0; col < columns; col++)
                             Expanded(
-                              child: start + col < nodes.length
-                                  ? _nodeCard(c, group, nodes[start + col])
+                              child: start + col < count
+                                  ? card(start + col)
                                   : const SizedBox.shrink(),
                             ),
                         ],
@@ -187,20 +221,36 @@ class ProxiesView extends StatelessWidget {
     );
   }
 
-  Widget _nodeCard(AppController c, ProxyGroup group, ProxyEntry node) =>
-      ProxyNodeCard(
-        key: ValueKey(node.name),
-        node: node,
-        mobile: isMobile,
-        selected: group.now == node.name,
-        testing: c.isLatencyPending(node.name),
-        unifiedDelay: c.unifiedDelay,
-        onTap: c.webReadOnly
-            ? null
-            : () {
-                if (c.activeGroup == group.name) c.selectNode(node.name);
-              },
-      );
+  Widget _nodeCard(
+    AppController c,
+    ProxyGroup group,
+    ProxyEntry node,
+    bool selectable,
+    String? pending,
+  ) {
+    final switching = pending == node.name;
+    Widget card(ProxyEntry value, {bool testing = false}) => ProxyNodeCard(
+      key: ValueKey(node.name),
+      node: value,
+      mobile: isMobile,
+      selected: group.now == node.name,
+      switching: switching,
+      testing: testing,
+      unifiedDelay: c.unifiedDelay,
+      onTap: !selectable || switching
+          ? null
+          : () {
+              if (c.activeGroup == group.name) c.selectNode(node.name);
+            },
+    );
+    final latency = c.proxyList.latencyResult(node.name);
+    if (latency == null) return card(node);
+    return ValueListenableBuilder<ProxyEntry?>(
+      valueListenable: latency,
+      builder: (context, result, _) =>
+          card(result ?? node, testing: result == null),
+    );
+  }
 
   Widget _toolbar(
     BuildContext context,
@@ -390,7 +440,7 @@ class _ProxyNoNodesCard extends StatelessWidget {
                   height: 30,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   onTap: () => controller.updateProfile(active.id),
-                  enabled: !controller.webReadOnly,
+                  enabled: controller.canUpdateProfile(active),
                 ),
                 const SizedBox(width: 8),
               ],

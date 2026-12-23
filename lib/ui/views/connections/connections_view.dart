@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../models/models.dart';
-import '../../theme/cx_theme.dart';
-import '../../utils/format.dart';
-import '../widgets/common.dart';
-import '../widgets/feed_toolbar.dart';
-import '../app_scope.dart';
+import '../../../models/models.dart';
+import '../../../theme/cx_theme.dart';
+import '../../../utils/format.dart';
+import '../../app_scope.dart';
+import '../../widgets/common.dart';
+import '../../widgets/feed_toolbar.dart';
 
 class ConnectionsView extends StatelessWidget {
   static const _mobilePadding = EdgeInsets.fromLTRB(16, 4, 16, 8);

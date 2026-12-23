@@ -21,10 +21,10 @@ import 'package:clashx/state/features/settings_store.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/shells/web_shell.dart';
-import 'package:clashx/ui/views/logs_view.dart';
-import 'package:clashx/ui/views/control_view.dart';
+import 'package:clashx/ui/views/logs/logs_view.dart';
+import 'package:clashx/ui/views/control/control_view.dart';
 import 'package:clashx/ui/views/profiles/profile_dialog.dart';
-import 'package:clashx/ui/views/proxies_view.dart';
+import 'package:clashx/ui/views/proxies/proxies_view.dart';
 import 'package:clashx/ui/widgets/buttons.dart';
 import 'package:clashx/utils/profile_yaml.dart';
 import 'package:flutter/material.dart'
@@ -477,6 +477,31 @@ void main() {
     );
   }
 
+  for (final quit in [false, true]) {
+    test('dispose during ${quit ? 'shutdown' : 'stop'} is safe', () async {
+      final c = AppController(
+        target: CoreTarget.desktop,
+        storage: MemoryStore(),
+      );
+      final stopping = quit ? c.shutdown() : c.stopLocal();
+      c.dispose();
+      await stopping;
+    });
+  }
+
+  testWidgets('a late profile publication can finish after disposal', (
+    tester,
+  ) async {
+    final storage = _Storage()..writing = Completer();
+    final c = AppController(target: CoreTarget.desktop, storage: storage);
+    final save = c.addLocalProfile(name: 'Local', content: 'rules: []');
+    await tester.pump();
+    c.dispose();
+    storage.writing!.complete();
+    await save;
+    expect(storage.profileSnapshot, contains('Local'));
+  });
+
   testWidgets('a late startup cannot reopen a closed lifecycle', (
     tester,
   ) async {
@@ -827,6 +852,17 @@ void main() {
     expect(h.core.running, isTrue);
     expect(h.store.value.proxyEnabled, isFalse);
     expect(h.writes, hasLength(2));
+    await h.core.shutdown();
+  });
+
+  testWidgets('queued power commands keep their original direction', (
+    tester,
+  ) async {
+    final h = _Harness(CoreTarget.desktop, [_Session()]);
+    await h.core.start();
+    await Future.wait([h.core.setSystemProxy(true), h.core.toggleMaster()]);
+    expect(h.core.systemProxyActive, isTrue);
+    expect(h.writes.map((w) => w.enabled), [true]);
     await h.core.shutdown();
   });
 
@@ -2294,6 +2330,126 @@ void main() {
     });
   }
 
+  testWidgets('node, mode and profile writes share submission order', (
+    tester,
+  ) async {
+    final api = _ProxyApi()..pendingSelection = Completer();
+    final c = _webController(api);
+    await c.connectWeb();
+    await tester.pump();
+
+    final node = c.selectNode('Old');
+    final mode = c.setMode('global');
+    final profile = c.addLocalProfile(name: 'New', content: 'rules: []');
+    await tester.pump();
+    expect(api.selections, ['Old']);
+    expect(api.catalog.revision, '0');
+    expect(api.writes, isEmpty);
+    expect(c.currentGroup?.now, 'First');
+    expect(c.proxyList.pendingNode('Group'), 'Old');
+
+    api.pendingSelection!.complete();
+    await Future.wait([node, mode, profile]);
+    expect(api.writes.single.revision, '1');
+    expect(api.catalog.revision, '2');
+    expect(c.activeProfile.name, 'New');
+    await c.shutdown();
+  });
+
+  testWidgets('power is busy as soon as it queues behind a node change', (
+    tester,
+  ) async {
+    final api = _ProxyApi()..pendingSelection = Completer();
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([_Session(api: api)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+      writeProxy:
+          ({
+            required enable,
+            required host,
+            required port,
+            fast = false,
+          }) async {},
+    );
+    addTearDown(c.dispose);
+    await c.startLocal();
+    await tester.pump();
+    final selection = c.selectNode('Old');
+    await tester.pump();
+    final power = c.togglePower();
+    expect(c.masterBusy, isTrue);
+    expect(c.canTogglePower, isFalse);
+    expect(c.canSetTun, isFalse);
+    expect(c.canSetSystemProxy, isFalse);
+    expect(c.proxyMasterOn, isFalse);
+    api.pendingSelection!.complete();
+    await Future.wait([selection, power]);
+    expect(c.masterBusy, isFalse);
+    expect(c.proxyMasterOn, isTrue);
+    await c.shutdown();
+  });
+
+  testWidgets('stop retires a profile edit queued behind a node selection', (
+    tester,
+  ) async {
+    final api = _ProxyApi()..pendingSelection = Completer();
+    final storage = MemoryStore();
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([_Session(api: api), _Session()]),
+      storage: storage,
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    await c.startLocal();
+    await tester.pump();
+    final selection = c.selectNode('Old');
+    await tester.pump();
+    expect(api.selections, ['Old']);
+    final edit = expectLater(
+      c.addLocalProfile(name: 'Retired', content: 'rules: []'),
+      throwsA(isA<CoreException>()),
+    );
+    final stopped = c.stopLocal();
+    api.pendingSelection!.complete();
+    await Future.wait([selection, edit, stopped]);
+    expect(c.running, isFalse);
+    expect(storage.profileSnapshot, isNull);
+    expect(c.profiles, isEmpty);
+    await c.startLocal();
+    await c.addLocalProfile(name: 'Current', content: 'rules: []');
+    expect(c.profiles.single.name, 'Current');
+    await c.shutdown();
+  });
+
+  testWidgets('waking during a selection preserves its confirmation', (
+    tester,
+  ) async {
+    final api = _ProxyApi()..pendingSelection = Completer();
+    final c = _webController(api);
+    await c.connectWeb();
+    await tester.pump();
+    final selection = c.selectNode('Old');
+    await tester.pump();
+    expect(api.selections, ['Old']);
+    c.setForeground(false);
+    c.setForeground(true);
+    await tester.pump();
+    expect(c.proxyList.pendingNode('Group'), 'Old');
+    // The service committed just after the foreground refresh, then the
+    // response was lost. The refresh must not win over the confirmation.
+    api.proxies['Group']['now'] = 'Old';
+    api.pendingSelection!.completeError(ApiException.timeout());
+    await selection;
+    expect(c.proxyList.ready, isTrue);
+    expect(c.proxyList.pendingNode('Group'), isNull);
+    expect(c.currentGroup?.now, 'Old');
+    expect(api.selections, ['Old']);
+    await c.shutdown();
+  });
+
   testWidgets('Web selections keep the revision captured at click time', (
     tester,
   ) async {
@@ -2305,7 +2461,8 @@ void main() {
     final queued = c.selectNode('First');
     await tester.pump();
     expect(api.selectionRevisions, ['0']);
-    await c.setMode('global');
+    // Another browser can still change the revision while our queue waits.
+    await api.patchRuntime({'mode': 'global'}, revision: '0');
     expect(api.catalog.revision, '1');
     api.pendingSelection!.complete();
     await Future.wait([first, queued]);
@@ -2677,6 +2834,26 @@ void main() {
       await h.core.shutdown();
     });
   }
+
+  testWidgets('slow preferences release control but keep disk writes ordered', (
+    tester,
+  ) async {
+    final h = _Harness(CoreTarget.desktop, []);
+    final pending = h.storage.writing = Completer<void>();
+    final first = h.core.setMode('global');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    await first;
+    expect(h.errors.single, contains('超时'));
+    h.storage.writing = null;
+    final second = h.core.setMode('rule');
+    await tester.pump();
+    expect(h.store.value.mode, 'rule');
+    expect(h.storage.settingsSnapshot, isNull);
+    pending.complete();
+    await second;
+    expect(jsonDecode(h.storage.settingsSnapshot!)['mode'], 'rule');
+  });
 
   testWidgets('stop invalidates a retry even behind a slow settings write', (
     tester,
@@ -3550,13 +3727,13 @@ void main() {
           if (initial) {
             unawaited(c.togglePower());
           } else {
-            await c.togglePerApp('a');
+            await c.perApp.toggle('a');
           }
           await tester.pump(const Duration(milliseconds: 460));
           expect(appliedPackages, [
             ['a'],
           ]);
-          await c.togglePerApp('b');
+          await c.perApp.toggle('b');
           establishing!.complete();
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 500));

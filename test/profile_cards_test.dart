@@ -1,7 +1,7 @@
 import 'package:clashx/models/models.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/views/profiles/profile_cards.dart';
-import 'package:clashx/ui/widgets/proxy_node_card.dart';
+import 'package:clashx/ui/views/proxies/proxy_node_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

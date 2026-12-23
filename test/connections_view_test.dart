@@ -4,7 +4,7 @@ import 'package:clashx/models/models.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/features/connection_feed.dart';
 import 'package:clashx/theme/cx_theme.dart';
-import 'package:clashx/ui/views/connections_view.dart';
+import 'package:clashx/ui/views/connections/connections_view.dart';
 import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/widgets/common.dart';
 import 'package:flutter/material.dart';

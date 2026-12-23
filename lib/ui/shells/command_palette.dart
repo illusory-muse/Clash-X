@@ -4,11 +4,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../models/models.dart' show Profile, routingModes;
 import '../../state/app_controller.dart';
 import '../../theme/cx_theme.dart';
+import '../views/profiles/add_profile_modal.dart';
+import '../views/profiles/edit_profile_modal.dart';
 import '../views/profiles/profile_editor_dismissal.dart';
-import '../views/profiles_view.dart'
-    show showAddProfileModal, showEditProfileModal;
-import 'buttons.dart';
-import 'navigation.dart';
+import '../widgets/buttons.dart';
+import '../widgets/navigation.dart';
 
 class _PaletteCommand {
   _PaletteCommand(this.label, this.tag, this.run);
@@ -70,50 +70,38 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     final profile = _profile;
     bool currentProfile() =>
         c.supportsProfiles && _sameProfile(c.activeProfileOrNull);
-    final list = <_PaletteCommand>[];
-
-    if (!c.isWeb && !c.masterBusy && !c.proxyRestoreRequired) {
-      final action = c.powerAction;
-      list.add(
-        _PaletteCommand(action, '核心', () {
-          if (action == c.powerAction) c.togglePower();
+    // Capture the action shown on screen, including its direction. A state
+    // change while the route closes must never reverse the requested switch.
+    final power = c.powerAction;
+    final enableTun = !c.tunActive;
+    final enableProxy = !c.systemProxyActive;
+    return [
+      if (c.canTogglePower)
+        _PaletteCommand(power, '核心', () {
+          if (power == c.powerAction) c.togglePower();
         }),
-      );
-    }
-    if (c.recoveryNotice case final notice?) {
-      list.add(_PaletteCommand(notice.action, '核心', notice.retry));
-    }
-    if (!c.routingReadOnly && c.supportsTun) {
-      list.add(
+      if (c.recoveryNotice case final notice?)
+        _PaletteCommand(notice.action, '核心', notice.retry),
+      if (c.canSetTun)
         _PaletteCommand(
-          '${c.tunActive ? '关闭' : '开启'} 虚拟网卡 (TUN)',
+          '${enableTun ? '开启' : '关闭'} 虚拟网卡 (TUN)',
           '核心',
-          () => c.setTun(!c.tunActive),
+          () => c.setTun(enableTun),
         ),
-      );
-    }
-    if (c.supportsSystemProxy && !c.masterBusy && !c.proxyRestoreRequired) {
-      list.add(
+      if (c.canSetSystemProxy)
         _PaletteCommand(
-          '${c.systemProxyActive ? '关闭' : '开启'} 系统代理',
+          '${enableProxy ? '开启' : '关闭'} 系统代理',
           '核心',
-          () => c.setSystemProxy(!c.systemProxyActive),
+          () => c.setSystemProxy(enableProxy),
         ),
-      );
-    }
-    if (!c.routingReadOnly) {
-      for (final mode in routingModes.entries) {
-        list.add(
+      if (c.canSetMode)
+        for (final mode in routingModes.entries)
           _PaletteCommand(
             '切换为${mode.value}模式',
             '模式',
             () => c.setMode(mode.key),
           ),
-        );
-      }
-      list.add(_PaletteCommand('检查出口 IP', '核心', () => c.checkExitIp()));
-    }
-    list.addAll([
+      if (c.canCheckExit) _PaletteCommand('检查出口 IP', '核心', c.checkExitIp),
       if (profile != null) ...[
         _PaletteCommand(
           '编辑配置',
@@ -131,7 +119,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
             afterClose: () => c.previewProfile(profile.id),
           ),
         ),
-        if (profile.isSubscription && !c.webReadOnly)
+        if (c.canUpdateProfile(profile))
           _PaletteCommand('更新当前订阅', '配置', () => c.updateProfile(profile.id)),
       ],
       _PaletteCommand('添加订阅...', '配置', () => showAddProfileModal(host, c)),
@@ -144,8 +132,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
           '应用',
           () => const DesktopWindowRequest.quit().dispatch(host),
         ),
-    ]);
-    return list;
+    ];
   }
 
   List<_PaletteCommand> _filtered() {
@@ -184,7 +171,6 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final results = _filtered();
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -242,23 +228,30 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
         Divider(height: 1, thickness: 1, color: cx.borderSoft),
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 312),
-          child: results.isEmpty
-              ? Padding(
+          child: ListenableBuilder(
+            listenable: widget.controller,
+            builder: (context, _) {
+              final results = _filtered();
+              if (results.isEmpty) {
+                return Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
                     '无匹配命令',
                     style: context.text(size: 12, color: cx.text3),
                   ),
-                )
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.all(6),
-                  child: Column(
-                    children: [
-                      for (final cmd in results)
-                        _PaletteRow(command: cmd, onTap: () => _execute(cmd)),
-                    ],
-                  ),
+                );
+              }
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  children: [
+                    for (final cmd in results)
+                      _PaletteRow(command: cmd, onTap: () => _execute(cmd)),
+                  ],
                 ),
+              );
+            },
+          ),
         ),
       ],
     );

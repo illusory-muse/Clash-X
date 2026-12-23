@@ -3,9 +3,10 @@ import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/app_scope.dart';
-import 'package:clashx/ui/views/proxies_view.dart';
+import 'package:clashx/ui/views/proxies/proxies_view.dart';
+import 'package:clashx/ui/views/proxies/proxy_node_card.dart';
+import 'package:clashx/ui/widgets/action_fab.dart';
 import 'package:clashx/ui/widgets/common.dart';
-import 'package:clashx/ui/widgets/proxy_node_card.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ Future<void> _mount(
   WidgetTester tester, {
   required bool mobile,
   bool webWithoutProfiles = false,
+  String groupType = 'Selector',
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = mobile
@@ -46,7 +48,7 @@ Future<void> _mount(
     ..proxyGroups = [
       ProxyGroup(
         name: '自动选择',
-        type: 'Selector',
+        type: groupType,
         now: nodes.first.name,
         nodes: nodes,
       ),
@@ -95,6 +97,48 @@ void main() {
     expect(find.text('自动选择'), findsOneWidget);
     expect(find.text('香港线路 0').hitTestable(), findsOneWidget);
     expect(find.text('添加配置'), findsNothing);
+  });
+
+  testWidgets('a retained list explains why nodes are read-only', (
+    tester,
+  ) async {
+    await _mount(tester, mobile: false);
+    expect(find.text('内核暂不可用，当前节点仅供查看'), findsOneWidget);
+    for (final card in tester.widgetList<ProxyNodeCard>(
+      find.byType(ProxyNodeCard),
+    )) {
+      expect(card.onTap, isNull);
+    }
+    expect(tester.widget<ActionFab>(find.byType(ActionFab)).onTap, isNull);
+  });
+
+  testWidgets('automatic groups explain selection before a tap', (
+    tester,
+  ) async {
+    await _mount(tester, mobile: true, groupType: 'URLTest');
+    expect(find.text('自动测速分组由内核管理，无法手动切换'), findsOneWidget);
+    final target = find.byKey(const ValueKey('香港线路 1'));
+    expect(tester.widget<ProxyNodeCard>(target).onTap, isNull);
+    final semantics = find
+        .descendant(of: target, matching: find.byType(Semantics))
+        .first;
+    expect(tester.widget<Semantics>(semantics).properties.enabled, isFalse);
+  });
+
+  testWidgets('filtering and sorting do not notify the application shell', (
+    tester,
+  ) async {
+    await _mount(tester, mobile: false);
+    final controller = AppScope.read(tester.element(find.byType(ProxiesView)));
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+    await tester.enterText(find.byType(TextField), 'VLESS');
+    await tester.pumpAndSettle();
+    expect(find.byType(ProxyNodeCard), findsOneWidget);
+    await tester.tap(find.byTooltip('按延迟排序'));
+    await tester.pumpAndSettle();
+    expect(controller.proxySortLatency, isTrue);
+    expect(notifications, 0);
   });
 
   testWidgets('mobile tabs show only group names, selected or not', (
@@ -251,6 +295,7 @@ void main() {
           required bool testing,
           int? delay,
           bool unifiedDelay = false,
+          bool switching = false,
         }) {
           return MaterialApp(
             theme: buildCxTheme(dark: false).copyWith(
@@ -264,6 +309,7 @@ void main() {
                     node: delay == null ? node : node.withDelay(delay),
                     mobile: mobile,
                     selected: false,
+                    switching: switching,
                     testing: testing,
                     unifiedDelay: unifiedDelay,
                     onTap: () => cardTaps++,
@@ -300,7 +346,15 @@ void main() {
         expect(cardTaps, 1);
         expect(find.byType(CircularProgressIndicator), findsNothing);
 
+        await tester.pumpWidget(card(testing: true, switching: true));
+        expect(find.text('切换中'), findsOneWidget);
+        expect(
+          tester.widget<GlassCard>(find.byType(GlassCard)).active,
+          isFalse,
+        );
+
         await tester.pumpWidget(card(testing: true));
+        expect(find.text('切换中'), findsNothing);
         expect(find.byIcon(LucideIcons.activity), findsNothing);
         expect(find.byIcon(LucideIcons.zap), findsNothing);
         expect(find.byType(CircularProgressIndicator), findsOneWidget);

@@ -1,4 +1,4 @@
-part of '../control_view.dart';
+part of 'control_view.dart';
 
 class _BottomStrip extends StatelessWidget {
   const _BottomStrip();
@@ -264,7 +264,7 @@ class _ExitIpCard extends StatelessWidget {
     return GlassCard(
       padding: const EdgeInsets.all(14),
       hoverable: true,
-      onTap: c.canCheckExit ? () => c.checkExitIp() : null,
+      onTap: c.canCheckExit ? c.checkExitIp : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,

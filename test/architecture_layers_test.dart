@@ -13,7 +13,9 @@ void _expectNoImport(String dir, List<String> forbidden) {
   for (final file in _dartFiles(dir)) {
     for (final line in file.readAsLinesSync()) {
       final trimmed = line.trim();
-      if (!trimmed.startsWith('import ')) continue;
+      if (!trimmed.startsWith('import ') && !trimmed.startsWith('export ')) {
+        continue;
+      }
       for (final pattern in forbidden) {
         if (trimmed.contains(pattern)) {
           violations.add('${file.path}: $trimmed');
@@ -25,6 +27,11 @@ void _expectNoImport(String dir, List<String> forbidden) {
 }
 
 void main() {
+  test('shared widgets and views stay independent of their hosts', () {
+    _expectNoImport('lib/ui/widgets', ['/views/', '/shells/']);
+    _expectNoImport('lib/ui/views', ['/shells/']);
+  });
+
   test(
     'UI layer only depends on state/models/theme/widgets, not infrastructure',
     () {
@@ -36,7 +43,7 @@ void main() {
     'application state never reaches into UI or platform plugins directly',
     () {
       _expectNoImport('lib/state', [
-        '../ui/',
+        '/ui/',
         'package:file_picker',
         'package:shared_preferences',
       ]);

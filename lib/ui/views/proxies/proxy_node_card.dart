@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../models/models.dart';
-import '../../theme/cx_theme.dart';
-import '../../utils/format.dart';
-import 'common.dart';
+import '../../../models/models.dart';
+import '../../../theme/cx_theme.dart';
+import '../../../utils/format.dart';
+import '../../widgets/common.dart';
 
 class ProxyNodeCard extends StatelessWidget {
   const ProxyNodeCard({
@@ -14,12 +14,14 @@ class ProxyNodeCard extends StatelessWidget {
     required this.selected,
     required this.testing,
     required this.onTap,
+    this.switching = false,
     this.unifiedDelay = false,
   });
 
   final ProxyEntry node;
   final bool mobile;
   final bool selected;
+  final bool switching;
   final bool testing;
   final VoidCallback? onTap;
   final bool unifiedDelay;
@@ -45,7 +47,15 @@ class ProxyNodeCard extends StatelessWidget {
       style: context.text(size: 11, height: 1.5, color: cx.text3),
     );
     final Widget status;
-    if (testing) {
+    if (switching) {
+      status = Semantics(
+        liveRegion: true,
+        child: Text(
+          '切换中',
+          style: context.text(size: 12, height: 1.4, color: cx.accent),
+        ),
+      );
+    } else if (testing) {
       status = SizedBox.square(
         dimension: 14,
         child: CircularProgressIndicator(

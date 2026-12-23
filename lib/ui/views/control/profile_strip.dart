@@ -1,4 +1,4 @@
-part of '../control_view.dart';
+part of 'control_view.dart';
 
 class _ProfileStrip extends StatelessWidget {
   const _ProfileStrip({required this.isMobile});
@@ -53,7 +53,7 @@ class _ProfileStrip extends StatelessWidget {
       );
     }
     final summary = c.profileNodeSummary(p);
-    final updating = c.updatingProfiles.contains(p.id);
+    final onUpdate = c.canUpdateProfile(p) ? () => c.updateProfile(p.id) : null;
     final subtitle = formatProfileSummary(
       summary.nodes,
       p.updatedAt,
@@ -110,13 +110,11 @@ class _ProfileStrip extends StatelessWidget {
               radius: 999,
               bg: cx.glassSubtle,
               tooltip: '更新订阅',
-              onTap: updating || c.webReadOnly
-                  ? null
-                  : () => c.updateProfile(p.id),
+              onTap: onUpdate,
             )
           else if (p.isSubscription)
             SoftButton(
-              label: updating ? '更新中' : '更新',
+              label: c.updatingProfiles.contains(p.id) ? '更新中' : '更新',
               icon: LucideIcons.refreshCw,
               bg: cx.glassSubtle,
               border: false,
@@ -125,9 +123,7 @@ class _ProfileStrip extends StatelessWidget {
               iconGap: 4,
               textWeight: FontWeight.w400,
               textHeight: 16 / 12,
-              onTap: updating || c.webReadOnly
-                  ? null
-                  : () => c.updateProfile(p.id),
+              onTap: onUpdate,
             ),
         ],
       ),

@@ -4,7 +4,7 @@ import 'package:clashx/state/features/log_store.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/shells/mobile_shell.dart';
 import 'package:clashx/ui/app_scope.dart';
-import 'package:clashx/ui/views/logs_view.dart';
+import 'package:clashx/ui/views/logs/logs_view.dart';
 import 'package:clashx/ui/widgets/common.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';

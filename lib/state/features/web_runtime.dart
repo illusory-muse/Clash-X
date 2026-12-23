@@ -161,7 +161,7 @@ class WebRuntime {
   Future<T> _edit<T>(
     int epoch,
     Future<T> Function(MihomoApi api) update, {
-    bool holdsProfileLock = false,
+    bool fromProfileCommit = false,
   }) async {
     _Read? retired;
     try {
@@ -177,13 +177,16 @@ class WebRuntime {
           final code = error.statusCode;
           if (code == 401) {
             _core.authenticationExpired();
-          } else if (code == 409 || code == null || code >= 500) {
+          } else if (code == null ||
+              code == 408 ||
+              code == 409 ||
+              code >= 500) {
             // Block the next queued write before releasing the lifecycle lock.
             _failed();
           }
           rethrow;
         }
-      });
+      }, fromProfileCommit: fromProfileCommit);
     } on ApiException catch (error) {
       if (error.statusCode == 409 && _attached(epoch)) {
         // The outstanding poll may predate the conflict. Its response is
@@ -192,7 +195,7 @@ class WebRuntime {
         if (pending == null) {
           // ProfileLibrary serializes commits and installation of a remote
           // result on the same queue. Release that queue before waiting.
-          if (holdsProfileLock) {
+          if (fromProfileCommit) {
             unawaited(sync());
           } else {
             await sync();
@@ -245,7 +248,7 @@ class WebRuntime {
       if (!_attached(epoch)) throw CoreStopped('服务未连接，配置未保存');
       _accept(live);
       return api.putProfile(change, payload());
-    }, holdsProfileLock: true);
+    }, fromProfileCommit: true);
     if (!_attached(epoch)) throw CoreException('服务已重连，请确认当前配置');
     return revision;
   }

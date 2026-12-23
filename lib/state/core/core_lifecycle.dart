@@ -77,7 +77,7 @@ class CoreLifecycle {
   final CoreLauncher _launcher;
   late final DesktopProxy _desktop;
   final _supervisor = CoreSupervisor();
-  final _operations = CoreOperationQueue();
+  final operations = CoreOperationQueue();
   late final _recovery = RecoveryPolicy(target);
   Future<void>? _shutdown;
   Completer<void>? _profileChange;
@@ -141,10 +141,10 @@ class CoreLifecycle {
 
   Future<void> _serialize(Future<void> Function() action) {
     if (_exiting) return Future.value();
-    final epoch = _operations.epoch;
-    return _operations.run(() async {
+    final epoch = operations.epoch;
+    return operations.run(() async {
       if (!_exiting &&
-          epoch == _operations.epoch &&
+          epoch == operations.epoch &&
           !cleanupPending &&
           !_reloadRequired) {
         await action();
@@ -177,8 +177,8 @@ class CoreLifecycle {
 
   Future<void> start() {
     if (_exiting) return Future.value();
-    _operations.requestStart();
-    return _operations.start(_operations.epoch, () async {
+    operations.requestStart();
+    return operations.start(operations.epoch, () async {
       if (running) return;
       _recovery.requestStart();
       await _start();
@@ -186,15 +186,15 @@ class CoreLifecycle {
   }
 
   void _scheduleRecovery() {
-    final epoch = _operations.epoch;
-    if (!_operations.accepts(epoch) || !_recovery.canRetry) return;
+    final epoch = operations.epoch;
+    if (!operations.accepts(epoch) || !_recovery.canRetry) return;
     _supervisor.retry(() => _retry(epoch));
   }
 
   void _retry(int epoch) {
     final generation = _supervisor.generation;
     unawaited(
-      _operations.start(epoch, () async {
+      operations.start(epoch, () async {
         if (generation == _supervisor.generation && _recovery.canRetry) {
           await _start();
         }
@@ -203,7 +203,7 @@ class CoreLifecycle {
   }
 
   void _cancelRecovery() {
-    _operations.requestStop();
+    operations.requestStop();
     _recovery.stop();
     _supervisor.cancel();
   }
@@ -224,7 +224,7 @@ class CoreLifecycle {
         // Retire the in-flight probe and its failure count as well as the timer.
         _supervisor.cancel();
       } else if (phase == CorePhase.waitingForRetry) {
-        _retry(_operations.epoch);
+        _retry(operations.epoch);
       } else if (phase == CorePhase.running && !needsLogin) {
         _watch();
         _supervisor.probe();
@@ -237,7 +237,7 @@ class CoreLifecycle {
     }
     if (_recovery.waitingForService) {
       unawaited(
-        _operations.start(_operations.epoch, () async {
+        operations.start(operations.epoch, () async {
           if (_recovery.waitingForService) await _start();
         }),
       );
@@ -261,9 +261,9 @@ class CoreLifecycle {
   }
 
   Future<void> _start({bool enableVpn = false}) async {
-    final epoch = _operations.epoch;
+    final epoch = operations.epoch;
     if (_exitCheck case final check?) await check.future;
-    if (running || _exiting || !_operations.accepts(epoch)) return;
+    if (running || _exiting || !operations.accepts(epoch)) return;
     _supervisor.cancel();
     _error = null;
     if (webPaused) {
@@ -272,7 +272,7 @@ class CoreLifecycle {
     }
     try {
       if (_session != null) await _closeSession();
-      if (_exiting || !_operations.accepts(epoch)) return;
+      if (_exiting || !operations.accepts(epoch)) return;
       _transition(CorePhase.starting);
       if (_reloadRequired) {
         // A failed publication may already be durable. Only a fresh disk read
@@ -280,7 +280,7 @@ class CoreLifecycle {
         final reload = reloadProfiles;
         if (reload == null) throw ProfilePublicationUncertain();
         await reload();
-        if (_exiting || !_operations.accepts(epoch)) return;
+        if (_exiting || !operations.accepts(epoch)) return;
         _reloadRequired = false;
       }
       await _openWithFallback(epoch);
@@ -289,10 +289,10 @@ class CoreLifecycle {
       if (target == CoreTarget.android && error is CoreStopped) {
         _recovery.lostService();
       }
-      if (!_exiting && _operations.accepts(epoch)) _failed(error, launch: true);
+      if (!_exiting && operations.accepts(epoch)) _failed(error, launch: true);
       return;
     }
-    if (_exiting || !_operations.accepts(epoch)) return;
+    if (_exiting || !operations.accepts(epoch)) return;
     _recovery.connected();
     if (target == CoreTarget.android) {
       final android = _session! as AndroidCoreSession;
@@ -318,7 +318,7 @@ class CoreLifecycle {
         if (!_exiting) _onError(errorText(error));
       }
     }
-    if (!_exiting && _operations.accepts(epoch)) _ready();
+    if (!_exiting && operations.accepts(epoch)) _ready();
   }
 
   Future<void> _openWithFallback(int epoch) async {
@@ -330,7 +330,7 @@ class CoreLifecycle {
       await _open(elevated, epoch);
     } catch (error) {
       if (!elevated ||
-          !_operations.accepts(epoch) ||
+          !operations.accepts(epoch) ||
           _session != null ||
           error is FormatException) {
         rethrow;
@@ -345,9 +345,9 @@ class CoreLifecycle {
         _settings.proxyEnabled = true;
         rethrow;
       }
-      if (!_operations.accepts(epoch) || _exiting) return;
+      if (!operations.accepts(epoch) || _exiting) return;
       await _savePreference();
-      if (!_exiting && _operations.accepts(epoch)) {
+      if (!_exiting && operations.accepts(epoch)) {
         _onError('${errorText(error)}，已以普通模式启动（未启用 TUN）');
       }
     }
@@ -360,7 +360,7 @@ class CoreLifecycle {
       profile: _profile(),
       elevated: elevated,
     );
-    if (!_operations.accepts(epoch)) {
+    if (!operations.accepts(epoch)) {
       session.detach();
       return;
     }
@@ -374,7 +374,7 @@ class CoreLifecycle {
       final status = await session.start(() {
         _reportLoss(session, CoreStopped('内核意外退出，正在自动重启…'));
       });
-      if (!_operations.accepts(epoch)) return;
+      if (!operations.accepts(epoch)) return;
       if (session is WebCoreSession) onWebProfiles(session.catalog);
       final port = status.mixedPort;
       if (port != null &&
@@ -458,7 +458,7 @@ class CoreLifecycle {
         if (!identical(_session, source) || !running) return;
         if (watch != null && watch != _supervisor.generation) return;
         if (error is RuntimeUncertain) {
-          _operations.retireSession(_operations.epoch);
+          operations.retireSession(operations.epoch);
         }
         await _disconnect(error, detected: detected);
       }),
@@ -533,7 +533,7 @@ class CoreLifecycle {
   Future<void> stop() {
     if (_exiting) return Future.value();
     _cancelRecovery();
-    return _operations.run(() async {
+    return operations.run(() async {
       if (!_exiting) await _stop();
     });
   }
@@ -550,7 +550,7 @@ class CoreLifecycle {
         _error = errorText(error);
         _onError(_error!);
         if (running && _session != null) {
-          _operations.requestStart();
+          operations.requestStart();
           _ready();
         } else {
           _transition(
@@ -583,12 +583,20 @@ class CoreLifecycle {
   bool _allowsSystemProxy(Profile? profile) =>
       const {'127.0.0.1', '0.0.0.0'}.contains(runtimeBindHost(profile));
 
-  Future<void> toggleMaster() => _serialize(() async {
-    _operations.requestStart();
+  bool get _masterRequested =>
+      target == CoreTarget.android ? vpnActive : desktopMasterRequested;
+
+  // Capture the direction at submission. The VPN or desktop lease can
+  // change while an earlier command is still using the writer.
+  Future<void> toggleMaster() => _setMaster(!_masterRequested);
+
+  Future<void> _setMaster(bool enable) => _serialize(() async {
+    if (_masterRequested == enable) return;
+    operations.requestStart();
     switch (target) {
       case CoreTarget.android:
         if (running) {
-          await _switchVpn(!vpnActive);
+          await _switchVpn(enable);
         } else {
           await _start(enableVpn: true);
         }
@@ -597,7 +605,6 @@ class CoreLifecycle {
           _onError('请先还原系统代理');
           return;
         }
-        final enable = !desktopMasterRequested;
         if (enable &&
             (_settings.resumeSystemProxyEnabled ||
                 !_settings.resumeTunEnabled) &&
@@ -645,7 +652,7 @@ class CoreLifecycle {
     if (!restart && _settings.tunEnabled == enabled && (running || !enabled)) {
       return;
     }
-    _operations.requestStart();
+    operations.requestStart();
     await _changeDesktop(() => _desktop.setTun(enabled), restart: restart);
   });
 
@@ -661,11 +668,14 @@ class CoreLifecycle {
     return session;
   }
 
-  Future<T> editWebRuntime<T>(Future<T> Function(MihomoApi api) update) {
+  Future<T> editWebRuntime<T>(
+    Future<T> Function(MihomoApi api) update, {
+    required bool fromProfileCommit,
+  }) {
     // An offline command must not wait behind a handshake and run on success.
     final session = _writableWebSession;
     if (session == null) return Future.error(CoreStopped('服务未连接，设置未保存'));
-    return _operations.run(() async {
+    Future<T> apply() async {
       if (!identical(_writableWebSession, session)) {
         throw CoreStopped('服务已断开，设置未保存');
       }
@@ -681,7 +691,10 @@ class CoreLifecycle {
           _ready();
         }
       }
-    });
+    }
+
+    // ProfileLibrary already holds the writer until its catalog is published.
+    return fromProfileCommit ? apply() : operations.run(apply);
   }
 
   Future<void> _changeDesktop(
@@ -762,7 +775,7 @@ class CoreLifecycle {
       if (_exiting) return;
       // Schedule reattachment under the new generation, after retiring
       // commands submitted while the native result was still ambiguous.
-      if (commandEpoch != null) _operations.retireSession(commandEpoch);
+      if (commandEpoch != null) operations.retireSession(commandEpoch);
       await _disconnect(
         recovery is AndroidSessionSuperseded ? recovery : error,
       );
@@ -772,56 +785,65 @@ class CoreLifecycle {
   }
 
   Future<void> applyProfile(Profile? active, ProfileTransaction transaction) {
-    final epoch = _operations.epoch;
+    final epoch = operations.epoch;
     if (_exiting) return Future.error(CoreStopped('内核正在关闭，配置未保存'));
-    return _operations.run(() async {
-      if (_exiting ||
-          phase == CorePhase.cleanupPending ||
-          epoch != _operations.epoch) {
-        throw CoreStopped('内核正在关闭，配置未保存');
-      }
-      if (_reloadRequired) throw ProfilePublicationUncertain();
-      if (target == CoreTarget.desktop &&
-          (systemProxyMayBeActive || _settings.systemProxyEnabled) &&
-          !_allowsSystemProxy(active)) {
-        throw CoreException(_unreachableProxy);
-      }
-      if (target == CoreTarget.web) {
-        throw StateError('Web configuration belongs to the server');
-      }
-      if (target == CoreTarget.android && !running) {
-        await transaction.repairAndroidCatalog();
-        return;
-      }
-      final session = running ? _session! as LocalCoreSession : null;
-      _profileChange = Completer<void>();
-      try {
-        if (session != null) {
-          _supervisor.cancel();
-          _transition(CorePhase.reconfiguring);
-        }
-        await transaction.run(session, active);
-      } catch (error) {
-        if (!_exiting && session is AndroidCoreSession) {
-          await _recoverAndroid(session, error, commandEpoch: epoch);
-        } else if (!_exiting && error is RuntimeUncertain) {
-          if (error is ProfilePublicationUncertain) _reloadRequired = true;
-          _operations.retireSession(epoch);
-          await _disconnect(error);
-        }
-        rethrow;
-      } finally {
-        _profileChange!.complete();
-        _profileChange = null;
-        if (!_exiting && phase == CorePhase.reconfiguring) {
-          _ready(reconcileRules: true);
-        }
-      }
+    return operations.run(() async {
+      if (epoch != operations.epoch) throw CoreStopped('会话已更换，配置未保存');
+      await applyQueuedProfile(active, transaction);
     });
   }
 
+  /// The catalog transaction is already running in [operations]. Never queue
+  /// a second write behind the one waiting for this result.
+  Future<void> applyQueuedProfile(
+    Profile? active,
+    ProfileTransaction transaction,
+  ) async {
+    final epoch = operations.epoch;
+    if (_exiting || phase == CorePhase.cleanupPending) {
+      throw CoreStopped('内核正在关闭，配置未保存');
+    }
+    if (_reloadRequired) throw ProfilePublicationUncertain();
+    if (target == CoreTarget.desktop &&
+        (systemProxyMayBeActive || _settings.systemProxyEnabled) &&
+        !_allowsSystemProxy(active)) {
+      throw CoreException(_unreachableProxy);
+    }
+    if (target == CoreTarget.web) {
+      throw StateError('Web configuration belongs to the server');
+    }
+    if (target == CoreTarget.android && !running) {
+      await transaction.repairAndroidCatalog();
+      return;
+    }
+    final session = running ? _session! as LocalCoreSession : null;
+    _profileChange = Completer<void>();
+    try {
+      if (session != null) {
+        _supervisor.cancel();
+        _transition(CorePhase.reconfiguring);
+      }
+      await transaction.run(session, active);
+    } catch (error) {
+      if (!_exiting && session is AndroidCoreSession) {
+        await _recoverAndroid(session, error, commandEpoch: epoch);
+      } else if (!_exiting && error is RuntimeUncertain) {
+        if (error is ProfilePublicationUncertain) _reloadRequired = true;
+        operations.retireSession(epoch);
+        await _disconnect(error);
+      }
+      rethrow;
+    } finally {
+      _profileChange!.complete();
+      _profileChange = null;
+      if (!_exiting && phase == CorePhase.reconfiguring) {
+        _ready(reconcileRules: true);
+      }
+    }
+  }
+
   Future<void> setMode(String mode) => _serialize(() async {
-    final epoch = _operations.epoch;
+    final epoch = operations.epoch;
     final session = _local;
     if (session != null) {
       // A snapshot taken between the native change and file publication may
@@ -833,7 +855,7 @@ class CoreLifecycle {
       } catch (error) {
         if (_exiting) return;
         if (error is AndroidSessionSuperseded || error is RuntimeUncertain) {
-          _operations.retireSession(epoch);
+          operations.retireSession(epoch);
           await _disconnect(error);
         } else if (session is AndroidCoreSession) {
           await _recoverAndroid(session, error, commandEpoch: epoch);
@@ -913,7 +935,7 @@ class CoreLifecycle {
             .restoreOnExit(fast: policy.fast)
             .timeout(policy.proxyTimeout);
       } catch (_) {
-        _operations.requestStart();
+        operations.requestStart();
         if (_status != null && session != null && !session.closed) {
           _ready();
         } else {

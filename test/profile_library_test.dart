@@ -7,6 +7,7 @@ import 'package:clashx/models/profile_catalog.dart';
 import 'package:clashx/services/key_value_store.dart';
 import 'package:clashx/services/platform_adapter.dart';
 import 'package:clashx/services/subscription.dart';
+import 'package:clashx/state/core/operation_queue.dart';
 import 'package:clashx/state/features/profile_library.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -59,7 +60,11 @@ void main() {
 
   late int notifications;
 
-  ProfileLibrary native(KeyValueStore store) => ProfileLibrary(
+  ProfileLibrary native(
+    KeyValueStore store, {
+    CoreOperationQueue? operations,
+  }) => ProfileLibrary(
+    operations: operations,
     storage: store,
     onChanged: () => notifications++,
     onToast: errors.add,
@@ -921,6 +926,22 @@ void main() {
       expect(web.updatingProfiles, isEmpty);
     },
   );
+
+  test('a stop during a batch releases all reserved subscriptions', () async {
+    final operations = CoreOperationQueue();
+    library = native(storage, operations: operations)..load();
+    final pending = Completer<String>();
+    fetch = (_) => pending.future;
+    final batch = library.updateAll();
+    expect(library.updatingProfiles, {'a', 'b'});
+    operations.requestStop();
+    pending.complete(_reject);
+    await batch;
+    expect(storage.writes, 0);
+    expect(library.updatingProfiles, isEmpty);
+    expect(await library.update('b'), isTrue);
+    expect(storage.writes, 1);
+  });
 
   test('an old subscription response cannot overwrite a new URL', () async {
     final pending = Completer<String>();

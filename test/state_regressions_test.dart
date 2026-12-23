@@ -38,9 +38,9 @@ void main() {
               perAppSelected: ['com.example.one'],
             );
       addTearDown(c.dispose);
-      await c.setPerAppMode('all');
+      await c.perApp.setMode('all');
       expect(c.settings.perAppSelected, ['com.example.one']);
-      await c.setPerAppMode('blacklist');
+      await c.perApp.setMode('blacklist');
       expect(c.settings.perAppSelected, isEmpty);
       expect(c.settings.perAppMode, 'blacklist');
       expect(c.settings.perAppProxy, isTrue);
