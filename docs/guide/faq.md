@@ -16,7 +16,7 @@
 从[项目发布页](https://github.com/myflv/Clash-X/releases)下载相同版本的 `SHA256SUMS.txt`，将本地文件的 SHA-256 与对应文件名那一行逐字比较。不一致时不要运行。下列命令中的文件名按实际下载内容替换：
 
 ```powershell
-Get-FileHash .\Clash-X-0.5.5-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\Clash-X-0.6.0-windows-amd64.zip -Algorithm SHA256
 ```
 
 ```bash
