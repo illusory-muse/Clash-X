@@ -13,6 +13,7 @@ proxy-groups:
   - {name: inherited, <<: *options}
   - {name: custom, empty-fallback: 'Node A'}
   - {name: explicit, empty-fallback: COMPATIBLE}
+  - {name: block, empty-fallback: REJECT}
   - {name: different-key, empty_fallback: DIRECT}
   - {name: invalid, empty-fallback: false}
 `))
@@ -20,12 +21,14 @@ proxy-groups:
 		t.Fatal(err)
 	}
 	// Leave an invalid value intact for Mihomo to reject during parsing.
-	want := []any{"REJECT", "REJECT", "REJECT", "REJECT", "DIRECT", "Node A", "COMPATIBLE", "REJECT", false}
+	want := []any{nil, nil, "", "  ", "DIRECT", "Node A", "COMPATIBLE", "REJECT", nil, false}
 	if len(raw.ProxyGroup) != len(want) {
 		t.Fatal(raw.ProxyGroup)
 	}
 	for i, group := range raw.ProxyGroup {
-		if group["empty-fallback"] != want[i] || group["Empty-Fallback"] != nil || group["EMPTY-FALLBACK"] != nil {
+		value, present := group["empty-fallback"]
+		wantField := group["name"] != "absent" && group["name"] != "different-key"
+		if present != wantField || value != want[i] || group["Empty-Fallback"] != nil || group["EMPTY-FALLBACK"] != nil {
 			t.Errorf("unexpected runtime group: %v", group)
 		}
 	}

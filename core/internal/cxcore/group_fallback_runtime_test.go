@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/metacubex/mihomo/constant"
 )
 
 func TestProxyGroupForwarding(t *testing.T) {
@@ -17,11 +20,12 @@ func TestProxyGroupForwarding(t *testing.T) {
 	for _, tc := range []struct {
 		name, provider, options, selected string
 	}{
-		{"missing", missing, "", "REJECT"},
+		{"missing", missing, "", "COMPATIBLE"},
+		{"explicit-reject", missing, ", empty-fallback: REJECT", "REJECT"},
 		{"explicit-direct", missing, ", empty-fallback: DIRECT", "DIRECT"},
 		{"provider-payload", missing + payload, "", "Available"},
 		{"healthy", "type: inline" + payload, "", "Available"},
-		{"filtered", "type: inline" + payload, ", filter: '^Other$'", "REJECT"},
+		{"filtered", "type: inline" + payload, ", filter: '^Other$'", "COMPATIBLE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			port, addr, secret := startControlTestCore(t, "")
@@ -65,5 +69,48 @@ rules: ['MATCH,Example']
 				t.Fatalf("request through %s failed: %v", tc.selected, err)
 			}
 		})
+	}
+}
+
+// The provider download itself matches Example. On first launch there is no
+// cached node to use for this request, so it needs Mihomo's native fallback.
+func TestMobileProviderColdStartThroughOwnGroup(t *testing.T) {
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "proxies: [{name: Downloaded, type: direct}]")
+	}))
+	t.Cleanup(feed.Close)
+	home := t.TempDir()
+	constant.SetHomeDir(home)
+	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
+	port := freePort(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	raw := fmt.Sprintf(`mixed-port: %d
+mode: rule
+proxy-providers: {feed: {type: http, url: %q}}
+proxy-groups: [{name: Example, type: select, use: [feed]}]
+rules: ['MATCH,Example']
+`, freePort(t, port), feed.URL)
+	cfg, err := ParseMobileConfig([]byte(subscriptionSnapshot+raw), addr, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyMobileConfig(cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(StopAll)
+	waitVersion(t, port, "test")
+	_, data := controlRequest(t, "GET", "http://"+addr+"/proxies", "test", nil)
+	var view struct {
+		Proxies map[string]struct {
+			Now, EmptyFallback string
+			All                []string
+		}
+	}
+	if err := json.Unmarshal(data, &view); err != nil {
+		t.Fatal(err)
+	}
+	group := view.Proxies["Example"]
+	if group.EmptyFallback != "COMPATIBLE" || group.Now != "Downloaded" || len(group.All) != 1 || group.All[0] != "Downloaded" {
+		t.Fatalf("cold start failed to load the provider: %+v", group)
 	}
 }

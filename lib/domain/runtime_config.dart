@@ -121,8 +121,8 @@ bool _safeProviderPath(Object? path) {
       parts.last.trim().toLowerCase() != 'runtime.yaml';
 }
 
-// Match the host's policy in previews and Android recovery files. Mihomo's
-// implicit COMPATIBLE endpoint would dial directly if a provider is empty.
+// Normalize only the spelling. A provider's first download may itself be
+// routed through its empty group, so leave the default to Mihomo.
 void _normalizeEmptyFallback(Object? groups) {
   if (groups is! List) return;
   const field = 'empty-fallback';
@@ -135,10 +135,6 @@ void _normalizeEmptyFallback(Object? groups) {
     }
     final key = keys.firstOrNull;
     if (key != null && key != field) group[field] = group.remove(key);
-    final value = group[field];
-    if (value == null || value is String && value.trim().isEmpty) {
-      group[field] = 'REJECT';
-    }
   }
 }
 

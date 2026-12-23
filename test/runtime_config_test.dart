@@ -14,50 +14,52 @@ Profile _profile(String yaml, {String url = ''}) => Profile(
 
 void main() {
   for (final url in ['', 'https://example.org/profile']) {
-    test(
-      'empty groups reject unless the profile explicitly requests a fallback: $url',
-      () {
-        const raw = '''
+    test('group fallbacks are left to the profile and Mihomo: $url', () {
+      const raw = '''
 proxy-groups:
   - {name: Implicit, type: select, use: [remote]}
   - {name: Blank, type: select, empty-fallback: ' '}
   - {name: Null, type: select, empty-fallback: null}
   - {name: Explicit, type: select, EMPTY-FALLBACK: DIRECT}
   - {name: Named, type: select, empty-fallback: Backup}
+  - {name: Block, type: select, empty-fallback: REJECT}
 rules: [MATCH]
 ''';
-        final profile = _profile(raw, url: url);
+      final profile = _profile(raw, url: url);
+      for (final android in [true, false]) {
         final rendered = buildRuntimeConfig(
           profile: profile,
           routing: AppSettings().routing,
-          isAndroid: false,
+          isAndroid: android,
         );
         final groups = tryParseYamlMap(rendered)!['proxy-groups'] as List;
+        expect(groups.first, isNot(contains('empty-fallback')));
         expect(groups.map((g) => g['empty-fallback']), [
-          'REJECT',
-          'REJECT',
-          'REJECT',
+          null,
+          ' ',
+          null,
           'DIRECT',
           'Backup',
+          'REJECT',
         ]);
         expect(groups[3], isNot(contains('EMPTY-FALLBACK')));
-        expect(profile.rawYaml, raw);
-        expect(
-          () => buildRuntimeConfig(
-            profile: _profile(
-              raw.replaceFirst(
-                "empty-fallback: ' '",
-                'empty-fallback: REJECT, Empty-Fallback: DIRECT',
-              ),
-              url: url,
+      }
+      expect(profile.rawYaml, raw);
+      expect(
+        () => buildRuntimeConfig(
+          profile: _profile(
+            raw.replaceFirst(
+              "empty-fallback: ' '",
+              'empty-fallback: REJECT, Empty-Fallback: DIRECT',
             ),
-            routing: AppSettings().routing,
-            isAndroid: true,
+            url: url,
           ),
-          throwsFormatException,
-        );
-      },
-    );
+          routing: AppSettings().routing,
+          isAndroid: true,
+        ),
+        throwsFormatException,
+      );
+    });
   }
 
   test('keeps the original routing rules and applies runtime settings', () {
