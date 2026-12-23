@@ -4,12 +4,14 @@
 
 Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接管浏览器所在电脑的流量。压缩包只包含一个 `clashx-web` 可执行文件。Mihomo、Flutter 页面、CanvasKit、图标、字体资源和许可声明都在程序内，不需要另装 Web 服务器，也不需要 `web/` 或 `start.sh`。中文界面的常用字形随程序提供。对于配置里少见的文字或表情符号，Flutter 仍可能尝试从外部加载补充字体。
 
+从 v0.6.3 起，首页「出口检测」按服务端实际的 TUN 状态选择路径。关闭 TUN 时，检测请求绕过 Mihomo 的代理端口。开启 TUN 时，请求交给 Mihomo，实际出口由当前模式和规则决定。使用 Docker 时，页面显示容器发起请求的出口，浏览器所在设备可能使用不同的出口。
+
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.6.2-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.6.3-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.6.2-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.6.3-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 
@@ -39,7 +41,7 @@ tar -xzf Clash-X-0.6.2-web-linux-amd64.tar.gz
 
 ## Docker
 
-可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.6.2`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
+可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.6.3`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
 
 **容器默认直接以 `root`（UID 0）运行。** 这样做是为了让 `cap_add: NET_ADMIN` 真正提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 创建虚拟网卡（TUN）。Docker 不会给这里的非 root 进程授予有效能力。仍不需要 `privileged: true`。将容器直接作为宿主机的代理/虚拟网卡来用、避免在宿主机安装客户端，正是这套配置的用途；`network_mode: host` 会让 TUN 的路由和 DNS 变更直接作用于宿主机，请确认服务器有可用的恢复方式。
 
@@ -48,7 +50,7 @@ tar -xzf Clash-X-0.6.2-web-linux-amd64.tar.gz
 ```yaml
 services:
   clash-x:
-    image: ghcr.io/myflv/clash-x:0.6.2
+    image: ghcr.io/myflv/clash-x:0.6.3
     restart: unless-stopped
     network_mode: host
     cap_add:
