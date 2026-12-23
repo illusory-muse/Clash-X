@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:clashx/models/models.dart';
 import 'package:clashx/utils/format.dart';
 import 'package:clashx/utils/profile_yaml.dart';
@@ -30,11 +28,9 @@ void main() {
       final read = Profile.recover(records);
       expect(read.damaged, true);
       expect(read.profiles.single.toJson(), original);
-      expect(Profile.decodeList(jsonEncode(records)).single.toJson(), original);
-      expect(Profile.decodeList('[]'), isEmpty);
-      for (final invalid in ['[null]', '', '{', '{}']) {
-        expect(() => Profile.decodeList(invalid), throwsFormatException);
-      }
+      expect(Profile.recover([]).profiles, isEmpty);
+      expect(() => Profile.recover({}), throwsFormatException);
+      expect(Profile.recover([null]).damaged, isTrue);
     },
   );
 

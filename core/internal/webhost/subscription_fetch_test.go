@@ -226,13 +226,13 @@ func TestSubscriptionFetchErrorsAndLimits(t *testing.T) {
 
 func TestStoredSubscriptionURLValidationDoesNotResolveHosts(t *testing.T) {
 	for _, u := range []string{"https://provider.example:8443/list?token=test", "https://[2606:4700:4700::1111]/list", "http://8.8.8.8/list"} {
-		if !validStoredSubscriptionURL(u, true) {
+		if !validStoredSubscriptionURL(u) {
 			t.Errorf("rejected a public URL: %s", u)
 		}
 	}
 	for _, u := range []string{"http://localhost/", "https://device.lan./", "https://127.0.0.1./", "http://127.1/list", "https://[::10.0.0.1]/", "https://[fe80::3%25eth0]/"} {
-		if validStoredSubscriptionURL(u, true) || !validStoredSubscriptionURL(u, false) {
-			t.Errorf("expected only an older catalog to retain %s", u)
+		if validStoredSubscriptionURL(u) {
+			t.Errorf("accepted a non-public URL: %s", u)
 		}
 	}
 }

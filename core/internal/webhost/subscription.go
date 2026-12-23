@@ -159,14 +159,9 @@ func parseSubscriptionURL(raw string) (*url.URL, error) {
 // Static ingress check only. Never resolve an inactive provider or make a
 // network request while holding the profile lock. Mihomo owns provider dials;
 // unlike subscriptionService, it does not pin DNS answers or redirect targets.
-func validStoredSubscriptionURL(raw string, checkHost bool) bool {
+func validStoredSubscriptionURL(raw string) bool {
 	u, err := parseSubscriptionURL(raw)
-	if err != nil || !checkHost {
-		// Existing profile metadata is inert. Do not make an older library
-		// unreadable merely because its subscription URL is no longer public.
-		return err == nil
-	}
-	if strings.HasSuffix(u.Host, ":") {
+	if err != nil || strings.HasSuffix(u.Host, ":") {
 		return false
 	}
 	host := strings.TrimSuffix(u.Hostname(), ".")

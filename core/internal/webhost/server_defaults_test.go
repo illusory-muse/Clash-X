@@ -19,8 +19,8 @@ func decodeTopLevel(t *testing.T, raw []byte) map[string]any {
 }
 
 func TestEnsureWebDefaultsEnablesOnlyTun(t *testing.T) {
-	legacy := []byte("mixed-port: 7890\nmode: rule\nrules:\n  - MATCH,DIRECT\n")
-	merged := decodeTopLevel(t, ensureWebDefaults(legacy))
+	raw := []byte("mixed-port: 7890\nmode: rule\nrules:\n  - MATCH,DIRECT\n")
+	merged := decodeTopLevel(t, ensureWebDefaults(raw))
 	tun, ok := merged["tun"].(map[string]any)
 	if !ok {
 		t.Fatalf("tun missing: %#v", merged)
@@ -89,12 +89,12 @@ func TestWebStartupConfigPrecedence(t *testing.T) {
 	if err := os.WriteFile(active, []byte("rules: []"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	check("", active)
-	check(initial, initial)
-	if err := os.Remove(active); err != nil {
+	check("", initial)
+	check(active, active)
+	if err := os.Remove(initial); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(initial, active); err != nil {
+	if err := os.Symlink(active, initial); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := startupConfigPath(home, ""); err == nil {

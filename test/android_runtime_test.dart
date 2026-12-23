@@ -119,7 +119,7 @@ void main() {
       expect(core.mixedPort, 33123);
       expect(core.vpnActive, isTrue);
       expect(
-        jsonDecode(storage.values['cx_settings_v1']!),
+        jsonDecode(storage.settingsSnapshot!),
         isNot(contains('mixedPort')),
       );
       expect(calls, ['getVpnState', 'getVpnState']);
@@ -428,10 +428,7 @@ void main() {
       expect(core.running, isTrue);
       expect(core.vpnActive, isFalse);
       expect(settings.proxyEnabled, isFalse);
-      expect(
-        jsonDecode(storage.values['cx_settings_v1']!)['proxyEnabled'],
-        isFalse,
-      );
+      expect(jsonDecode(storage.settingsSnapshot!)['proxyEnabled'], isFalse);
       core.dispose();
     },
   );

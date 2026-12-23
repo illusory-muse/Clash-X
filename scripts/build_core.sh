@@ -92,17 +92,12 @@ case "${1:-}" in
     go test -race -tags 'with_gvisor cmfa cx_runtime cx_android_dialer' ./internal/cxcore
     ;;
   android)
-    # Keep the three-ABI local developer build when no channel is given.
-    channel="${3-stable}"
-    if (( $# > 3 )) || [[ "$channel" != prerelease && "$channel" != stable ]]; then
-      echo 'Expected android [ndk-dir] [prerelease|stable]' >&2
+    if (( $# != 3 )) || [[ -z "$2" || ( "$3" != prerelease && "$3" != stable ) ]]; then
+      echo 'Expected android <ndk-dir> <prerelease|stable>' >&2
       exit 1
     fi
-    NDK_DIR="${2:-${ANDROID_NDK_HOME:-${ANDROID_NDK:-}}}"
-    SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
-    if [[ -z "$NDK_DIR" && -d "$SDK/ndk" ]]; then
-      NDK_DIR="$(ls -1d "$SDK"/ndk/* | sort -V | tail -1)"
-    fi
+    NDK_DIR="$2"
+    channel="$3"
     HOST_TAG=linux-x86_64
     if [[ "$(uname -s)" == Darwin ]]; then HOST_TAG=darwin-x86_64; fi
     TOOLCHAIN="${NDK_DIR}/toolchains/llvm/prebuilt/$HOST_TAG"
@@ -121,7 +116,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] | android [ndk-dir] [prerelease|stable] | test [go-test-flags] | test-android\n' "$0" >&2
+    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] | android <ndk-dir> <prerelease|stable> | test [go-test-flags] | test-android\n' "$0" >&2
     exit 1
     ;;
 esac

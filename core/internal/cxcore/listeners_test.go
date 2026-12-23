@@ -42,7 +42,7 @@ func TestMixedListenerConflictAndRecovery(t *testing.T) {
 					if !mobile {
 						return Start(data, ctrl, "test")
 					}
-					cfg, err := ParseMobileConfig(data, ctrl, "test", 0)
+					cfg, err := ParseMobileConfig(append([]byte(subscriptionSnapshot), data...), ctrl, "test", 0)
 					if err != nil {
 						t.Fatal(err)
 					}

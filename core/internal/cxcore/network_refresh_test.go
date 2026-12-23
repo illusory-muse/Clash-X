@@ -20,9 +20,9 @@ func TestNetworkChangeRunsHookAndPushesEvent(t *testing.T) {
 	constant.SetHomeDir(home)
 	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
 	mixedPort := freePort(t)
-	ctrlPort := freePort(t)
+	ctrlPort := freePort(t, mixedPort)
 	ctrlAddr := fmt.Sprintf("127.0.0.1:%d", ctrlPort)
-	data := []byte(fmt.Sprintf("mixed-port: %d\nallow-lan: false\nrules:\n  - MATCH,DIRECT\n", mixedPort))
+	data := []byte(subscriptionSnapshot + fmt.Sprintf("mixed-port: %d\nallow-lan: false\nrules:\n  - MATCH,DIRECT\n", mixedPort))
 	cfg, err := ParseMobileConfig(data, ctrlAddr, "test-secret", 0)
 	if err != nil {
 		t.Fatal(err)

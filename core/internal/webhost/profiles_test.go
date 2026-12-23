@@ -130,12 +130,12 @@ func newProfile(id string) profileJSON {
 func TestProfileLibraryLifecycle(t *testing.T) {
 	home := t.TempDir()
 	initial := filepath.Join(home, "config.yaml")
-	legacy := filepath.Join(home, activeConfigName)
+	unused := filepath.Join(home, "active.yaml")
 	file := filepath.Join(home, cxcore.ProfilesFile)
 	if err := os.WriteFile(initial, []byte(directYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(legacy, []byte(directYAML), 0o600); err != nil {
+	if err := os.WriteFile(unused, []byte(activeYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h := startProfiles(t, home, "")
@@ -146,6 +146,7 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 			t.Fatalf("running mode = %v, want %s", got, want)
 		}
 	}
+	mode("direct")
 	rev := "0"
 	put := func(active string, changes profileJSON) {
 		t.Helper()
@@ -170,9 +171,9 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("unsafe store: %v %v", info, err)
 	}
-	for _, path := range []string{initial, legacy} {
-		if data, err := os.ReadFile(path); err != nil || string(data) != directYAML {
-			t.Fatalf("legacy source changed: %s", path)
+	for path, want := range map[string]string{initial: directYAML, unused: activeYAML} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Fatalf("startup files changed: %s", path)
 		}
 	}
 	if w := profileRequest(h, "GET", "/profiles.json", nil); w.Code != 404 {
@@ -244,7 +245,7 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 	put("", profileJSON{"deleteId": "p_a", "payload": directYAML})
 	mode("direct")
 	cxcore.StopAll()
-	if err := os.WriteFile(legacy, []byte(activeYAML), 0o600); err != nil {
+	if err := os.WriteFile(initial, []byte(activeYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h = startProfiles(t, home, "")
@@ -295,6 +296,37 @@ func TestMalformedProfileLibraryAndLimits(t *testing.T) {
 	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "", "profile": large}, 413)
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatal("created library after invalid edit")
+	}
+}
+
+func TestStoredSubscriptionsUseTheSamePolicyAsEdits(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, cxcore.ProfilesFile)
+	for _, invalid := range []profileJSON{
+		{"url": "http://127.0.0.1/private-token"},
+		{"url": "https://example.org:/list"},
+		{"rawYaml": `{"error":"expired"}`},
+		{"rawYaml": `proxy-providers: {p: {type: http, url: 'https://provider.example/list', URL: 'http://localhost/list'}}`},
+	} {
+		entry := newProfile("unused")
+		for k, v := range invalid {
+			entry[k] = v
+		}
+		data, err := json.Marshal(profileJSON{
+			"revision": "abc", "activeProfileId": "", "profiles": []profileJSON{entry}, "runtime": directYAML,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := webStartup(home, ""); err == nil || strings.Contains(err.Error(), "private-token") {
+			t.Fatalf("invalid saved subscription accepted or disclosed: %v", err)
+		}
+		if after, err := os.ReadFile(file); err != nil || !bytes.Equal(after, data) {
+			t.Fatal("rejected catalog was modified")
+		}
 	}
 }
 
@@ -356,7 +388,7 @@ func TestWebPatchPreservesInheritedTunWithoutEnablingIt(t *testing.T) {
 		"base: &base {enable: false, mtu: 1400}\ntun: *base\n",
 	} {
 		home := t.TempDir()
-		if err := os.WriteFile(filepath.Join(home, activeConfigName), []byte(source), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(source), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		h := startProfiles(t, home, "")

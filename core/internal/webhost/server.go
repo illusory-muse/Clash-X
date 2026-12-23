@@ -100,20 +100,9 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-const activeConfigName = "active.yaml"
-
 func startupConfigPath(home, explicit string) (string, error) {
 	if explicit != "" {
 		return filepath.Abs(explicit)
-	}
-	active := filepath.Join(home, activeConfigName)
-	if info, err := os.Lstat(active); err == nil {
-		if !info.Mode().IsRegular() {
-			return "", fmt.Errorf("%s 不是普通文件", active)
-		}
-		return active, nil
-	} else if !os.IsNotExist(err) {
-		return "", err
 	}
 	initial := filepath.Join(home, "config.yaml")
 	info, err := os.Lstat(initial)
@@ -150,7 +139,7 @@ func webStartup(home, explicit string) (store *cxcore.WebProfiles, configPath st
 		return nil, "", nil, err
 	}
 	fallback, err = cxcore.ReadRuntimeFile(configPath)
-	if err == nil && (explicit != "" || configPath != filepath.Join(home, activeConfigName)) {
+	if err == nil {
 		fallback = ensureWebDefaults(fallback)
 	}
 	return store, configPath, fallback, err

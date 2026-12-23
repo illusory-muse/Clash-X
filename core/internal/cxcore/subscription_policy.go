@@ -165,7 +165,7 @@ func (s *WebProfiles) validProviderSource(source providerSource) bool {
 	case "file":
 		return strings.TrimSpace(source.path) != "" && safeProviderPath(s.home, source.path)
 	case "http":
-		return s.validURL(source.url, true)
+		return s.validURL(source.url)
 	default:
 		return false
 	}

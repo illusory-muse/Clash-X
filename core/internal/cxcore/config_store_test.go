@@ -2,84 +2,78 @@ package cxcore
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/metacubex/mihomo/constant"
 )
 
-func TestConfigStoreOnlyCommitsAcceptedPayloads(t *testing.T) {
-	home := t.TempDir()
-	initial := filepath.Join(home, "config.yaml")
-	active := filepath.Join(home, "active.yaml")
-	constant.SetHomeDir(home)
-	constant.SetConfig(initial)
-	t.Cleanup(StopAll)
-	const base = "mixed-port: 0\ntun: {enable: false}\nrules: [\"MATCH,DIRECT\"]\n"
-	// Real proxy adapters use an asynchronous Mihomo finalizer that races
-	// log.SetLevel in the next test. Exercise them in verify_web.py instead.
-	const profile = base + "proxy-groups: [{name: saved, type: select, proxies: [DIRECT]}]\n"
+func TestDesktopReloadDoesNotPersistPayloads(t *testing.T) {
+	_, ctrl, secret := startControlTestCore(t, "mode: rule")
+	initial := constant.Path.Config()
+	const base = "mixed-port: 0\nmode: rule\nrules: [\"MATCH,DIRECT\"]\n"
 	if err := os.WriteFile(initial, []byte(base), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	const secret = "test-secret"
-	port := freePort(t)
-	ctrl := fmt.Sprintf("127.0.0.1:%d", port)
-	if err := StartWithConfigStore([]byte(base), ctrl, secret, active); err != nil {
-		t.Fatal(err)
-	}
-	waitVersion(t, port, secret)
-	request := func(method, auth string, values map[string]string, expected int) {
+	request := func(method, auth, body string, want int) {
 		t.Helper()
-		body, err := json.Marshal(values)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, reply := controlRequest(t, method, "http://"+ctrl+"/configs?force=true", auth, body)
-		if resp.StatusCode != expected {
-			t.Fatalf("%s /configs: %d, expected %d: %s", method, resp.StatusCode, expected, reply)
-		}
-		if expected == 500 && !strings.Contains(string(reply), "无法保存") {
-			t.Fatalf("missing persistence error: %s", reply)
+		resp, reply := controlRequest(t, method, "http://"+ctrl+"/configs?force=true", auth, []byte(body))
+		if resp.StatusCode != want {
+			t.Fatalf("%s /configs: %d, expected %d: %s", method, resp.StatusCode, want, reply)
 		}
 	}
-	request("PUT", secret, map[string]string{"payload": profile}, http.StatusNoContent)
-	info, err := os.Stat(active)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("bad saved file: %v %v", info, err)
-	}
-	request("PUT", "unauthorized", map[string]string{"payload": base}, http.StatusUnauthorized)
-	request("PUT", secret, map[string]string{"payload": "rules: ["}, http.StatusBadRequest)
-	request("PATCH", secret, map[string]string{"mode": "global"}, http.StatusNoContent)
-	request("PUT", secret, map[string]string{"path": initial}, http.StatusNoContent)
-	for file, want := range map[string]string{initial: base, active: profile} {
-		got, err := os.ReadFile(file)
-		if err != nil || string(got) != want {
-			t.Fatalf("unexpected file contents for %s: %v", file, err)
-		}
-	}
-	if err := os.Rename(active, active+".bak"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(active, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	request("PATCH", secret, map[string]string{"mode": "global"}, 204)
-	request("PUT", secret, map[string]string{"payload": profile + "mode: direct\n"}, http.StatusInternalServerError)
+	request("PUT", secret, `{"payload":"mode: direct"}`, http.StatusNoContent)
+	request("PUT", "unauthorized", `{"payload":"mode: rule"}`, http.StatusUnauthorized)
+	request("PUT", secret, `{"payload":"rules: ["}`, http.StatusBadRequest)
+	request("PATCH", "wrong", `not json`, http.StatusUnauthorized)
 	_, raw := controlRequest(t, "GET", "http://"+ctrl+"/configs", secret, nil)
 	var cfg map[string]any
-	if json.Unmarshal(raw, &cfg) != nil || cfg["mode"] != "global" {
-		t.Fatal("failed publication lost last live mode")
+	if json.Unmarshal(raw, &cfg) != nil || cfg["mode"] != "direct" {
+		t.Fatal("rejected payload changed the last accepted mode")
+	}
+	if got, err := os.ReadFile(initial); err != nil || string(got) != base {
+		t.Fatal("core replaced the host's startup file")
+	}
+	if _, err := os.Stat(filepath.Join(constant.Path.HomeDir(), "active.yaml")); !os.IsNotExist(err) {
+		t.Fatal("core created a second runtime store")
+	}
+}
+
+func TestCatalogPublishFailureRestoresLivePatchAndGroups(t *testing.T) {
+	_, ctrl, secret := startControlTestCore(t, "mode: rule\nproxy-groups: [{name: saved, type: select, proxies: [DIRECT]}]")
+	if res, _ := controlRequest(t, "PATCH", "http://"+ctrl+"/configs", secret, []byte(`{"mode":"global"}`)); res.StatusCode != 204 {
+		t.Fatal("could not establish live mode")
+	}
+	s := WebProfiles{home: constant.Path.HomeDir()}
+	s.state.Revision = "0"
+	next := profileState{profileCatalog: profileCatalog{Revision: "next"}, Runtime: "mode: direct\nrules: ['MATCH,DIRECT']"}
+	cfg, err := parseRuntime([]byte(next.Runtime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreMu.Lock()
+	err = s.stage(next, true, func(publish func() error) error {
+		// Fail the real catalog rename after staging, not the initial path check.
+		if err := os.Mkdir(filepath.Join(s.home, ProfilesFile), 0o700); err != nil {
+			return err
+		}
+		return currentController.runtime.replace(cfg, publish)
+	})
+	coreMu.Unlock()
+	if !errors.Is(err, errPublish) || s.state.Revision != "0" {
+		t.Fatalf("failed publication changed the catalog: %v", err)
+	}
+	_, raw := controlRequest(t, "GET", "http://"+ctrl+"/configs", secret, nil)
+	var cfgState struct{ Mode string }
+	if json.Unmarshal(raw, &cfgState) != nil || cfgState.Mode != "global" {
+		t.Fatal("failed publication lost the last live mode")
 	}
 	_, raw = controlRequest(t, "GET", "http://"+ctrl+"/proxies", secret, nil)
-	if strings.Contains(string(raw), `"saved"`) {
-		t.Fatal("failed publication left stale group")
-	}
-	if resp, _ := controlRequest(t, "PATCH", "http://"+ctrl+"/configs", "wrong", []byte(`not json`)); resp.StatusCode != 401 {
-		t.Fatal("parsed invalid body before authentication")
+	var result struct{ Proxies map[string]any }
+	if json.Unmarshal(raw, &result) != nil || result.Proxies["saved"] == nil {
+		t.Fatal("failed publication lost the previous proxy group")
 	}
 }

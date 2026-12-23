@@ -108,6 +108,8 @@ def verify(archive: Path, web: Path) -> None:
         home.mkdir()
         direct_yaml = 'mixed-port: 0\ntun: {enable: false}\nrules: ["MATCH,DIRECT"]\n'
         (home / 'config.yaml').write_text(direct_yaml)
+        unused = home / 'active.yaml'
+        unused.write_text('rules: [')
         rejected = root / 'invalid-home'
         for args, expected in [(['--help'], 0), (['unexpected'], 2), (['--home', rejected], 2)]:
             result = subprocess.run([binary, *args], cwd=cwd,
@@ -224,6 +226,8 @@ rules: ["MATCH,DIRECT"]
             _, body = api_request(port, '/api/proxies', headers=headers)
             if 'restored' in json.loads(body)['proxies']:
                 raise RuntimeError('Deleted runtime came back after restart')
+        if unused.read_text() != 'rules: [' or (home / 'config.yaml').read_text() != direct_yaml:
+            raise RuntimeError('Profile changes modified files outside the catalog')
     print('Standalone web release: embedded assets, login, API, WebSocket and restart verified')
 
 

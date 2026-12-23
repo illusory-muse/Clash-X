@@ -42,7 +42,7 @@ func authorized(r *http.Request, secret string) bool {
 	return ok && secret != "" && subtle.ConstantTimeCompare([]byte(token), []byte(secret)) == 1
 }
 
-func (c *controller) guard(next http.Handler, secret, activePath string) http.Handler {
+func (c *controller) guard(next http.Handler, secret string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r, secret) {
 			writeJSONError(w, r, http.StatusUnauthorized, "未授权")
@@ -124,7 +124,6 @@ func (c *controller) guard(next http.Handler, secret, activePath string) http.Ha
 				return
 			}
 			raw := []byte(req.Payload)
-			publish := r.Context().Err
 			if req.Payload == "" {
 				data, err := readConfigPath(req.Path, maxControllerBody)
 				if err != nil {
@@ -132,20 +131,13 @@ func (c *controller) guard(next http.Handler, secret, activePath string) http.Ha
 					return
 				}
 				raw = data
-			} else if activePath != "" {
-				publish = func() error {
-					if err := r.Context().Err(); err != nil {
-						return err
-					}
-					return saveActiveConfig(activePath, req.Payload)
-				}
 			}
 			cfg, err := parseRuntime(raw)
 			if err != nil {
 				writeJSONError(w, r, 400, "配置无效，未应用")
 				return
 			}
-			if err = c.runtime.replace(cfg, publish); err != nil {
+			if err = c.runtime.replace(cfg, r.Context().Err); err != nil {
 				writeMutationError(w, r, err)
 				return
 			}
@@ -210,15 +202,6 @@ func readConfigPath(name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	return readRegularFile(root, rel, info, limit, false)
-}
-
-func saveActiveConfig(filename, payload string) error {
-	root, err := openExistingRoot(filepath.Dir(filename))
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	return writeRootFileAtomic(root, filepath.Base(filename), strings.NewReader(payload), 0o600)
 }
 
 func asText(v any) string { s, _ := v.(string); return s }

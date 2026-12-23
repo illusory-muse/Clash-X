@@ -365,7 +365,7 @@ void main() {
         );
         final c = await _mount(tester, target, extraProfiles: [other]);
         c.settings.mode = 'global';
-        final before = Profile.encodeList(c.profiles);
+        final before = List.of(c.profiles);
         await tester.tap(_profileMenu('local'));
         await tester.pumpAndSettle();
         expect(
@@ -402,7 +402,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(c.activeProfileId, 'test');
-        expect(Profile.encodeList(c.profiles), before);
+        expect(c.profiles, before);
         expect(c.reloads, 0);
       },
     );

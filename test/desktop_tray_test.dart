@@ -19,9 +19,9 @@ class _Storage extends MemoryStore {
   Completer<void>? writing;
 
   @override
-  Future<void> setString(String key, String value) async {
+  Future<void> saveSettings(String snapshot) async {
     await writing?.future;
-    await super.setString(key, value);
+    await super.saveSettings(snapshot);
   }
 }
 
@@ -195,14 +195,14 @@ void main() {
       windowManager.listeners.single.onWindowResized();
       await tester.pump(const Duration(milliseconds: 350));
       expect(controller.settings.windowWidth, 1200);
-      expect(storage.values, isEmpty);
+      expect(storage.settingsSnapshot, isNull);
 
       final exit = tester.binding.handleRequestAppExit();
       await tester.pump(const Duration(milliseconds: 50));
       expect(controller.shutdowns, 0);
       storage.writing!.complete();
       expect(await exit, AppExitResponse.exit);
-      expect(storage.values, isNotEmpty);
+      expect(storage.settingsSnapshot, isNotNull);
       expect(controller.shutdowns, 1);
     },
     variant: macOS,
@@ -223,7 +223,7 @@ void main() {
     storage.writing!.complete();
     expect(await exit, AppExitResponse.exit);
     expect(controller.settings.windowWidth, 1200);
-    expect(storage.values, isNotEmpty);
+    expect(storage.settingsSnapshot, isNotNull);
   }, variant: macOS);
 
   testWidgets('pending and final resize writes share one quit deadline', (

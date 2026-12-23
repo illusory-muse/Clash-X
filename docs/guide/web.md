@@ -2,7 +2,7 @@
 
 [文档首页](../README.md) · [从源码构建](../development/build.md)
 
-Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接管浏览器所在电脑的流量。v0.2 的压缩包只包含一个 `clashx-web` 可执行文件。Mihomo、Flutter 页面、CanvasKit、图标、字体资源和许可声明都在程序内，不需要另装 Web 服务器，也不需要 `web/` 或 `start.sh`。中文界面的常用字形随程序提供。对于配置里少见的文字或表情符号，Flutter 仍可能尝试从外部加载补充字体。
+Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接管浏览器所在电脑的流量。压缩包只包含一个 `clashx-web` 可执行文件。Mihomo、Flutter 页面、CanvasKit、图标、字体资源和许可声明都在程序内，不需要另装 Web 服务器，也不需要 `web/` 或 `start.sh`。中文界面的常用字形随程序提供。对于配置里少见的文字或表情符号，Flutter 仍可能尝试从外部加载补充字体。
 
 ## 在本机试用
 
@@ -28,7 +28,7 @@ tar -xzf Clash-X-0.5.3-web-linux-amd64.tar.gz
 | `CLASHX_SECRET` | 仅环境变量 | 随机生成。长期运行时，通过服务管理器的私有环境文件提供足够长的随机值。 |
 | `CLASHX_WEB_LISTEN` | `--listen` | `:8080`，可能监听所有网卡。本机或反向代理场景请显式指定 `127.0.0.1:8080`。 |
 | `CLASHX_HOME` | `--home` | 系统配置目录下的 `ClashX`，通常是 `~/.config/ClashX`。存放配置、地理数据和缓存。 |
-| `CLASHX_CONFIG` | `--config` | 指定时始终从该文件启动，不改写它。未指定时恢复服务端配置库的运行配置；没有时读取 `active.yaml` 或 `config.yaml`。 |
+| `CLASHX_CONFIG` | `--config` | 指定时从该文件启动，不改写它。未指定时优先恢复 `profiles.json` 中的运行配置；没有时读取或创建 `config.yaml`。 |
 | `CLASHX_PUBLIC_URL` | `--public-url` | 用于生成登录链接并校验代理转发的来源。只填 `http(s)://主机[:端口]`，例如 `https://proxy.example.org`。包含账号、路径、查询参数或片段时服务拒绝启动。 |
 
 **配置存储**：名称、订阅地址、原文、更新时间、当前选择及运行配置保存在数据目录的 `profiles.json`。更换设备或清除浏览器数据不会丢失服务端配置。模式和虚拟网卡开关也由服务保存。多个设备同时编辑发生冲突时，重新打开最新内容后再保存。使用 `--config` 临时启动时，改名和切换模式不会改掉下次常规启动的默认配置。
@@ -39,7 +39,7 @@ tar -xzf Clash-X-0.5.3-web-linux-amd64.tar.gz
 
 **容器默认直接以 `root`（UID 0）运行。** 这样做是为了让 `cap_add: NET_ADMIN` 真正提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 创建虚拟网卡（TUN）。Docker 不会给这里的非 root 进程授予有效能力。仍不需要 `privileged: true`。将容器直接作为宿主机的代理/虚拟网卡来用、避免在宿主机安装客户端，正是这套配置的用途；`network_mode: host` 会让 TUN 的路由和 DNS 变更直接作用于宿主机，请确认服务器有可用的恢复方式。
 
-以下是按 Clash-X 自己的环境变量和数据目录编写的最小 Compose（旧 `mihomo-ui` 的 `UI_LISTEN`、`UI_PASSWORD` 和 `/data/mihomo-ui` 不适用）：
+最小 Compose 配置：
 
 ```yaml
 services:
@@ -67,7 +67,7 @@ docker compose logs -f
 
 `CLASHX_WEB_LISTEN` 是 `clashx-web` 从一开始就使用的原生监听变量，也对应命令行参数 `--listen`；默认 `:8080`，镜像内显式设为 `0.0.0.0:8080`，Compose 示例将其改为宿主机 `7080`。`CLASHX_SECRET` 是原生登录密钥变量，对应登录链接中的 token；请用 `openssl rand -hex 24` 生成后固定保存，并把 `CLASHX_PUBLIC_URL` 换成服务器实际 IP 或域名。首次用 `docker compose logs` 打印的登录链接访问，登录后直接打开 `http://服务器IP:7080/`。`network_mode: host` 已共享宿主机网络，不需要也不应再配置 `ports`；`TZ` 镜像已有默认值，可保留或删除。
 
-升级时保留 `/data` 挂载和固定的 `CLASHX_SECRET`，备份时保护好整个目录。**从 v0.3.9 升级前**，先在原浏览器保存订阅地址和原始 YAML，升级后重新导入。旧浏览器列表不会自动上传；已有 `active.yaml` 能恢复运行状态，但不包含完整配置库。
+更新前备份整个 `/data` 目录。重建容器时保留挂载和固定的 `CLASHX_SECRET`。
 
 注意：
 

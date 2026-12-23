@@ -71,18 +71,18 @@ type profileChange struct {
 type WebProfiles struct {
 	mu       sync.Mutex
 	home     string
-	validURL func(raw string, checkHost bool) bool
+	validURL func(string) bool
 	state    profileState
 	liveYAML string
 	override *profileState
 }
 
-func (s *WebProfiles) validateProfile(p *webProfile, checkSubscription bool) error {
+func (s *WebProfiles) validateProfile(p *webProfile) error {
 	if len(p.RawYAML) > maxProfileYAML || len(p.Name) > 512 {
 		return errProfilesTooLarge
 	}
 	if !profileID.MatchString(p.ID) || strings.TrimSpace(p.Name) == "" || strings.IndexFunc(p.Name, unicode.IsControl) >= 0 ||
-		p.URL == nil || (*p.URL != "" && !s.validURL(*p.URL, checkSubscription)) || p.UpdatedAt.IsZero() {
+		p.URL == nil || (*p.URL != "" && !s.validURL(*p.URL)) || p.UpdatedAt.IsZero() {
 		return errInvalidProfiles
 	}
 	p.UpdatedAt = p.UpdatedAt.UTC()
@@ -93,7 +93,7 @@ func (s *WebProfiles) validateProfile(p *webProfile, checkSubscription bool) err
 	if dec.Decode(&doc) != nil || len(doc) == 0 || dec.Decode(new(yaml.Node)) != io.EOF {
 		return errInvalidProfiles
 	}
-	if checkSubscription && *p.URL != "" && !s.validSubscription(doc) {
+	if *p.URL != "" && !s.validSubscription(doc) {
 		return errInvalidProfiles
 	}
 	return nil
@@ -118,7 +118,7 @@ func (s *WebProfiles) load(data []byte) error {
 	seen := make(map[string]bool)
 	for i := range state.Profiles {
 		p := &state.Profiles[i]
-		if seen[p.ID] || s.validateProfile(p, false) != nil {
+		if seen[p.ID] || s.validateProfile(p) != nil {
 			return errInvalidProfiles
 		}
 		seen[p.ID] = true
@@ -130,7 +130,7 @@ func (s *WebProfiles) load(data []byte) error {
 // OpenWebProfiles never resets or overwrites an unreadable store. An explicit
 // --config takes precedence only for this session: invalidate previous clients'
 // revisions, but don't rewrite the user's library on startup.
-func OpenWebProfiles(home string, explicit bool, validURL func(raw string, checkHost bool) bool) (*WebProfiles, error) {
+func OpenWebProfiles(home string, explicit bool, validURL func(string) bool) (*WebProfiles, error) {
 	s := &WebProfiles{home: home, validURL: validURL}
 	s.state.Revision = "0"
 	s.state.Profiles = []webProfile{}
@@ -171,15 +171,14 @@ func (s *WebProfiles) beginOverride() {
 func (s *WebProfiles) HasRuntime() bool { return s.state.Runtime != "" }
 
 func (s *WebProfiles) Start(fallback []byte, addr, secret string) error {
-	// Validate older saved subscriptions too. An empty selection on startup
-	// may be the operator's own config.yaml with a mode/TUN patch.
+	// Without a selection, the operator's config.yaml may carry a mode/TUN patch.
 	if s.state.ActiveID != "" && !s.state.activeLocal() {
 		raw, err := decodeRuntime([]byte(s.state.Runtime))
 		if err != nil || !s.validSubscriptionRuntime(raw) {
 			return errInvalidProfiles
 		}
 	}
-	return startWithStore(fallback, addr, secret, "", s)
+	return startRuntime(fallback, addr, secret, s)
 }
 
 func (s *WebProfiles) changed(req profileChange) (profileState, error) {
@@ -191,8 +190,7 @@ func (s *WebProfiles) changed(req profileChange) (profileState, error) {
 	needsApply := *req.ActiveID != next.ActiveID
 	if p := req.Profile; p != nil {
 		i := next.find(p.ID)
-		check := i < 0 || next.Profiles[i].RawYAML != p.RawYAML || p.URL != nil && *next.Profiles[i].URL != *p.URL
-		if err := s.validateProfile(p, check); err != nil {
+		if err := s.validateProfile(p); err != nil {
 			return profileState{}, err
 		}
 		if i >= 0 {

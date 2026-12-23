@@ -15,7 +15,8 @@ import 'support/memory_store.dart';
 
 const _direct = 'rules: ["MATCH,DIRECT"]';
 const _reject = 'rules: ["MATCH,REJECT"]';
-const _snapshot = KeyValueStore.profileLibraryKey;
+String _catalog(List<Object?> profiles, {String active = 'a'}) =>
+    jsonEncode({'version': 2, 'activeProfileId': active, 'profiles': profiles});
 
 Profile _subscription(String id) => Profile(
   id: id,
@@ -26,16 +27,24 @@ Profile _subscription(String id) => Profile(
 );
 
 class _Store extends MemoryStore {
-  final writes = <String>[];
+  int writes = 0;
+  bool rejectOnce = false;
   Completer<void>? writing;
   Completer<void>? release;
 
   @override
-  Future<void> setString(String key, String value) async {
-    writes.add(key);
+  Future<void> replaceProfiles(
+    String snapshot, [
+    PublishStagedProfile? publish,
+  ]) async {
+    writes++;
     writing?.complete();
     await release?.future;
-    await super.setString(key, value);
+    if (rejectOnce) {
+      rejectOnce = false;
+      throw StateError('storage failed');
+    }
+    await super.replaceProfiles(snapshot, publish);
   }
 }
 
@@ -69,121 +78,145 @@ void main() {
     notifications = 0;
     fetch = (_) async => _reject;
     apply = (_) async {};
-    storage.values['cx_profiles_v1'] = Profile.encodeList([
+    storage.profileSnapshot = _catalog([
       _subscription('a'),
       _subscription('b'),
     ]);
-    storage.values['cx_active_profile_v1'] = 'a';
     library = native(storage)..load();
   });
 
-  for (final legacy in [true, false]) {
-    test(
-      'mixed ${legacy ? 'legacy' : 'snapshot'} damage is visible, read-only and recoverable',
-      () async {
-        final good = _subscription('a').toJson();
-        final entries = [
-          good,
-          {...good, 'id': 'bad', 'updatedAt': 12},
-        ];
-        if (legacy) {
-          storage.values['cx_profiles_v1'] = jsonEncode(entries);
-        } else {
-          storage.values[_snapshot] = jsonEncode({
-            'version': 2,
-            'activeProfileId': 'a',
-            'profiles': entries,
-          });
-        }
-        final original = Map.of(storage.values);
-        final damaged = native(storage);
-        expect(damaged.load, throwsA(isA<CoreException>()));
-        expect(damaged.loadError, contains('备份'));
-        expect(damaged.profiles.single.id, 'a');
-        expect(damaged.activeProfileOrNull?.rawYaml, _direct);
-        fetch = (_) async => fail('should not download into a damaged library');
-        await expectLater(
-          damaged.addLocal(name: 'n', content: 'mode: rule'),
-          throwsA(isA<CoreException>()),
-        );
-        await expectLater(
-          damaged.save(profileId: 'a', name: 'rename'),
-          throwsA(isA<CoreException>()),
-        );
-        await expectLater(
-          damaged.addUrl(name: 'n', url: 'https://example.invalid'),
-          throwsA(isA<CoreException>()),
-        );
-        await damaged.delete('a');
-        expect(await damaged.update('a'), isFalse);
-        expect(storage.values, original);
-        expect(storage.writes, isEmpty);
-        expect(applied, isEmpty);
-        storage.values[_snapshot] = jsonEncode({
-          'version': 2,
-          'activeProfileId': 'a',
-          'profiles': [good],
-        });
-        damaged.load();
-        expect(damaged.loadError, isNull);
-        await damaged.save(profileId: 'a', name: 'recovered');
-        expect(storage.writes, [_snapshot]);
-        expect(damaged.activeProfileOrNull?.name, 'recovered');
-      },
-    );
-  }
+  test(
+    'a missing native catalog ignores preference records without modifying them',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('cx-empty-catalog-');
+      PlatformAdapter.dataDirOverride = dir.path;
+      addTearDown(() async {
+        PlatformAdapter.dataDirOverride = null;
+        await dir.delete(recursive: true);
+      });
+      final unrelated = {
+        'cx_profiles_v1': jsonEncode([_subscription('stale')]),
+        'cx_active_profile_v1': 'stale',
+      };
+      SharedPreferences.setMockInitialValues(unrelated);
+      final store = KeyValueStore();
+      await store.load();
+      final empty = native(store)..load();
+      expect(empty.profiles, isEmpty);
+      expect(empty.activeProfileOrNull, isNull);
+      expect(await dir.list().isEmpty, isTrue);
+      await empty.addLocal(name: 'new', content: _direct);
+      final prefs = await SharedPreferences.getInstance();
+      for (final entry in unrelated.entries) {
+        expect(prefs.getString(entry.key), entry.value);
+      }
+      await store.load();
+      expect((native(store)..load()).profiles.single.name, 'new');
+    },
+  );
 
-  test('never downgrades damaged v2 to the stale legacy list', () async {
+  test('mixed snapshot damage is visible, read-only and recoverable', () async {
     final good = _subscription('a').toJson();
-    for (final raw in [
-      '',
-      '[]',
-      'null',
-      'broken',
-      '{"secret":"do-not-leak",',
-      jsonEncode({
-        'version': 3,
-        'activeProfileId': 'a',
-        'profiles': [good],
-      }),
-      jsonEncode({
-        'version': 2,
-        'activeProfileId': 'a',
-        'profiles': [good, good],
-      }),
-      jsonEncode({
-        'version': 2,
-        'activeProfileId': 'z',
-        'profiles': [good],
-      }),
-      jsonEncode({
-        'version': 2,
-        'profiles': [good],
-      }),
-      jsonEncode({'version': 2, 'activeProfileId': 'a', 'profiles': []}),
-    ]) {
-      storage.values[_snapshot] = raw;
-      final read = native(storage);
-      expect(read.load, throwsA(isA<CoreException>()));
-      expect(read.loadError, isNot(contains('do-not-leak')));
-      expect(read.find('b'), isNull);
-      await expectLater(
-        read.addLocal(name: '', content: 'rules: []'),
-        throwsA(isA<CoreException>()),
-      );
-      expect(storage.values[_snapshot], raw);
-    }
-    expect(storage.writes, isEmpty);
+    storage.profileSnapshot = _catalog([
+      good,
+      {...good, 'id': 'bad', 'updatedAt': 12},
+    ]);
+    final original = storage.profileSnapshot;
+    final damaged = native(storage);
+    expect(damaged.load, throwsA(isA<CoreException>()));
+    expect(damaged.loadError, contains('备份'));
+    expect(damaged.profiles.single.id, 'a');
+    expect(damaged.activeProfileOrNull?.rawYaml, _direct);
+    fetch = (_) async => fail('should not download into a damaged library');
+    await expectLater(
+      damaged.addLocal(name: 'n', content: 'mode: rule'),
+      throwsA(isA<CoreException>()),
+    );
+    await expectLater(
+      damaged.save(profileId: 'a', name: 'rename'),
+      throwsA(isA<CoreException>()),
+    );
+    await expectLater(
+      damaged.addUrl(name: 'n', url: 'https://example.invalid'),
+      throwsA(isA<CoreException>()),
+    );
+    await damaged.delete('a');
+    expect(await damaged.update('a'), isFalse);
+    expect(storage.profileSnapshot, original);
+    expect(storage.writes, 0);
+    expect(applied, isEmpty);
+    storage.profileSnapshot = _catalog([good]);
+    damaged.load();
+    expect(damaged.loadError, isNull);
+    await damaged.save(profileId: 'a', name: 'recovered');
+    expect(storage.writes, 1);
+    expect(damaged.activeProfileOrNull?.name, 'recovered');
   });
 
-  test('an orphaned legacy selection is not silently replaced', () async {
-    storage.values.remove('cx_active_profile_v1');
+  test('unsupported catalog versions are never loaded or rewritten', () async {
+    for (final version in [1, 3]) {
+      final raw = jsonEncode({
+        'version': version,
+        'activeProfileId': 'a',
+        'profiles': [_subscription('a')],
+      });
+      storage.profileSnapshot = raw;
+      expect(library.load, throwsA(isA<CoreException>()));
+      expect(library.profiles, isEmpty);
+      expect(library.activeProfileOrNull, isNull);
+      await expectLater(
+        library.addLocal(name: 'new', content: _direct),
+        throwsA(isA<CoreException>()),
+      );
+      expect(storage.profileSnapshot, raw);
+    }
+    expect(storage.writes, 0);
+  });
+
+  test(
+    'malformed snapshots block writes and do not disclose source data',
+    () async {
+      final good = _subscription('a').toJson();
+      for (final raw in [
+        '',
+        '[]',
+        'null',
+        'broken',
+        '{"secret":"do-not-leak",',
+        _catalog([good, good]),
+        _catalog([good], active: 'z'),
+        jsonEncode({
+          'version': 2,
+          'profiles': [good],
+        }),
+        _catalog([]),
+      ]) {
+        storage.profileSnapshot = raw;
+        final read = native(storage);
+        expect(read.load, throwsA(isA<CoreException>()));
+        expect(read.loadError, isNot(contains('do-not-leak')));
+        expect(read.find('b'), isNull);
+        await expectLater(
+          read.addLocal(name: '', content: 'rules: []'),
+          throwsA(isA<CoreException>()),
+        );
+        expect(storage.profileSnapshot, raw);
+      }
+      expect(storage.writes, 0);
+    },
+  );
+
+  test('a missing active profile is not silently replaced', () async {
+    storage.profileSnapshot = _catalog([
+      _subscription('a'),
+      _subscription('b'),
+    ], active: 'missing');
     expect(library.load, throwsA(isA<CoreException>()));
     expect(library.profiles, hasLength(2));
     expect(library.activeProfileOrNull, isNull);
     await library.select('a');
     expect(errors.single, contains('暂停写入'));
-    expect(storage.writes, isEmpty);
+    expect(storage.writes, 0);
   });
 
   test(
@@ -191,22 +224,20 @@ void main() {
     () async {
       storage.writing = Completer();
       storage.release = Completer();
-      final before = Map.of(storage.values);
+      final before = storage.profileSnapshot;
       final add = library.addLocal(name: 'new', content: 'mode: rule');
       await storage.writing!.future;
       expect(library.activeProfileId, 'a');
       expect(library.profiles, hasLength(2));
-      expect(storage.values, before);
+      expect(storage.profileSnapshot, before);
       expect(notifications, 0);
       expect(library.load, throwsA(isA<CoreException>()));
       expect(library.pauseWrites, throwsA(isA<CoreException>()));
       storage.release!.complete();
       await add;
-      expect(storage.writes, [_snapshot]);
+      expect(storage.writes, 1);
       expect(notifications, 1);
-      for (final entry in before.entries) {
-        expect(storage.values[entry.key], entry.value);
-      }
+      expect(storage.profileSnapshot, isNot(before));
       final reloaded = native(storage)..load();
       expect(reloaded.activeProfileOrNull?.name, 'new');
       expect(reloaded.profiles, hasLength(3));
@@ -227,7 +258,7 @@ void main() {
       library.resumeWrites();
       pending.complete(_reject);
       expect(await update, isFalse);
-      expect(storage.writes, isEmpty);
+      expect(storage.writes, 0);
       expect(library.updatingProfiles, isEmpty);
       await library.save(profileId: 'b', name: 'resumed');
       expect(library.find('b')!.name, 'resumed');
@@ -256,7 +287,7 @@ void main() {
         rejected.save(profileId: 'b', name: 'late'),
         throwsA(isA<CoreException>()),
       );
-      expect(storage.writes, [_snapshot]);
+      expect(storage.writes, 1);
       expect((native(storage)..load()).activeProfileOrNull?.name, 'newer');
     },
   );
@@ -272,9 +303,9 @@ void main() {
         PlatformAdapter.dataDirOverride = null;
         await dir.delete(recursive: true);
       });
-      SharedPreferences.setMockInitialValues(
-        Map<String, Object>.of(storage.values),
-      );
+      SharedPreferences.setMockInitialValues({});
+      final file = File('${dir.path}/profiles-v2.json');
+      await file.writeAsString(storage.profileSnapshot!);
       Future<ProfileLibrary> open() async {
         final store = KeyValueStore();
         await store.load();
@@ -283,10 +314,9 @@ void main() {
 
       final first = await open();
       final stale = await open();
-      expect(await dir.list().isEmpty, isTrue);
+      expect(await file.readAsString(), storage.profileSnapshot);
       await first.select('b');
       expect(first.activeProfileId, 'b');
-      final file = File('${dir.path}/profiles-v2.json');
       final snapshot = await file.readAsString();
       expect((await open()).activeProfileId, 'b');
       await expectLater(
@@ -328,7 +358,7 @@ void main() {
         if (!Platform.isWindows) expect((await staged.stat()).mode & 0x3f, 0);
         await staged.rename(file.path);
       });
-      expect(store.getString(_snapshot), saved);
+      expect(store.profileSnapshot, saved);
       await expectLater(
         store.replaceProfiles('invalid', (path) async {
           expect(await File(path).exists(), isTrue);
@@ -337,7 +367,7 @@ void main() {
         throwsA(isA<CoreException>()),
       );
       expect(await file.readAsString(), saved);
-      expect(store.getString(_snapshot), saved);
+      expect(store.profileSnapshot, saved);
       expect((await dir.list().single).path, file.path);
     },
   );
@@ -360,7 +390,7 @@ void main() {
   test(
     'HTTP 200 error bodies never replace active or inactive records',
     () async {
-      final original = Map.of(storage.values);
+      final original = storage.profileSnapshot;
       for (final body in [
         '{"code":403,"message":"expired"}',
         'error: expired',
@@ -379,11 +409,11 @@ void main() {
           library.save(profileId: 'b', rawYaml: body),
           throwsFormatException,
         );
-        expect(storage.values, original);
+        expect(storage.profileSnapshot, original);
         expect(library.activeProfileOrNull!.rawYaml, _direct);
         expect(library.profiles.last.rawYaml, contains('b.invalid'));
       }
-      expect(storage.writes, isEmpty);
+      expect(storage.writes, 0);
       expect(applied, isEmpty);
     },
   );
@@ -402,7 +432,7 @@ void main() {
       final select = library.select('b');
       await started.future;
       expect(library.activeProfileId, 'a');
-      expect(storage.writes, isEmpty);
+      expect(storage.writes, 0);
       expect(notifications, 0);
       final edit = library.save(
         profileId: 'a',
@@ -412,7 +442,7 @@ void main() {
       applying.completeError(CoreException('bad config'));
       await Future.wait([select, edit]);
       expect(applied, ['b', 'a']);
-      expect(storage.writes, [_snapshot]);
+      expect(storage.writes, 1);
       expect(notifications, 1);
       expect(errors.single, contains('bad config'));
       library.load();
@@ -424,15 +454,15 @@ void main() {
   test(
     'failed publication never rewrites the old snapshot or exposes a staged import',
     () async {
-      final initial = Map.of(storage.values);
-      storage.rejectOnce = _snapshot;
+      final initial = storage.profileSnapshot;
+      storage.rejectOnce = true;
       await expectLater(
         library.addLocal(name: 'new', content: 'rules: []'),
         throwsStateError,
       );
       expect(applied, hasLength(1));
-      expect(storage.writes, [_snapshot]);
-      expect(storage.values, initial);
+      expect(storage.writes, 1);
+      expect(storage.profileSnapshot, initial);
       expect(notifications, 0);
       expect(library.profiles.map((p) => p.id), ['a', 'b']);
       expect(library.activeProfileId, 'a');
@@ -441,7 +471,7 @@ void main() {
       expect(library.activeProfileId, 'a');
       await library.select('b');
       expect(applied.last, 'b');
-      expect(storage.writes, [_snapshot, _snapshot]);
+      expect(storage.writes, 2);
       expect(notifications, 1);
     },
   );
@@ -476,7 +506,7 @@ void main() {
   test(
     'invalid metadata and file replacements do not change the profile',
     () async {
-      final before = Map.of(storage.values);
+      final before = storage.profileSnapshot;
       await expectLater(
         library.save(profileId: 'a', name: '  '),
         throwsFormatException,
@@ -497,7 +527,7 @@ void main() {
         library.save(profileId: 'a', name: 'changed', rawYaml: 'rules: ['),
         throwsFormatException,
       );
-      expect(storage.values, before);
+      expect(storage.profileSnapshot, before);
       expect(applied, isEmpty);
       expect(library.activeProfileOrNull!.name, 'a');
     },
@@ -521,7 +551,7 @@ void main() {
   test(
     'rejected replacement rolls back name, URL, YAML and selection together',
     () async {
-      final original = Map.of(storage.values);
+      final original = storage.profileSnapshot;
       apply = (p) async {
         if (p!.name == 'reject') throw CoreException('bad replacement');
       };
@@ -534,7 +564,7 @@ void main() {
         ),
         throwsA(isA<CoreException>()),
       );
-      expect(storage.values, original);
+      expect(storage.profileSnapshot, original);
       expect(applied, ['a']);
       expect(library.activeProfileOrNull!.name, 'a');
     },
@@ -588,7 +618,7 @@ void main() {
       await expectLater(save, throwsA(isA<CoreException>()));
       expect(web.revision, 'C');
       expect(web.activeProfileOrNull?.name, 'a');
-      expect(storage.writes, isEmpty);
+      expect(storage.writes, 0);
       expect(notifications, 0);
     },
   );
@@ -626,16 +656,14 @@ void main() {
         throw SubscriptionFetchException('expired', statusCode: 401);
     expect(await web.update('a'), isFalse);
     expect(expired, 1);
-    expect(storage.writes, isEmpty);
+    expect(storage.writes, 0);
   });
 
   test(
     'a rejected web write leaves server selection and browser storage alone',
     () async {
-      final browser = MemoryStore()
-        ..values['cx_profiles_v1'] = Profile.encodeList([
-          _subscription('stale'),
-        ]);
+      final before = _catalog([_subscription('stale')], active: 'stale');
+      final browser = MemoryStore()..profileSnapshot = before;
       final web = ProfileLibrary(
         storage: browser,
         onChanged: () {},
@@ -666,10 +694,7 @@ void main() {
       expect(web.activeProfileId, 'a');
       expect(web.revision, '1');
       expect(applied, ['bad', 'b']);
-      expect(
-        Profile.decodeList(browser.values['cx_profiles_v1']!).single.id,
-        'stale',
-      );
+      expect(browser.profileSnapshot, before);
     },
   );
 

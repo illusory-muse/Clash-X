@@ -89,15 +89,12 @@ internal class VpnPlan(
         private fun read(context: Context): VpnPlan? {
             if (loaded) return committed
             val saved = prefs(context)
-            // Older plans also stored an allocated port. It is not a routing
-            // preference; only the successfully applied YAML supplies a request.
             try {
                 if (saved.getBoolean(ENABLED, false)) {
                     committed = VpnPlan(
                         requireNotNull(saved.getString(MODE, null)),
                         requireNotNull(saved.getStringSet(PACKAGES, null)).toSet(),
-                        // v0.3.13 had one fixed runtime path.
-                        requireNotNull(saved.getString(FILE, PRIMARY)),
+                        requireNotNull(saved.getString(FILE, null)),
                     )
                 }
             } catch (_: ClassCastException) {

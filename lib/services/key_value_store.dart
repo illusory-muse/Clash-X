@@ -8,10 +8,9 @@ import 'native_profile_file_stub.dart'
 typedef PublishStagedProfile = Future<void> Function(String path);
 typedef ProfileCommit = Future<void> Function([PublishStagedProfile? publish]);
 
-/// Settings and legacy keys use preferences; the native profile catalog needs
-/// stronger guarantees than the preferences cache can provide.
+/// Only settings use preferences. Native profiles are committed as one file.
 class KeyValueStore {
-  static const profileLibraryKey = 'cx_profile_library_v2';
+  static const _settingsKey = 'cx_settings_v1';
   static const maxLibraryBytes = 64 << 20;
 
   late SharedPreferences _prefs;
@@ -32,17 +31,16 @@ class KeyValueStore {
   NativeProfileFile get _profileFile =>
       _profiles ?? (throw StateError('本地配置库尚未加载'));
 
-  String? getString(String key) =>
-      key == profileLibraryKey ? _profileFile.current : _prefs.getString(key);
+  String? get profileSnapshot => _profileFile.current;
+  String? get settingsSnapshot => _prefs.getString(_settingsKey);
 
   Future<void> replaceProfiles(
     String snapshot, [
     PublishStagedProfile? publish,
   ]) => _profileFile.replace(snapshot, publish);
 
-  Future<void> setString(String key, String value) async {
-    if (key == profileLibraryKey) throw StateError('配置库必须通过事务提交');
-    final saved = await _prefs.setString(key, value);
+  Future<void> saveSettings(String snapshot) async {
+    final saved = await _prefs.setString(_settingsKey, snapshot);
     if (!saved) throw StateError('无法写入应用设置');
   }
 }

@@ -92,7 +92,7 @@ bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006" stable
 flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64,android-x64 --no-pub
 ```
 
-[`build_core.sh`](../../scripts/build_core.sh) 在临时模块中应用 [Android 适配补丁](../../scripts/mihomo-android.patch)，不改写 Go 模块缓存或分发的 vendor。输出到 `android/app/src/main/jniLibs/<ABI>/libclashx_core.so`。为兼容本地开发，省略第三个参数仍构建三个 ABI。修改 Go、JNI 或补丁后需要重新生成；切换渠道时使用干净的构建和 JNI 输出目录，不要混入旧包。
+[`build_core.sh`](../../scripts/build_core.sh) 在临时模块中应用 [Android 适配补丁](../../scripts/mihomo-android.patch)，不改写 Go 模块缓存或分发的 vendor。输出到 `android/app/src/main/jniLibs/<ABI>/libclashx_core.so`。第三个参数必须明确指定 `prerelease` 或 `stable`。修改 Go、JNI 或补丁后需要重新生成；切换渠道时使用干净的构建和 JNI 输出目录，不要混入旧包。
 
 `build/app/outputs/flutter-apk/` 下的发布 APK **未签名**。调试可用 `flutter run -d <设备ID> --no-pub`；测试设备不要和使用不同证书的正式安装共用包名及数据。需要分发时请使用自己的证书，见[发布流程](release.md)。
 

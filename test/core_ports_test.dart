@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:clashx/domain/runtime_config.dart';
 import 'package:clashx/models/models.dart';
 import 'package:clashx/services/platform_adapter.dart';
 import 'package:clashx/state/core/core_launcher.dart';
@@ -169,31 +168,26 @@ void main() {
     }
   }
 
-  test(
-    'legacy mixed ports are ignored and removed on the next settings write',
-    () async {
-      final storage = MemoryStore();
-      for (final old in [31452, 'invalid', 0]) {
-        storage.values['cx_settings_v1'] = jsonEncode({
-          'mixedPort': old,
-          'darkMode': true,
-        });
-        final store = SettingsStore(storage)..load();
-        expect(store.value.darkMode, isTrue);
-        final runtime = buildRuntimeConfig(
-          profile: null,
-          settings: store.value,
-          isAndroid: false,
-        );
-        expect(tryParseYamlMap(runtime)!['mixed-port'], 7890);
-        await store.save();
-        expect(
-          jsonDecode(storage.values['cx_settings_v1']!),
-          isNot(contains('mixedPort')),
-        );
-      }
-    },
-  );
+  test('settings never infer proxy intent from an incomplete record', () {
+    final storage = MemoryStore();
+    final store = SettingsStore(storage)..load();
+    expect(store.value.proxyEnabled, isFalse);
+    for (final key in [
+      'proxyEnabled',
+      'resumeTunEnabled',
+      'resumeSystemProxyEnabled',
+    ]) {
+      final values = AppSettings(
+        tunEnabled: true,
+        systemProxyEnabled: true,
+      ).toJson()..remove(key);
+      final raw = jsonEncode(values);
+      storage.settingsSnapshot = raw;
+      expect(store.load, throwsA(isA<CoreException>()));
+      expect(store.value.proxyEnabled, isFalse);
+      expect(storage.settingsSnapshot, raw);
+    }
+  });
 
   test(
     'a released preferred port is checked again on the next launch',
@@ -202,7 +196,7 @@ void main() {
       final occupied = await ServerSocket.bind(host, 0);
       final requested = occupied.port;
       final profile = profileWithPort(requested);
-      final settings = AppSettings.fromJson({'mixedPort': 12345});
+      final settings = AppSettings();
       Future<CoreSession> prepare() => const CoreLauncher().prepare(
         target: CoreTarget.desktop,
         settings: settings,
@@ -212,7 +206,7 @@ void main() {
       try {
         final first = await prepare();
         addTearDown(first.detach);
-        expect(first.mixedPort, isNot(anyOf(requested, 12345, 7890)));
+        expect(first.mixedPort, isNot(anyOf(requested, 7890)));
         expect(await runtimePort(dir), first.mixedPort);
       } finally {
         await occupied.close();

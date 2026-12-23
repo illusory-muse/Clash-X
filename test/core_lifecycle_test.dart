@@ -28,7 +28,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/memory_store.dart';
 
-class _Storage implements KeyValueStore {
+class _Storage extends MemoryStore {
   Completer<void>? loading;
   bool failWrites = false;
   Completer<void>? writing;
@@ -37,19 +37,21 @@ class _Storage implements KeyValueStore {
   Future<void> load() async => loading?.future;
 
   @override
-  String? getString(String key) => null;
-
-  @override
   Future<void> replaceProfiles(
     String snapshot, [
     PublishStagedProfile? publish,
   ]) async {
-    await publish?.call('test-catalog');
-    await setString(KeyValueStore.profileLibraryKey, snapshot);
+    await _waitForWrite();
+    await super.replaceProfiles(snapshot, publish);
   }
 
   @override
-  Future<void> setString(String key, String value) async {
+  Future<void> saveSettings(String snapshot) async {
+    await _waitForWrite();
+    await super.saveSettings(snapshot);
+  }
+
+  Future<void> _waitForWrite() async {
     if (failWrites) throw StateError('write failed');
     await writing?.future;
   }
@@ -1039,7 +1041,7 @@ void main() {
     write.complete();
     await change;
     expect(c.settings.mode, 'direct');
-    expect(jsonDecode(storage.values['cx_settings_v1']!)['mode'], 'direct');
+    expect(jsonDecode(storage.settingsSnapshot!)['mode'], 'direct');
     await c.shutdown();
   });
 
@@ -1279,8 +1281,7 @@ void main() {
       await c.deleteProfile(added);
       expect(api.catalog.profiles.single.url, profile.url);
       expect(api.writes.last.apply, isFalse);
-      expect(storage.values.containsKey('cx_profiles_v1'), isFalse);
-      expect(storage.values.containsKey('cx_active_profile_v1'), isFalse);
+      expect(storage.profileSnapshot, isNull);
       api.catalog = ProfileCatalog(
         revision: '9',
         activeProfileId: 'server',
@@ -2010,7 +2011,7 @@ void main() {
     'unreadable local state never boots a default profile, retry reloads it',
     (tester) async {
       final store = MemoryStore();
-      store.values[KeyValueStore.profileLibraryKey] = 'not readable';
+      store.profileSnapshot = 'not readable';
       final launcher = _Launcher([_Session()]);
       final c = AppController(
         target: CoreTarget.desktop,
@@ -2025,8 +2026,8 @@ void main() {
       expect(c.initializationError, isNotNull);
       expect(c.loaded, isFalse);
       expect(launcher.attempts, 0);
-      expect(store.values[KeyValueStore.profileLibraryKey], 'not readable');
-      store.values[KeyValueStore.profileLibraryKey] =
+      expect(store.profileSnapshot, 'not readable');
+      store.profileSnapshot =
           '{"version":2,"activeProfileId":"","profiles":[]}';
       await c.initialize();
       await tester.pump();
@@ -2502,8 +2503,7 @@ void main() {
         await switching;
         await tester.pump();
         final saved =
-            jsonDecode(storage.values['cx_settings_v1']!)
-                as Map<String, dynamic>;
+            jsonDecode(storage.settingsSnapshot!) as Map<String, dynamic>;
         expect(saved['proxyEnabled'], isTrue);
         expect(settings.proxyEnabled, isTrue);
       },

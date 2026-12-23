@@ -201,11 +201,11 @@ class MihomoApi {
     try {
       final res = await _dio.get('/proxies');
       final data = res.data;
-      if (data is Map && data['proxies'] is Map) {
-        return Map<String, dynamic>.from(data['proxies'] as Map);
+      if (data case {'proxies': Map<String, dynamic> proxies}) {
+        return proxies;
       }
-      return {};
-    } catch (e) {
+      throw ApiException('节点列表响应格式不正确');
+    } on DioException catch (e) {
       _fail(e, '获取节点列表失败');
     }
   }
@@ -214,12 +214,11 @@ class MihomoApi {
     try {
       final res = await _dio.get('/providers/proxies');
       final data = res.data;
-      if (data is Map && data['providers'] is Map) {
-        return Map<String, dynamic>.from(data['providers'] as Map);
+      if (data case {'providers': Map<String, dynamic> providers}) {
+        return providers;
       }
-      return {};
-    } catch (e) {
-      if (e is DioException && e.response?.statusCode == 404) return {};
+      throw ApiException('提供者节点响应格式不正确');
+    } on DioException catch (e) {
       _fail(e, '获取提供者节点失败');
     }
   }
@@ -340,10 +339,6 @@ class MihomoApi {
       }
       throw ExitIpException('出口探测返回了无效数据');
     } on DioException catch (e) {
-      final code = e.response?.statusCode;
-      if (code == 404) {
-        throw ExitIpException('该后端不支持出口检测');
-      }
       final message = dioResponseErrorMessage(e);
       if (message != null) throw ExitIpException(message);
       if (e.type == DioExceptionType.receiveTimeout ||

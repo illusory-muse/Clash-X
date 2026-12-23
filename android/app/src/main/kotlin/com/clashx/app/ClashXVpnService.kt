@@ -194,7 +194,7 @@ class ClashXVpnService : VpnService() {
                 val prefix = when {
                     previous.startsWith(LOCAL) -> LOCAL.length
                     previous.startsWith(SUBSCRIPTION) -> SUBSCRIPTION.length
-                    else -> 0
+                    else -> throw Failure("运行时配置缺少来源标记，请重新连接")
                 }
                 if (candidate.length() - prefix > MAX_YAML_BYTES) throw Failure("运行时配置过大")
             } else if (!unchanged) {

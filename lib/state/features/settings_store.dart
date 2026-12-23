@@ -7,13 +7,12 @@ import '../../utils/serial_executor.dart';
 class SettingsStore {
   SettingsStore(this._storage);
 
-  static const _key = 'cx_settings_v1';
   final KeyValueStore _storage;
   AppSettings value = AppSettings();
 
   void load() {
     try {
-      final raw = _storage.getString(_key);
+      final raw = _storage.settingsSnapshot;
       if (raw == null) return;
       value = AppSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } on FormatException {
@@ -28,6 +27,6 @@ class SettingsStore {
 
   Future<void> save() {
     final snapshot = jsonEncode(value.toJson());
-    return _writes.run(() => _storage.setString(_key, snapshot));
+    return _writes.run(() => _storage.saveSettings(snapshot));
   }
 }

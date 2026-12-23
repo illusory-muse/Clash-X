@@ -79,15 +79,10 @@ var currentController *controller
 
 // Start starts a core without persisting configuration changes.
 func Start(data []byte, addr, secret string) error {
-	return StartWithConfigStore(data, addr, secret, "")
+	return startRuntime(data, addr, secret, nil)
 }
 
-// StartWithConfigStore saves accepted runtime payloads to a host-selected file.
-func StartWithConfigStore(data []byte, addr, secret, activePath string) error {
-	return startWithStore(data, addr, secret, activePath, nil)
-}
-
-func startWithStore(data []byte, addr, secret, activePath string, web *WebProfiles) error {
+func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 	if strings.TrimSpace(secret) == "" {
 		return errors.New("控制 API 密钥不能为空")
 	}
@@ -103,10 +98,10 @@ func startWithStore(data []byte, addr, secret, activePath string, web *WebProfil
 	}
 	cfg.Controller.ExternalController = addr
 	cfg.Controller.Secret = secret
-	return startCore(cfg, false, nil, activePath, web)
+	return startCore(cfg, false, nil, web)
 }
 
-func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath string, web *WebProfiles) error {
+func startCore(cfg *config.Config, mobile bool, networkHook func(), web *WebProfiles) error {
 	coreMu.Lock()
 	defer coreMu.Unlock()
 	if currentController != nil {
@@ -149,7 +144,7 @@ func startCore(cfg *config.Config, mobile bool, networkHook func(), activePath s
 	ctx, cancel := context.WithCancel(context.Background())
 	ctrl.cancel = cancel
 	ctrl.server = &http.Server{
-		Handler:           withStreamLifetime(ctx, ctrl.guard(router, c.Secret, activePath)),
+		Handler:           withStreamLifetime(ctx, ctrl.guard(router, c.Secret)),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}

@@ -3,12 +3,10 @@ package cxcore
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -29,54 +27,6 @@ func ReadMobileRuntimeFile(name string) ([]byte, error) {
 	return readStartupFile(name, int64(maxMobileSnapshot), false)
 }
 
-// A saved VPN from before source-tagged snapshots may need local permissions.
-// Only the app's private catalog (outside the provider root) can grant them.
-func savedLocalProfile(runtime *config.RawConfig) bool {
-	data, err := readStartupFile(filepath.Join(constant.Path.HomeDir(), "..", "profiles-v2.json"), maxProfilesFile, false)
-	if err != nil {
-		return false
-	}
-	var catalog struct {
-		Version  int    `json:"version"`
-		ActiveID string `json:"activeProfileId"`
-		Profiles []struct {
-			ID      string  `json:"id"`
-			URL     *string `json:"url"`
-			RawYAML string  `json:"rawYaml"`
-		} `json:"profiles"`
-	}
-	if json.Unmarshal(data, &catalog) != nil || catalog.Version != 2 || catalog.ActiveID == "" {
-		return false
-	}
-	var selected string
-	for _, p := range catalog.Profiles {
-		if p.ID != catalog.ActiveID {
-			continue
-		}
-		if selected != "" || p.URL == nil || *p.URL != "" || p.RawYAML == "" || len(p.RawYAML) > maxProfileYAML {
-			return false
-		}
-		selected = p.RawYAML
-	}
-	// The temporary local fallback may have changed the catalog selection.
-	// Compare the saved profile, excluding only app-managed runtime overrides.
-	source, err := decodeRuntime([]byte(selected))
-	if err != nil {
-		return false
-	}
-	source.Mode, source.MixedPort, source.Tun = runtime.Mode, runtime.MixedPort, runtime.Tun
-	source.IPv6, source.LogLevel, source.UnifiedDelay = runtime.IPv6, runtime.LogLevel, runtime.UnifiedDelay
-	source.ExternalController, source.ExternalControllerTLS, source.ExternalControllerUnix, source.ExternalControllerPipe, source.Secret = "", "", "", "", ""
-	for _, port := range []*int{&source.Port, &source.SocksPort, &source.RedirPort, &source.TProxyPort} {
-		if *port == runtime.MixedPort {
-			*port = 0
-		}
-	}
-	source.DNS.Enable, source.DNS.EnhancedMode, source.DNS.FakeIPRange = runtime.DNS.Enable, runtime.DNS.EnhancedMode, runtime.DNS.FakeIPRange
-	source.DNS.DefaultNameserver, source.DNS.NameServer = runtime.DNS.DefaultNameserver, runtime.DNS.NameServer
-	return reflect.DeepEqual(source, runtime)
-}
-
 // ParseMobileConfig binds the controller and the current VpnService descriptor
 // in memory, without writing it back to the reusable runtime file.
 func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.Config, error) {
@@ -85,19 +35,20 @@ func ParseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	}
 	// The VPN worker frames each snapshot before publication. NUL cannot be a
 	// YAML scalar prefix; never take an origin from the imported document.
-	data, local := bytes.CutPrefix(data, []byte(localSnapshot))
-	data, subscription := bytes.CutPrefix(data, []byte(subscriptionSnapshot))
-	if local && subscription {
-		return nil, errInvalidProfiles
+	payload, local := bytes.CutPrefix(data, []byte(localSnapshot))
+	if !local {
+		var ok bool
+		payload, ok = bytes.CutPrefix(data, []byte(subscriptionSnapshot))
+		if !ok {
+			return nil, errInvalidProfiles
+		}
 	}
-	raw, err := decodeRuntime(data)
+	raw, err := decodeRuntime(payload)
 	if err != nil {
 		return nil, err
 	}
 	defaults := config.DefaultRawConfig()
-	allowed := local || (validSubscriptionHost(raw, defaults) && validSubscriptionProviders(raw, validMobileProvider)) ||
-		(!subscription && savedLocalProfile(raw))
-	if !allowed {
+	if !local && (!validSubscriptionHost(raw, defaults) || !validSubscriptionProviders(raw, validMobileProvider)) {
 		return nil, errInvalidProfiles
 	}
 	raw.Tun = defaults.Tun
@@ -184,7 +135,7 @@ func SelectMobileMixedPort(cfg *config.Config) error {
 // ApplyMobileConfig checks the listener after the synchronous apply. Mihomo
 // logs TUN initialization errors and disables the listener without returning an error.
 func ApplyMobileConfig(cfg *config.Config, networkHook func()) error {
-	return startCore(cfg, true, networkHook, "", nil)
+	return startCore(cfg, true, networkHook, nil)
 }
 
 // ReloadMobileConfig runs only on the VpnService worker. The sole owner of

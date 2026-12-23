@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import '../utils/profile_yaml.dart' show profileSummary;
@@ -60,18 +59,6 @@ class Profile {
       }
     }
     throw const FormatException('配置记录格式错误');
-  }
-
-  static String encodeList(List<Profile> profiles) => jsonEncode(profiles);
-
-  /// Recovery view of legacy records. A library must also check [recover]'s
-  /// damage flag before allowing edits; a partial list is never a clean store.
-  static List<Profile> decodeList(String raw) {
-    final result = recover(jsonDecode(raw));
-    if (result.damaged && result.profiles.isEmpty) {
-      throw const FormatException('配置列表损坏');
-    }
-    return result.profiles;
   }
 
   static ({List<Profile> profiles, bool damaged}) recover(Object? entries) {
@@ -144,28 +131,20 @@ class AppSettings {
     'windowHeight': windowHeight,
   };
 
-  static AppSettings fromJson(Map<String, dynamic> json) {
-    final tun = json['tunEnabled'] as bool? ?? false;
-    final sys = json['systemProxyEnabled'] as bool? ?? false;
-    return AppSettings(
-      darkMode: json['darkMode'] as bool? ?? false,
-      mode: json['mode'] as String? ?? 'rule',
-      tunEnabled: tun,
-      systemProxyEnabled: sys,
-      proxyEnabled: json['proxyEnabled'] as bool? ?? (tun || sys),
-      resumeTunEnabled: json['resumeTunEnabled'] as bool? ?? tun,
-      resumeSystemProxyEnabled:
-          json['resumeSystemProxyEnabled'] as bool? ?? sys,
-      perAppProxy: json['perAppProxy'] as bool? ?? false,
-      perAppMode: json['perAppMode'] as String? ?? 'whitelist',
-      perAppSelected: (json['perAppSelected'] as List<dynamic>? ?? [])
-          .whereType<String>()
-          .toList(),
-      windowWidth: (json['windowWidth'] as num?)?.toInt() ?? defaultWindowWidth,
-      windowHeight:
-          (json['windowHeight'] as num?)?.toInt() ?? defaultWindowHeight,
-    );
-  }
+  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
+    darkMode: json['darkMode'] as bool,
+    mode: json['mode'] as String,
+    tunEnabled: json['tunEnabled'] as bool,
+    systemProxyEnabled: json['systemProxyEnabled'] as bool,
+    proxyEnabled: json['proxyEnabled'] as bool,
+    resumeTunEnabled: json['resumeTunEnabled'] as bool,
+    resumeSystemProxyEnabled: json['resumeSystemProxyEnabled'] as bool,
+    perAppProxy: json['perAppProxy'] as bool,
+    perAppMode: json['perAppMode'] as String,
+    perAppSelected: List<String>.from(json['perAppSelected'] as List),
+    windowWidth: json['windowWidth'] as int,
+    windowHeight: json['windowHeight'] as int,
+  );
 }
 
 class ProxyEntry {

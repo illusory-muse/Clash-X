@@ -104,7 +104,7 @@ func TestWebRestartChecksSavedSubscriptionBeforeParsing(t *testing.T) {
 }
 
 func TestWebSubscriptionRuntimeChecksBeforeConstruction(t *testing.T) {
-	s := WebProfiles{home: t.TempDir(), validURL: func(url string, _ bool) bool { return url == "https://provider.example/list" }}
+	s := WebProfiles{home: t.TempDir(), validURL: func(url string) bool { return url == "https://provider.example/list" }}
 	for _, tc := range []struct {
 		yaml  string
 		allow bool

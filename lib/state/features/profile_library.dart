@@ -18,8 +18,6 @@ typedef RemoteProfileCommit =
 typedef ApplyActiveProfile =
     Future<void> Function(Profile? active, ProfileCommit commit);
 
-typedef _Stored = ({String? snapshot, String? legacy, String? selection});
-
 /// Downloads may overlap. Changes to the library, the persisted selection and
 /// the running core are committed in order, without replacing newer edits.
 class ProfileLibrary {
@@ -37,12 +35,10 @@ class ProfileLibrary {
        _onToast = onToast,
        _fetch = fetch;
 
-  static const _legacyProfiles = 'cx_profiles_v1';
-  static const _legacySelection = 'cx_active_profile_v1';
   static const _damaged = '本地配置库损坏或无法读取，已暂停写入。请备份并修复原始数据后重新加载';
   String? _loadError;
   String? get loadError => _loadError;
-  _Stored _stored = (snapshot: null, legacy: null, selection: null);
+  String? _stored;
   bool _committing = false;
   bool _writesPaused = false;
 
@@ -74,51 +70,34 @@ class ProfileLibrary {
 
   Profile? get activeProfileOrNull => find(activeProfileId);
 
-  _Stored _read() {
-    final snapshot = _storage.getString(KeyValueStore.profileLibraryKey);
-    return (
-      snapshot: snapshot,
-      legacy: snapshot == null ? _storage.getString(_legacyProfiles) : null,
-      selection: snapshot == null ? _storage.getString(_legacySelection) : null,
-    );
-  }
-
-  /// No migration writes on startup. Only the absence of a snapshot allows a
-  /// legacy read; a damaged v2 must not resurrect stale or deleted profiles.
   void load() {
     if (sharedCore) return;
     if (_committing) throw CoreException('正在保存配置，请稍后重试');
     _session++;
     updatingProfiles.clear();
+    profiles = const [];
+    activeProfileId = '';
     _loadError = _damaged;
     try {
-      final data = _read();
-      final Object? entries;
-      final Object? selection;
-      var damaged = false;
-      if (data.snapshot case final raw?) {
-        final document = jsonDecode(raw);
-        if (document is! Map) throw const FormatException();
-        damaged = document['version'] != 2 || document.length != 3;
-        entries = document['profiles'];
-        selection = document['activeProfileId'];
-      } else {
-        entries = data.legacy == null ? const [] : jsonDecode(data.legacy!);
-        selection = data.selection ?? '';
+      final snapshot = _storage.profileSnapshot;
+      if (snapshot != null) {
+        final document = jsonDecode(snapshot);
+        if (document is! Map || document['version'] != 2) {
+          throw const FormatException();
+        }
+        final result = Profile.recover(document['profiles']);
+        profiles = List.unmodifiable(result.profiles);
+        final id = document['activeProfileId'];
+        if (id is! String ||
+            (profiles.isEmpty ? id.isNotEmpty : find(id) == null)) {
+          throw const FormatException();
+        }
+        activeProfileId = id;
+        if (document.length != 3 || result.damaged) {
+          throw const FormatException();
+        }
       }
-      final result = Profile.recover(entries);
-      final id = selection is String ? selection : '';
-      final validSelection =
-          selection is String &&
-          (result.profiles.isEmpty
-              ? id.isEmpty
-              : result.profiles.any((p) => p.id == id));
-      profiles = List.unmodifiable(result.profiles);
-      activeProfileId = validSelection ? id : '';
-      if (damaged || result.damaged || !validSelection) {
-        throw const FormatException();
-      }
-      _stored = data;
+      _stored = snapshot;
       _loadError = null;
     } catch (_) {
       // Do not leak YAML, subscription credentials, or parser excerpts.
@@ -132,7 +111,7 @@ class ProfileLibrary {
     if (_loadError case final message?) throw CoreException(message);
     try {
       // Never let an uninitialized or stale controller replace an existing library.
-      if (_read() == _stored) return;
+      if (_storage.profileSnapshot == _stored) return;
       _loadError = '本地配置库已更改，请重新加载后重试';
     } catch (_) {
       _loadError = _damaged;
@@ -241,7 +220,7 @@ class ProfileLibrary {
       canCommit = false;
       _checkWritable();
       await _storage.replaceProfiles(snapshot, publish);
-      _stored = (snapshot: snapshot, legacy: null, selection: null);
+      _stored = snapshot;
       profiles = staged;
       activeProfileId = nextId;
       committed = true;

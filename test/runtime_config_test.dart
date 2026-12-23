@@ -688,29 +688,20 @@ rules:
     );
   });
 
-  test('settings keep master proxy state and migrate old settings', () {
-    final migrated = AppSettings.fromJson({
-      'tunEnabled': true,
-      'systemProxyEnabled': false,
-    });
-    expect(migrated.proxyEnabled, isTrue);
-    expect(migrated.resumeTunEnabled, isTrue);
-    final round = AppSettings.fromJson({
-      'tunEnabled': false,
-      'systemProxyEnabled': false,
-      'proxyEnabled': false,
-      'resumeTunEnabled': true,
-      'resumeSystemProxyEnabled': true,
-    });
+  test('settings round-trip independent proxy, resume and window state', () {
+    final settings = AppSettings(
+      resumeTunEnabled: true,
+      resumeSystemProxyEnabled: true,
+      perAppProxy: true,
+      perAppSelected: ['com.example.app'],
+      windowWidth: 1280,
+      windowHeight: 800,
+    );
+    final saved = settings.toJson();
+    final round = AppSettings.fromJson(saved);
+    expect(round.toJson(), saved);
     expect(round.proxyEnabled, isFalse);
     expect(round.resumeTunEnabled, isTrue);
     expect(round.resumeSystemProxyEnabled, isTrue);
-    final sized = AppSettings.fromJson({
-      'windowWidth': 1280,
-      'windowHeight': 800,
-    });
-    expect(sized.windowWidth, 1280);
-    expect(sized.windowHeight, 800);
-    expect(sized.toJson()['windowWidth'], 1280);
   });
 }

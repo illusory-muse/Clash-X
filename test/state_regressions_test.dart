@@ -108,14 +108,11 @@ void main() {
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       var status = HttpStatus.notFound;
+      var body = '{"message":"bad"}';
       final sub = server.listen((request) async {
         request.response.statusCode = status;
         request.response.headers.contentType = ContentType.json;
-        request.response.write(
-          status == HttpStatus.ok
-              ? '{"providers":{"p":{"name":"p"}}}'
-              : '{"message":"bad"}',
-        );
+        request.response.write(body);
         await request.response.close();
       });
       final old = HttpOverrides.current;
@@ -130,10 +127,19 @@ void main() {
         secret: 'test',
       );
       addTearDown(api.close);
-      expect(await api.getProviderProxies(), isEmpty);
+      await expectLater(
+        api.getProviderProxies(),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 404)),
+      );
       status = HttpStatus.internalServerError;
       await expectLater(api.getProviderProxies(), throwsA(isA<ApiException>()));
       status = HttpStatus.ok;
+      await expectLater(api.getProviderProxies(), throwsA(isA<ApiException>()));
+      await expectLater(api.getProxies(), throwsA(isA<ApiException>()));
+      body = '{"providers":{},"proxies":{}}';
+      expect(await api.getProviderProxies(), isEmpty);
+      expect(await api.getProxies(), isEmpty);
+      body = '{"providers":{"p":{"name":"p"}}}';
       expect((await api.getProviderProxies()).keys, ['p']);
     },
   );

@@ -24,25 +24,22 @@ func TestMobileSnapshotSource(t *testing.T) {
 	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
 	const base = "mode: rule\nmixed-port: 7890\nrules: ['MATCH,DIRECT']\n"
 	const privileged = "authentication: ['fixture:example']\ndns: {enable: true, listen: '127.0.0.1:1053'}\n"
-	catalog := filepath.Join(directory, "profiles-v2.json")
+	state := fmt.Sprintf(`{"version":2,"activeProfileId":"local","profiles":[{"id":"local","name":"local","url":"","rawYaml":%q,"updatedAt":"2026-01-01T00:00:00Z"}]}`, base+privileged)
+	if err := os.WriteFile(filepath.Join(directory, "profiles-v2.json"), []byte(state), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, fd := range []int{0, 77} {
 		parse := func(snapshot string) (*config.Config, error) {
 			return ParseMobileConfig([]byte(snapshot), "127.0.0.1:9090", "test", fd)
 		}
-		for _, active := range []string{"remote", "missing", "local"} {
-			state := fmt.Sprintf(`{"version":2,"activeProfileId":%q,"profiles":[{"id":"local","url":"","rawYaml":%q},{"id":"remote","url":"https://example.org"}]}`, active, base+privileged)
-			if err := os.WriteFile(catalog, []byte(state), 0600); err != nil {
-				t.Fatal(err)
+		for _, invalid := range []string{
+			base, base + privileged, "# clashx-origin: local\n" + base, "\x00CX1 unknown\n" + base,
+			subscriptionSnapshot + localSnapshot + base, localSnapshot + subscriptionSnapshot + base,
+			subscriptionSnapshot + base + privileged,
+		} {
+			if _, err := parse(invalid); !errors.Is(err, errInvalidProfiles) {
+				t.Errorf("invalid origin or permissions (fd=%d): %q: %v", fd, invalid, err)
 			}
-			if _, err := parse(base + privileged); (err == nil) != (active == "local") {
-				t.Fatalf("untagged recovery with %s profile: %v", active, err)
-			}
-		}
-		if _, err := parse(base + privileged + "allow-lan: true\n"); err == nil {
-			t.Fatal("unrelated local catalog authorized different recovery settings")
-		}
-		if _, err := parse(subscriptionSnapshot + localSnapshot + base + privileged); err == nil {
-			t.Fatal("nested origin header was accepted")
 		}
 		local, err := parse(localSnapshot + base + privileged)
 		if err != nil || len(local.Users) != 1 || local.DNS.Listen != "127.0.0.1:1053" {
@@ -96,7 +93,7 @@ func TestMobileConfigUsesOnlyCurrentDescriptor(t *testing.T) {
 	home := t.TempDir()
 	constant.SetHomeDir(home)
 	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
-	data := []byte(`
+	data := []byte(subscriptionSnapshot + `
 mixed-port: 7890
 mode: global
 ipv6: false
@@ -129,7 +126,7 @@ rules: ["MATCH,DIRECT"]
 
 func TestMobileRejectsEmptyAndNonMappingConfig(t *testing.T) {
 	for _, data := range []string{"", "  ", "# not a config\n", "null", "~", "{}", "[]", "rules: [", "mode: rule\n---\nmode: direct", "proxy-providers: {bad: {path: runtime-local.yaml}}"} {
-		if _, err := ParseMobileConfig([]byte(data), "127.0.0.1:9090", "test", 0); err == nil {
+		if _, err := ParseMobileConfig([]byte(localSnapshot+data), "127.0.0.1:9090", "test", 0); err == nil {
 			t.Errorf("accepted %q", data)
 		}
 	}
@@ -140,7 +137,7 @@ func TestMobileTunFailureIsReportedAndLocalCoreCanRecover(t *testing.T) {
 	constant.SetHomeDir(home)
 	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
 	t.Cleanup(StopAll)
-	data := []byte("mode: rule\nrules: [\"MATCH,DIRECT\"]\n")
+	data := []byte(subscriptionSnapshot + "mode: rule\nrules: [\"MATCH,DIRECT\"]\n")
 	file, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
@@ -179,9 +176,11 @@ func TestMobileServiceReloadKeepsEndpointAndPreviousConfiguration(t *testing.T) 
 	constant.SetHomeDir(home)
 	path := filepath.Join(home, "candidate.yaml")
 	constant.SetConfig(path)
-	port, mixed := freePort(t), freePort(t)
+	port := freePort(t)
+	mixed := freePort(t, port)
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	initial := fmt.Sprintf("mixed-port: %d\nmode: rule\nrules: [\"MATCH,DIRECT\"]\n", mixed)
+	yaml := fmt.Sprintf("mixed-port: %d\nmode: rule\nrules: [\"MATCH,DIRECT\"]\n", mixed)
+	initial := subscriptionSnapshot + yaml
 	cfg, err := ParseMobileConfig([]byte(initial), addr, "test", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +201,10 @@ func TestMobileServiceReloadKeepsEndpointAndPreviousConfiguration(t *testing.T) 
 	if err := replace(localSnapshot + fmt.Sprintf("mixed-port: %d\nmode: direct\nport: %d\ntun: {enable: true, file-descriptor: 71}\nrules: [\"MATCH,DIRECT\"]", port, mixed)); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"rules: [", "mixed-port: 0\nproxy-providers: {a: {path: runtime.yaml}}", subscriptionSnapshot + initial + "authentication: ['fixture:example']"} {
+	for _, bad := range []string{
+		yaml, localSnapshot + "rules: [", localSnapshot + "mixed-port: 0\nproxy-providers: {a: {path: runtime.yaml}}",
+		initial + "authentication: ['fixture:example']",
+	} {
 		if replace(bad) == nil {
 			t.Fatal("invalid reload accepted")
 		}
@@ -246,13 +248,13 @@ func TestMobileStartReselectsPortOnlyOnNewEngine(t *testing.T) {
 				release = udp.Close
 				_ = tcp.Close()
 			}
-			profile := fmt.Sprintf("mixed-port: %d\nmode: rule\nrules: [\"MATCH,DIRECT\"]\n", requested)
+			profile := subscriptionSnapshot + fmt.Sprintf("mixed-port: %d\nmode: rule\nrules: [\"MATCH,DIRECT\"]\n", requested)
 			if err := os.WriteFile(path, []byte(profile), 0600); err != nil {
 				t.Fatal(err)
 			}
 			start := func() int {
 				t.Helper()
-				data, err := ReadRuntimeFile(path)
+				data, err := ReadMobileRuntimeFile(path)
 				if err != nil || string(data) != profile {
 					t.Fatalf("request on disk changed: %q (%v)", data, err)
 				}
@@ -331,7 +333,7 @@ func TestMobileStartDefaultAndReservedPorts(t *testing.T) {
 	constant.SetHomeDir(home)
 	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
 	for _, request := range []int{0, -1, 65536} {
-		cfg, err := ParseMobileConfig([]byte(fmt.Sprintf("mixed-port: %d\nmode: rule", request)), "127.0.0.1:9090", "test", 0)
+		cfg, err := ParseMobileConfig([]byte(subscriptionSnapshot+fmt.Sprintf("mixed-port: %d\nmode: rule", request)), "127.0.0.1:9090", "test", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -342,7 +344,7 @@ func TestMobileStartDefaultAndReservedPorts(t *testing.T) {
 	}
 	port := freePort(t)
 	controller := fmt.Sprintf("127.0.0.1:%d", port)
-	cfg, err := ParseMobileConfig([]byte(fmt.Sprintf("mixed-port: %d\nmode: rule", port)), controller, "test", 0)
+	cfg, err := ParseMobileConfig([]byte(subscriptionSnapshot+fmt.Sprintf("mixed-port: %d\nmode: rule", port)), controller, "test", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
