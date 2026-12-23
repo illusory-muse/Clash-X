@@ -12,6 +12,7 @@ import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
 import 'package:clashx/ui/views/profiles/profiles_view.dart';
 import 'package:clashx/ui/views/tools/per_app_view.dart';
 import 'package:clashx/ui/views/tools/tools_view.dart';
+import 'package:clashx/ui/widgets/app_logo.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -136,14 +137,20 @@ void main() {
       expect(find.text('断开 VPN'), findsOneWidget);
       expect(find.text('系统代理'), findsNothing);
       expect(find.text('虚拟网卡'), findsNothing);
-      expect(tester.getTopLeft(find.byType(WideContent)).dx, 104);
+      expect(_rail('perapp'), findsNothing);
+      expect(tester.getTopLeft(find.byType(WideShell)), const Offset(32, 0));
+      expect(tester.getBottomLeft(find.byType(WideShell)).dy, 600);
+      expect(tester.getTopLeft(find.byType(AppLogo)).dy, 38);
+      expect(
+        tester.getTopLeft(find.byType(WideContent)),
+        const Offset(104, 24),
+      );
       expect(tester.getBottomLeft(find.byType(WideContent)).dy, 576);
       for (final tab in [
         'proxies',
         'profiles',
         'connections',
         'logs',
-        'perapp',
         'control',
       ]) {
         final item = _rail(tab);
@@ -152,6 +159,51 @@ void main() {
         await tester.pumpAndSettle();
         expect(c.activeTab, tab);
         expect(tester.takeException(), isNull, reason: tab);
+      }
+    },
+    variant: androidVariant,
+  );
+
+  testWidgets(
+    'tablet panes extend under gesture and three-button bars in both themes',
+    (tester) async {
+      final c = await _open(tester, CoreTarget.android, const Size(1000, 800));
+      final home = tester
+          .widget<CxMaterialApp>(find.byType(CxMaterialApp))
+          .home;
+      for (final dark in [false, true]) {
+        if (c.settings.darkMode != dark) c.toggleTheme();
+        for (final inset in [16.0, 48.0]) {
+          final bars = FakeViewPadding(top: 32, bottom: inset);
+          tester.view
+            ..viewPadding = bars
+            ..padding = bars;
+          await tester.pumpWidget(CxMaterialApp(dark: dark, home: home));
+          await tester.pumpAndSettle();
+          expect(
+            tester.getRect(find.byType(WideShell)),
+            const Rect.fromLTWH(0, 0, 1000, 800),
+          );
+          final content = tester.getRect(find.byType(WideContent));
+          expect(content.top, 32);
+          expect(content.bottom, 800 - inset);
+          final themeButton = find.byTooltip(dark ? '切换为浅色外观' : '切换为深色外观');
+          expect(tester.getBottomLeft(themeButton).dy, lessThan(800 - inset));
+        }
+        final style = SystemChrome.latestStyle!;
+        expect(style.statusBarColor, Colors.transparent);
+        expect(style.systemStatusBarContrastEnforced, isFalse);
+        expect(
+          style.statusBarIconBrightness,
+          dark ? Brightness.light : Brightness.dark,
+        );
+        expect(style.systemNavigationBarColor, Colors.transparent);
+        expect(style.systemNavigationBarDividerColor, Colors.transparent);
+        expect(style.systemNavigationBarContrastEnforced, isFalse);
+        expect(
+          style.systemNavigationBarIconBrightness,
+          style.statusBarIconBrightness,
+        );
       }
     },
     variant: androidVariant,
@@ -186,6 +238,36 @@ void main() {
   );
 
   testWidgets(
+    'tablet opens per-app under Control and both back actions return there',
+    (tester) async {
+      final c = await _open(tester, CoreTarget.android, const Size(1000, 800));
+      for (final systemBack in [false, true]) {
+        await tester.tap(find.text('分应用代理'));
+        await tester.pumpAndSettle();
+        expect(c.activeTab, 'perapp');
+        expect(find.byType(PerAppView), findsOneWidget);
+        expect(_rail('perapp'), findsNothing);
+        final control = tester.widget<TextButton>(_rail('control'));
+        expect(
+          control.style!.backgroundColor!.resolve({}),
+          tester.element(_rail('control')).cx.accentSoft,
+        );
+        final back = find.byTooltip('返回');
+        expect(tester.getSize(back).shortestSide, greaterThanOrEqualTo(48));
+        if (systemBack) {
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tap(back);
+        }
+        await tester.pumpAndSettle();
+        expect(c.activeTab, 'control');
+        expect(find.byType(PerAppView), findsNothing);
+      }
+    },
+    variant: androidVariant,
+  );
+
+  testWidgets(
     'tools and per-app settings stay on screen across split screen and Back',
     (tester) async {
       const phone = Size(400, 800);
@@ -196,7 +278,8 @@ void main() {
       await _resize(tester, tablet);
       expect(c.activeTab, 'tools');
       expect(find.byType(ToolsView), findsOneWidget);
-      await tester.tap(_rail('perapp'));
+      expect(_rail('perapp'), findsNothing);
+      await tester.tap(find.text('分应用代理'));
       await tester.pumpAndSettle();
       expect(find.byType(PerAppView), findsOneWidget);
       expect(find.text('全部应用'), findsOneWidget);
@@ -206,6 +289,13 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(c.activeTab, 'tools');
+      await tester.tap(find.text('分应用代理'));
+      await tester.pumpAndSettle();
+      await _resize(tester, tablet);
+      expect(c.activeTab, 'perapp');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(c.activeTab, 'control');
     },
     variant: androidVariant,
   );
@@ -224,16 +314,20 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(native, null));
       c.settings.perAppProxy = true;
+      const bars = FakeViewPadding(top: 24, bottom: 16);
       tester.view
-        ..padding = const FakeViewPadding(top: 24)
-        ..viewPadding = const FakeViewPadding(top: 24);
+        ..padding = bars
+        ..viewPadding = bars;
       for (final tab in ['proxies', 'connections', 'logs', 'perapp']) {
         c.setTab(tab);
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField), 'example');
-        tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+        tester.view
+          ..padding = const FakeViewPadding(top: 24)
+          ..viewInsets = const FakeViewPadding(bottom: 340);
         await tester.pumpAndSettle();
         expect(_bottom, findsNothing);
+        expect(tester.getTopLeft(find.byType(WideContent)).dy, 24);
         expect(tester.getBottomRight(find.byType(WideContent)).dy, 260);
         expect(find.text('example').hitTestable(), findsOneWidget);
         expect(
@@ -245,10 +339,14 @@ void main() {
         );
         if (tab == 'perapp') {
           expect(find.text('无匹配应用').hitTestable(), findsOneWidget);
+          expect(find.byTooltip('返回').hitTestable(), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
-        tester.view.resetViewInsets();
+        tester.view
+          ..resetViewInsets()
+          ..padding = bars;
         await tester.pumpAndSettle();
+        expect(tester.getBottomRight(find.byType(WideContent)).dy, 584);
       }
     },
     variant: androidVariant,
@@ -260,7 +358,16 @@ void main() {
       const tablet = Size(1024, 720);
       const phone = Size(410, 820);
       final c = await _open(tester, CoreTarget.android, tablet);
+      tester.view
+        ..viewPadding = const FakeViewPadding(top: 32)
+        ..padding = const FakeViewPadding(top: 32);
+      await tester.pumpAndSettle();
       c.openEditor('sample');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(tester.getTopLeft(find.byType(WideShell)).dy, 0);
+      expect(tester.getTopLeft(find.byType(WideContent)).dy, 32);
+      expect(tester.getTopLeft(find.byType(ProfileEditorView)).dy, 32);
       await tester.pumpAndSettle();
       final editor = tester.state(find.byType(ProfileEditorView));
       final field = find.byType(TextField);
@@ -271,6 +378,7 @@ void main() {
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await _resize(tester, phone);
       expect(tester.state(find.byType(ProfileEditorView)), same(editor));
+      expect(tester.getTopLeft(find.byType(ProfileEditorView)).dy, 32);
       expect(tester.widget<TextField>(field).controller!.selection, cursor);
       expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
       expect(tester.getBottomRight(field).dy, lessThanOrEqualTo(820 - 260));

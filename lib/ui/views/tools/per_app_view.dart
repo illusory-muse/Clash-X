@@ -45,28 +45,48 @@ class PerAppView extends StatelessWidget {
     final padding = isMobile || short
         ? const EdgeInsets.fromLTRB(16, 4, 16, 12)
         : const EdgeInsets.all(20);
+    final modes = AppleSegmented<String>(
+      value: mode,
+      height: isMobile || short ? 34 : 48,
+      onChanged: apps.setMode,
+      items: const [
+        SegItem(value: 'all', label: '全部应用'),
+        SegItem(value: 'whitelist', label: '白名单'),
+        SegItem(value: 'blacklist', label: '黑名单'),
+      ],
+    );
     return Padding(
       padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!isMobile && !short) ...[
-            Text(
-              '分应用代理',
-              style: context.text(size: 16, weight: FontWeight.w600),
+          if (!isMobile)
+            Row(
+              spacing: 12,
+              children: [
+                SoftIconButton(
+                  icon: LucideIcons.chevronLeft,
+                  tooltip: '返回',
+                  size: 48,
+                  iconSize: 20,
+                  radius: 24,
+                  onTap: () => Navigator.maybePop(context),
+                ),
+                Expanded(
+                  child: short
+                      ? modes
+                      : Text(
+                          '分应用代理',
+                          style: context.text(
+                            size: 16,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                ),
+              ],
             ),
-            const SizedBox(height: 16),
-          ],
-          AppleSegmented<String>(
-            value: mode,
-            height: isMobile || short ? 34 : 48,
-            onChanged: apps.setMode,
-            items: const [
-              SegItem(value: 'all', label: '全部应用'),
-              SegItem(value: 'whitelist', label: '白名单'),
-              SegItem(value: 'blacklist', label: '黑名单'),
-            ],
-          ),
+          if (!isMobile && !short) const SizedBox(height: 12),
+          if (isMobile || !short) modes,
           if (!short) ...[
             const SizedBox(height: 8),
             Padding(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../state/app_controller.dart';
@@ -25,16 +26,17 @@ class MobileShell extends StatelessWidget {
     final editing = profile != null && editor != null;
     final page = ShellPage.fromTab(c.activeTab);
     final compact = usesBottomNavigation(context, c);
-    final toolChild = compact && page.toolSubpage;
+    final parent = compact ? page.mobileTab : page.wideTab;
+    final subpage = parent != page;
     final widePage = !compact && !editing;
 
-    return ListenableBuilder(
+    final shell = ListenableBuilder(
       // A search can change back handling without rebuilding the whole UI.
       listenable: c.searchListenable ?? c,
       builder: (context, child) {
         final searchOpen = compact && c.mobileSearchOpen;
         return PopScope(
-          canPop: !editing && !toolChild && !searchOpen && !c.hasSearchText,
+          canPop: !editing && !subpage && !searchOpen && !c.hasSearchText,
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
             if (editing) {
@@ -43,8 +45,8 @@ class MobileShell extends StatelessWidget {
               c.toggleMobileSearch();
             } else if (c.hasSearchText) {
               c.clearSearch();
-            } else if (toolChild) {
-              c.setTab(page.mobileTab.name);
+            } else if (subpage) {
+              c.setTab(parent.name);
             }
           },
           child: child!,
@@ -55,11 +57,13 @@ class MobileShell extends StatelessWidget {
         // On compact pages the bottom bar stays anchored. The editor also
         // handles its own keyboard inset. Wide pages use the resized viewport.
         resizeToAvoidBottomInset: widePage,
-        body: SafeArea(
-          bottom: widePage,
-          child: CxPageSwitcher(
-            pageKey: editor ?? 'shell',
-            order: editing ? 100 : 0,
+        body: CxPageSwitcher(
+          pageKey: editor ?? 'shell',
+          order: editing ? 100 : 0,
+          // Keep each page's insets during the slide to and from the editor.
+          child: SafeArea(
+            top: !widePage,
+            bottom: false,
             child: editing
                 ? ProfileEditorView(
                     controller: c,
@@ -79,6 +83,20 @@ class MobileShell extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (!c.isAndroid) return shell;
+    final iconBrightness = cx.isDark ? Brightness.light : Brightness.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: iconBrightness,
+        systemStatusBarContrastEnforced: false,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarIconBrightness: iconBrightness,
+        systemNavigationBarContrastEnforced: false,
+      ),
+      child: shell,
     );
   }
 

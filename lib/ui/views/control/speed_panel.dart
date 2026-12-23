@@ -108,7 +108,7 @@ class _WideHero extends _TrafficPanel {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      StatusOrb(on: c.running, size: 8),
+                      StatusOrb(on: c.isAndroid ? c.proxyMasterOn : c.running),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(

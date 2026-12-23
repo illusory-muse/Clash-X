@@ -89,6 +89,31 @@ void main() {
   }
 
   testWidgets(
+    'tablet per-app Back clears a filter before returning to Control',
+    (tester) async {
+      final c =
+          AppController(target: CoreTarget.android, storage: MemoryStore())
+            ..activeTab = 'perapp'
+            ..settings = AppSettings(
+              perAppProxy: true,
+              perAppMode: 'whitelist',
+            );
+      await _open(tester, c);
+      final field = find.byType(TextField);
+      await tester.enterText(field, 'example');
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(c.activeTab, 'perapp');
+      expect(c.perApp.search, isEmpty);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(c.activeTab, 'control');
+    },
+  );
+
+  testWidgets(
     'per-app search stays visible and Back clears it before leaving',
     (tester) async {
       final c =

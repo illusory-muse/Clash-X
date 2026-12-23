@@ -26,7 +26,7 @@ class WebShell extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       spacing: 4,
       children: [
-        for (final page in ShellPage.destinations(c))
+        for (final page in ShellPage.wideTabs)
           _WebNavItem(
             icon: page.icon,
             label: page.label,

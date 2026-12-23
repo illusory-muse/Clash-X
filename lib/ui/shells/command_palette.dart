@@ -124,7 +124,10 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
           _PaletteCommand('更新当前订阅', '配置', () => c.updateProfile(profile.id)),
       ],
       _PaletteCommand('添加订阅...', '配置', () => showAddProfileModal(host, c)),
-      for (final page in ShellPage.destinations(c))
+      for (final page in [
+        ...ShellPage.wideTabs,
+        if (c.isAndroid) ShellPage.perapp,
+      ])
         _PaletteCommand(
           '前往 ${page.label}',
           '导航',

@@ -103,6 +103,7 @@ class AppleSegmented<T> extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.height = 32,
+    this.touchPadding = 0,
   });
 
   final List<SegItem<T>> items;
@@ -110,8 +111,12 @@ class AppleSegmented<T> extends StatelessWidget {
   final ValueChanged<T> onChanged;
   final double height;
 
+  /// Extra space above and below the visible segments that accepts taps.
+  final double touchPadding;
+
   @override
   Widget build(BuildContext context) => _TabStrip(
+    touchPadding: touchPadding,
     children: [
       for (final item in items)
         Expanded(
@@ -119,6 +124,7 @@ class AppleSegmented<T> extends StatelessWidget {
             label: item.label,
             selected: item.value == value,
             height: height,
+            touchPadding: touchPadding,
             unselectedWeight: FontWeight.w400,
             textHeight: 16 / 12,
             onTap: () => onChanged(item.value),
@@ -158,18 +164,29 @@ class PillTabs<T> extends StatelessWidget {
 }
 
 class _TabStrip extends StatelessWidget {
-  const _TabStrip({required this.children});
+  const _TabStrip({required this.children, this.touchPadding = 0});
   final List<Widget> children;
+  final double touchPadding;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(3),
-    decoration: BoxDecoration(
-      color: context.cx.glassSubtle,
-      borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: context.cx.borderSoft),
-    ),
-    child: Row(mainAxisSize: MainAxisSize.min, children: children),
+  Widget build(BuildContext context) => Stack(
+    children: [
+      Positioned.fill(
+        top: touchPadding,
+        bottom: touchPadding,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: context.cx.glassSubtle,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: context.cx.borderSoft),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(mainAxisSize: MainAxisSize.min, children: children),
+      ),
+    ],
   );
 }
 
@@ -180,6 +197,7 @@ class _TabButton extends StatelessWidget {
     required this.onTap,
     this.padding,
     this.height,
+    this.touchPadding = 0,
     this.unselectedWeight = FontWeight.w500,
     this.textHeight,
   });
@@ -189,6 +207,7 @@ class _TabButton extends StatelessWidget {
   final VoidCallback onTap;
   final EdgeInsetsGeometry? padding;
   final double? height;
+  final double touchPadding;
   final FontWeight unselectedWeight;
   final double? textHeight;
 
@@ -201,8 +220,11 @@ class _TabButton extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
+          margin: EdgeInsets.symmetric(vertical: touchPadding),
           padding: padding,
-          height: height,
+          constraints: height == null
+              ? null
+              : BoxConstraints(minHeight: height!),
           alignment: height == null ? null : Alignment.center,
           decoration: BoxDecoration(
             color: selected ? cx.glassCardHover : Colors.transparent,

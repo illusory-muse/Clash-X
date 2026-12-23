@@ -38,9 +38,16 @@ class WideShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     const content = WideContent();
-    Widget pane(Color color, double radius, Widget child) => blur
-        ? GlassBlur(color: color, blur: radius, child: child)
-        : ColoredBox(color: color, child: child);
+    Widget pane(Color color, double radius, Widget child) {
+      // Tablet backgrounds extend behind both system bars. Only controls
+      // and scrollable content need the vertical safe area.
+      if (sidebar == SidebarStyle.tablet) {
+        child = SafeArea(left: false, right: false, child: child);
+      }
+      return blur
+          ? GlassBlur(color: color, blur: radius, child: child)
+          : ColoredBox(color: color, child: child);
+    }
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -72,6 +79,7 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
+    final selected = ShellPage.fromTab(c.activeTab).wideTab;
     final dark = c.settings.darkMode;
     final tablet = style == SidebarStyle.tablet;
     return Column(
@@ -85,11 +93,11 @@ class _Sidebar extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 6,
               children: [
-                for (final page in ShellPage.destinations(c))
+                for (final page in ShellPage.wideTabs)
                   _RailItem(
                     page: page,
                     style: style,
-                    active: c.activeTab == page.name,
+                    active: selected == page,
                     onTap: () => selectTab(context, c, page.name),
                   ),
               ],

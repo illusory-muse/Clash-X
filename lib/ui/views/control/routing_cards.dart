@@ -85,7 +85,7 @@ class _VpnCard extends StatelessWidget {
           icon: unconfirmed ? LucideIcons.refreshCw : LucideIcons.power,
           title: enabled ? c.powerAction : 'VPN',
           detail: status,
-          active: enabled && !on,
+          active: on,
           onTap: enabled ? c.togglePower : null,
           trailing: indicator,
         ),
@@ -263,7 +263,14 @@ class _ModeCard extends StatelessWidget {
       );
     }
 
+    // Keep the desktop appearance, with room above and below each option
+    // for a 48 dp touch target on tablets.
+    const segmentHeight = 28.0;
+    final touchPadding = c.isAndroid
+        ? (kMinInteractiveDimension - segmentHeight) / 2
+        : 0.0;
     return GlassCard(
+      padding: EdgeInsets.fromLTRB(14, 14, 14, 14 - touchPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -279,7 +286,8 @@ class _ModeCard extends StatelessWidget {
               items: _modes,
               value: mode,
               onChanged: c.setMode,
-              height: c.isAndroid ? 48 : 28,
+              height: segmentHeight,
+              touchPadding: touchPadding,
             ),
           ),
         ],

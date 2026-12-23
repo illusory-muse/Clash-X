@@ -7,6 +7,7 @@ import 'package:clashx/ui/views/control/control_view.dart';
 import 'package:clashx/ui/widgets/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'support/memory_store.dart';
 
@@ -100,12 +101,24 @@ void main() {
         tester.getSize(find.byTooltip('重新检测出口')).height,
         greaterThanOrEqualTo(48),
       );
-      expect(
-        tester
-            .widget<AppleSegmented<String>>(find.byType(AppleSegmented<String>))
-            .height,
-        greaterThanOrEqualTo(48),
-      );
+      final strip = find.byType(AppleSegmented<String>);
+      final track = find
+          .descendant(of: strip, matching: find.byType(DecoratedBox))
+          .first;
+      expect(tester.getSize(track).height, 36);
+      expect(tester.getRect(track).bottom, card('出站模式').bottom - 15);
+    }
+  });
+
+  testWidgets('compact mode segments keep the full tablet touch target', (
+    tester,
+  ) async {
+    final c = await _open(tester);
+    final center = tester.getCenter(find.text('全局'));
+    for (final dy in [-23.0, 23.0]) {
+      c.requestedMode = null;
+      await tester.tapAt(center + Offset(0, dy));
+      expect(c.requestedMode, 'global');
     }
   });
 
@@ -128,13 +141,24 @@ void main() {
     tester,
   ) async {
     final c = await _open(tester);
+    void expectVpn(bool on) {
+      expect(c.running, isTrue);
+      expect(find.text(on ? '当前已连接' : '当前未连接'), findsOneWidget);
+      final power = find.byIcon(LucideIcons.power);
+      final cx = tester.element(power).cx;
+      expect(tester.widget<Icon>(power).color, on ? Colors.white : cx.text2);
+      final orbs = tester.widgetList<StatusOrb>(find.byType(StatusOrb));
+      expect(orbs.map((orb) => orb.on), [on, on]);
+    }
+
+    expectVpn(false);
     final corner =
         tester.getTopRight(find.byTooltip('连接 VPN')) + const Offset(-10, 10);
     await tester.tapAt(corner);
     await tester.pump();
     expect(c.toggles, 1);
     expect(find.text('断开 VPN'), findsOneWidget);
-    expect(find.text('当前已连接'), findsOneWidget);
+    expectVpn(true);
 
     c
       ..busy = true
@@ -151,6 +175,7 @@ void main() {
     await tester.pump();
     expect(c.toggles, 2);
     expect(find.text('连接 VPN'), findsOneWidget);
+    expectVpn(false);
   });
 
   testWidgets(

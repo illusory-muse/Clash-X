@@ -3776,11 +3776,13 @@ void main() {
     late Future<void> Function(String) modeCommand;
     Completer<bool>? permission;
     Completer<void>? establishing;
+    Completer<void>? readingVpn;
     late List<List<String>> appliedPackages;
 
     setUp(() {
       permission = null;
       establishing = null;
+      readingVpn = null;
       appliedPackages = [];
       started = false;
       vpn = false;
@@ -3817,6 +3819,7 @@ void main() {
             vpn = false;
             return true;
           case 'getVpnState':
+            if (readingVpn case final read?) await read.future;
             return {
               'lease': 'test-lease',
               'epoch': 0,
@@ -3861,6 +3864,116 @@ void main() {
           initial: AndroidRuntime('mode: rule', null),
           settings: settings,
         );
+
+    Future<AppController> openTablet(WidgetTester tester) async {
+      final settings = AppSettings();
+      final c = AppController(
+        target: CoreTarget.android,
+        launcher: _Launcher([session(_Api(), settings)]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+      )..settings = settings;
+      addTearDown(c.dispose);
+      await c.reconnect();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildCxTheme(dark: false),
+          home: AppScope(
+            controller: c,
+            child: Material(child: ControlView(controller: c, isMobile: false)),
+          ),
+        ),
+      );
+      expect(find.text('当前未连接'), findsOneWidget);
+      calls.clear();
+      return c;
+    }
+
+    testWidgets(
+      'tablet VPN card waits for native confirmation and ignores repeat taps',
+      (tester) async {
+        final c = await openTablet(tester);
+        readingVpn = Completer();
+        await tester.tap(find.text('连接 VPN'));
+        await tester.pump();
+        expect(calls, ['prepareVpn', 'setVpnEnabled', 'getVpnState']);
+        expect(vpn, isTrue);
+        expect(c.proxyMasterOn, isFalse);
+        expect(find.text('处理中…'), findsOneWidget);
+        await tester.tap(find.text('处理中…'));
+        readingVpn!.complete();
+        await tester.pumpAndSettle();
+        expect(calls.where((m) => m == 'setVpnEnabled'), hasLength(1));
+        expect(c.proxyMasterOn, isTrue);
+        expect(find.text('当前已连接'), findsOneWidget);
+
+        calls.clear();
+        await tester.tap(find.text('断开 VPN'));
+        await tester.pumpAndSettle();
+        expect(calls, ['setVpnEnabled', 'getVpnState']);
+        expect(vpn, isFalse);
+        expect(c.running, isTrue);
+        expect(find.text('当前未连接'), findsOneWidget);
+        await c.shutdown();
+      },
+    );
+
+    testWidgets(
+      'a successful Android reply alone cannot light up the tablet VPN',
+      (tester) async {
+        final c = await openTablet(tester);
+        readingVpn = Completer();
+        await tester.tap(find.text('连接 VPN'));
+        await tester.pump();
+        expect(calls.last, 'getVpnState');
+        // Android revoked the tunnel before the first state read completed.
+        vpn = false;
+        readingVpn!.complete();
+        await tester.pumpAndSettle();
+        expect(c.proxyMasterOn, isFalse);
+        expect(c.toastNotifier.value?.message, contains('VPN 未成功开启'));
+        expect(find.text('当前未连接'), findsOneWidget);
+        await c.shutdown();
+      },
+    );
+
+    testWidgets(
+      'tablet VPN card stays off on denial or failure and follows revocation',
+      (tester) async {
+        final c = await openTablet(tester);
+        permission = Completer();
+        await tester.tap(find.text('连接 VPN'));
+        await tester.pump();
+        expect(calls, ['prepareVpn']);
+        permission!.complete(false);
+        await tester.pumpAndSettle();
+        expect(calls, isNot(contains('setVpnEnabled')));
+        expect(c.toastNotifier.value?.message, contains('VPN 权限'));
+        expect(find.text('当前未连接'), findsOneWidget);
+
+        permission = null;
+        rejectVpn = true;
+        calls.clear();
+        await tester.tap(find.text('连接 VPN'));
+        await tester.pumpAndSettle();
+        expect(calls, ['prepareVpn', 'setVpnEnabled', 'getVpnState']);
+        expect(c.toastNotifier.value?.message, contains('VPN failed'));
+        expect(c.running, isTrue);
+        expect(find.text('当前未连接'), findsOneWidget);
+
+        rejectVpn = false;
+        await tester.tap(find.text('连接 VPN'));
+        await tester.pumpAndSettle();
+        expect(find.text('当前已连接'), findsOneWidget);
+        vpn = false;
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        expect(c.running, isTrue);
+        expect(c.proxyMasterOn, isFalse);
+        expect(find.text('当前未连接'), findsOneWidget);
+        await c.shutdown();
+      },
+    );
 
     testWidgets('exit checks follow native VPN changes and ignore rejection', (
       tester,

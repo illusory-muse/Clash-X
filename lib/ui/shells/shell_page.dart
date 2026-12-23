@@ -11,7 +11,7 @@ import '../views/tools/tools_view.dart';
 import '../widgets/navigation.dart';
 
 /// Names match the controller's tab IDs. Declaration order drives the mobile
-/// slide transition. Only compact layouts group secondary pages under Tools.
+/// slide transition. Each layout determines the parent of a secondary page.
 enum ShellPage {
   control('控制', cxIconControl, mobileLabel: '首页', mobileIcon: cxIconHome),
   proxies('节点', cxIconProxies),
@@ -38,8 +38,9 @@ enum ShellPage {
   bool get toolSubpage => mobileIcon == null;
   ShellPage get mobileTab => toolSubpage ? tools : this;
 
-  static Iterable<ShellPage> destinations(AppController c) =>
-      values.where((page) => page != tools && (page != perapp || c.isAndroid));
+  // Tools may still be on screen after expanding a phone-sized window.
+  ShellPage get wideTab => this == perapp || this == tools ? control : this;
+  static final wideTabs = values.where((page) => page.wideTab == page);
 
   static final _byTab = values.asNameMap();
   static ShellPage fromTab(String tab) => _byTab[tab] ?? control;
