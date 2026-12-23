@@ -2,21 +2,21 @@
 
 基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 的开源代理客户端，支持 Windows、macOS、Linux、Android 和 Web / Docker。
 
-**[下载最新版](https://github.com/myflv/Clash-X/releases/tag/v0.6.1)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
+**[下载最新版](https://github.com/myflv/Clash-X/releases/tag/v0.6.2)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
 
 ![Clash-X 桌面端首页](docs/screenshots/v0.2.0/windows-control-light.png)
 
 ## 下载
 
-> **Android 官方 v0.6.0 可直接覆盖升级到 v0.6.1。** v0.5.5 及更早版本签名不同，请先备份订阅地址和原始 YAML，再卸载重装。卸载会清空本地数据。请先[核对证书和升级步骤](docs/guide/faq.md#如何安全升级)。
+> **Android 官方 v0.6.0 和 v0.6.1 可直接覆盖升级到 v0.6.2。** v0.5.5 及更早版本签名不同，请先备份订阅地址和原始 YAML，再卸载重装。卸载会清空本地数据。请先[核对证书和升级步骤](docs/guide/faq.md#如何安全升级)。
 
-v0.6.1 修复了部分订阅首次加载时代理组只剩 `REJECT` 的问题，无需修改订阅。请留意[空代理组可能直连的情况](docs/guide/profiles.md#代理组没有节点时会怎样)。
+[v0.6.2](docs/releases/v0.6.2.md) 减少切网和回到前台时的重复出口 IP 检测，继续沿用订阅的代理组策略。请留意[空代理组可能直连的情况](docs/guide/profiles.md#代理组没有节点时会怎样)。
 
 | 平台 | 选择 |
 | --- | --- |
-| Windows x64 | [下载 ZIP](https://github.com/myflv/Clash-X/releases/download/v0.6.1/Clash-X-0.6.1-windows-amd64.zip) |
-| Android 7.0+ | [下载 ARM64 APK](https://github.com/myflv/Clash-X/releases/download/v0.6.1/Clash-X-0.6.1-android-arm64-v8a.apk)（多数手机） |
-| Linux 服务器 | [下载 Web 版](https://github.com/myflv/Clash-X/releases/download/v0.6.1/Clash-X-0.6.1-web-linux-amd64.tar.gz)，或 Docker 镜像 `ghcr.io/myflv/clash-x:0.6.1` |
+| Windows x64 | [下载 ZIP](https://github.com/myflv/Clash-X/releases/download/v0.6.2/Clash-X-0.6.2-windows-amd64.zip) |
+| Android 7.0+ | [下载 ARM64 APK](https://github.com/myflv/Clash-X/releases/download/v0.6.2/Clash-X-0.6.2-android-arm64-v8a.apk)（多数手机） |
+| Linux 服务器 | [下载 Web 版](https://github.com/myflv/Clash-X/releases/download/v0.6.2/Clash-X-0.6.2-web-linux-amd64.tar.gz)，或 Docker 镜像 `ghcr.io/myflv/clash-x:0.6.2` |
 
 macOS、Linux 桌面及其他 Android 架构请用 [v0.5.1](https://github.com/myflv/Clash-X/releases/tag/v0.5.1)，正式版仍会提供全平台包。
 
