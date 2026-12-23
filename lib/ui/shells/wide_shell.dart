@@ -17,11 +17,13 @@ class WideShell extends StatelessWidget {
     required this.leading,
     this.frame,
     this.blur = true,
+    this.windowsRail = false,
   });
 
   final Widget leading;
   final Widget Function(Widget content)? frame;
   final bool blur;
+  final bool windowsRail;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +38,11 @@ class WideShell extends StatelessWidget {
       children: [
         SizedBox(
           width: 71,
-          child: pane(cx.glassSidebar, 32, _Sidebar(leading: leading)),
+          child: pane(
+            cx.glassSidebar,
+            32,
+            _Sidebar(leading: leading, windows: windowsRail),
+          ),
         ),
         Container(width: 1, color: cx.borderSoft),
         Expanded(
@@ -48,9 +54,10 @@ class WideShell extends StatelessWidget {
 }
 
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.leading});
+  const _Sidebar({required this.leading, required this.windows});
 
   final Widget leading;
+  final bool windows;
 
   @override
   Widget build(BuildContext context) {
@@ -71,6 +78,7 @@ class _Sidebar extends StatelessWidget {
                 for (final page in ShellPage.destinations(c))
                   _RailItem(
                     page: page,
+                    windows: windows,
                     active: c.activeTab == page.name,
                     onTap: () => selectTab(context, c, page.name),
                   ),
@@ -78,13 +86,18 @@ class _Sidebar extends StatelessWidget {
             ),
           ),
         ),
-        SoftIconButton(
-          tooltip: dark ? '切换为浅色外观' : '切换为深色外观',
-          icon: dark ? LucideIcons.sun : LucideIcons.moon,
-          size: 48,
-          iconSize: 16,
-          bg: Colors.transparent,
-          onTap: c.toggleTheme,
+        Padding(
+          padding: windows
+              ? const EdgeInsets.only(top: 4, bottom: 8)
+              : EdgeInsets.zero,
+          child: SoftIconButton(
+            tooltip: dark ? '切换为浅色外观' : '切换为深色外观',
+            icon: dark ? LucideIcons.sun : LucideIcons.moon,
+            size: windows ? 28 : 48,
+            iconSize: windows ? 14 : 16,
+            bg: Colors.transparent,
+            onTap: c.toggleTheme,
+          ),
         ),
         Padding(
           padding: const EdgeInsets.only(bottom: 16),
@@ -106,48 +119,94 @@ class _Sidebar extends StatelessWidget {
 class _RailItem extends StatelessWidget {
   const _RailItem({
     required this.page,
+    required this.windows,
     required this.active,
     required this.onTap,
   });
 
   final ShellPage page;
+  final bool windows;
   final bool active;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
+    final textStyle = context.text(
+      size: 11,
+      weight: active ? FontWeight.w600 : FontWeight.w500,
+    );
     final color = active ? cx.accent : cx.text2;
+    final style = TextButton.styleFrom(
+      foregroundColor: color,
+      backgroundColor: active ? cx.accentSoft : Colors.transparent,
+      minimumSize: Size(48, windows ? 56 : 52),
+      padding: EdgeInsets.symmetric(vertical: windows ? 10 : 8),
+      visualDensity: windows ? VisualDensity.standard : null,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(windows ? 6 : 12),
+      ),
+    );
+    bool highlighted(Set<WidgetState> states) =>
+        active ||
+        states.contains(WidgetState.hovered) ||
+        states.contains(WidgetState.focused);
+
+    final button = TextButton(
+      key: ValueKey('rail-${page.name}'),
+      onPressed: onTap,
+      style: windows
+          ? style.copyWith(
+              textStyle: WidgetStatePropertyAll(
+                DefaultTextStyle.of(context).style.merge(textStyle),
+              ),
+              overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+              backgroundColor: WidgetStateProperty.resolveWith(
+                (states) =>
+                    highlighted(states) ? cx.glassSubtle : Colors.transparent,
+              ),
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => highlighted(states) ? cx.text1 : cx.text2,
+              ),
+            )
+          : style,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 4,
+        children: [
+          Icon(page.icon, size: windows ? 16 : 17),
+          Text(
+            page.label,
+            textAlign: windows ? TextAlign.start : TextAlign.center,
+            style: windows ? null : textStyle.copyWith(color: color),
+          ),
+        ],
+      ),
+    );
+
+    // Paint the Windows selection mark in the gutter without changing the
+    // button's bounds or replacing it when selection moves.
     return Semantics(
       selected: active,
-      child: TextButton(
-        key: ValueKey('rail-${page.name}'),
-        onPressed: onTap,
-        style: TextButton.styleFrom(
-          backgroundColor: active ? cx.accentSoft : Colors.transparent,
-          foregroundColor: color,
-          minimumSize: const Size(48, 52),
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 4,
-          children: [
-            Icon(page.icon, size: 17, color: color),
-            Text(
-              page.label,
-              textAlign: TextAlign.center,
-              style: context.text(
-                size: 11,
-                weight: active ? FontWeight.w600 : FontWeight.w500,
-                color: color,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          SizedBox(width: double.infinity, child: button),
+          if (windows && active)
+            Positioned(
+              left: -6,
+              top: 18,
+              bottom: 18,
+              width: 3,
+              child: DecoratedBox(
+                key: const ValueKey('windows-rail-indicator'),
+                decoration: BoxDecoration(
+                  color: cx.accent,
+                  borderRadius: BorderRadius.circular(999),
+                ),
               ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }

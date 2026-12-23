@@ -40,6 +40,7 @@ class DesktopShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final mac = style == DesktopStyle.macos;
     return WideShell(
+      windowsRail: style == DesktopStyle.windows,
       // Full-pane backdrop filters can obscure the UI on Linux software GL.
       blur: !(_hasWindow(context) && style == DesktopStyle.linux),
       leading: _DragArea(

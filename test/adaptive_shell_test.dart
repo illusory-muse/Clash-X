@@ -2,6 +2,7 @@ import 'package:clashx/app.dart';
 import 'package:clashx/models/models.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/core_session.dart';
+import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/app_scope.dart';
 import 'package:clashx/ui/shells/desktop_shell.dart';
 import 'package:clashx/ui/shells/web_shell.dart';
@@ -35,6 +36,7 @@ class _Controller extends AppController {
 }
 
 final _bottom = find.byKey(const ValueKey('mobile-bottom-nav'));
+final _windowsIndicator = find.byKey(const ValueKey('windows-rail-indicator'));
 Finder _rail(String page) => find.byKey(ValueKey('rail-$page'));
 
 Future<_Controller> _open(
@@ -124,6 +126,7 @@ void main() {
         ..padding = const FakeViewPadding(top: 24, bottom: 24, left: 32);
       await tester.pumpAndSettle();
       expect(find.byType(DesktopShell), findsNothing);
+      expect(_windowsIndicator, findsNothing);
       expect(find.byTooltip('关闭'), findsNothing);
       expect(find.text('断开 VPN'), findsOneWidget);
       expect(find.text('系统代理'), findsNothing);
@@ -300,12 +303,72 @@ void main() {
       await tester.tap(_rail('logs'));
       await tester.pumpAndSettle();
       expect(c.activeTab, 'logs');
+      final platform = Theme.of(tester.element(_rail('logs'))).platform;
+      expect(
+        _windowsIndicator,
+        platform == TargetPlatform.windows ? findsOneWidget : findsNothing,
+      );
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.windows,
       TargetPlatform.macOS,
       TargetPlatform.linux,
     }),
+  );
+
+  testWidgets(
+    'Windows rail moves its left indicator and keeps neutral hover colors',
+    (tester) async {
+      await _open(tester, CoreTarget.desktop, const Size(860, 580));
+      final cx = tester.element(_rail('logs')).cx;
+      ButtonStyle style(String page) =>
+          tester.widget<TextButton>(_rail(page)).style!;
+      void expectSelected(String page) {
+        expect(_windowsIndicator, findsOneWidget);
+        final bar = tester.getRect(_windowsIndicator);
+        expect(bar.size, const Size(3, 20));
+        final mark = tester.widget<DecoratedBox>(_windowsIndicator);
+        expect((mark.decoration as BoxDecoration).color, cx.accent);
+        expect(bar.left, tester.getTopLeft(find.byType(WideShell)).dx);
+        expect(bar.center.dy, tester.getCenter(_rail(page)).dy);
+        final selected = style(page);
+        expect(selected.backgroundColor!.resolve({}), cx.glassSubtle);
+        expect(selected.foregroundColor!.resolve({}), cx.text1);
+        expect(
+          selected.shape!.resolve({}),
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        );
+      }
+
+      double? previousY;
+      for (final tab in [
+        'control',
+        'proxies',
+        'profiles',
+        'connections',
+        'logs',
+      ]) {
+        final button = _rail(tab);
+        final icon = find.descendant(of: button, matching: find.byType(Icon));
+        expect(tester.getSize(button).height, 56, reason: tab);
+        expect(tester.getSize(icon), const Size.square(16), reason: tab);
+        final y = tester.getCenter(button).dy;
+        if (previousY != null) expect(y - previousY, 62, reason: tab);
+        previousY = y;
+      }
+      expectSelected('control');
+      final logs = style('logs');
+      const hover = {WidgetState.hovered};
+      expect(logs.backgroundColor!.resolve({}), Colors.transparent);
+      expect(logs.foregroundColor!.resolve({}), cx.text2);
+      expect(logs.foregroundColor!.resolve(hover), cx.text1);
+      expect(logs.backgroundColor!.resolve(hover), cx.glassSubtle);
+      await tester.tap(_rail('logs'));
+      await tester.pumpAndSettle();
+      expectSelected('logs');
+      expect(style('control').foregroundColor!.resolve({}), cx.text2);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
   );
 
   testWidgets(
@@ -331,6 +394,7 @@ void main() {
       c.preview('windows');
       await tester.pumpAndSettle();
       expect(find.byType(DesktopShell), findsOneWidget);
+      expect(_windowsIndicator, findsOneWidget);
       expect(_rail('perapp'), findsNothing);
       c.running = false;
       c.preview('mobile');
