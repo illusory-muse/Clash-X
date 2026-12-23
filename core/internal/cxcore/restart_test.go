@@ -76,13 +76,14 @@ func waitVersion(t *testing.T, port int, secret string) string {
 func TestCoreCanRestartInSameProcess(t *testing.T) {
 	home := t.TempDir()
 	config := filepath.Join(home, "runtime.yaml")
-	content := fmt.Sprintf("mixed-port: %d\nmode: rule\nlog-level: info\nrules:\n  - MATCH,DIRECT\n", freePort(t))
+	mixedPort := freePort(t)
+	content := fmt.Sprintf("mixed-port: %d\nmode: rule\nlog-level: info\nrules:\n  - MATCH,DIRECT\n", mixedPort)
 	if err := os.WriteFile(config, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	constant.SetHomeDir(home)
 	constant.SetConfig(config)
-	port := freePort(t)
+	port := freePort(t, mixedPort)
 	for round := 1; round <= 3; round++ {
 		secret := fmt.Sprintf("secret-%d", round)
 		raw, err := os.ReadFile(config)

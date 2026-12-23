@@ -439,9 +439,21 @@ class CoreLifecycle {
     );
   }
 
-  void _ready({bool reconcileRules = false}) {
+  void _ready() {
     if (!webPaused) _watch();
     _transition(CorePhase.running);
+  }
+
+  // A health probe must not publish a state that can still be rolled back.
+  void _beginRuntimeChange() {
+    _supervisor.cancel();
+    _transition(CorePhase.reconfiguring);
+  }
+
+  void _finishRuntimeChange({bool reconcileRules = false}) {
+    // A disconnect, shutdown or completed recovery owns the next phase.
+    if (phase != CorePhase.reconfiguring || !running || needsLogin) return;
+    _ready();
     final session = _session;
     if (reconcileRules &&
         session is AndroidCoreSession &&
@@ -679,17 +691,11 @@ class CoreLifecycle {
       if (!identical(_writableWebSession, session)) {
         throw CoreStopped('服务已断开，设置未保存');
       }
-      _supervisor.cancel();
-      _transition(CorePhase.reconfiguring);
+      _beginRuntimeChange();
       try {
         return await update(session.api);
       } finally {
-        if (!_exiting &&
-            running &&
-            phase == CorePhase.reconfiguring &&
-            !needsLogin) {
-          _ready();
-        }
+        _finishRuntimeChange();
       }
     }
 
@@ -738,8 +744,7 @@ class CoreLifecycle {
 
   Future<void> _switchVpn(bool enabled, {bool refresh = false}) async {
     final session = _session! as AndroidCoreSession;
-    _supervisor.cancel();
-    _transition(CorePhase.reconfiguring);
+    _beginRuntimeChange();
     try {
       final status = refresh
           ? await session.refreshRules()
@@ -757,7 +762,7 @@ class CoreLifecycle {
       if (!_exiting && running) _onError(errorText(error));
       return;
     }
-    if (!_exiting) _ready(reconcileRules: enabled);
+    _finishRuntimeChange(reconcileRules: enabled);
   }
 
   Future<void> _recoverAndroid(
@@ -781,7 +786,7 @@ class CoreLifecycle {
       );
       return;
     }
-    if (!_exiting) _ready();
+    _finishRuntimeChange();
   }
 
   Future<void> applyProfile(Profile? active, ProfileTransaction transaction) {
@@ -819,10 +824,7 @@ class CoreLifecycle {
     final session = running ? _session! as LocalCoreSession : null;
     _profileChange = Completer<void>();
     try {
-      if (session != null) {
-        _supervisor.cancel();
-        _transition(CorePhase.reconfiguring);
-      }
+      if (session != null) _beginRuntimeChange();
       await transaction.run(session, active);
     } catch (error) {
       if (!_exiting && session is AndroidCoreSession) {
@@ -836,9 +838,7 @@ class CoreLifecycle {
     } finally {
       _profileChange!.complete();
       _profileChange = null;
-      if (!_exiting && phase == CorePhase.reconfiguring) {
-        _ready(reconcileRules: true);
-      }
+      _finishRuntimeChange(reconcileRules: true);
     }
   }
 
@@ -846,10 +846,7 @@ class CoreLifecycle {
     final epoch = operations.epoch;
     final session = _local;
     if (session != null) {
-      // A snapshot taken between the native change and file publication may
-      // still be rolled back. Do not present it as a committed routing mode.
-      _supervisor.cancel();
-      _transition(CorePhase.reconfiguring);
+      _beginRuntimeChange();
       try {
         await session.setMode(mode);
       } catch (error) {
@@ -869,7 +866,7 @@ class CoreLifecycle {
           return;
         }
       } finally {
-        if (!_exiting && phase == CorePhase.reconfiguring) _ready();
+        _finishRuntimeChange();
       }
     }
     if (_exiting) return;

@@ -2,25 +2,20 @@ package policy
 
 import "strings"
 
-// NormalizeGroupFallback normalizes only the key. Leave the default to
-// Mihomo so a provider can load through its own initially empty group.
-func NormalizeGroupFallback(group map[string]any) bool {
+// ValidGroupFallback rejects ambiguous case variants without modifying the
+// group. Mihomo resolves the key and supplies its own fallback when omitted.
+func ValidGroupFallback(group map[string]any) bool {
 	if group == nil {
 		return false
 	}
-	const field = "empty-fallback"
-	var key string
+	seen := false
 	for name := range group {
-		if strings.EqualFold(name, field) {
-			if key != "" {
-				return false // Ambiguous spellings must not select a route by map order.
+		if strings.EqualFold(name, "empty-fallback") {
+			if seen {
+				return false
 			}
-			key = name
+			seen = true
 		}
-	}
-	if key != "" && key != field {
-		group[field] = group[key]
-		delete(group, key)
 	}
 	return true
 }

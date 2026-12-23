@@ -333,17 +333,23 @@ class ClashXVpnService : VpnService() {
         }
     }
 
-    private fun stopNative() {
-        networkMonitor.stop()
+    // Engine retries keep the VPN descriptor and underlying network monitor.
+    // Drop all work tied to the old controller before reusing its port.
+    private fun closeEngine() {
+        retry.removeCallbacksAndMessages(null)
         traffic?.close()
         traffic = null
-        retry.removeCallbacksAndMessages(null)
         val old = engine
         engine = null
+        old?.close()
+    }
+
+    private fun stopNative() {
+        networkMonitor.stop()
         val original = tunnel
         tunnel = null
         try {
-            old?.close()
+            closeEngine()
         } finally {
             try {
                 original?.close()
@@ -376,18 +382,14 @@ class ClashXVpnService : VpnService() {
         networkMonitor.start()
         if (plan != null) {
             notifications.startConnecting()
-            startTraffic(plan)
-            markReady(plan)
+            onVpnEngineReady(plan)
         }
     }
 
-    private fun startTraffic(plan: VpnPlan) {
+    private fun onVpnEngineReady(plan: VpnPlan) {
         traffic = VpnTrafficMonitor(endpoint.controller, endpoint.secret) { up, down ->
             if (!stopping && CoreRuntime.current.plan === plan) notifications.updateSpeed(up, down)
         }.also { it.start() }
-    }
-
-    private fun markReady(plan: VpnPlan) {
         plan.recovery.ready(SystemClock.elapsedRealtime())
         if (plan.recovery.retries == 0) return
         val binding = requireNotNull(engine)
@@ -429,16 +431,10 @@ class ClashXVpnService : VpnService() {
         // callback proves that the engine is running the committed profile.
         val recovering = CoreRuntime(this, plan = current.plan, epoch = current.epoch)
         CoreRuntime.current = recovering
-        // Don't retry an authenticated traffic stream while the controller
-        // port is no longer owned by our engine.
-        traffic?.close()
-        traffic = null
-        engine?.close()
-        engine = null
+        if (current.plan == null) stopNative() else closeEngine()
         // A queued OFF/revoke owns the replacement, even for local-only mode.
         if (stopping || current.epoch != VpnPlan.epoch.get()) return
         if (current.plan == null) {
-            stopNative()
             CoreRuntime.current = CoreRuntime(error = reason)
             settle()
             return
@@ -477,12 +473,10 @@ class ClashXVpnService : VpnService() {
                 if (stopping || CoreRuntime.current !== current || current.epoch != VpnPlan.epoch.get()) return@execute
                 try {
                     launchEngine(config, current.epoch)
-                    startTraffic(plan)
-                    markReady(plan)
+                    onVpnEngineReady(plan)
                     CoreRuntime.current = CoreRuntime(this, endpoint, plan, epoch = current.epoch)
                 } catch (_: Exception) {
-                    engine?.close()
-                    engine = null
+                    closeEngine()
                     if (!stopping && current.epoch == VpnPlan.epoch.get()) scheduleEngine(current)
                 }
             }

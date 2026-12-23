@@ -4,39 +4,31 @@ import '../models/models.dart';
 import '../utils/profile_yaml.dart';
 import 'runtime_yaml.dart';
 
-Map<String, dynamic> _defaultTunDns() => {
-  'enable': true,
-  'ipv6': false,
-  'enhanced-mode': 'fake-ip',
-  'fake-ip-range': '198.18.0.1/16',
-  'default-nameserver': ['223.5.5.5', '119.29.29.29'],
-  'nameserver': [
-    'https://doh.pub/dns-query',
-    'https://dns.alidns.com/dns-query',
-  ],
-};
-
 const defaultMixedPort = 7890;
 
 int? _validMixedPort(Object? value) =>
     value is int && value > 0 && value <= 65535 ? value : null;
 
-Map<String, dynamic> _mergeTunDns(
-  Map<String, dynamic>? existing, {
-  bool forceFakeIp = false,
-}) {
-  final dns = existing ?? <String, dynamic>{};
-  for (final entry in _defaultTunDns().entries) {
-    dns.putIfAbsent(entry.key, () => entry.value);
+void _prepareTunDns(Map<String, dynamic> config, {required bool android}) {
+  final source = config['dns'];
+  if (!android &&
+      source != null &&
+      (source is! Map || source['enable'] == false)) {
+    return;
   }
-  if (forceFakeIp) {
-    // Keep the TUN address derived by mihomo deterministic and aligned with
-    // the Android VpnService address 198.18.0.1/30 + DNS 198.18.0.2.
-    dns['enable'] = true;
-    dns['enhanced-mode'] = 'fake-ip';
-    dns['fake-ip-range'] = '198.18.0.1/16';
-  }
-  return dns;
+  // Android reuses this snapshot when enabling VPN. Its DNS must match
+  // VpnService's address 198.18.0.1/30 and resolver 198.18.0.2.
+  const fakeIp = {'enable': true, 'enhanced-mode': 'fake-ip'};
+  config['dns'] = <String, dynamic>{
+    if (!android) ...fakeIp,
+    'default-nameserver': ['223.5.5.5', '119.29.29.29'],
+    'nameserver': [
+      'https://doh.pub/dns-query',
+      'https://dns.alidns.com/dns-query',
+    ],
+    if (source is Map<String, dynamic>) ...source,
+    if (android) ...{...fakeIp, 'fake-ip-range': '198.18.0.1/16'},
+  };
 }
 
 /// Address Mihomo will actually bind for the mixed listener.
@@ -121,20 +113,17 @@ bool _safeProviderPath(Object? path) {
       parts.last.trim().toLowerCase() != 'runtime.yaml';
 }
 
-// Normalize only the spelling. A provider's first download may itself be
-// routed through its empty group, so leave the default to Mihomo.
-void _normalizeEmptyFallback(Object? groups) {
+// Mihomo matches this key case-insensitively. Reject ambiguous routes
+// without rewriting the group's keys, members or fallback policy.
+void _checkGroupFallbacks(Object? groups) {
   if (groups is! List) return;
-  const field = 'empty-fallback';
   for (final group in groups.whereType<Map>()) {
-    final keys = group.keys
-        .where((key) => key.toString().toLowerCase() == field)
-        .toList();
-    if (keys.length > 1) {
-      throw const FormatException('代理组的 empty-fallback 字段重复');
+    var seen = false;
+    for (final key in group.keys) {
+      if (key.toString().toLowerCase() != 'empty-fallback') continue;
+      if (seen) throw const FormatException('代理组的 empty-fallback 字段重复');
+      seen = true;
     }
-    final key = keys.firstOrNull;
-    if (key != null && key != field) group[field] = group.remove(key);
   }
 }
 
@@ -152,7 +141,7 @@ String buildRuntimeConfig({
       : tryParseYamlMap(profile.rawYaml);
   if (config == null || config.isEmpty) throw const FormatException('配置文件内容为空');
   if (profile?.isSubscription == true) _restrictSubscription(config);
-  _normalizeEmptyFallback(config['proxy-groups']);
+  _checkGroupFallbacks(config['proxy-groups']);
   // The local controller address and credentials are assigned in memory.
   for (final key in [
     'external-controller',
@@ -171,19 +160,13 @@ String buildRuntimeConfig({
   for (final key in ['port', 'socks-port', 'redir-port', 'tproxy-port']) {
     if (config[key] == port) config.remove(key);
   }
-  config.putIfAbsent('log-level', () => 'info');
-  config.putIfAbsent('allow-lan', () => false);
+  // Preserve the client's IPv4 default. Mihomo otherwise enables IPv6.
   config.putIfAbsent('ipv6', () => false);
-  config.putIfAbsent('unified-delay', () => false);
 
+  if (isAndroid || routing.tunEnabled) {
+    _prepareTunDns(config, android: isAndroid);
+  }
   if (isAndroid) {
-    // Local mode and VPN reuse this file. Prepare DNS before the native
-    // session enables TUN, or its DNS hijack has no resolver to forward to.
-    final existingDns = config['dns'];
-    config['dns'] = _mergeTunDns(
-      existingDns is Map<String, dynamic> ? existingDns : null,
-      forceFakeIp: true,
-    );
     // A TUN descriptor belongs to one native start, not the saved YAML.
     config['tun'] = {'enable': false};
   } else {
@@ -191,21 +174,11 @@ String buildRuntimeConfig({
     config['tun'] = <String, dynamic>{
       if (routing.tunEnabled) ...{
         'stack': 'mixed',
-        'auto-route': true,
-        'auto-detect-interface': true,
         'dns-hijack': ['any:53'],
       },
       if (existingTun is Map<String, dynamic>) ...existingTun,
       'enable': routing.tunEnabled,
     }..remove('file-descriptor');
-    if (routing.tunEnabled) {
-      final existingDns = config['dns'];
-      if (existingDns == null) {
-        config['dns'] = _mergeTunDns(null);
-      } else if (existingDns is Map<String, dynamic>) {
-        config['dns'] = _mergeTunDns(existingDns);
-      }
-    }
   }
 
   return encodeRuntimeYaml(config);

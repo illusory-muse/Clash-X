@@ -51,7 +51,15 @@ void main() {
         final socket = await WebSocketTransformer.upgrade(request);
         sockets.add(socket);
         socket.listen((_) {});
-        socket.add(jsonEncode({'path': request.uri.path}));
+        socket.add(
+          jsonEncode({
+            'path': request.uri.path,
+            if (request.uri.path == '/cx/network') ...{
+              'revision': 1,
+              'reason': 'system',
+            },
+          }),
+        );
       });
       await HttpOverrides.runZoned(
         () async {

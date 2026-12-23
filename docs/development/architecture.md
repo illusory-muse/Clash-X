@@ -41,6 +41,8 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 接入原版 [Mihomo v1.19.35
 
 每个客户端共用一条 [CoreOperationQueue](../../lib/state/core/operation_queue.dart) 异步队列。启动、停止、接管开关、模式、配置提交和选节点按提交顺序执行。停止请求一提交就作废之前排队的启动和配置修改。已经开始的配置发布要先确认结果。配置库持有队列时直接调用同一次操作的内核变更，避免排队等待自己。
 
+正在运行的会话提交配置、切换模式、更新 Web 运行设置或切换 Android VPN 时，[CoreLifecycle](../../lib/state/core/core_lifecycle.dart) 会暂停健康检查，让旧探测结果失效。应用或回滚完成后，会话仍可用才恢复监控。若已断开或正在退出，后续状态由重连或退出流程决定。
+
 流量转发由内核执行。界面请求快照、下载订阅、测速和接收日志都不占用写入队列。下载结束后，配置库重新核对会话、地址和原文，再提交变更。界面切到后台时停止轮询，保留已发出的节点切换，避免回到前台时把较早读到的结果当成最终选择。
 
 [MihomoApi](../../lib/services/mihomo_api.dart) 为每次控制请求设置总时限。分段返回数据不会延长这个时限。一次操作可能包含多次请求。
@@ -111,7 +113,7 @@ sequenceDiagram
 
 - **平台监听**：桌面和 Web 复用 Mihomo 的 `sing-tun` 监听器，再经默认接口监控只保留实际出口网卡或地址变化；Android 在 `ClashXVpnService` 中用 `NetworkChangeMonitor` 监听底层网络，过滤自身 VPN 与启动回放后经 JNI 上报。
 - **核心刷新**：[`internal/netrefresh`](../../core/internal/netrefresh/) 负责非阻塞触发、去抖和最大等待，合并平台事件突发；[`cxcore/network_refresh.go`](../../core/internal/cxcore/network_refresh.go) 清接口缓存、DNS 缓存和解析器连接，Android 仅在 DNS 服务器集合变化时发布新快照。切网刷新不重新加载配置或主动关闭代理连接，底层链路失效仍可能导致原连接中断。
-- **界面同步**：[`MihomoStreamClient`](../../lib/services/mihomo_stream_client.dart) 订阅 `/cx/network`；Flutter 收到新修订号后重新读取 LAN IP、刷新连接列表并重测出口 IP。界面没有额外的网络状态轮询，核心重启后由新的初始快照重新建立基线。
+- **界面同步**由 [`SessionTelemetry`](../../lib/state/features/session_telemetry.dart) 管理。它通过 [`MihomoStreamClient`](../../lib/services/mihomo_stream_client.dart) 订阅 `/cx/network`，忽略重复的修订号。界面隐藏时保留上次修订号，回到前台后能识别期间发生的切网。新会话重新建立基线。确认切网后，界面刷新 LAN IP、连接列表和出口 IP。
 
 ## 从配置到内核
 
@@ -119,7 +121,14 @@ sequenceDiagram
 
 [`ProfileLibrary`](../../lib/state/features/profile_library.dart) 管理原文、名称、订阅地址和当前选择。导入、编辑、更新走同一提交逻辑；提交前重新检查对应的原文和地址，避免异步下载覆盖后来的修改。新配置存储在列表头，展示时按添加顺序排列，不按更新时间重排。
 
-[`buildRuntimeConfig`](../../lib/domain/runtime_config.dart) 根据原文、路由值和当前会话生成配置。Dart 和 Go 都保留代理组显式指定的 `empty-fallback`，未指定时交由 Mihomo 处理。其默认值 `COMPATIBLE` 允许空组直连，包括首次加载时经该组下载节点列表的请求。混合端口不是偏好设置：桌面启动时检查配置端口或默认 `7890`，Android 在引擎实际启动时选择并通过 IPC 返回，Web 以服务器为准。端口冲突时临时分配，热重载保留当前端口，下一次启动重新检测。无配置时使用 `MATCH,DIRECT`。它管理模式、混合端口、日志等级与平台必要的 TUN/DNS 设置，移除冲突监听端口及内部控制信息，不改写原文。只读预览使用同一生成器，不经过提交、保存或切换流程。没有额外的覆写层。
+[`buildRuntimeConfig`](../../lib/domain/runtime_config.dart) 根据原文、路由值和当前会话生成运行配置，移除冲突监听端口及内部控制信息。无配置时使用 `MATCH,DIRECT`。预览共用生成器，不保存或切换配置。生成过程保留原文。
+
+| 设置 | 由谁决定 |
+| --- | --- |
+| 代理组和规则 | 沿用配置。Dart 和 Go 检查同一组是否重复声明了大小写不同的 `empty-fallback`，保留单个键的原有拼写和值。省略时由 Mihomo 使用 `COMPATIBLE`，空组可能直连，包括首次经该组下载节点列表的请求。 |
+| 日志和延迟 | 配置未指定 `log-level`、`unified-delay` 时使用 Mihomo 默认值。升级内核时由 [Go 测试](../../core/internal/cxcore/runtime_safety_test.go) 检查这些默认值及相关 TUN、DNS 默认值。 |
+| 模式、端口和 IPv6 | 模式来自 `RuntimeRouting`。桌面和 Android 启动时优先用配置端口，缺省用 `7890`，冲突时临时分配，热重载保留当前端口。Android 由引擎通过 IPC 返回实际端口。Web 端口以服务器为准。顶层 `ipv6` 缺省时，生成器沿用客户端的 `false`。 |
+| TUN 和 DNS | 桌面开启 TUN 时保留显式 DNS 设置，若 `dns.enable: false` 则不补 DNS 字段。Android 本地模式和 VPN 共用运行配置，必须开启 DNS 并让 Fake-IP 地址段与 VpnService 匹配。两端只在缺少相应服务器列表时补入客户端默认值。 |
 
 **发布边界**：应用失败不等于把新文件写了再改回旧文本。先校验候选配置，确认生效后才公开新选择。订阅还要求存在可识别的规则、节点、组或提供者；错误响应不会顶替有效配置。订阅原文保留，但不接受它指定的额外入站、LAN 绑定或系统接管设置。
 

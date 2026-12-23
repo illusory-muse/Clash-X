@@ -6,9 +6,31 @@ import (
 	"testing"
 
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/log"
 
 	"clashx/core/internal/storage"
 )
+
+// Fields omitted by the Flutter runtime generator rely on these Mihomo
+// defaults. Review changes here before upgrading the engine.
+func TestNativeRuntimeDefaults(t *testing.T) {
+	raw, err := decodeRuntime([]byte(`
+mode: rule
+mixed-port: 7890
+ipv6: false
+tun: {enable: true, stack: mixed, dns-hijack: ['any:53']}
+dns: {enable: true, enhanced-mode: fake-ip}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.AllowLan || raw.UnifiedDelay || raw.LogLevel != log.INFO {
+		t.Errorf("unexpected defaults: LAN=%t unified-delay=%t log-level=%v", raw.AllowLan, raw.UnifiedDelay, raw.LogLevel)
+	}
+	if !raw.Tun.AutoRoute || !raw.Tun.AutoDetectInterface || raw.DNS.IPv6 || raw.DNS.FakeIPRange != "198.18.0.1/16" {
+		t.Fatal("unexpected native TUN or DNS defaults")
+	}
+}
 
 func TestStartupFileIdentityAndBounds(t *testing.T) {
 	home := t.TempDir()

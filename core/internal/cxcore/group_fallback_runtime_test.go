@@ -22,6 +22,7 @@ func TestProxyGroupForwarding(t *testing.T) {
 	}{
 		{"missing", missing, "", "COMPATIBLE"},
 		{"explicit-reject", missing, ", empty-fallback: REJECT", "REJECT"},
+		{"mixed-case", missing, ", Empty-Fallback: REJECT", "REJECT"},
 		{"explicit-direct", missing, ", empty-fallback: DIRECT", "DIRECT"},
 		{"provider-payload", missing + payload, "", "Available"},
 		{"healthy", "type: inline" + payload, "", "Available"},

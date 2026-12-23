@@ -40,7 +40,7 @@ func decodeRuntime(payload []byte) (*config.RawConfig, error) {
 		return nil, errInvalidProfiles
 	}
 	for _, group := range raw.ProxyGroup {
-		if !policy.NormalizeGroupFallback(group) {
+		if !policy.ValidGroupFallback(group) {
 			return nil, errInvalidProfiles
 		}
 	}

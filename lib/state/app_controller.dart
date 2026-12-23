@@ -120,7 +120,7 @@ class AppController extends ChangeNotifier {
       streams: streams ?? MihomoStreamClient(),
       onTraffic: _traffic.accept,
       onLog: logs.accept,
-      onNetwork: _onNetworkEvent,
+      onNetwork: (_) => _handleNetworkChange(),
       pollConnections: () => unawaited(fetchConnections(silent: true)),
       pollMetadata: () {
         if (isWeb) unawaited(_web.sync());
@@ -282,9 +282,7 @@ class AppController extends ChangeNotifier {
   // Internal plumbing
   bool _disposed = false;
   bool get _closed => _disposed || _core.closed;
-  int _sessionId = 0;
   int _infoRevision = 0;
-  int? _networkRevision;
 
   Profile get activeProfile => activeProfileOrNull!;
 
@@ -479,23 +477,19 @@ class AppController extends ChangeNotifier {
     _visible = foreground;
     _core.setForeground(foreground);
     if (!foreground) {
-      if (isWeb) {
-        _web.pauseSync();
-        _sessionId++;
-      }
-      _telemetry.stop();
+      if (isWeb) _web.pauseSync();
+      _telemetry.pause();
       _exitMonitor.invalidate(keepResult: isWeb);
       _infoRevision++;
 
       connections.pause();
       _proxyStore.pause();
     } else if (_api case final api?) {
-      _telemetry.start(api);
       if (isWeb) {
         _publish();
         unawaited(_web.sync());
       }
-      unawaited(_refreshSession());
+      unawaited(_startTelemetry(api));
     }
   }
 
@@ -521,10 +515,7 @@ class AppController extends ChangeNotifier {
         );
       }
       logs.addSystem('已加载配置：${activeProfileOrNull?.name ?? '无配置文件'}');
-      if (_visible) {
-        _telemetry.start(api);
-        unawaited(_refreshSession());
-      }
+      unawaited(_startTelemetry(api));
     }
     _publish();
   }
@@ -547,14 +538,18 @@ class AppController extends ChangeNotifier {
     toastNotifier.value = null;
   }
 
-  Future<void> _refreshSession() async {
-    final session = _sessionId;
+  Future<void> _startTelemetry(MihomoApi api) async {
+    if (!_visible || _closed || _telemetry.active) return;
+    // Hiding, switching sessions or changing network invalidates this probe
+    // even when the initial proxy list is still loading.
+    final probeEpoch = _exitMonitor.epoch;
+    _telemetry.start(api);
     await Future.wait([
       fetchConfigs(silent: true),
       fetchProxies(silent: true),
       fetchConnections(silent: true),
     ]);
-    if (session != _sessionId || _closed || !_visible) return;
+    if (probeEpoch != _exitMonitor.epoch || _closed) return;
     _publish();
     unawaited(_exitMonitor.autoCheck());
   }
@@ -619,19 +614,6 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void _onNetworkEvent(Map<String, dynamic> event) {
-    final revision = event['revision'];
-    if (revision is! int) return;
-    final previous = _networkRevision;
-    _networkRevision = revision;
-    final reason = event['reason'];
-    if (reason is String && reason.isNotEmpty) {
-      _handleNetworkChange();
-    } else if (previous != null && revision != previous) {
-      _handleNetworkChange();
-    }
-  }
-
   void _handleNetworkChange() {
     if (_closed || !running) return;
     logs.addSystem('检测到网络变化，已刷新内核网络与 DNS 缓存');
@@ -646,10 +628,8 @@ class AppController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   void _stopSession() {
-    _sessionId++;
     _infoRevision++;
     _api = null;
-    _networkRevision = null;
     _telemetry.stop();
     if (isWeb) _web.disconnect();
     _exitMonitor.invalidate(keepResult: webReconnecting);

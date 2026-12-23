@@ -32,17 +32,10 @@ rules: [MATCH]
           routing: AppSettings().routing,
           isAndroid: android,
         );
-        final groups = tryParseYamlMap(rendered)!['proxy-groups'] as List;
-        expect(groups.first, isNot(contains('empty-fallback')));
-        expect(groups.map((g) => g['empty-fallback']), [
-          null,
-          ' ',
-          null,
-          'DIRECT',
-          'Backup',
-          'REJECT',
-        ]);
-        expect(groups[3], isNot(contains('EMPTY-FALLBACK')));
+        expect(
+          tryParseYamlMap(rendered)!['proxy-groups'],
+          tryParseYamlMap(raw)!['proxy-groups'],
+        );
       }
       expect(profile.rawYaml, raw);
       expect(
@@ -84,6 +77,41 @@ rules:
     expect(tryParseYamlMap(yaml)!['rules'], ['MATCH,Proxy']);
     expect(yaml, isNot(contains('file-descriptor')));
     expect(yaml, contains('MATCH,Proxy'));
+  });
+
+  test('only platform settings change for a provider-backed subscription', () {
+    const raw = '''
+proxy-providers:
+  remote:
+    type: http
+    url: https://example.org/nodes
+    interval: 3600
+    filter: '^A'
+    health-check: {enable: true, url: https://example.org/ping, interval: 300}
+proxy-groups:
+  - {name: Main, type: select, use: [remote]}
+rules: ['MATCH,Main']
+''';
+    final source = tryParseYamlMap(raw)!;
+    final profile = _profile(raw, url: 'https://example.org/profile');
+    for (final android in [false, true]) {
+      for (final tun in [false, true]) {
+        final rendered = buildRuntimeConfig(
+          profile: profile,
+          routing: (mode: 'rule', tunEnabled: tun),
+          isAndroid: android,
+        );
+        final runtime = tryParseYamlMap(rendered)!;
+        for (final key in source.keys) {
+          expect(runtime[key], source[key], reason: key);
+        }
+        expect(runtime, isNot(contains('log-level')));
+        expect(runtime, isNot(contains('unified-delay')));
+        expect(runtime['allow-lan'], isFalse);
+        expect(runtime['ipv6'], isFalse);
+        if (!android && !tun) expect(runtime, isNot(contains('dns')));
+      }
+    }
   });
 
   test(
@@ -227,10 +255,10 @@ rules: ['MATCH,DIRECT']
         ),
       )!;
       expect(rest['mixed-port'], 7890);
-      expect(rest['unified-delay'], isFalse);
-      expect(rest['allow-lan'], isFalse);
+      expect(rest, isNot(contains('unified-delay')));
+      expect(rest, isNot(contains('allow-lan')));
       expect(rest['ipv6'], isFalse);
-      expect(rest['log-level'], 'info');
+      expect(rest, isNot(contains('log-level')));
       expect(rest.containsKey('find-process-mode'), isFalse);
 
       const raw = '''
@@ -351,8 +379,7 @@ rules: ['MATCH,DIRECT']
       expect(dns['enhanced-mode'], 'redir-host');
       expect(dns['nameserver'], ['1.1.1.1']);
       expect(dns['fake-ip-filter'], ['+.lan']);
-      expect(dns['default-nameserver'], isNotEmpty);
-      expect(dns['fake-ip-range'], '198.18.0.1/16');
+      expect(dns, tryParseYamlMap(source.rawYaml)!['dns']);
       final partial = tryParseYamlMap(
         buildRuntimeConfig(
           profile: _profile('tun: {mtu: 1380}\nrules: []'),
@@ -364,10 +391,12 @@ rules: ['MATCH,DIRECT']
       expect(merged['enable'], isTrue);
       expect(merged['mtu'], 1380);
       expect(merged['stack'], 'mixed');
-      expect(merged['auto-route'], isTrue);
-      expect(merged['auto-detect-interface'], isTrue);
+      expect(merged, isNot(contains('auto-route')));
+      expect(merged, isNot(contains('auto-detect-interface')));
       expect(merged['dns-hijack'], ['any:53']);
       expect((partial['dns'] as Map)['enhanced-mode'], 'fake-ip');
+      expect(partial['dns'], isNot(contains('fake-ip-range')));
+      expect(partial['dns'], isNot(contains('ipv6')));
       expect(source.rawYaml, contains('file-descriptor: 42'));
     },
   );
@@ -524,7 +553,7 @@ rules: ['MATCH,DIRECT']
           expect(config['tun'], isNot(contains('device')));
           expect(config['tun'], isNot(contains('file-descriptor')));
           expect(config['tun']['enable'], tun && !android);
-          if (tun && !android) expect(config['tun']['auto-route'], true);
+          expect(config['tun'], isNot(contains('auto-route')));
           expect(config['proxy-providers']['remote'], isNot(contains('path')));
           expect(config['rule-providers']['custom']['path'], './custom.yaml');
           expect(config['rules'], ['MATCH,DIRECT']);
@@ -649,28 +678,38 @@ rule-providers: {rules: {URL: null, TYPE: file, PATH: rules/safe.yaml}}
     final dns = map['dns'] as Map;
     expect(dns['enable'], isTrue);
     expect(dns['nameserver'], isNotEmpty);
+    expect(dns, isNot(contains('ipv6')));
     expect(dns['enhanced-mode'], 'fake-ip');
     expect(dns['fake-ip-range'], '198.18.0.1/16');
   });
 
-  test('android runtime forces DNS on even if the profile disabled it', () {
-    final profile = _profile("""
+  test('Android keeps custom resolvers when preparing VPN DNS', () {
+    const raw = '''
 mode: rule
 dns:
   enable: false
+  enhanced-mode: redir-host
+  fake-ip-range: 192.0.2.1/24
+  ipv6: true
+  default-nameserver: [1.1.1.1]
   nameserver: [223.5.5.5]
+  nameserver-policy: {'+.example.org': '119.29.29.29'}
+  fake-ip-filter: ['+.lan']
 rules:
   - MATCH,DIRECT
-""");
-    final yaml = buildRuntimeConfig(
-      profile: profile,
-      routing: AppSettings().routing,
-      isAndroid: true,
-    );
-    final dns = (tryParseYamlMap(yaml)!['dns'] as Map);
-    expect(dns['enable'], isTrue);
-    expect(dns['nameserver'], ['223.5.5.5']);
-    expect(dns['default-nameserver'], isNotEmpty);
+''';
+    final expected = tryParseYamlMap(raw)!['dns'] as Map;
+    expected['enable'] = true;
+    expected['enhanced-mode'] = 'fake-ip';
+    expected['fake-ip-range'] = '198.18.0.1/16';
+    for (final url in ['', 'https://example.org/profile']) {
+      final yaml = buildRuntimeConfig(
+        profile: _profile(raw, url: url),
+        routing: AppSettings().routing,
+        isAndroid: true,
+      );
+      expect(tryParseYamlMap(yaml)!['dns'], expected);
+    }
   });
 
   test(

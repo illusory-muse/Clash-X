@@ -24,6 +24,7 @@ class SessionTelemetry {
   Timer? _connections;
   Timer? _metadata;
   int _generation = 0;
+  int? _networkRevision;
   bool get active => _connections != null;
 
   void start(MihomoApi api) {
@@ -41,7 +42,7 @@ class SessionTelemetry {
       networkUri: api.wsUri('/cx/network'),
       onTraffic: deliver(onTraffic),
       onLog: deliver(onLog),
-      onNetwork: deliver(onNetwork),
+      onNetwork: deliver(_networkEvent),
     );
     _connections = Timer.periodic(
       const Duration(seconds: 2),
@@ -53,7 +54,20 @@ class SessionTelemetry {
     );
   }
 
-  void stop() {
+  // The first frame is a baseline. A later baseline with a different
+  // revision means we missed a change while hidden or reconnecting.
+  void _networkEvent(Map<String, dynamic> event) {
+    final revision = event['revision'];
+    if (revision is! int || revision == _networkRevision) return;
+    final previous = _networkRevision;
+    _networkRevision = revision;
+    final reason = event['reason'];
+    if (previous != null || reason is String && reason.isNotEmpty) {
+      onNetwork(event);
+    }
+  }
+
+  void pause() {
     if (!active) return;
     _generation++;
     _connections!.cancel();
@@ -61,5 +75,10 @@ class SessionTelemetry {
     _connections = null;
     _metadata = null;
     _streams.stop();
+  }
+
+  void stop() {
+    pause();
+    _networkRevision = null;
   }
 }

@@ -181,7 +181,7 @@ func TestPathConfigReloadPreflightsAndRefreshesExitSnapshot(t *testing.T) {
 	constant.SetConfig(configPath)
 	t.Cleanup(StopAll)
 	mixedPort := freePort(t)
-	ctrlPort := freePort(t)
+	ctrlPort := freePort(t, mixedPort)
 	ctrl := fmt.Sprintf("127.0.0.1:%d", ctrlPort)
 	writeConfig := func(port int) []byte {
 		data := []byte(fmt.Sprintf("mixed-port: %d\nallow-lan: false\nrules:\n  - MATCH,DIRECT\n", port))

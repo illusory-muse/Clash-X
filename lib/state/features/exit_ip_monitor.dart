@@ -34,6 +34,7 @@ class ExitIpMonitor {
   bool _pending = false;
   bool _disposed = false;
   int _epoch = 0;
+  int get epoch => _epoch;
 
   Future<void> autoCheck() =>
       _check(silent: true, retries: const [500, 800, 1200, 1600]);

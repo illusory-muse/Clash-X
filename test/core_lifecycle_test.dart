@@ -1110,6 +1110,37 @@ void main() {
     await c.shutdown();
   });
 
+  testWidgets('a mode change retires old probes and resumes one health watch', (
+    tester,
+  ) async {
+    final probe = Completer<String>();
+    final patch = Completer<void>();
+    var checks = 0;
+    final api = _Api();
+    api.version = () async => ++checks == 1 ? probe.future : 'healthy';
+    api.patch = (_) => patch.future;
+    final h = _Harness(CoreTarget.desktop, [_Session(api: api)]);
+    await h.core.start();
+    await tester.pump(const Duration(seconds: 5));
+    expect(checks, 1);
+    final changing = h.core.setMode('global');
+    await tester.pump();
+    probe.completeError(CoreStopped('stale probe'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 10));
+    expect(h.core.phase, CorePhase.reconfiguring);
+    expect(checks, 1);
+
+    patch.complete();
+    await changing;
+    await tester.pump(const Duration(seconds: 5));
+    expect(checks, 2);
+    expect(h.core.version, 'healthy');
+    expect(h.core.api, same(api));
+    expect(h.core.phase, CorePhase.running);
+    await h.core.shutdown();
+  });
+
   testWidgets('stop cancels recovery after an ambiguous mode change', (
     tester,
   ) async {
@@ -2654,6 +2685,13 @@ void main() {
     expect(c.logs.visible.last.message, '检测到网络变化，已刷新内核网络与 DNS 缓存');
     expect(c.running, isTrue);
 
+    final checks = api.exitChecks;
+    final polls = api.polls;
+    streams.network!({'revision': 8, 'reason': 'system'});
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(api.exitChecks, checks);
+    expect(api.polls, polls);
+
     api.info = {
       'lanIps': ['172.16.0.9'],
     };
@@ -2661,6 +2699,95 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(c.lanIp, '172.16.0.9');
+    await c.shutdown();
+  });
+
+  testWidgets('network baseline survives hiding but resets on a new session', (
+    tester,
+  ) async {
+    final streams = _Streams();
+    final first = _Api();
+    final next = _Api();
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([_Session(api: first), _Session(api: next)]),
+      storage: MemoryStore(),
+      streams: streams,
+    );
+    addTearDown(c.dispose);
+    await c.startLocal();
+    await tester.pump();
+    final stale = streams.network!;
+    stale({'revision': 1});
+    c.setForeground(false);
+    c.setForeground(true);
+    await tester.pump();
+    final polls = first.polls;
+    stale({'revision': 2, 'reason': 'system'});
+    expect(first.polls, polls);
+    streams.network!({'revision': 2});
+    await tester.pump();
+    expect(first.polls, polls + 1);
+    c.setForeground(false);
+    await c.stopLocal();
+    await c.startLocal();
+    c.setForeground(true);
+    await tester.pump();
+    final baseline = next.polls;
+    streams.network!({'revision': 0});
+    await tester.pump();
+    expect(next.polls, baseline);
+    await c.shutdown();
+  });
+
+  testWidgets('a network change supersedes the initial exit IP check', (
+    tester,
+  ) async {
+    final pending = Completer<Map<String, dynamic>>();
+    final api = _ProxyApi()..pendingProxies = pending;
+    final streams = _Streams();
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([_Session(api: api)]),
+      storage: MemoryStore(),
+      streams: streams,
+    );
+    addTearDown(c.dispose);
+    await c.startLocal();
+    await tester.pump();
+    streams.network!({'revision': 1});
+    streams.network!({'revision': 2, 'reason': 'system'});
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(api.exitChecks, 1);
+    pending.complete(api.proxies);
+    await tester.pump();
+    expect(api.exitChecks, 1);
+    await c.shutdown();
+  });
+
+  testWidgets('a native refresh from before hide cannot start a second probe', (
+    tester,
+  ) async {
+    final pending = Completer<Map<String, dynamic>>();
+    final api = _ProxyApi()..pendingProxies = pending;
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([_Session(api: api)]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    await c.startLocal();
+    await tester.pump();
+    expect(api.exitChecks, 0);
+    c.setForeground(false);
+    api.pendingProxies = null;
+    c.setForeground(true);
+    await tester.pump();
+    expect(api.exitChecks, 1);
+    pending.complete(api.proxies);
+    await tester.pump();
+    expect(api.exitChecks, 1);
     await c.shutdown();
   });
 
