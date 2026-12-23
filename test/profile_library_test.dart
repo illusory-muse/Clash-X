@@ -609,7 +609,10 @@ void main() {
       )..connect(catalog);
       expect(web.advanceRevision('A', 'B'), isTrue);
       expect(web.advanceRevision('A', 'late'), isFalse);
-      expect(await web.acceptRemote(catalog, 'A'), isFalse);
+      expect(
+        await web.acceptRemote(catalog, 'A', isCurrent: () => true),
+        isFalse,
+      );
       expect(web.activeProfileOrNull, same(catalog.profiles.single));
       final save = web.save(profileId: 'a', name: 'edit');
       await started.future;
@@ -619,6 +622,46 @@ void main() {
       expect(web.revision, 'C');
       expect(web.activeProfileOrNull?.name, 'a');
       expect(storage.writes, 0);
+      expect(notifications, 0);
+    },
+  );
+
+  test(
+    'a hidden tab retires a catalog result already queued for installation',
+    () async {
+      final started = Completer<void>();
+      final release = Completer<String>();
+      final web =
+          ProfileLibrary(
+            storage: storage,
+            onChanged: () => notifications++,
+            onToast: errors.add,
+            applyActiveProfile: (_, _) async => fail('local apply'),
+            commitRemote: (_, _) {
+              started.complete();
+              return release.future;
+            },
+          )..connect(
+            ProfileCatalog(
+              revision: 'A',
+              activeProfileId: 'a',
+              profiles: [_subscription('a')],
+            ),
+          );
+      final save = web.save(profileId: 'a', name: 'Pending');
+      await started.future;
+      var current = true;
+      final read = web.acceptRemote(
+        const ProfileCatalog(revision: 'B', activeProfileId: '', profiles: []),
+        'A',
+        isCurrent: () => current,
+      );
+      current = false;
+      release.completeError(CoreException('write failed'));
+      await expectLater(save, throwsA(isA<CoreException>()));
+      expect(await read, isFalse);
+      expect(web.activeProfileId, 'a');
+      expect(web.revision, 'A');
       expect(notifications, 0);
     },
   );
@@ -760,6 +803,7 @@ void main() {
             profiles: [],
           ),
           '1',
+          isCurrent: () => true,
         ),
         isFalse,
       );
@@ -798,6 +842,40 @@ void main() {
       pending.complete(_reject);
       expect(await update, isFalse);
       expect(web.activeProfileOrNull, same(original));
+      expect(web.updatingProfiles, isEmpty);
+    },
+  );
+
+  test(
+    'a disconnected Web catalog is read-only, including downloads and no-op saves',
+    () async {
+      final web =
+          ProfileLibrary(
+            storage: storage,
+            onChanged: () {},
+            onToast: errors.add,
+            fetch: (_) async => fail('offline download'),
+            applyActiveProfile: (_, _) async => fail('local apply'),
+            commitRemote: (_, _) async => fail('offline write'),
+          )..connect(
+            ProfileCatalog(
+              revision: '1',
+              activeProfileId: 'a',
+              profiles: [_subscription('a')],
+            ),
+          );
+      web.disconnect(clear: false);
+      expect(await web.update('a'), isFalse);
+      await expectLater(
+        web.addUrl(name: 'new', url: 'https://example.invalid/sub'),
+        throwsA(isA<CoreException>()),
+      );
+      await expectLater(
+        web.save(profileId: 'a', name: 'a'),
+        throwsA(isA<CoreException>()),
+      );
+      expect(web.activeProfileOrNull?.name, 'a');
+      expect(web.revision, isNull);
       expect(web.updatingProfiles, isEmpty);
     },
   );

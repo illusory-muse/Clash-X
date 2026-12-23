@@ -64,13 +64,11 @@ class MihomoApi {
     return url;
   }
 
-  Uri wsUri(String path, [Map<String, String>? query]) {
+  Uri wsUri(String path) {
     final base = Uri.parse(baseUrl);
-    final basePath = base.path.replaceAll(RegExp(r'/+$'), '');
     return base.replace(
       scheme: base.scheme == 'https' ? 'wss' : 'ws',
-      path: '$basePath$path',
-      queryParameters: query,
+      path: '${base.path}$path',
     );
   }
 

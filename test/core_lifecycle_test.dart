@@ -18,10 +18,24 @@ import 'package:clashx/state/core/profile_transaction.dart';
 import 'package:clashx/state/features/settings_store.dart';
 import 'package:clashx/theme/cx_theme.dart';
 import 'package:clashx/ui/app_scope.dart';
+import 'package:clashx/ui/shells/web_shell.dart';
+import 'package:clashx/ui/views/logs_view.dart';
+import 'package:clashx/ui/views/profiles/profile_dialog.dart';
 import 'package:clashx/ui/views/proxies_view.dart';
+import 'package:clashx/ui/widgets/buttons.dart';
 import 'package:clashx/utils/profile_yaml.dart';
 import 'package:flutter/material.dart'
-    show Material, MaterialApp, CircularProgressIndicator, ValueKey;
+    show
+        Material,
+        MaterialApp,
+        CircularProgressIndicator,
+        ValueKey,
+        ListView,
+        Scrollable,
+        ScrollableState,
+        Size,
+        SizedBox,
+        TextField;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -278,6 +292,22 @@ AppController _webController(
   return controller;
 }
 
+Future<void> _mountWeb(WidgetTester tester, AppController controller) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1040, 700);
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildCxTheme(dark: false),
+      home: AppScope(
+        controller: controller,
+        child: Material(child: WebShell(onOpenCommandPalette: () {})),
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
 class _Harness {
   _Harness(this.target, List<CoreSession> sessions)
     : launcher = _Launcher(sessions) {
@@ -418,6 +448,27 @@ void main() {
       await h.core.shutdown();
     },
   );
+
+  testWidgets('a hidden desktop still checks and recovers its process', (
+    tester,
+  ) async {
+    final api = _Api();
+    var checks = 0;
+    api.version = () async => 'desktop ${++checks}';
+    final desktop = _Session(api: api);
+    final next = _Session();
+    final h = _Harness(CoreTarget.desktop, [desktop, next]);
+    await h.core.start();
+    h.core.setForeground(false);
+    await tester.pump(const Duration(seconds: 5));
+    expect(checks, 1);
+    desktop.exit();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(h.core.api, same(next.api));
+    expect(next.starts, 1);
+    await h.core.shutdown();
+  });
 
   testWidgets(
     'desktop health failures preserve proxy ownership until the process exits',
@@ -1360,11 +1411,20 @@ void main() {
       await c.addLocalProfile(name: 'test', content: 'rules: []');
       c.openEditor(c.activeProfileId);
       expect(c.editorSession, isNotNull);
+      c.setProxySearch('fixture node');
+      c.connections.setSearch('fixture host');
+      c.logs.setSearch('private query');
+      c.showToast('private message');
       final unauthorized = api.onUnauthorized!;
       unauthorized(ApiException('login', statusCode: 401));
       expect(c.supportsProfiles, isFalse);
       expect(c.profiles, isEmpty);
       expect(c.editorSession, isNull);
+      expect(c.proxySearch, isEmpty);
+      expect(c.connections.search, isEmpty);
+      expect(c.logs.search, isEmpty);
+      expect(c.toastNotifier.value, isNull);
+      expect(c.coreVersion, isEmpty);
       await tester.pump();
       expect(c.running, isFalse);
       expect(c.webNeedsLogin, isTrue);
@@ -1400,6 +1460,77 @@ void main() {
     tester,
   ) async {
     final old = _Api();
+    final unavailable = _Api()
+      ..version = () async => throw ApiException('not ready', statusCode: 404);
+    final timeout = _Api()..version = () async => throw ApiException.timeout();
+    final next = _Api();
+    final c = AppController(
+      target: CoreTarget.web,
+      launcher: _Launcher([
+        WebCoreSession(old),
+        WebCoreSession(unavailable),
+        WebCoreSession(timeout),
+        WebCoreSession(next),
+      ]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    await c.connectWeb();
+    c.setTab('logs');
+    for (var i = 0; i < 95; i++) {
+      c.logs.addSystem('entry $i');
+    }
+    c.logs.setFilter('INFO');
+    c.logs.setSearch('entry');
+    await _mountWeb(tester, c);
+    final list = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(Scrollable),
+    );
+    ScrollableState scroll() => tester.state<ScrollableState>(list);
+    final original = scroll();
+    original.position.jumpTo(430);
+    await tester.pumpAndSettle();
+    void checkWorkspace() {
+      expect(find.byType(LogsView), findsOneWidget);
+      expect(find.text('重新检测'), findsNothing);
+      expect(find.text('无法连接到 Clash-X 服务'), findsNothing);
+      expect(find.text('正在连接 Clash-X 服务...'), findsNothing);
+      expect(scroll(), same(original));
+      expect(scroll().position.pixels, closeTo(430, 0.1));
+      expect(c.logs.filter, 'INFO');
+      expect(c.logs.search, 'entry');
+      expect(c.activeTab, 'logs');
+    }
+
+    old.version = () async => throw ApiException('backend offline');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(c.running, isFalse);
+    expect(c.webReadOnly, isTrue);
+    expect(c.webReconnecting, isTrue);
+    checkWorkspace();
+    for (final delay in [800, 1600]) {
+      await tester.pump(Duration(milliseconds: delay));
+      await tester.pump();
+      expect(c.webReconnecting, isTrue);
+      checkWorkspace();
+    }
+    await tester.pump(const Duration(milliseconds: 3200));
+    await tester.pump();
+    expect(c.running, isTrue);
+    expect(c.webReadOnly, isFalse);
+    checkWorkspace();
+    await c.shutdown();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a Web import form survives recovery but not an expired login', (
+    tester,
+  ) async {
+    final old = _Api();
     final next = _Api();
     final c = AppController(
       target: CoreTarget.web,
@@ -1409,17 +1540,43 @@ void main() {
     );
     addTearDown(c.dispose);
     await c.connectWeb();
-    c.setTab('logs');
-    old.version = () async => throw ApiException('backend offline');
+    c.setTab('profiles');
+    await _mountWeb(tester, c);
+    await tester.tap(find.text('添加'));
+    await tester.pumpAndSettle();
+    final form = find.byType(ProfileDialog);
+    final fields = find.descendant(of: form, matching: find.byType(TextField));
+    const url = 'https://example.invalid/unsubmitted';
+    await tester.enterText(fields.first, 'Draft');
+    await tester.enterText(fields.last, url);
+    final input = tester.widget<TextField>(fields.last).controller!;
+    final submit = find.widgetWithText(PrimaryButton, '导入');
+    void checkForm({required bool enabled}) {
+      expect(tester.widget<PrimaryButton>(submit).enabled, enabled);
+      expect(tester.widget<TextField>(fields.first).controller!.text, 'Draft');
+      expect(tester.widget<TextField>(fields.last).controller, same(input));
+      expect(input.text, url);
+      expect(old.writes, isEmpty);
+      expect(next.writes, isEmpty);
+    }
+
+    old.version = () async => throw ApiException.timeout();
     await tester.pump(const Duration(seconds: 5));
     await tester.pump(const Duration(seconds: 5));
-    expect(c.running, isFalse);
-    expect(c.activeTab, 'logs');
+    await tester.pump();
+    checkForm(enabled: false);
+    await tester.tap(submit);
     await tester.pump(const Duration(seconds: 1));
     await tester.pump();
-    expect(c.running, isTrue);
-    expect(c.activeTab, 'logs');
+    checkForm(enabled: true);
+    next.onUnauthorized!(ApiException('login', statusCode: 401));
+    await tester.pumpAndSettle();
+    expect(form, findsNothing);
+    expect(find.text(url), findsNothing);
+    expect(find.text('需要登录'), findsOneWidget);
+    expect(c.logs.visible, isEmpty);
     await c.shutdown();
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('Web reconnect preserves an open editor draft', (tester) async {
@@ -1446,19 +1603,44 @@ void main() {
     );
     await c.connectWeb();
     c.openEditor('test');
-    expect(c.editorSession, isNotNull);
+    await _mountWeb(tester, c);
+    await tester.pumpAndSettle();
+    const draft = 'rules: ["MATCH,DIRECT"]\n# draft';
+    final field = find.byType(TextField);
+    await tester.enterText(field, draft);
+    final editor = tester.widget<TextField>(field).controller!;
+    const selection = TextSelection(baseOffset: 2, extentOffset: 7);
+    editor.selection = selection;
+    final save = find.widgetWithText(PrimaryButton, '保存');
+    expect(c.editorHasChanges, isTrue);
     old.version = () async => throw ApiException('backend offline');
     await tester.pump(const Duration(seconds: 5));
     await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
     expect(c.running, isFalse);
-    expect(c.editorSession, isNotNull);
+    expect(c.webReconnecting, isTrue);
     expect(c.activeTab, 'profiles');
+    expect(tester.widget<TextField>(field).controller, same(editor));
+    expect(editor.selection, selection);
+    expect(tester.widget<PrimaryButton>(save).enabled, isFalse);
+    await tester.tap(save);
+    expect(old.writes, isEmpty);
+    expect(c.editorSession!.text, draft);
     await tester.pump(const Duration(seconds: 1));
     await tester.pump();
     expect(c.running, isTrue);
-    expect(c.editorSession, isNotNull);
+    expect(c.editorSession!.text, draft);
+    expect(tester.widget<TextField>(field).controller, same(editor));
+    expect(editor.selection, selection);
+    expect(tester.widget<PrimaryButton>(save).enabled, isTrue);
+    expect(next.writes, isEmpty);
     expect(c.activeTab, 'profiles');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(next.writes.single.profile!.rawYaml, draft);
+    expect(c.editorSession, isNull);
     await c.shutdown();
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final mobile in [false, true]) {
@@ -1559,6 +1741,12 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(c.profileNodeSummary(profile), (nodes: 8, loading: false));
+    api.version = () async => throw ApiException.timeout();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 5));
+    expect(c.webReconnecting, isTrue);
+    expect(c.profileNodeSummary(profile), (nodes: 8, loading: false));
+    expect(c.currentGroup!.nodes, hasLength(8));
     await c.shutdown();
   });
 
@@ -1656,36 +1844,54 @@ void main() {
   });
 
   testWidgets(
-    'a temporary 404 during Web recovery keeps the retry and the current tab',
+    '401 on retry clears the retained data and stops all automatic attempts',
     (tester) async {
       final first = _Api();
-      final unavailable = _Api()
-        ..version = () async =>
-            throw ApiException('upstream restarting', statusCode: 404);
+      final expired = _Api()
+        ..version = () async => throw ApiException('login', statusCode: 401);
       final launcher = _Launcher([
         WebCoreSession(first),
-        WebCoreSession(unavailable),
-        WebCoreSession(_Api()),
+        WebCoreSession(expired),
       ]);
+      final streams = _Streams();
       final c = AppController(
         target: CoreTarget.web,
         launcher: launcher,
-        streams: _Streams(),
+        streams: streams,
         storage: MemoryStore(),
       );
       addTearDown(c.dispose);
       await c.connectWeb();
-      c.setTab('logs');
+      await c.addLocalProfile(name: 'test', content: 'rules: []');
+      c.openEditor(c.activeProfileId, rawDraft: 'rules: [draft]');
+      streams.traffic({'up': 1, 'down': 2, 'upTotal': 10, 'downTotal': 20});
+      first.connections['connections'] = [
+        {
+          'id': 'one',
+          'chains': ['DIRECT'],
+        },
+      ];
       first.version = () async => throw ApiException.timeout();
       await tester.pump(const Duration(seconds: 5));
       await tester.pump(const Duration(seconds: 5));
+      expect(c.webReconnecting, isTrue);
+      expect(c.editorHasChanges, isTrue);
+      expect(c.downTotal, 20);
+      expect(c.connections.count.value, 1);
+      expect(c.profiles, isNotEmpty);
       await tester.pump(const Duration(milliseconds: 800));
-      expect(c.connecting, isTrue);
-      expect(c.webNeedsLogin, isFalse);
-      await tester.pump(const Duration(milliseconds: 1600));
-      expect(c.running, isTrue);
-      expect(c.activeTab, 'logs');
-      expect(launcher.attempts, 3);
+      expect(c.webReconnecting, isFalse);
+      expect(c.webNeedsLogin, isTrue);
+      expect(c.supportsProfiles, isFalse);
+      expect(c.editorSession, isNull);
+      expect(c.profiles, isEmpty);
+      expect(c.downTotal, 0);
+      expect(c.connections.visible, isEmpty);
+      expect(c.logs.visible, isEmpty);
+      c.setForeground(false);
+      c.setForeground(true);
+      await tester.pump(const Duration(minutes: 2));
+      expect(launcher.attempts, 2);
       await c.shutdown();
     },
   );
@@ -1888,39 +2094,264 @@ void main() {
     },
   );
 
+  testWidgets('hidden Web tabs stop probes and streams, then resume once', (
+    tester,
+  ) async {
+    final streams = _Streams();
+    final api = _Api();
+    var health = 0;
+    api.version = () async {
+      health++;
+      return 'ok';
+    };
+    final c = _webController(api, streams: streams);
+    await c.connectWeb();
+    await tester.pump();
+    final before = api.polls;
+    final probes = api.exitChecks;
+    final old = streams.traffic;
+    c.setForeground(false);
+    c.setForeground(false);
+    await tester.pump(const Duration(seconds: 12));
+    expect(api.polls, before);
+    expect(api.exitChecks, probes);
+    expect(streams.stops, 1);
+    expect(health, 1);
+    expect(c.running, isTrue);
+    c.setForeground(true);
+    c.setForeground(true);
+    await tester.pump();
+    expect(health, 2);
+    expect(streams.starts, 2);
+    expect(api.polls, before + 1);
+    old({'up': 999, 'down': 999});
+    expect(c.upSpeed, 0);
+    streams.traffic({'up': 20, 'down': 5});
+    expect(c.upSpeed, 20);
+    await c.shutdown();
+  });
+
+  testWidgets('a hidden Web page delays even the initial handshake', (
+    tester,
+  ) async {
+    final streams = _Streams();
+    final api = _Api();
+    var probes = 0;
+    api.version = () async => 'v${++probes}';
+    final c = _webController(api, streams: streams)..setForeground(false);
+    await c.initialize();
+    await tester.pump(const Duration(minutes: 10));
+    expect(c.supportsProfiles, isFalse);
+    expect(c.webReconnecting, isFalse);
+    expect(probes, 0);
+    expect(streams.starts, 0);
+    c.setForeground(true);
+    c.setForeground(true);
+    await tester.pump();
+    expect(probes, 1);
+    expect(streams.starts, 1);
+    expect(c.running, isTrue);
+    await c.shutdown();
+  });
+
+  testWidgets('the first Web 404 is not an authorized workspace', (
+    tester,
+  ) async {
+    final api = _Api()
+      ..version = () async => throw ApiException('missing', statusCode: 404);
+    final c = _webController(api);
+    await c.connectWeb();
+    await _mountWeb(tester, c);
+    c.setForeground(false);
+    c.setForeground(true);
+    await tester.pump(const Duration(minutes: 2));
+    expect(c.connecting, isFalse);
+    expect(c.webReconnecting, isFalse);
+    expect(find.text('重新检测'), findsOneWidget);
+    expect(find.text('日志'), findsNothing);
+    await c.shutdown();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
-    'hidden UI drops stale frames and polls, without stopping the supervisor',
+    'wake discards failures and an outstanding probe from before hide',
     (tester) async {
-      final streams = _Streams();
       final api = _Api();
-      var health = 0;
-      api.version = () async {
-        health++;
-        return 'ok';
-      };
-      final c = _webController(api, streams: streams);
+      final c = _webController(api);
       await c.connectWeb();
+      final late = Completer<String>();
+      var probes = 0;
+      api.version = () async {
+        switch (++probes) {
+          case 1:
+          case 3:
+            throw ApiException.timeout();
+          case 2:
+            return late.future;
+          default:
+            return 'vAwake';
+        }
+      };
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      c.setForeground(false);
+      c.setForeground(true);
       await tester.pump();
-      final before = api.polls;
-      final probes = api.exitChecks;
-      final old = streams.traffic;
-      c.setForeground(false);
-      c.setForeground(false);
-      await tester.pump(const Duration(seconds: 12));
-      expect(api.polls, before);
-      expect(api.exitChecks, probes);
-      expect(streams.stops, 1);
-      expect(health, greaterThan(1));
+      expect(probes, 3);
+      late.completeError(ApiException.timeout());
+      await tester.pump();
       expect(c.running, isTrue);
-      c.setForeground(true);
+      expect(api.closes, 0);
+      await tester.pump(const Duration(seconds: 5));
+      expect(probes, 4);
+      expect(c.coreVersion, 'vAwake');
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'a hidden retry sleeps and an ongoing handshake is not duplicated',
+    (tester) async {
+      final first = _Api();
+      final pending = Completer<String>();
+      final next = _Api();
+      var probes = 0;
+      next.version = () {
+        probes++;
+        return pending.future;
+      };
+      final streams = _Streams();
+      final launcher = _Launcher([WebCoreSession(first), WebCoreSession(next)]);
+      final c = AppController(
+        target: CoreTarget.web,
+        launcher: launcher,
+        storage: MemoryStore(),
+        streams: streams,
+      );
+      addTearDown(c.dispose);
+      await c.connectWeb();
+      first.version = () async => throw ApiException.timeout();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      expect(c.webReconnecting, isTrue);
+      c.setForeground(false);
+      await tester.pump(const Duration(hours: 1));
+      expect(launcher.attempts, 1);
       c.setForeground(true);
       await tester.pump();
+      expect(launcher.attempts, 2);
+      expect(probes, 1);
+      c.setForeground(false);
+      c.setForeground(true);
+      await tester.pump();
+      expect(probes, 1);
+      expect(c.webReconnecting, isTrue);
+      c.setForeground(false);
+      pending.complete('vNext');
+      await tester.pump(const Duration(minutes: 5));
+      expect(c.running, isTrue);
+      expect(streams.starts, 1);
+      expect(probes, 1);
+      c.setForeground(true);
+      await tester.pump();
+      expect(launcher.attempts, 2);
       expect(streams.starts, 2);
-      expect(api.polls, before + 1);
-      old({'up': 999, 'down': 999});
-      expect(c.upSpeed, 0);
-      streams.traffic({'up': 20, 'down': 5});
-      expect(c.upSpeed, 20);
+      expect(probes, 2);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'a command during a pending Web handshake cannot run on recovery',
+    (tester) async {
+      final version = Completer<String>();
+      final api = _Api()..version = () => version.future;
+      final c = _webController(api);
+      final handshake = c.connectWeb();
+      await tester.pump();
+      final rejected = c.setMode('global');
+      version.complete('vNext');
+      await Future.wait([handshake, rejected]);
+      expect(c.running, isTrue);
+      expect(api.catalog.revision, '0');
+      expect(c.settings.mode, 'rule');
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'a Web write already sent can finish in the background without replay',
+    (tester) async {
+      final api = _Api();
+      final patch = Completer<void>();
+      var writes = 0;
+      var probes = 0;
+      api.version = () async => 'v${++probes}';
+      api.patch = (_) {
+        writes++;
+        return patch.future;
+      };
+      final c = _webController(api);
+      await c.connectWeb();
+      final saving = c.setMode('global');
+      await tester.pump();
+      expect(writes, 1);
+      c.setForeground(false);
+      api.configs = () async => {'mode': 'global'};
+      patch.complete();
+      await saving;
+      await tester.pump(const Duration(minutes: 2));
+      expect(probes, 1);
+      expect(c.settings.mode, 'global');
+      c.setForeground(true);
+      await tester.pump();
+      expect(probes, 2);
+      expect(writes, 1);
+      expect(api.catalog.revision, '1');
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'a new catalog read on wake supersedes an outstanding background result',
+    (tester) async {
+      final api = _Api();
+      final c = _webController(api);
+      await c.connectWeb();
+      final old = Completer<ProfileCatalog?>();
+      api.pendingPoll = old;
+      await tester.pump(const Duration(seconds: 4));
+      c.setForeground(false);
+      api.pendingPoll = null;
+      api.catalog = ProfileCatalog(
+        revision: '2',
+        activeProfileId: 'fresh',
+        profiles: [
+          Profile(
+            id: 'fresh',
+            name: 'Fresh',
+            rawYaml: 'rules: []',
+            updatedAt: DateTime(2026),
+          ),
+        ],
+      );
+      api.configs = () async => {
+        'mode': 'global',
+        'tun': {'enable': true},
+      };
+      c.setForeground(true);
+      await tester.pump();
+      expect(c.activeProfileId, 'fresh');
+      api.configs = () async => fail('retired poll continued reading');
+      old.complete(
+        const ProfileCatalog(revision: '1', activeProfileId: '', profiles: []),
+      );
+      await tester.pump();
+      expect(c.activeProfileId, 'fresh');
+      expect(c.settings.mode, 'global');
+      expect(c.tunActive, isTrue);
+      await c.saveProfile(profileId: 'fresh', name: 'Edited');
+      expect(api.writes.single.revision, '2');
       await c.shutdown();
     },
   );
@@ -2150,6 +2581,7 @@ void main() {
       await h.core.start();
       calls.clear();
       api.version = () => Completer<String>().future;
+      h.core.setForeground(false);
       for (final seconds in [5, 3, 2, 3]) {
         await tester.pump(Duration(seconds: seconds));
       }

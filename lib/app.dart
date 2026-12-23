@@ -63,7 +63,8 @@ class _CxAppState extends State<CxApp> with WindowListener {
   Future<void>? _hiding;
   Timer? _windowSizeTimer;
   int _windowSizeRequest = 0;
-  late final AppLifecycleListener _lifecycle;
+  AppLifecycleListener? _lifecycle;
+  StreamSubscription<bool>? _visibility;
 
   void _syncTheme() {
     final dark = _controller.settings.darkMode;
@@ -73,13 +74,20 @@ class _CxAppState extends State<CxApp> with WindowListener {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(
-      onResume: _windowVisible,
-      onShow: _windowVisible,
-      onHide: () => _controller.setForeground(false),
-      onPause: () => _controller.setForeground(false),
-      onExitRequested: isDesktopNative ? _onExitRequested : null,
-    );
+    if (kIsWeb) {
+      // Tab visibility, not window focus, owns the browser's polling lifetime.
+      _visibility = PlatformAdapter.watchPageVisibility(
+        _controller.setForeground,
+      );
+    } else {
+      _lifecycle = AppLifecycleListener(
+        onResume: _windowVisible,
+        onShow: _windowVisible,
+        onHide: () => _controller.setForeground(false),
+        onPause: () => _controller.setForeground(false),
+        onExitRequested: isDesktopNative ? _onExitRequested : null,
+      );
+    }
     _controller.addListener(_syncTheme);
     unawaited(
       _controller.initialize().then((_) async {
@@ -254,7 +262,8 @@ class _CxAppState extends State<CxApp> with WindowListener {
 
   @override
   void dispose() {
-    _lifecycle.dispose();
+    _lifecycle?.dispose();
+    unawaited(_visibility?.cancel());
     _controller.removeListener(_syncTheme);
     if (_windowHookInstalled) {
       windowManager.removeListener(this);

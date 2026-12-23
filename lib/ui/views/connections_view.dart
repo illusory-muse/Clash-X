@@ -51,7 +51,7 @@ class ConnectionsView extends StatelessWidget {
                 search: feed.search,
                 hint: isMobile ? '筛选域名或节点' : '搜索域名或节点',
                 onSearch: c.searchInput(feed.setSearch, mobile: isMobile),
-                onClear: c.clearConnections,
+                onClear: c.webReadOnly ? null : c.clearConnections,
                 onCloseMobileSearch: onCloseMobileSearch,
               ),
               Expanded(
@@ -61,7 +61,7 @@ class ConnectionsView extends StatelessWidget {
                           child: Padding(
                             padding: const EdgeInsets.all(32),
                             child: Text(
-                              c.running ? '暂无活跃连接' : '内核未运行',
+                              c.hasRuntimeSnapshot ? '暂无活跃连接' : '内核未运行',
                               style: context.text(size: 12, color: cx.text3),
                             ),
                           ),
@@ -87,7 +87,9 @@ class ConnectionsView extends StatelessWidget {
                               key: ValueKey(item.id),
                               item: item,
                               mobile: isMobile,
-                              onClose: () => c.closeConnection(item),
+                              onClose: c.webReadOnly
+                                  ? null
+                                  : () => c.closeConnection(item),
                             );
                           },
                         ),
@@ -187,7 +189,7 @@ class _ConnectionRow extends StatelessWidget {
 
   final ConnectionItem item;
   final bool mobile;
-  final VoidCallback onClose;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {

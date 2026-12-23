@@ -15,7 +15,7 @@ class _DesktopControls extends StatelessWidget {
           title: '虚拟网卡',
           detail: '代理全部流量',
           value: c.tunActive,
-          onChanged: c.masterBusy ? null : c.setTun,
+          onChanged: c.masterBusy || c.webReadOnly ? null : c.setTun,
         ),
         Opacity(
           opacity: supported ? 1 : 0.72,
@@ -158,7 +158,7 @@ class _ModeCard extends StatelessWidget {
                   child: _ModeRow(
                     label: m.label,
                     selected: mode == m.value,
-                    onTap: () => c.setMode(m.value),
+                    onTap: c.webReadOnly ? null : () => c.setMode(m.value),
                   ),
                 ),
               ),
@@ -176,11 +176,14 @@ class _ModeCard extends StatelessWidget {
             '出站模式',
             style: context.text(size: 13, weight: FontWeight.w600, height: 1.5),
           ),
-          AppleSegmented<String>(
-            items: _modes,
-            value: mode,
-            onChanged: c.setMode,
-            height: 28,
+          IgnorePointer(
+            ignoring: c.webReadOnly,
+            child: AppleSegmented<String>(
+              items: _modes,
+              value: mode,
+              onChanged: c.setMode,
+              height: 28,
+            ),
           ),
         ],
       ),
@@ -197,7 +200,7 @@ class _ModeRow extends StatelessWidget {
 
   final String label;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {

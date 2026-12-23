@@ -50,6 +50,11 @@ class PlatformAdapter {
   macLaunchOverride;
 
   static bool get elevatedUsesSameHome => Platform.isWindows;
+  static StreamSubscription<bool> watchPageVisibility(
+    void Function(bool) onChange,
+  ) => throw UnsupportedError('仅 Web 使用浏览器可见性');
+  static String? get browserTab => null;
+  static set browserTab(String tab) {}
 
   static Future<String?> findCoreBinary() async {
     final exeName = Platform.isWindows ? 'clashx-core.exe' : 'clashx-core';

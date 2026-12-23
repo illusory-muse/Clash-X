@@ -70,8 +70,9 @@ def check_service(port: int, login_path: str, web: Path, stack: ExitStack) -> No
     ws = {**session, 'Connection': 'Upgrade', 'Upgrade': 'websocket',
           'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='}
     request('/api/traffic', 101, {**ws, **origin})
-    request('/api/cx/network', 403, ws)
-    request('/api/cx/network', 101, {**ws, **origin})
+    for stream_path in ('/api/cx/network', '/api/cx/traffic', '/api/cx/logs'):
+        request(stream_path, 403, ws)
+        request(stream_path, 101, {**ws, **origin})
     peer, _ = request(login_path, 302)
     _, info = request('/api/cx/info', headers={'Cookie': peer['Set-Cookie'].split(';', 1)[0]})
     if not pid or json.loads(info)['pid'] != pid:

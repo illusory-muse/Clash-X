@@ -26,7 +26,7 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](http
 - **Web**：[`clashx-web`](../../core/cmd/clashx-web/) 内嵌 Flutter 构建目录。[`webhost`](../../core/internal/webhost/) 提供静态资源、登录和同源 `/api/` 反向代理。浏览器断开不会停止服务，也不能调用 `/api/cx/shutdown`。
 
 三个入口共享 [`cxcore`](../../core/internal/cxcore/) 的监听器、地理数据和扩展路由。`/cx/info` 返回版本和端口，`/cx/exit-ip` 执行出口探测，`/cx/mode` 处理嵌入模式切换，`/cx/shutdown` 用于受控退出。
-`/cx/network` 是核心事件流，不承担配置写入。
+界面订阅 `/cx/network`、`/cx/traffic` 和 `/cx/logs`，共用 WebSocket 控制帧处理。即使没有新日志，也要响应关闭帧并及时取消订阅。
 
 ## 网络变化如何处理
 
@@ -50,4 +50,4 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 封装 [Mihomo v1.19.35](http
 
 `ProxyStore` 合并 `/proxies` 和 `/providers/proxies`，按配置中的组顺序展示，只有全局模式显示置顶的 `GLOBAL`。测速按节点返回结果；Provider 节点走对应的健康检查。同一节点出现在多组时共享本轮结果。切换成功后重新探测出口。
 
-连接根据实际出站及其 Provider 的类型归类，不能仅靠名称中包含某段文字判断。被拒绝的请求不作为活跃连接展示；内核规则和原始日志不因此改变。日志按内核等级筛选，最多保留 800 条。[`SessionTelemetry`](../../lib/state/features/session_telemetry.dart) 在隐藏时停止界面轮询和数据流，恢复时重新取快照；旧回调不可跨会话更新界面。健康检查、原生网络监听与 VPN 通知不依赖页面可见性。
+连接根据实际出站及其 Provider 的类型归类，不能仅靠名称中包含某段文字判断。被拒绝的请求不作为活跃连接展示；内核规则和原始日志不因此改变。日志按内核等级筛选，最多保留 800 条。[`SessionTelemetry`](../../lib/state/features/session_telemetry.dart) 在隐藏时停止界面轮询和数据流，恢复时重新取快照；旧回调不可跨会话更新界面。桌面和 Android 的内核健康检查、原生网络监听与 VPN 通知不依赖页面可见性。Web 标签页隐藏时暂停健康检查和自动重试，恢复可见后立即检查。已登录的控制台在断线时只读展示最近一次同步的内容，不卸载当前页面；首次连接和登录失效才显示连接页。浏览器会话存储只记录当前页签，不保存配置或草稿。

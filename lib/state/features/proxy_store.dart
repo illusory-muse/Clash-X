@@ -272,10 +272,10 @@ class ProxyStore {
     _pendingLatency.clear();
   }
 
-  void invalidate() {
+  void invalidate({bool keepSnapshot = false}) {
     pause();
     outboundTypes = const {};
-    _lastPollRevision = null;
+    if (!keepSnapshot) _lastPollRevision = null;
   }
 
   void clearGroups() {

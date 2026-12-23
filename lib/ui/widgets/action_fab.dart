@@ -14,7 +14,7 @@ class ActionFab extends StatefulWidget {
 
   final IconData icon;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final double size;
   final bool busy;
 
@@ -30,28 +30,27 @@ class _ActionFabState extends State<ActionFab> {
   Widget build(BuildContext context) {
     final accent = context.cx.accent;
     final iconSize = widget.size * 0.4;
+    final disabled = widget.onTap == null || widget.busy;
     return Tooltip(
       message: widget.tooltip,
       child: MouseRegion(
-        cursor: widget.busy ? MouseCursor.defer : SystemMouseCursors.click,
+        cursor: disabled ? MouseCursor.defer : SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
-          onTapDown: widget.busy
-              ? null
-              : (_) => setState(() => _pressed = true),
+          onTapDown: disabled ? null : (_) => setState(() => _pressed = true),
           onTapCancel: () => setState(() => _pressed = false),
           onTapUp: (_) => setState(() => _pressed = false),
-          onTap: widget.busy ? null : widget.onTap,
+          onTap: disabled ? null : widget.onTap,
           child: AnimatedScale(
-            scale: _pressed ? 0.95 : (_hover && !widget.busy ? 1.05 : 1.0),
+            scale: _pressed ? 0.95 : (_hover && !disabled ? 1.05 : 1.0),
             duration: const Duration(milliseconds: 150),
             child: Container(
               width: widget.size,
               height: widget.size,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: accent,
+                color: widget.onTap == null ? context.cx.text3 : accent,
                 shape: BoxShape.circle,
               ),
               child: widget.busy

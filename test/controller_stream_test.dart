@@ -43,10 +43,7 @@ void main() {
         }
       });
       server.listen((request) async {
-        expect(
-          request.uri.queryParameters,
-          request.uri.path == '/logs' ? {'level': 'info'} : isEmpty,
-        );
+        expect(request.uri.queryParameters, isEmpty);
         expect(
           request.headers.value(HttpHeaders.authorizationHeader),
           'Bearer local-fixture',
@@ -67,7 +64,7 @@ void main() {
         },
       );
       expect(proxyLookups, 0);
-      expect(received, {'/traffic', '/logs', '/cx/network'});
+      expect(received, {'/cx/traffic', '/cx/logs', '/cx/network'});
       expect(sockets, hasLength(3));
     },
   );

@@ -22,6 +22,7 @@ import 'desktop_proxy.dart';
 enum CorePhase {
   idle,
   starting,
+  waitingForRetry,
   running,
   reconfiguring,
   stopping,
@@ -86,10 +87,8 @@ class CoreLifecycle {
       target == CoreTarget.desktop && _desktop.mayBeActive;
   String? get error => _error;
   bool get needsLogin => _recovery.needsLogin;
-  bool get reconnecting =>
-      target == CoreTarget.web &&
-      !needsLogin &&
-      (phase == CorePhase.stopping || phase == CorePhase.starting);
+  bool get webPaused => _recovery.webPaused;
+  bool get reconnecting => _recovery.hasWebSession && !running && !_exiting;
   String get version => _status?.version ?? '';
   int? get mixedPort => running ? _status!.mixedPort : null;
   int? get pid => _session?.pid;
@@ -133,14 +132,19 @@ class CoreLifecycle {
 
   void _scheduleRecovery() {
     final epoch = _operations.epoch;
-    if (!_operations.accepts(epoch)) return;
-    _supervisor.retry(() {
-      unawaited(
-        _operations.start(epoch, () async {
-          if (_recovery.canRetry) await _start();
-        }),
-      );
-    });
+    if (!_operations.accepts(epoch) || !_recovery.canRetry) return;
+    _supervisor.retry(() => _retry(epoch));
+  }
+
+  void _retry(int epoch) {
+    final generation = _supervisor.generation;
+    unawaited(
+      _operations.start(epoch, () async {
+        if (generation == _supervisor.generation && _recovery.canRetry) {
+          await _start();
+        }
+      }),
+    );
   }
 
   void _cancelRecovery() {
@@ -159,7 +163,20 @@ class CoreLifecycle {
 
   void setForeground(bool foreground) {
     _recovery.setForeground(foreground);
-    if (!foreground || _exiting) return;
+    if (_exiting) return;
+    if (target == CoreTarget.web) {
+      if (!foreground) {
+        // Retire the in-flight probe and its failure count as well as the timer.
+        _supervisor.cancel();
+      } else if (phase == CorePhase.waitingForRetry) {
+        _retry(_operations.epoch);
+      } else if (phase == CorePhase.running && !needsLogin) {
+        _watch();
+        _supervisor.probe();
+      }
+      return;
+    }
+    if (!foreground) return;
     if (_recovery.waitingForService) {
       unawaited(
         _operations.start(_operations.epoch, () async {
@@ -191,6 +208,10 @@ class CoreLifecycle {
     if (running || _exiting || !_operations.accepts(epoch)) return;
     _supervisor.cancel();
     _error = null;
+    if (webPaused) {
+      _transition(CorePhase.waitingForRetry);
+      return;
+    }
     try {
       if (_session != null) await _closeSession();
       if (_exiting || !_operations.accepts(epoch)) return;
@@ -329,7 +350,7 @@ class CoreLifecycle {
     await _savePreference();
   }
 
-  void _ready({bool reconcileRules = false}) {
+  void _watch() {
     final session = _session!;
     _supervisor.watch(
       session,
@@ -350,7 +371,12 @@ class CoreLifecycle {
         _onChanged();
       },
     );
+  }
+
+  void _ready({bool reconcileRules = false}) {
+    if (!webPaused) _watch();
     _transition(CorePhase.running);
+    final session = _session;
     if (reconcileRules &&
         session is AndroidCoreSession &&
         vpnActive &&
@@ -411,7 +437,7 @@ class CoreLifecycle {
       case RecoveryAction.retry:
         _scheduleRecovery();
         if (target == CoreTarget.web) {
-          _transition(CorePhase.starting);
+          _transition(CorePhase.waitingForRetry);
           return;
         }
         if (target == CoreTarget.desktop) onDiagnostic?.call(_error!);
@@ -535,15 +561,25 @@ class CoreLifecycle {
     }
   });
 
-  Future<T> editWebRuntime<T>(Future<T> Function(MihomoApi api) update) {
+  WebCoreSession? get _writableWebSession {
     final session = _session;
+    if (session is! WebCoreSession ||
+        !running ||
+        webPaused ||
+        needsLogin ||
+        _exiting) {
+      return null;
+    }
+    return session;
+  }
+
+  Future<T> editWebRuntime<T>(Future<T> Function(MihomoApi api) update) {
+    // An offline command must not wait behind a handshake and run on success.
+    final session = _writableWebSession;
+    if (session == null) return Future.error(CoreStopped('服务未连接，设置未保存'));
     return _operations.run(() async {
-      if (_exiting ||
-          !running ||
-          session is! WebCoreSession ||
-          !identical(_session, session) ||
-          needsLogin) {
-        throw CoreStopped('服务未连接，设置未保存');
+      if (!identical(_writableWebSession, session)) {
+        throw CoreStopped('服务已断开，设置未保存');
       }
       _supervisor.cancel();
       _transition(CorePhase.reconfiguring);

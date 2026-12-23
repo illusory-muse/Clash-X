@@ -22,7 +22,7 @@ func isReadOnlyStream(r *http.Request) bool {
 		return false
 	}
 	switch path.Clean("/" + r.URL.Path) {
-	case "/traffic", "/logs", "/memory", "/cx/network":
+	case "/traffic", "/logs", "/memory", "/cx/network", "/cx/traffic", "/cx/logs":
 		return true
 	case "/connections":
 		return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")

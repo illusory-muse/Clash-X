@@ -12,7 +12,7 @@ Future<void> showAddProfileModal(
 ) => showProfileDialog(
   context,
   controller,
-  _AddProfileDialog(controller: controller),
+  (_) => _AddProfileDialog(controller: controller),
 );
 
 class _AddProfileDialog extends StatefulWidget {
@@ -55,6 +55,7 @@ class _AddProfileDialogState extends ProfileFormState<_AddProfileDialog> {
     final picked = file;
     return ProfileDialog(
       title: '添加配置',
+      canSubmit: !widget.controller.webReadOnly,
       action: '导入',
       busy: saving,
       error: error,

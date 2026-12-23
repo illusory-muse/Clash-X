@@ -19,7 +19,7 @@ class WebShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
-    final connected = c.supportsProfiles;
+    final showWorkspace = c.supportsProfiles;
     final compact = MediaQuery.sizeOf(context).width < 720;
     late final nav = Row(
       mainAxisSize: MainAxisSize.min,
@@ -62,7 +62,7 @@ class WebShell extends StatelessWidget {
                             'Clash-X',
                             style: context.text(weight: FontWeight.w600),
                           ),
-                          if (connected && !compact) ...[
+                          if (showWorkspace && !compact) ...[
                             const SizedBox(width: 18),
                             Expanded(
                               child: SingleChildScrollView(
@@ -72,7 +72,22 @@ class WebShell extends StatelessWidget {
                             ),
                           ] else
                             const Spacer(),
-                          StatusOrb(on: connected, size: 7),
+                          SizedBox(
+                            width: 16,
+                            child: Center(
+                              child: c.webReconnecting
+                                  ? Tooltip(
+                                      message: '正在自动重连，当前显示上次同步的数据，暂不可提交更改',
+                                      child: Icon(
+                                        LucideIcons.wifiOff,
+                                        color: context.cx.warn,
+                                        size: 16,
+                                        semanticLabel: '正在重连',
+                                      ),
+                                    )
+                                  : StatusOrb(on: showWorkspace, size: 7),
+                            ),
+                          ),
                           const SizedBox(width: 10),
                           SoftIconButton(
                             icon: c.settings.darkMode
@@ -86,7 +101,7 @@ class WebShell extends StatelessWidget {
                                 : '切换为深色外观',
                             onTap: c.toggleTheme,
                           ),
-                          if (connected) ...[
+                          if (showWorkspace) ...[
                             const SizedBox(width: 8),
                             Tooltip(
                               message: '打开命令面板',
@@ -120,7 +135,7 @@ class WebShell extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (connected && compact)
+                  if (showWorkspace && compact)
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
@@ -132,7 +147,7 @@ class WebShell extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: !connected
+          child: !showWorkspace
               ? _WebGate(controller: c)
               : Center(
                   child: ConstrainedBox(
@@ -143,7 +158,7 @@ class WebShell extends StatelessWidget {
                   ),
                 ),
         ),
-        if (connected)
+        if (showWorkspace)
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 10),
             child: Tooltip(
@@ -239,7 +254,7 @@ class _WebGate extends StatelessWidget {
     final cx = context.cx;
     final c = controller;
     final needsLogin = c.webNeedsLogin;
-    final busy = c.connecting && c.coreError == null;
+    final busy = !needsLogin && c.connecting && c.coreError == null;
 
     Widget body;
     if (busy) {
@@ -336,7 +351,7 @@ class _WebGate extends StatelessWidget {
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
-        child: busy && !needsLogin
+        child: busy
             ? content
             : GlassCard(
                 padding: const EdgeInsets.symmetric(

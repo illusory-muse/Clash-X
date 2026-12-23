@@ -80,7 +80,7 @@ class AppController extends ChangeNotifier {
       onToast: showToast,
     );
     _proxyStore = ProxyStore(
-      apiProvider: () => _core.phase == CorePhase.running ? _api : null,
+      apiProvider: () => _core.phase == CorePhase.running ? _visibleApi : null,
       modeProvider: () => settings.mode,
       activeProfile: () => activeProfileOrNull,
       onChanged: _publish,
@@ -88,7 +88,7 @@ class AppController extends ChangeNotifier {
       onProxySelected: () => _scheduleExitCheck(500),
     );
     connections = ConnectionFeed(
-      apiProvider: () => _api,
+      apiProvider: () => _visibleApi,
       outboundTypes: () => _proxyStore.outboundTypes,
       onToast: showToast,
     );
@@ -146,7 +146,20 @@ class AppController extends ChangeNotifier {
   bool get isDesktopNative => _core.target == CoreTarget.desktop;
 
   // Navigation / UI state
-  String activeTab = 'control';
+  static const _webTabs = {
+    'control',
+    'proxies',
+    'profiles',
+    'connections',
+    'logs',
+  };
+  String _activeTab = 'control';
+  String get activeTab => _activeTab;
+  set activeTab(String tab) {
+    _activeTab = tab;
+    if (isWeb && _webTabs.contains(tab)) PlatformAdapter.browserTab = tab;
+  }
+
   ValueChanged<String>? _mobileSearch;
   bool get mobileSearchOpen => _mobileSearch != null;
 
@@ -198,11 +211,16 @@ class AppController extends ChangeNotifier {
 
   // Backend / core state
   MihomoApi? _api;
+  MihomoApi? get _visibleApi => _core.webPaused ? null : _api;
   bool get webNeedsLogin => _core.needsLogin;
+  bool get webReconnecting => _core.reconnecting;
+  bool get hasRuntimeSnapshot => !webNeedsLogin && (running || webReconnecting);
+  bool get webReadOnly => isWeb && (!running || webNeedsLogin || !_visible);
   bool get running => _core.running;
   bool get connecting => _core.busy;
   String? get coreError => _core.error;
-  String get coreVersion => _core.version;
+  String? _webVersion;
+  String get coreVersion => isWeb ? _webVersion ?? '' : _core.version;
   int _webMixedPort = defaultMixedPort;
   int get mixedPort => isWeb
       ? _webMixedPort
@@ -262,13 +280,16 @@ class AppController extends ChangeNotifier {
 
   bool get supportsTun => isDesktopNative || isWeb;
   bool get supportsSystemProxy => isDesktopNative;
-  bool get supportsProfiles => !isWeb || (running && !webNeedsLogin);
+  // Show the last authorized snapshot even while the transport is reconnecting.
+  bool get supportsProfiles => !isWeb || hasRuntimeSnapshot;
 
   /// Master proxy switch. On desktop the core daemon keeps running regardless
   /// of this switch; only traffic takeover (TUN / system proxy) is toggled.
   bool get proxyMasterOn => isAndroid ? _core.vpnActive : settings.proxyEnabled;
   bool get tunActive =>
-      running && settings.tunEnabled && (isWeb || settings.proxyEnabled);
+      hasRuntimeSnapshot &&
+      settings.tunEnabled &&
+      (isWeb || settings.proxyEnabled);
   bool get systemProxyActive =>
       running &&
       settings.proxyEnabled &&
@@ -287,7 +308,7 @@ class AppController extends ChangeNotifier {
 
   ({int? nodes, bool loading}) profileNodeSummary(Profile profile) {
     final active = profile.id == activeProfileId;
-    final live = active && running && _proxyStore.loaded;
+    final live = active && hasRuntimeSnapshot && _proxyStore.loaded;
     if (profile.hasProxyProviders) {
       return live
           ? (nodes: _proxyStore.leafNodeCount, loading: false)
@@ -335,6 +356,8 @@ class AppController extends ChangeNotifier {
       _settings.load();
       if (isWeb) {
         previewShell = _queryParam('shell');
+        final tab = PlatformAdapter.browserTab;
+        if (tab != null && _webTabs.contains(tab)) _activeTab = tab;
       } else {
         _profiles.load();
         final ips = await PlatformAdapter.lanIPv4s();
@@ -421,40 +444,46 @@ class AppController extends ChangeNotifier {
     _visible = foreground;
     _core.setForeground(foreground);
     if (!foreground) {
+      if (isWeb) {
+        _web.pauseSync();
+        _sessionId++;
+      }
       _telemetry.stop();
-      _exitMonitor.invalidate();
+      _exitMonitor.invalidate(keepResult: isWeb);
       _infoRevision++;
       _configRevision++;
       connections.pause();
       _proxyStore.pause();
     } else if (_api case final api?) {
       _telemetry.start(api);
-      if (isWeb) unawaited(_web.sync());
+      if (isWeb) {
+        _publish();
+        unawaited(_web.sync());
+      }
       unawaited(_refreshSession());
     }
   }
 
   void _coreChanged() {
     if (_closed) return;
-    final api = _core.api;
-    if (_api != null && !identical(_api, api)) {
-      _stopSession();
-    }
-    if (!supportsProfiles && !_core.reconnecting) {
-      _editor = null;
-      if (isWeb && (_profiles.revision != null || profiles.isNotEmpty)) {
-        _profiles.disconnect(clear: true);
-      }
-    }
-    if (_core.phase == CorePhase.stopping && api == null) {
+    final api = webNeedsLogin ? null : _core.api;
+    if (_api != null && !identical(_api, api)) _stopSession();
+    if (webNeedsLogin) {
+      _clearWebWorkspace();
+    } else if (!isWeb && _core.phase == CorePhase.stopping && api == null) {
       _resetRuntimeState(keepProxies: isDesktopNative);
     }
+    if (isWeb && api != null) _webVersion = _core.version;
     if (_core.phase == CorePhase.running && api != null && _api == null) {
       _api = api;
-      _unifiedDelay = !isWeb && runtimeUnifiedDelay(activeProfileOrNull);
-      logs.addSystem(
-        'Mihomo 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})',
-      );
+      if (isWeb) {
+        logs.addSystem('已连接 Clash-X 服务（Mihomo $coreVersion）');
+      } else {
+        _unifiedDelay = runtimeUnifiedDelay(activeProfileOrNull);
+        logs.addSystem(
+          'Mihomo 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})',
+        );
+      }
       logs.addSystem('已加载配置：${activeProfileOrNull?.name ?? '无配置文件'}');
       if (_visible) {
         _telemetry.start(api);
@@ -462,6 +491,24 @@ class AppController extends ChangeNotifier {
       }
     }
     _publish();
+  }
+
+  void _clearWebWorkspace() {
+    _editor = null;
+    _webVersion = null;
+    _webMixedPort = defaultMixedPort;
+    lanIp = '—';
+    _unifiedDelay = false;
+    _closeMobileSearch();
+    if (profiles.isNotEmpty) _profiles.disconnect(clear: true);
+    _resetRuntimeState();
+    _proxyStore.activeGroup = '';
+    _proxyStore.search = '';
+    connections.reset();
+    connections.setSearch('');
+    logs.clear();
+    logs.setSearch('');
+    toastNotifier.value = null;
   }
 
   Future<void> _refreshSession() async {
@@ -589,15 +636,15 @@ class AppController extends ChangeNotifier {
   void _stopSession() {
     _sessionId++;
     _infoRevision++;
-    if (isWeb) _web.disconnect();
     _configRevision++;
     _api = null;
     _networkRevision = null;
-    _unifiedDelay = false;
-    _exitMonitor.invalidate();
     _telemetry.stop();
-    _proxyStore.invalidate();
-    connections.reset();
+    if (isWeb) _web.disconnect();
+    _exitMonitor.invalidate(keepResult: webReconnecting);
+    if (!webReconnecting) _unifiedDelay = false;
+    _proxyStore.invalidate(keepSnapshot: webReconnecting);
+    connections.reset(keepSnapshot: webReconnecting);
   }
 
   Future<void> setMode(String mode) async {
@@ -679,7 +726,12 @@ class AppController extends ChangeNotifier {
 
   @protected
   void installWebProfiles(ProfileCatalog catalog) {
+    final previous = activeProfileOrNull;
     _profiles.connect(catalog);
+    final active = activeProfileOrNull;
+    if (previous?.id != active?.id || previous?.rawYaml != active?.rawYaml) {
+      _proxyStore.clearGroups();
+    }
   }
 
   void _applyWebState(Map<String, dynamic> live) {

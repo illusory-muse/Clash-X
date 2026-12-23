@@ -9,13 +9,13 @@ import '../../widgets/common.dart';
 Future<void> showProfileDialog(
   BuildContext context,
   AppController controller,
-  Widget child,
+  WidgetBuilder builder,
 ) => showGlassDialog<void>(
   context: context,
   controller: controller,
   maxWidth: ProfileDialog.maxWidth,
   avoidKeyboard: true,
-  builder: (_) => child,
+  builder: builder,
 );
 
 abstract class ProfileFormState<T extends StatefulWidget> extends State<T> {
@@ -84,6 +84,7 @@ class ProfileDialog extends StatelessWidget {
     super.key,
     required this.title,
     required this.fields,
+    this.canSubmit = true,
     required this.action,
     required this.onSubmit,
     required this.busy,
@@ -93,6 +94,7 @@ class ProfileDialog extends StatelessWidget {
   static const maxWidth = 448.0;
 
   final String title;
+  final bool canSubmit;
   final List<Widget> fields;
   final String action;
   final VoidCallback onSubmit;
@@ -174,7 +176,7 @@ class ProfileDialog extends StatelessWidget {
                   label: busy ? '$action中...' : action,
                   height: 30,
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  enabled: !busy,
+                  enabled: !busy && canSubmit,
                   onTap: onSubmit,
                 ),
               ],

@@ -106,7 +106,10 @@ class ProfileLibrary {
   }
 
   void _checkWritable() {
-    if (sharedCore) return;
+    if (sharedCore) {
+      if (_revision == null) throw CoreException('服务未连接，请在恢复后重试');
+      return;
+    }
     if (_writesPaused) throw CoreException('应用正在退出，配置未保存');
     if (_loadError case final message?) throw CoreException(message);
     try {
@@ -151,10 +154,18 @@ class ProfileLibrary {
     return true;
   }
 
-  Future<bool> acceptRemote(ProfileCatalog catalog, String expectedRevision) {
+  Future<bool> acceptRemote(
+    ProfileCatalog catalog,
+    String expectedRevision, {
+    required bool Function() isCurrent,
+  }) {
     final session = _session;
     return _changes.run(() async {
-      if (session != _session || _revision != expectedRevision) return false;
+      if (session != _session ||
+          _revision != expectedRevision ||
+          !isCurrent()) {
+        return false;
+      }
       _install(catalog);
       _onChanged();
       return true;
@@ -269,6 +280,7 @@ class ProfileLibrary {
     String? expectedRawYaml,
     Profile? expectedMetadata,
   }) => _enqueue(() async {
+    if (sharedCore) _checkWritable();
     final old = find(profileId);
     if (old == null) throw CoreException('配置不存在');
     if (expectedRawYaml != null && old.rawYaml != expectedRawYaml) {

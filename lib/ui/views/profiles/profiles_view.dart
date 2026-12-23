@@ -38,11 +38,11 @@ class ProfilesView extends StatelessWidget {
       profile: profile,
       active: active,
       updating: c.updatingProfiles.contains(id),
-      onSelect: () => c.selectProfile(id),
-      onUpdate: () => c.updateProfile(id),
+      onSelect: c.webReadOnly ? null : () => c.selectProfile(id),
+      onUpdate: c.webReadOnly ? null : () => c.updateProfile(id),
       onEdit: () => showEditProfileModal(context, c, profile),
       onPreview: () => c.previewProfile(id),
-      onDelete: () => c.deleteProfile(id),
+      onDelete: c.webReadOnly ? null : () => c.deleteProfile(id),
     );
   }
 
@@ -89,7 +89,7 @@ class ProfilesView extends StatelessWidget {
                       label: '更新',
                       icon: LucideIcons.refreshCw,
                       spinning: c.updatingProfiles.isNotEmpty,
-                      onTap: c.updateAllProfiles,
+                      onTap: c.webReadOnly ? null : c.updateAllProfiles,
                     ),
                     const SizedBox(width: 8),
                     PrimaryButton(

@@ -15,7 +15,7 @@ Future<void> showEditProfileModal(
 ) => showProfileDialog(
   context,
   controller,
-  _EditProfileDialog(controller: controller, profile: profile),
+  (_) => _EditProfileDialog(controller: controller, profile: profile),
 );
 
 class _EditProfileDialog extends StatefulWidget {
@@ -76,6 +76,7 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
     final updated = file == null ? formatRelativeTime(profile.updatedAt) : '刚刚';
     return ProfileDialog(
       title: '编辑配置',
+      canSubmit: !widget.controller.webReadOnly,
       action: '保存',
       busy: saving,
       error: error,
@@ -86,7 +87,9 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
           ProfileField(label: '订阅地址', controller: url, url: true, lines: 2),
         _ProfileFileActions(
           metadata: '${file?.size ?? _originalSize} · $updated',
-          onEdit: picking ? null : () => _save(openYaml: true),
+          onEdit: picking || widget.controller.webReadOnly
+              ? null
+              : () => _save(openYaml: true),
           onUpload: picking ? null : () => pickFile(widget.controller),
         ),
       ],

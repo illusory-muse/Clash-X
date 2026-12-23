@@ -149,10 +149,10 @@ class ConnectionFeed extends ChangeNotifier {
     _fetching = false;
   }
 
-  void reset() {
+  void reset({bool keepSnapshot = false}) {
     pause();
     _resolvedTypes = const {};
-    if (_items.isNotEmpty) _replace(const []);
+    if (!keepSnapshot && _items.isNotEmpty) _replace(const []);
   }
 
   @override

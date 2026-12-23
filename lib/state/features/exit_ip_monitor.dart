@@ -117,13 +117,13 @@ class ExitIpMonitor {
   }
 
   /// Cancels scheduled work and makes in-flight probe results stale.
-  void invalidate() {
+  void invalidate({bool keepResult = false}) {
     _timer?.cancel();
     _timer = null;
     _pending = false;
     checking = false;
     _epoch++;
-    info = null;
+    if (!keepResult) info = null;
     error = null;
   }
 

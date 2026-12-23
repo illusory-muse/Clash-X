@@ -91,7 +91,7 @@ class _SessionTrafficCard extends _TrafficPanel {
   @override
   Widget buildPanel(BuildContext context, AppController c) {
     final cx = context.cx;
-    final total = c.running ? c.downTotal + c.upTotal : 0;
+    final total = c.hasRuntimeSnapshot ? c.downTotal + c.upTotal : 0;
     final totalUnit = formatBytesUnit(total, decimals: 2);
     return GlassCard(
       padding: const EdgeInsets.all(14),
@@ -146,7 +146,7 @@ class _SessionTrafficCard extends _TrafficPanel {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '↓ ${_compactBytes(c.running ? c.downTotal : 0)}',
+                '↓ ${_compactBytes(c.hasRuntimeSnapshot ? c.downTotal : 0)}',
                 style: context.text(
                   size: 11,
                   color: cx.text3,
@@ -155,7 +155,7 @@ class _SessionTrafficCard extends _TrafficPanel {
                 ),
               ),
               Text(
-                '↑ ${_compactBytes(c.running ? c.upTotal : 0)}',
+                '↑ ${_compactBytes(c.hasRuntimeSnapshot ? c.upTotal : 0)}',
                 style: context.text(
                   size: 11,
                   color: cx.text3,
@@ -260,11 +260,7 @@ class _ExitIpCard extends StatelessWidget {
     final c = AppScope.of(context);
     final exit = c.exitIpInfo;
     final ip = c.checkingExitIp ? '检测中...' : (exit?.ip ?? '未检测');
-    final region = c.checkingExitIp
-        ? '正在探测出口'
-        : (exit != null
-              ? exit.region
-              : (c.exitIpError ?? (c.running ? '点击重新检测出口' : '内核未运行')));
+    final region = _exitRegion(c, '点击重新检测出口');
     return GlassCard(
       padding: const EdgeInsets.all(14),
       hoverable: true,
@@ -334,8 +330,8 @@ class _MobileTrafficCard extends _TrafficPanel {
   @override
   Widget buildPanel(BuildContext context, AppController c) {
     final cx = context.cx;
-    final down = c.running ? c.downTotal : 0;
-    final up = c.running ? c.upTotal : 0;
+    final down = c.hasRuntimeSnapshot ? c.downTotal : 0;
+    final up = c.hasRuntimeSnapshot ? c.upTotal : 0;
     final total = down + up;
     final totalUnit = formatBytesUnit(total, decimals: 2);
     final downUnit = formatBytesUnit(down, decimals: 1);

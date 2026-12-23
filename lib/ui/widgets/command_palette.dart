@@ -50,13 +50,26 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
     super.dispose();
   }
 
+  bool _sameProfile(Profile? current) {
+    final opened = _profile;
+    // A reconnect decodes new objects even if the server entry hasn't changed.
+    return identical(current, opened) ||
+        current != null &&
+            opened != null &&
+            current.id == opened.id &&
+            current.updatedAt == opened.updatedAt &&
+            current.name == opened.name &&
+            current.url == opened.url &&
+            current.rawYaml == opened.rawYaml;
+  }
+
   List<_PaletteCommand> _commands() {
     final c = widget.controller;
     if (!c.supportsProfiles) return [];
     final host = widget.hostContext;
     final profile = _profile;
     bool currentProfile() =>
-        c.supportsProfiles && c.activeProfileOrNull == profile;
+        c.supportsProfiles && _sameProfile(c.activeProfileOrNull);
     final list = <_PaletteCommand>[];
 
     if (!c.isWeb) {
@@ -70,7 +83,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
         ),
       );
     }
-    if (c.supportsTun) {
+    if (!c.webReadOnly && c.supportsTun) {
       list.add(
         _PaletteCommand(
           '${c.tunActive ? '关闭' : '开启'} 虚拟网卡 (TUN)',
@@ -88,13 +101,19 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
         ),
       );
     }
-    for (final mode in routingModes.entries) {
-      list.add(
-        _PaletteCommand('切换为${mode.value}模式', '模式', () => c.setMode(mode.key)),
-      );
+    if (!c.webReadOnly) {
+      for (final mode in routingModes.entries) {
+        list.add(
+          _PaletteCommand(
+            '切换为${mode.value}模式',
+            '模式',
+            () => c.setMode(mode.key),
+          ),
+        );
+      }
+      list.add(_PaletteCommand('检查出口 IP', '核心', () => c.checkExitIp()));
     }
     list.addAll([
-      _PaletteCommand('检查出口 IP', '核心', () => c.checkExitIp()),
       if (profile != null) ...[
         _PaletteCommand(
           '编辑配置',
@@ -112,7 +131,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
             afterClose: () => c.previewProfile(profile.id),
           ),
         ),
-        if (profile.isSubscription)
+        if (profile.isSubscription && !c.webReadOnly)
           _PaletteCommand('更新当前订阅', '配置', () => c.updateProfile(profile.id)),
       ],
       _PaletteCommand('添加订阅...', '配置', () => showAddProfileModal(host, c)),
@@ -155,7 +174,7 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
           !c.supportsProfiles ||
           _editor != c.editorSession ||
           _editor?.saving == true ||
-          _profile != c.activeProfileOrNull) {
+          !_sameProfile(c.activeProfileOrNull)) {
         return;
       }
       cmd.run();

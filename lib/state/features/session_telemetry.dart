@@ -36,8 +36,8 @@ class SessionTelemetry {
     };
     _streams.start(
       secret: api.secret,
-      trafficUri: api.wsUri('/traffic'),
-      logsUri: api.wsUri('/logs', {'level': 'info'}),
+      trafficUri: api.wsUri('/cx/traffic'),
+      logsUri: api.wsUri('/cx/logs'),
       networkUri: api.wsUri('/cx/network'),
       onTraffic: deliver(onTraffic),
       onLog: deliver(onLog),

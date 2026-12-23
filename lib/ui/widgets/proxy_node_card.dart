@@ -21,7 +21,7 @@ class ProxyNodeCard extends StatelessWidget {
   final bool mobile;
   final bool selected;
   final bool testing;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool unifiedDelay;
 
   @override
@@ -73,6 +73,7 @@ class ProxyNodeCard extends StatelessWidget {
     }
     return Semantics(
       selected: selected,
+      enabled: onTap != null,
       button: true,
       child: GlassCard(
         radius: 13,

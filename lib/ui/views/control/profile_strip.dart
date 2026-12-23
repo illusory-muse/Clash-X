@@ -110,7 +110,9 @@ class _ProfileStrip extends StatelessWidget {
               radius: 999,
               bg: cx.glassSubtle,
               tooltip: '更新订阅',
-              onTap: updating ? null : () => c.updateProfile(p.id),
+              onTap: updating || c.webReadOnly
+                  ? null
+                  : () => c.updateProfile(p.id),
             )
           else if (p.isSubscription)
             SoftButton(
@@ -123,7 +125,9 @@ class _ProfileStrip extends StatelessWidget {
               iconGap: 4,
               textWeight: FontWeight.w400,
               textHeight: 16 / 12,
-              onTap: updating ? null : () => c.updateProfile(p.id),
+              onTap: updating || c.webReadOnly
+                  ? null
+                  : () => c.updateProfile(p.id),
             ),
         ],
       ),

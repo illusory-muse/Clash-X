@@ -192,7 +192,11 @@ class MobileShell extends StatelessWidget {
                 bg: cx.glassSubtle,
                 tooltip: tab == 'logs' ? '清空日志' : '清空连接',
                 danger: true,
-                onTap: tab == 'logs' ? c.logs.clear : c.clearConnections,
+                onTap: tab == 'logs'
+                    ? c.logs.clear
+                    : c.webReadOnly
+                    ? null
+                    : c.clearConnections,
               ),
             ],
           ],

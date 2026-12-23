@@ -23,8 +23,10 @@ class RecoveryPolicy {
   bool _needsLogin = false;
 
   bool get needsLogin => _needsLogin;
+  bool get hasWebSession => target == CoreTarget.web && _connected;
+  bool get webPaused => target == CoreTarget.web && !_foreground;
   bool get canRetry =>
-      !_needsLogin && (target != CoreTarget.android || _foreground);
+      !_needsLogin && (target == CoreTarget.desktop || _foreground);
   bool get waitingForService => _reattach && _foreground;
 
   void setForeground(bool value) => _foreground = value;

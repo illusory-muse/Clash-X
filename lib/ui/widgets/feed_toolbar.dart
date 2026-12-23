@@ -25,7 +25,7 @@ class FeedToolbar extends StatelessWidget {
   final String search;
   final String hint;
   final ValueChanged<String> onSearch;
-  final VoidCallback onClear;
+  final VoidCallback? onClear;
   final VoidCallback? onCloseMobileSearch;
 
   @override

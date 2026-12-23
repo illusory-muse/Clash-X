@@ -26,20 +26,27 @@ class WebRuntime {
   final void Function(String) onError;
   final void Function(String) diagnostic;
   int _epoch = 0;
-  bool _reading = false;
+  Object? _poll;
   bool _resyncRequested = false;
   bool _readFailed = false;
 
+  // A hidden tab can outlive an HTTP read. Retire only the poll, not writes
+  // already admitted under the current server revision.
+  void pauseSync() {
+    _poll = null;
+    _resyncRequested = false;
+  }
+
   void disconnect() {
     _epoch++;
-    _reading = false;
-    _resyncRequested = false;
+    pauseSync();
     _readFailed = false;
     _profiles.disconnect(clear: !_core.reconnecting);
   }
 
   Future<void> sync({bool afterConflict = false}) async {
-    if (_reading) {
+    if (_core.webPaused) return;
+    if (_poll != null) {
       if (afterConflict) _resyncRequested = true;
       return;
     }
@@ -48,20 +55,24 @@ class WebRuntime {
     if (api == null || revision == null || _core.busy || _core.needsLogin) {
       return;
     }
-    _reading = true;
-    final epoch = _epoch;
+    final poll = _poll = Object();
     try {
       final catalog = await api.getProfiles(revision: revision);
-      if (epoch != _epoch || _core.closed) return;
+      if (poll != _poll || _core.closed) return;
       if (catalog == null) {
         _readFailed = false;
         return;
       }
       final live = await api.getConfigs();
-      if (epoch != _epoch || _core.closed || _core.busy) return;
+      if (poll != _poll || _core.closed || _core.busy) return;
       final previous = _profiles.activeProfileOrNull;
-      if (!await _profiles.acceptRemote(catalog, revision)) return;
-      if (epoch != _epoch ||
+      final accepted = await _profiles.acceptRemote(
+        catalog,
+        revision,
+        isCurrent: () => poll == _poll && !_core.busy,
+      );
+      if (!accepted) return;
+      if (poll != _poll ||
           _core.closed ||
           _profiles.revision != catalog.revision) {
         return;
@@ -73,7 +84,7 @@ class WebRuntime {
         previous?.id != active?.id || previous?.rawYaml != active?.rawYaml,
       );
     } on ApiException catch (error) {
-      if (epoch != _epoch) return;
+      if (poll != _poll) return;
       if (error.statusCode == 401) {
         _core.authenticationExpired();
       } else if (!_readFailed) {
@@ -81,8 +92,8 @@ class WebRuntime {
         diagnostic('服务器配置同步暂时不可用，将自动重试');
       }
     } finally {
-      if (epoch == _epoch) {
-        _reading = false;
+      if (poll == _poll) {
+        _poll = null;
         if (_resyncRequested) {
           _resyncRequested = false;
           unawaited(sync());

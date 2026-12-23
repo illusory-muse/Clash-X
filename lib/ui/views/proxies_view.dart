@@ -111,7 +111,7 @@ class ProxiesView extends StatelessWidget {
               tooltip: c.testingLatency ? '测速中...' : '一键测速',
               size: isMobile ? 48 : 44,
               busy: c.testingLatency,
-              onTap: c.testLatency,
+              onTap: c.webReadOnly ? null : c.testLatency,
             ),
           ),
       ],
@@ -195,9 +195,11 @@ class ProxiesView extends StatelessWidget {
         selected: group.now == node.name,
         testing: c.isLatencyPending(node.name),
         unifiedDelay: c.unifiedDelay,
-        onTap: () {
-          if (c.activeGroup == group.name) c.selectNode(node.name);
-        },
+        onTap: c.webReadOnly
+            ? null
+            : () {
+                if (c.activeGroup == group.name) c.selectNode(node.name);
+              },
       );
 
   Widget _toolbar(
@@ -388,6 +390,7 @@ class _ProxyNoNodesCard extends StatelessWidget {
                   height: 30,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   onTap: () => controller.updateProfile(active.id),
+                  enabled: !controller.webReadOnly,
                 ),
                 const SizedBox(width: 8),
               ],

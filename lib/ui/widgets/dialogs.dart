@@ -65,7 +65,12 @@ Future<T?> showGlassDialog<T>({
                       color: Colors.transparent,
                       child: Container(
                         decoration: glassDialogDecoration(cx),
-                        child: builder(dialogContext),
+                        child: controller.isWeb
+                            ? ListenableBuilder(
+                                listenable: controller,
+                                builder: (context, _) => builder(context),
+                              )
+                            : builder(dialogContext),
                       ),
                     ),
                   ),
@@ -143,7 +148,15 @@ class _ToastHostState extends State<ToastHost> {
 
   void _onToast() {
     final data = widget.controller.toastNotifier.value;
-    if (data == null || data.id == _lastId) return;
+    if (data == null) {
+      _timer?.cancel();
+      setState(() {
+        _message = '';
+        _visible = false;
+      });
+      return;
+    }
+    if (data.id == _lastId) return;
     _lastId = data.id;
     _timer?.cancel();
     setState(() {

@@ -69,6 +69,13 @@ class _RefreshActionState extends State<_RefreshAction>
   }
 }
 
+String _exitRegion(AppController c, String prompt) {
+  if (c.checkingExitIp) return '正在探测出口';
+  if (c.exitIpInfo case final exit?) return exit.region;
+  if (c.webReconnecting) return '正在重连';
+  return c.exitIpError ?? (c.running ? prompt : '内核未运行');
+}
+
 class _DesktopHero extends _TrafficPanel {
   const _DesktopHero();
 
@@ -79,11 +86,7 @@ class _DesktopHero extends _TrafficPanel {
     final up = formatSpeed(c.running ? c.upSpeed : 0);
     final exit = c.exitIpInfo;
     final ipText = c.checkingExitIp ? '检测中...' : (exit?.ip ?? '—');
-    final regionText = c.checkingExitIp
-        ? '正在探测出口'
-        : (exit != null
-              ? exit.region
-              : (c.exitIpError ?? (c.running ? '点击刷新检测出口' : '内核未运行')));
+    final regionText = _exitRegion(c, '点击刷新检测出口');
 
     return GlassCard(
       padding: const EdgeInsets.all(16),

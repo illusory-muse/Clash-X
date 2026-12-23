@@ -1,4 +1,35 @@
+import 'dart:async';
+
+import 'package:web/web.dart' as web;
+
 class PlatformAdapter {
+  static StreamSubscription<bool> watchPageVisibility(
+    void Function(bool) onChange,
+  ) {
+    onChange(!web.document.hidden);
+    return web.document.onVisibilityChange
+        .map((_) => !web.document.hidden)
+        .listen(onChange);
+  }
+
+  static const _tabKey = 'clashx.tab';
+  static String? get browserTab {
+    try {
+      return web.window.sessionStorage.getItem(_tabKey);
+    } catch (_) {
+      // Storage may be blocked by the browser's privacy settings.
+      return null;
+    }
+  }
+
+  static set browserTab(String tab) {
+    try {
+      web.window.sessionStorage.setItem(_tabKey, tab);
+    } catch (_) {
+      // Navigation must also work without browser storage.
+    }
+  }
+
   static String? dataDirOverride;
   static Future<List<String>> Function()? lanIPv4sOverride;
 

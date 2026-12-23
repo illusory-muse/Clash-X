@@ -55,7 +55,7 @@ class _ProfileMenu extends StatefulWidget {
   final VoidCallback onEdit;
   final VoidCallback onPreview;
   final VoidCallback? onUpdate;
-  final VoidCallback onDelete;
+  final VoidCallback? onDelete;
 
   @override
   State<_ProfileMenu> createState() => _ProfileMenuState();
@@ -176,12 +176,14 @@ class _ProfileMenuState extends State<_ProfileMenu> {
             row(LucideIcons.eye, '预览', widget.onPreview, divider: true),
             if (widget.onUpdate != null)
               row(LucideIcons.refreshCw, '更新', widget.onUpdate, divider: true),
-            if (!mobile)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Divider(height: 1, color: cx.borderSoft),
-              ),
-            row(LucideIcons.trash2, '删除', widget.onDelete, danger: true),
+            if (widget.onDelete != null) ...[
+              if (!mobile)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Divider(height: 1, color: cx.borderSoft),
+                ),
+              row(LucideIcons.trash2, '删除', widget.onDelete, danger: true),
+            ],
           ],
         ),
       ),
@@ -304,11 +306,11 @@ class ProfileCard extends StatelessWidget {
   final Profile profile;
   final bool active;
   final bool updating;
-  final VoidCallback onSelect;
-  final VoidCallback onUpdate;
+  final VoidCallback? onSelect;
+  final VoidCallback? onUpdate;
   final VoidCallback onEdit;
   final VoidCallback onPreview;
-  final VoidCallback onDelete;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
