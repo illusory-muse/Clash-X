@@ -158,7 +158,7 @@ func TestMobileTunFailureIsReportedAndLocalCoreCanRecover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local.General.MixedPort = freePort(t)
+	local.General.MixedPort = freePort(t, port)
 	if err := ApplyMobileConfig(local, nil); err != nil {
 		t.Fatal(err)
 	}
