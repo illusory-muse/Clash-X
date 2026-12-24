@@ -145,13 +145,17 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
           onBack: _saving ? null : _dismiss,
           action: _preview
               ? null
-              : PrimaryButton(
-                  label: _saving ? '保存中...' : '保存',
-                  icon: _saving || mobile ? null : LucideIcons.check,
-                  height: SecondaryPageHeader.buttonHeight,
-                  touchPadding: touchPadding,
-                  onTap: _save,
-                  enabled: !_saving && !c.webReadOnly,
+              : ListenableBuilder(
+                  listenable: _text,
+                  builder: (context, _) => PrimaryButton(
+                    label: _saving ? '保存中...' : '保存',
+                    icon: _saving || mobile ? null : LucideIcons.check,
+                    height: SecondaryPageHeader.buttonHeight,
+                    touchPadding: touchPadding,
+                    onTap: _save,
+                    enabled: !_saving && !c.webReadOnly && _session.modified,
+                    disabledColors: cx.disabledButtonColors,
+                  ),
                 ),
         ),
         Expanded(child: editorCard),

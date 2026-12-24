@@ -41,7 +41,7 @@ class _AddProfileDialogState extends ProfileFormState<_AddProfileDialog> {
     final name = _name.text.trim();
     if (_mode == 'url') {
       final url = _url.text.trim();
-      if (url.isEmpty) throw const FormatException('请输入订阅 URL');
+      if (url.isEmpty) throw const FormatException('请输入订阅URL');
       return c.addUrlProfile(name: name, url: url);
     }
     final picked = file;
@@ -55,7 +55,10 @@ class _AddProfileDialogState extends ProfileFormState<_AddProfileDialog> {
     final picked = file;
     return ProfileDialog(
       title: '添加配置',
-      canSubmit: !widget.controller.webReadOnly,
+      canSubmit:
+          !widget.controller.webReadOnly &&
+          !picking &&
+          (_mode == 'url' ? _url.text.trim().isNotEmpty : picked != null),
       action: '导入',
       busy: saving,
       error: error,
@@ -73,12 +76,12 @@ class _AddProfileDialogState extends ProfileFormState<_AddProfileDialog> {
             error = null;
           }),
         ),
-        ProfileField(label: '配置名称', controller: _name, hint: '例如：HomeLab-JP'),
+        ProfileField(label: '配置名称', controller: _name),
         if (_mode == 'url')
           ProfileField(
             label: '订阅 URL',
             controller: _url,
-            hint: 'https://sub.example.com/mihomo.yaml',
+            onChanged: fieldChanged,
             url: true,
           )
         else

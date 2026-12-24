@@ -35,6 +35,16 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
       : null;
   late final _originalSize = formatProfileSize(widget.profile.rawYaml);
 
+  String? get _changedName {
+    final name = _name.text.trim();
+    return name.isEmpty || name == widget.profile.name ? null : name;
+  }
+
+  String? get _changedUrl {
+    final url = _url?.text.trim();
+    return url == widget.profile.url ? null : url;
+  }
+
   @override
   void dispose() {
     _name.dispose();
@@ -55,8 +65,8 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
       () => c.saveProfile(
         profileId: profile.id,
         expectedMetadata: profile,
-        name: _name.text == profile.name ? null : _name.text,
-        url: _url?.text == profile.url ? null : _url?.text,
+        name: _changedName,
+        url: _changedUrl,
         rawYaml: openYaml ? null : draft,
         expectedRawYaml: draft == null ? null : profile.rawYaml,
       ),
@@ -73,24 +83,37 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
   @override
   Widget build(BuildContext context) {
     final profile = widget.profile;
+    final hasSource = _url?.text.trim().isNotEmpty ?? true;
+    final modified =
+        _changedName != null || _changedUrl != null || file != null;
     final updated = file == null ? formatRelativeTime(profile.updatedAt) : '刚刚';
     return ProfileDialog(
       title: '编辑配置',
-      canSubmit: !widget.controller.webReadOnly,
+      canSubmit:
+          !widget.controller.webReadOnly && !picking && hasSource && modified,
       action: '保存',
       busy: saving,
       error: error,
       onSubmit: _save,
       fields: [
-        ProfileField(label: '名称', controller: _name),
+        ProfileField(label: '名称', controller: _name, onChanged: fieldChanged),
         if (_url case final url?)
-          ProfileField(label: '订阅地址', controller: url, url: true, lines: 2),
+          ProfileField(
+            label: '订阅地址',
+            controller: url,
+            url: true,
+            lines: 2,
+            onChanged: fieldChanged,
+          ),
         _ProfileFileActions(
           metadata: '${file?.size ?? _originalSize} · $updated',
           onEdit: picking || widget.controller.webReadOnly
               ? null
               : () => _save(openYaml: true),
-          onUpload: picking ? null : () => pickFile(widget.controller),
+          onUpload: picking
+              ? null
+              : () =>
+                    pickFile(widget.controller, originalYaml: profile.rawYaml),
         ),
       ],
     );

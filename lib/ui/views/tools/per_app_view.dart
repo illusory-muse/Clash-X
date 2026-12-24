@@ -62,15 +62,7 @@ class PerAppSaveButton extends StatelessWidget {
         textHeight: 1,
         textWeight: isMobile ? FontWeight.w500 : FontWeight.w600,
         enabled: enabled,
-        disabledColors: context.cx.isDark
-            ? (
-                background: const Color(0xff303540),
-                foreground: const Color(0xffa6b0c0),
-              )
-            : (
-                background: const Color(0xffdfe4eb),
-                foreground: const Color(0xff657184),
-              ),
+        disabledColors: context.cx.disabledButtonColors,
         onTap: () {
           FocusScope.of(context).unfocus();
           apps.save();

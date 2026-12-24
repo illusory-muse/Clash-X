@@ -66,7 +66,7 @@ class ProfileEditor {
   void reset() => _session = null;
 
   Future<void> save(ProfileEditSession draft) async {
-    if (!identical(_session, draft) || draft.readOnly || draft.saving) return;
+    if (!identical(_session, draft) || draft.saving || !draft.modified) return;
     final submitted = draft.text;
     draft.saving = true;
     onChanged();

@@ -37,20 +37,25 @@ abstract class ProfileFormState<T extends StatefulWidget> extends State<T> {
   bool saving = false;
   bool picking = false;
 
+  void fieldChanged(String _) => setState(() => error = null);
+
   Future<void> pickFile(
     AppController controller, {
     TextEditingController? suggestName,
+    String? originalYaml,
   }) async {
     if (saving || picking) return;
     setState(() => picking = true);
     try {
       final picked = await controller.pickProfileFile();
       if (!mounted || picked == null) return;
-      file = (
-        name: picked.name,
-        content: picked.content,
-        size: formatProfileSize(picked.content),
-      );
+      file = picked.content == originalYaml
+          ? null
+          : (
+              name: picked.name,
+              content: picked.content,
+              size: formatProfileSize(picked.content),
+            );
       if (suggestName != null && suggestName.text.trim().isEmpty) {
         suggestName.text = picked.name.replaceFirst(
           RegExp(r'\.(ya?ml|txt)$', caseSensitive: false),
@@ -190,6 +195,7 @@ class ProfileDialog extends StatelessWidget {
                   height: 30,
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   enabled: !busy && canSubmit,
+                  disabledColors: cx.disabledButtonColors,
                   onTap: onSubmit,
                 ),
               ],
@@ -206,14 +212,14 @@ class ProfileField extends StatelessWidget {
     super.key,
     required this.label,
     required this.controller,
-    this.hint,
+    this.onChanged,
     this.url = false,
     this.lines = 1,
   });
 
   final String label;
   final TextEditingController controller;
-  final String? hint;
+  final ValueChanged<String>? onChanged;
   final bool url;
   final int lines;
 
@@ -240,6 +246,7 @@ class ProfileField extends StatelessWidget {
           label: label,
           child: TextField(
             controller: controller,
+            onChanged: onChanged,
             minLines: lines,
             maxLines: lines,
             keyboardType: url ? TextInputType.url : TextInputType.text,
@@ -252,7 +259,7 @@ class ProfileField extends StatelessWidget {
               isDense: true,
               filled: true,
               fillColor: cx.glassSubtle,
-              hintText: hint,
+              hintText: url ? '请输入订阅URL' : '选填',
               hintStyle: context.text(size: 12, color: cx.text3),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,

@@ -57,6 +57,16 @@ class CxColors extends ThemeExtension<CxColors> {
   final Color codeFg;
   final bool isDark;
 
+  ({Color background, Color foreground}) get disabledButtonColors => isDark
+      ? (
+          background: const Color.fromRGBO(118, 118, 128, 0.24),
+          foreground: const Color.fromRGBO(235, 235, 245, 0.30),
+        )
+      : (
+          background: const Color.fromRGBO(118, 118, 128, 0.12),
+          foreground: const Color.fromRGBO(60, 60, 67, 0.30),
+        );
+
   static const CxColors light = CxColors(
     glassSidebar: Color.fromRGBO(255, 255, 255, 0.64),
     glassTopbar: Color.fromRGBO(255, 255, 255, 0.76),
