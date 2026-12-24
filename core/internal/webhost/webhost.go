@@ -28,26 +28,58 @@ type options struct {
 	CoreAddr      string
 	CoreSecret    string
 	LoginSecret   string
-	PublicOrigin  string
 	Subscriptions *subscriptionService
 	Profiles      http.Handler
 }
 
-func sessionValue(loginSecret string) string {
-	return sessionUntil(loginSecret, time.Now().Add(sessionLife).Unix())
+// The optional HTTPS origin belongs to this browser's session only. Keeping
+// the original expiry and signing the suffix preserves existing login cookies.
+type webSession struct {
+	expires int64
+	origin  string
 }
 
-func sessionUntil(loginSecret string, expiry int64) string {
-	until := strconv.FormatInt(expiry, 10)
-	mac := hmac.New(sha256.New, []byte(loginSecret))
-	_, _ = mac.Write([]byte("clashx-web-session-v2:" + until))
-	return until + "." + hex.EncodeToString(mac.Sum(nil))
+func newSession() webSession {
+	return webSession{expires: time.Now().Add(sessionLife).Unix()}
 }
 
-func validSession(value, secret string) bool {
-	part, _, ok := strings.Cut(value, ".")
-	until, err := strconv.ParseInt(part, 10, 64)
-	return ok && err == nil && until > time.Now().Unix() && constEq(value, sessionUntil(secret, until))
+func (s webSession) value(secret string) string {
+	until := strconv.FormatInt(s.expires, 10)
+	suffix := ""
+	if s.origin != "" {
+		suffix = "|" + s.origin
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte("clashx-web-session-v2:" + until + suffix))
+	return until + "." + hex.EncodeToString(mac.Sum(nil)) + suffix
+}
+
+func readSession(r *http.Request, secret string) (webSession, bool) {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return webSession{}, false
+	}
+	token, origin, _ := strings.Cut(c.Value, "|")
+	part, _, _ := strings.Cut(token, ".")
+	expires, err := strconv.ParseInt(part, 10, 64)
+	s := webSession{expires: expires, origin: origin}
+	if err != nil || expires <= time.Now().Unix() || !constEq(c.Value, s.value(secret)) {
+		return webSession{}, false
+	}
+	return s, true
+}
+
+func (s webSession) setCookie(w http.ResponseWriter, r *http.Request, secret string) {
+	// A TLS terminator's hint can tighten the cookie, never authorize a host.
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    s.value(secret),
+		Path:     "/",
+		MaxAge:   int(s.expires - time.Now().Unix()),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.origin != "" || r.TLS != nil || forwardedHTTPS(r),
+	})
 }
 
 func constEq(a, b string) bool {
@@ -106,41 +138,23 @@ func canonicalOrigin(raw string) string {
 	return u.Scheme + "://" + net.JoinHostPort(host, strconv.FormatUint(portNumber, 10))
 }
 
-func requestOrigin(r *http.Request, public string) string {
+func forwardedHTTPS(r *http.Request) bool {
+	protos := r.Header.Values("X-Forwarded-Proto")
+	return len(protos) == 1 && strings.EqualFold(protos[0], "https")
+}
+
+// Direct clients and a local TLS terminator retaining Host need no handshake.
+func requestOrigin(r *http.Request) string {
+	peer, _ := netip.ParseAddrPort(r.RemoteAddr)
 	scheme := "http"
-	if r.TLS != nil {
+	if r.TLS != nil || peer.Addr().IsLoopback() && forwardedHTTPS(r) {
 		scheme = "https"
 	}
-	direct := canonicalOrigin(scheme + "://" + r.Host)
-	protos, hosts := r.Header.Values("X-Forwarded-Proto"), r.Header.Values("X-Forwarded-Host")
-	if len(protos)+len(hosts) == 0 || len(protos) > 1 || len(hosts) > 1 {
-		return direct
-	}
-	if len(protos) == 1 {
-		if !strings.EqualFold(protos[0], "http") && !strings.EqualFold(protos[0], "https") {
-			return direct
-		}
-		if r.TLS == nil {
-			scheme = strings.ToLower(protos[0])
-		}
-	}
-	host := r.Host
-	if len(hosts) == 1 {
-		host = hosts[0]
-	}
-	// An off-box reverse proxy must match the operator's explicit public
-	// origin. A same-host TLS terminator may also preserve the original Host.
-	forwarded := canonicalOrigin(scheme + "://" + host)
-	peer, _ := netip.ParseAddrPort(r.RemoteAddr)
-	if forwarded != "" && (forwarded == public || peer.Addr().IsLoopback() && host == r.Host) {
-		return forwarded
-	}
-	return direct
+	return canonicalOrigin(scheme + "://" + r.Host)
 }
 
 // newHandler serves the Flutter build and the authenticated console API.
 func newHandler(opts options) http.Handler {
-	public := opts.PublicOrigin
 	fileServer := http.FileServerFS(opts.Files)
 	staticHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/") && r.URL.Path != "/" {
@@ -182,15 +196,7 @@ func newHandler(opts options) http.Handler {
 			http.Error(w, "登录链接无效或密钥不正确，请查看 Clash-X 启动日志中的最新登录链接。", http.StatusUnauthorized)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{
-			Name:     sessionCookieName,
-			Value:    sessionValue(opts.LoginSecret),
-			Path:     "/",
-			MaxAge:   int(sessionLife / time.Second),
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			Secure:   r.TLS != nil || strings.HasPrefix(requestOrigin(r, public), "https://"),
-		})
+		newSession().setCookie(w, r, opts.LoginSecret)
 		q.Del("token")
 		q.Del("secret")
 		target := "/"

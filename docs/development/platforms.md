@@ -42,4 +42,10 @@ Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调�
 
 `clashx-web` 只提供编译时嵌入的 Flutter 文件，工作目录和数据目录不是静态资源目录。只嵌入干净的构建产物，不要在其中放置 `.env`、密钥、用户配置或调试日志。
 
-外部登录密钥与内核密钥分离。登录链接交换有效期 30 天且由服务器检查到期时间的 HttpOnly Cookie，服务清除查询参数后重定向。Cookie 会话的写请求与 WebSocket 升级校验 `Origin`（兼容反向代理的 `X-Forwarded-Host/Proto`），并拒绝 `/api/restart`、`/api/upgrade`、`/api/cx/shutdown` 与 `/api/configs/geo`；Bearer 或 token 客户端不依赖浏览器 Origin。Web 的订阅拉取由后端 `POST /api/cx/subscription` 完成，沿用同样认证与同源校验，只接受 HTTP(S)，最多跟随 5 次重定向、读取 4 MB、30 秒超时；拨号前解析并固定公网 IP，拒绝回环、私网、链路本地（含云元数据）、共享地址和文档等保留网段，并禁用环境代理以免绕过目标校验。仅在系统结果全为 `198.18.0.0/15` 伪地址且不是本地名称时尝试公网 DoH。反向代理需要支持 WebSocket 并正确标明 HTTPS；不要保留带查询参数的访问日志。`/api/cx/profiles` 只向已认证的管理者提供配置库，禁止缓存。共享配置可能包含凭据，请保护好服务端数据目录。详见 [Web 部署](../guide/web.md)。
+外部登录密钥与内核密钥分离。登录链接换取有效期 30 天的 HttpOnly Cookie，服务清除查询参数后重定向。`CLASHX_PUBLIC_URL` 仅用于生成启动日志中的登录链接。
+
+内网直连按请求协议和 `Host` 核对来源。HTTPS 页面在打开 WebSocket 前读取 `GET /api/cx/profiles`，通过 `X-ClashX-Origin` 传入页面来源。此接口不允许跨域预检。服务在已登录的会话中签入该来源，设置 `Secure`，保持原到期时间。后续 Cookie 写入请求和 WebSocket 握手必须携带与会话来源相符的 `Origin`。同一实例的不同域名各自保存会话，网关改写 `Host` 时也无需登记域名。反向代理须保留浏览器来源头和 Cookie，支持 WebSocket 升级，并避免记录含查询参数的访问日志。
+
+服务拒绝通过控制台调用 `/api/restart`、`/api/upgrade`、`/api/cx/shutdown` 与 `/api/configs/geo`。Bearer 或 token 客户端可以不发送浏览器 Origin。
+
+Web 的订阅拉取由后端 `POST /api/cx/subscription` 完成，沿用同样认证与同源校验，只接受 HTTP(S)，最多跟随 5 次重定向、读取 4 MB、30 秒超时；拨号前解析并固定公网 IP，拒绝回环、私网、链路本地（含云元数据）、共享地址和文档等保留网段，并禁用环境代理以免绕过目标校验。仅在系统结果全为 `198.18.0.0/15` 伪地址且不是本地名称时尝试公网 DoH。`/api/cx/profiles` 只向已认证的管理者提供配置库，禁止缓存。共享配置可能包含凭据，请保护好服务端数据目录。详见 [Web 部署](../guide/web.md)。

@@ -38,24 +38,48 @@ func newControllerProxy(opts options) http.Handler {
 	}
 }
 
-func newAPIHandler(opts options, proxy http.Handler) http.Handler {
-	sameOrigin := func(r *http.Request) bool {
-		origins := r.Header.Values("Origin")
-		if len(origins) != 1 {
-			return false
-		}
-		origin := canonicalOrigin(origins[0])
-		return origin != "" && origin == requestOrigin(r, opts.PublicOrigin)
+const profilesPath = "/api/cx/profiles"
+
+func checkBrowserRequest(r *http.Request, session webSession, cookieOnly bool) (webSession, bool) {
+	site := r.Header.Get("Sec-Fetch-Site")
+	if len(r.Header.Values("Sec-Fetch-Site")) > 1 || (site != "" && site != "same-origin" && site != "none") {
+		return session, false
 	}
+
+	// The console reads profiles before opening WebSockets, whose handshakes
+	// may lack Fetch Metadata. A cross-origin page cannot set this custom
+	// header because the profiles endpoint never grants CORS preflight.
+	upgrade := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	claims := r.Header.Values("X-ClashX-Origin")
+	if len(claims) > 0 && cookieOnly && r.Method == http.MethodGet && r.URL.Path == profilesPath && !upgrade {
+		origin := canonicalOrigin(claims[0])
+		if len(claims) != 1 || site == "none" || !strings.HasPrefix(origin, "https://") {
+			return session, false
+		}
+		if session.origin != "" && session.origin != origin {
+			return session, false
+		}
+		session.origin = origin
+	}
+
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 || (len(origins) == 1 && origins[0] == "") {
+		safe := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+		return session, !cookieOnly || (safe && !upgrade)
+	}
+	expected := session.origin
+	if expected == "" {
+		expected = requestOrigin(r)
+	}
+	return session, len(origins) == 1 && expected != "" && canonicalOrigin(origins[0]) == expected
+}
+
+func newAPIHandler(opts options, proxy http.Handler) http.Handler {
 	subscriptions := opts.Subscriptions
 	if subscriptions == nil {
 		subscriptions = newSubscriptionService()
 	}
 
-	cookieAuthorized := func(r *http.Request) bool {
-		c, err := r.Cookie(sessionCookieName)
-		return err == nil && validSession(c.Value, opts.LoginSecret)
-	}
 	tokenAuthorized := func(r *http.Request) bool {
 		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 			if constEq(strings.TrimPrefix(h, "Bearer "), opts.LoginSecret) {
@@ -71,14 +95,14 @@ func newAPIHandler(opts options, proxy http.Handler) http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		profiles := r.URL.Path == "/api/cx/profiles"
+		profiles := r.URL.Path == profilesPath
 		private := profiles || r.URL.Path == "/api/cx/v1/snapshot"
 		if private {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		}
-		cookieAuth := cookieAuthorized(r)
+		session, cookieAuth := readSession(r, opts.LoginSecret)
 		tokenAuth := tokenAuthorized(r)
 		if !cookieAuth && !tokenAuth {
 			writeJSONError(w, http.StatusUnauthorized, "未登录或登录已过期，请使用启动日志中的登录链接访问")
@@ -86,13 +110,13 @@ func newAPIHandler(opts options, proxy http.Handler) http.Handler {
 		}
 		cookieOnly := cookieAuth && !tokenAuth
 		if private || cookieOnly {
-			site := r.Header.Get("Sec-Fetch-Site")
-			unsafeMethod := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
-			upgrade := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
-			checkOrigin := (cookieOnly && (unsafeMethod || upgrade)) || r.Header.Get("Origin") != "" || len(r.Header.Values("Origin")) > 1
-			if (site != "" && site != "same-origin" && site != "none") || (checkOrigin && !sameOrigin(r)) {
+			checked, ok := checkBrowserRequest(r, session, cookieOnly)
+			if !ok {
 				writeJSONError(w, http.StatusForbidden, "已拒绝跨站请求")
 				return
+			}
+			if checked != session {
+				checked.setCookie(w, r, opts.LoginSecret)
 			}
 		}
 		if profiles {

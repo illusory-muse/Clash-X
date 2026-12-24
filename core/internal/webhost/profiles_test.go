@@ -19,9 +19,8 @@ import (
 )
 
 const (
-	profilesPath = "/api/cx/profiles"
-	directYAML   = "mixed-port: 0\ntun: {enable: false}\nmode: direct\nrules: [\"MATCH,DIRECT\"]\n"
-	activeYAML   = "mixed-port: 0\ntun: {enable: false}\nmode: rule\n# private-runtime\nrules: [\"MATCH,DIRECT\"]\n"
+	directYAML = "mixed-port: 0\ntun: {enable: false}\nmode: direct\nrules: [\"MATCH,DIRECT\"]\n"
+	activeYAML = "mixed-port: 0\ntun: {enable: false}\nmode: rule\n# private-runtime\nrules: [\"MATCH,DIRECT\"]\n"
 )
 
 func TestProfileAccess(t *testing.T) {

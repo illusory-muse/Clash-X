@@ -117,6 +117,7 @@ class MihomoApi {
     Object? data,
     Map<String, dynamic>? queryParameters,
     String? revision,
+    Map<String, String>? headers,
     int seconds = 12,
   }) {
     final cancel = CancelToken();
@@ -129,7 +130,10 @@ class MihomoApi {
           cancelToken: cancel,
           options: Options(
             method: method,
-            headers: revision == null ? null : {'If-Match': '"$revision"'},
+            headers: {
+              ...?headers,
+              if (revision != null) 'If-Match': '"$revision"',
+            },
             receiveTimeout: timeout,
           ),
         )
@@ -194,6 +198,11 @@ class MihomoApi {
     try {
       final response = await _controlRequest(
         '/cx/profiles',
+        // Establish the browser's HTTPS origin before opening WebSockets.
+        // A reverse proxy may have replaced Host with the container address.
+        headers: Uri.base.scheme == 'https'
+            ? {'X-ClashX-Origin': Uri.base.origin}
+            : null,
         queryParameters: {if (revision != null) 'revision': revision},
       );
       if (revision != null && response.statusCode == 204) return null;

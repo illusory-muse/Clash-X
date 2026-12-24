@@ -97,7 +97,19 @@ def check_mobile_canvas(port: int, login_path: str) -> None:
         page = browser.new_page(viewport=portrait, is_mobile=True, has_touch=True,
                                 device_scale_factor=3)
         page.route('**/api/cx/exit-ip', lambda route: route.fulfill(json={'ip': '192.0.2.1'}))
+        # Like an authenticated NAS gateway, require the browser's session
+        # cookie even on the manifest. Never copy it into the test output.
+        def manifest(route):
+            if 'clashx_session=' in (route.request.header_value('cookie') or ''):
+                route.continue_()
+            else:
+                route.fulfill(status=401)
+
+        page.route('**/manifest.json', manifest)
         page.goto(f'http://127.0.0.1:{port}{login_path}')
+        result = page.context.new_cdp_session(page).send('Page.getAppManifest')
+        if not result.get('data') or json.loads(result['data']).get('name') != 'Clash-X':
+            raise ValueError('Could not fetch the Web manifest with session cookies')
         for size in (portrait, dict(width=701, height=400), portrait):
             page.set_viewport_size(size)
             bitmap = page.wait_for_function('''portrait => {
@@ -140,22 +152,24 @@ def verify(archive: Path, web: Path, *, browser=False) -> None:
         (home / 'config.yaml').write_text(direct_yaml)
         unused = home / 'active.yaml'
         unused.write_text('rules: [')
-        rejected = root / 'invalid-home'
-        for args, expected in [(['--help'], 0), (['unexpected'], 2), (['--home', rejected], 2)]:
+        invalid_url = 'https://proxy.example/?token=private-fixture'
+        for args, expected in [(['--help'], 0), (['unexpected'], 2)]:
             result = subprocess.run([binary, *args], cwd=cwd,
-                                    env={'HOME': str(root), 'CLASHX_PUBLIC_URL': 'https://proxy.example/?token=private-fixture'},
+                                    env={'HOME': str(root), 'CLASHX_PUBLIC_URL': invalid_url},
                                     capture_output=True, timeout=5)
-            marker = b'INIT_ERROR: invalid public URL' if rejected in args else b'clashx-web'
-            if result.returncode != expected or marker not in result.stderr:
+            if result.returncode != expected or b'clashx-web' not in result.stderr:
                 raise RuntimeError('Unexpected standalone CLI usage')
-            if rejected.exists() or b'private-fixture' in result.stdout + result.stderr:
-                raise RuntimeError('Invalid public URL touched storage or appeared in diagnostics')
+            if b'private-fixture' in result.stdout + result.stderr:
+                raise RuntimeError('Invalid login URL appeared in diagnostics')
         log = root / 'startup.log'
         @contextmanager
-        def instance():
+        def instance(public_url=None):
+            env = {'HOME': str(root), 'CLASHX_SECRET': 'demo+test&only'}
+            if public_url is not None:
+                env['CLASHX_PUBLIC_URL'] = public_url
             with log.open('wb') as output, subprocess.Popen(
                 [binary, '--listen', '127.0.0.1:0', '--home', home], cwd=cwd,
-                env={'HOME': str(root), 'CLASHX_SECRET': 'demo+test&only'},
+                env=env,
                 stdout=output, stderr=subprocess.STDOUT,
             ) as server:
                 try:
@@ -167,6 +181,8 @@ def verify(archive: Path, web: Path, *, browser=False) -> None:
                         time.sleep(0.05)
                     else:
                         raise RuntimeError('Standalone web server did not start')
+                    if b'private-fixture' in log.read_bytes():
+                        raise RuntimeError('Invalid login URL appeared in startup log')
                     yield int(match[1]), match[2].decode('ascii')
                 finally:
                     server.terminate()
@@ -256,7 +272,8 @@ rules: ["MATCH,DIRECT"]
                 raise RuntimeError('Shared runtime snapshot does not match the committed catalog')
             if (home / 'profiles.json').stat().st_mode & 0o077:
                 raise RuntimeError('Profile file is readable by other users')
-        with instance() as (port, _):
+        # An invalid hint must fall back to the detected address on restart.
+        with instance(invalid_url) as (port, _):
             _, runtime = api_request(port, '/api/configs', headers=headers)
             if json.loads(runtime)['mode'] != 'global':
                 raise RuntimeError('Server lost committed mode across restart')

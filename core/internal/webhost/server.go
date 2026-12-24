@@ -146,16 +146,10 @@ func webStartup(home, explicit string) (store *cxcore.WebProfiles, configPath st
 	return store, configPath, fallback, err
 }
 
-func publicOrigin(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "", nil
-	}
-	origin := canonicalOrigin(strings.TrimRight(value, "/"))
-	if origin == "" {
-		return "", errors.New("invalid public URL: expected http(s)://host[:port]")
-	}
-	return origin, nil
+// The optional URL is only a hint for the printed link. Never include an
+// invalid value in logs, since it might contain credentials.
+func loginOrigin(value string) string {
+	return canonicalOrigin(strings.TrimRight(strings.TrimSpace(value), "/"))
 }
 
 // Run serves an embedded Flutter build and the local core until shutdown.
@@ -164,7 +158,7 @@ func Run(args []string, files fs.FS) int {
 	listen := flags.String("listen", envOr("CLASHX_WEB_LISTEN", ":8080"), "Web listen address (env CLASHX_WEB_LISTEN)")
 	homeFlag := flags.String("home", envOr("CLASHX_HOME", ""), "data directory (env CLASHX_HOME)")
 	configFlag := flags.String("config", envOr("CLASHX_CONFIG", ""), "Mihomo config file (env CLASHX_CONFIG)")
-	publicURL := flags.String("public-url", "", "public login URL and trusted reverse-proxy origin (env CLASHX_PUBLIC_URL)")
+	publicURL := flags.String("public-url", "", "optional base URL for the printed login link (env CLASHX_PUBLIC_URL)")
 	// Keep the environment value out of flag defaults printed by --help.
 	*publicURL = os.Getenv("CLASHX_PUBLIC_URL")
 	if err := flags.Parse(args); err != nil {
@@ -178,11 +172,6 @@ func Run(args []string, files fs.FS) int {
 		return 2
 	}
 
-	origin, err := publicOrigin(*publicURL)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "INIT_ERROR:", err)
-		return 2
-	}
 	home := *homeFlag
 	if home == "" {
 		if dir, err := os.UserConfigDir(); err == nil {
@@ -256,12 +245,11 @@ func Run(args []string, files fs.FS) int {
 		return 2
 	}
 	handler := newHandler(options{
-		Files:        files,
-		CoreAddr:     coreAddr,
-		CoreSecret:   coreSecret,
-		LoginSecret:  loginSecret,
-		PublicOrigin: origin,
-		Profiles:     profiles,
+		Files:       files,
+		CoreAddr:    coreAddr,
+		CoreSecret:  coreSecret,
+		LoginSecret: loginSecret,
+		Profiles:    profiles,
 	})
 	server := &http.Server{
 		Handler:           handler,
@@ -276,8 +264,12 @@ func Run(args []string, files fs.FS) int {
 	go func() { serveErr <- server.Serve(ln) }()
 
 	port := ln.Addr().(*net.TCPAddr).Port
-	baseURL := origin
-	if baseURL == "" {
+	baseURL := loginOrigin(*publicURL)
+	autoURL := baseURL == ""
+	if autoURL {
+		if strings.TrimSpace(*publicURL) != "" {
+			fmt.Fprintln(os.Stderr, "WARN: 已忽略无效的登录链接地址，将自动生成")
+		}
 		host := ""
 		if tcp, ok := ln.Addr().(*net.TCPAddr); ok && tcp.IP != nil && !tcp.IP.IsUnspecified() {
 			host = tcp.IP.String()
@@ -303,7 +295,7 @@ func Run(args []string, files fs.FS) int {
 		fmt.Println(" 登录密钥   : 来自环境变量 CLASHX_SECRET")
 	}
 	fmt.Printf(" 登录链接 (Login URL): %s\n", loginURL(baseURL, loginSecret))
-	if origin == "" {
+	if autoURL {
 		fmt.Printf(" 本机链接   : %s\n", loginURL(fmt.Sprintf("http://127.0.0.1:%d", port), loginSecret))
 	}
 	fmt.Println(" 打开登录链接会自动写入登录 Cookie，之后直接访问控制台即可")
