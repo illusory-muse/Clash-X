@@ -37,6 +37,8 @@ static void cx_thread_start(void *context) {
   if (cx_attach_current_thread) cx_attach_current_thread();
 }
 
+// cgo exports cannot declare const parameters, so the Go callbacks are
+// declared without const and cast to concord's const signatures below.
 extern bool cxGoDeliver(void *context, uint8_t *data, size_t len);
 extern bool cxGoProtect(void *context, int32_t fd);
 extern int32_t cxGoResolveUID(void *context, int32_t protocol, char *source, char *target);
@@ -49,14 +51,17 @@ static int32_t cx_set_host(int enabled) {
   ConcordPlatformHost host = {
     .context = NULL,
     .protect = cxGoProtect,
-    .resolve_uid = cxGoResolveUID,
+    .resolve_uid = (int32_t (*)(void *, int32_t, const char *, const char *))cxGoResolveUID,
     .resolve_package = cxGoResolvePackage,
     .release = NULL,
   };
   return concord_set_platform_host(&host);
 }
 
-static uint64_t cx_open(void) { return concord_open_callback(cxGoDeliver, NULL, NULL); }
+static uint64_t cx_open(void) {
+  return concord_open_callback(
+      (bool (*)(void *, const uint8_t *, size_t))cxGoDeliver, NULL, NULL);
+}
 */
 import "C"
 
