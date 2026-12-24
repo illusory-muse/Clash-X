@@ -18,6 +18,7 @@
 
 ## 发行记录
 
+- [v0.7.5](releases/v0.7.5.md) · Android 分应用代理手动保存，白名单和黑名单独立记录
 - [v0.7.4](releases/v0.7.4.md) · Web 内网与 HTTPS 网关同时访问
 - [v0.7.3](releases/v0.7.3.md) · 手机浏览器控制台显示修复
 - [v0.7.2](releases/v0.7.2.md) · [Android 平板首页](screenshots/v0.7.2/android-tablet.png) · [分应用代理](screenshots/v0.7.2/android-per-app.png)
