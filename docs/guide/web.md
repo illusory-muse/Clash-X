@@ -10,14 +10,16 @@ Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接�
 
 从 v0.7.2 起，Web 控制台保留单行顶部导航和桌面布局。手机打开时默认显示整页宽度，双指张开放大，单指移动查看局部。双指合拢回到整页宽度后，单指上下滑动可滚动节点、连接和日志列表。横屏时文字和按钮更大。
 
+如果首页只看到「本次流量」一行，下方留有大片空白，请把 Web 服务或 Docker 镜像升级到 v0.7.3 或更高版本，再刷新页面。若反向代理缓存了旧版页面，请清理其 `console.html` 缓存。触屏设备上，控制台会限制内部画布的像素数，避免部分浏览器裁掉顶部内容。
+
 控制台通过同源内页保持缩放前后的点击位置一致。如果反向代理禁止同源页面嵌入，浏览器会尝试直接打开控制台，此时双指缩放可能不可用。
 
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.7.2-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.7.3-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.7.2-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.7.3-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 
@@ -47,7 +49,7 @@ tar -xzf Clash-X-0.7.2-web-linux-amd64.tar.gz
 
 ## Docker
 
-可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.7.2`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
+可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.7.3`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
 
 **容器默认直接以 `root`（UID 0）运行。** 这样做是为了让 `cap_add: NET_ADMIN` 真正提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 创建虚拟网卡（TUN）。Docker 不会给这里的非 root 进程授予有效能力。仍不需要 `privileged: true`。将容器直接作为宿主机的代理/虚拟网卡来用、避免在宿主机安装客户端，正是这套配置的用途；`network_mode: host` 会让 TUN 的路由和 DNS 变更直接作用于宿主机，请确认服务器有可用的恢复方式。
 
@@ -56,7 +58,7 @@ tar -xzf Clash-X-0.7.2-web-linux-amd64.tar.gz
 ```yaml
 services:
   clash-x:
-    image: ghcr.io/myflv/clash-x:0.7.2
+    image: ghcr.io/myflv/clash-x:0.7.3
     restart: unless-stopped
     network_mode: host
     cap_add:
