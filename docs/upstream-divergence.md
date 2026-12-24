@@ -62,7 +62,10 @@ concord 以 host home 下的 `.cx-concord/` 为自己的 home（它会把含内�
    + warning 而非整份失败；`tun.stack` 等接受但无效果；
    external-controller-tls/unix/pipe、external-doh-server 不打开；
    GEOIP 只读 mmdb。详见 concord `docs/compatibility.md`。
-7. **版本字符串**：`/version` 与 `/cx/info` 返回 concord 版本；
+7. **CI 触发**：push `concord` 分支自动构建 prerelease 候选
+   （上游仅手动 dispatch，且 dispatch 要求 workflow 在默认分支，
+   本 fork 默认分支保持上游 main）。
+8. **版本字符串**：`/version` 与 `/cx/info` 返回 concord 版本；
    应用版本仍为上游 0.7.9。
 
 ## 未验证（交付时同步报告）

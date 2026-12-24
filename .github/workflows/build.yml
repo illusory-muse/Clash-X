@@ -2,6 +2,11 @@ name: Build release candidate
 run-name: Build ${{ inputs.channel }} candidate
 
 on:
+  # Fork divergence: pushing the concord branch builds a prerelease
+  # candidate (upstream is dispatch-only; dispatch also needs the
+  # workflow on the default branch, which stays upstream's main).
+  push:
+    branches: [concord]
   workflow_dispatch:
     inputs:
       channel:
@@ -15,7 +20,7 @@ permissions:
   contents: read
 
 env:
-  RELEASE_CHANNEL: ${{ inputs.channel }}
+  RELEASE_CHANNEL: ${{ inputs.channel || 'prerelease' }}
   FLUTTER_VERSION: 3.35.7
   GO_VERSION: '1.26.x'
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
@@ -252,7 +257,7 @@ jobs:
           python3 -I scripts/verify_web.py "dist/Clash-X-$APP_VERSION-web-linux-amd64.tar.gz" build/web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: artifact-${{ inputs.channel }}-${{ github.run_id }}-${{ matrix.target }}
+          name: artifact-${{ env.RELEASE_CHANNEL }}-${{ github.run_id }}-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0
