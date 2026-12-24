@@ -51,7 +51,9 @@ Android 的[导航](../../lib/ui/widgets/navigation.dart)和[字号](../../lib/t
 
 平板沿用桌面端的字号、侧栏按钮和配置卡片。配置预览、编辑和分应用代理共用 [SecondaryPageHeader](../../lib/ui/widgets/navigation.dart)。宽屏上的「返回」按钮显示左箭头和文字，高 32 dp。平板通过上下各 8 dp 的透明留白将点击区域扩至 48 dp。
 
-[分应用代理](../../lib/ui/views/tools/per_app_view.dart)是 Android 二级页面。[平板桌面布局](../../lib/ui/views/tools/per_app_desktop.dart)从控制页进入，在标题下方左侧切换模式，白名单和黑名单的搜索框位于右侧，应用列表按可用宽度分列。[手机布局](../../lib/ui/views/tools/per_app_mobile.dart)从工具页进入，保留单列列表。两者共用 [PerAppProxy](../../lib/state/features/per_app_proxy.dart) 的模式、选择、筛选和保存逻辑。
+[分应用代理](../../lib/ui/views/tools/per_app_view.dart)是 Android 二级页面。[平板桌面布局](../../lib/ui/views/tools/per_app_desktop.dart)从控制页进入，在标题下方左侧切换模式，白名单和黑名单的搜索框位于右侧，应用列表按可用宽度分列。[手机布局](../../lib/ui/views/tools/per_app_mobile.dart)从工具页进入，保留单列列表。
+
+两种布局共用 [PerAppProxy](../../lib/state/features/per_app_proxy.dart) 的草稿。切换模式和勾选应用只改草稿，调整窗口保留草稿，离开页面放弃未保存的修改。点右上角「保存」后，[SettingsStore](../../lib/state/features/settings_store.dart) 一次写入模式和两份独立名单。控制页、工具页及启动 VPN 时只读取已保存的设置。内核队列核对正在运行的 VPN，仅当生效的模式或应用集合有变化时刷新。Android 只接收当前模式的名单，「全部应用」传空集合。若 VPN 仍在使用旧规则，用户可以再次点「保存」重试。
 
 Web 的[外层页面](../../web/index.html)让浏览器负责缩放。[同源内页](../../web/console.html)保持独立的 Flutter 画布，避免双指缩放改变绘制和点击坐标。[手势设置](../../web/viewport.js)在整页宽度可见时把纵向滑动留给 Flutter 列表，放大后允许浏览器平移。
 

@@ -87,6 +87,46 @@ const routingModes = {'rule': '规则', 'global': '全局', 'direct': '直连'};
 /// A frozen routing decision for preview, apply and rollback.
 typedef RuntimeRouting = ({String mode, bool tunEnabled});
 
+/// Both lists survive mode changes. Android only receives the active selection.
+class PerAppRules {
+  static const modes = {'all', 'whitelist', 'blacklist'};
+
+  PerAppRules({
+    this.mode = 'all',
+    Iterable<String> whitelist = const [],
+    Iterable<String> blacklist = const [],
+  }) : whitelist = Set.unmodifiable(whitelist),
+       blacklist = Set.unmodifiable(blacklist);
+
+  final String mode;
+  final Set<String> whitelist;
+  final Set<String> blacklist;
+
+  Set<String> get selected => switch (mode) {
+    'whitelist' => whitelist,
+    'blacklist' => blacklist,
+    _ => const <String>{},
+  };
+
+  Map<String, dynamic> toJson() => {
+    'mode': mode,
+    'whitelist': whitelist.toList(),
+    'blacklist': blacklist.toList(),
+  };
+
+  factory PerAppRules.fromJson(Map<String, dynamic> json) {
+    final mode = json['mode'] as String;
+    if (!modes.contains(mode)) {
+      throw const FormatException('分应用代理模式无效');
+    }
+    return PerAppRules(
+      mode: mode,
+      whitelist: (json['whitelist'] as List).cast<String>(),
+      blacklist: (json['blacklist'] as List).cast<String>(),
+    );
+  }
+}
+
 class AppSettings {
   static const defaultWindowWidth = 1040;
   static const defaultWindowHeight = 720;
@@ -101,12 +141,10 @@ class AppSettings {
     this.proxyEnabled = false,
     this.resumeTunEnabled = false,
     this.resumeSystemProxyEnabled = false,
-    this.perAppProxy = false,
-    this.perAppMode = 'whitelist',
-    List<String>? perAppSelected,
+    PerAppRules? perApp,
     this.windowWidth = defaultWindowWidth,
     this.windowHeight = defaultWindowHeight,
-  }) : perAppSelected = perAppSelected ?? [];
+  }) : perApp = perApp ?? PerAppRules();
 
   bool darkMode;
   String mode;
@@ -115,15 +153,11 @@ class AppSettings {
   bool proxyEnabled;
   bool resumeTunEnabled;
   bool resumeSystemProxyEnabled;
-  bool perAppProxy;
-  String perAppMode;
-  List<String> perAppSelected;
+  PerAppRules perApp;
   int windowWidth;
   int windowHeight;
 
   RuntimeRouting get routing => (mode: mode, tunEnabled: tunEnabled);
-
-  String get effectivePerAppMode => perAppProxy ? perAppMode : 'all';
 
   Map<String, dynamic> toJson() => {
     'darkMode': darkMode,
@@ -133,9 +167,7 @@ class AppSettings {
     'proxyEnabled': proxyEnabled,
     'resumeTunEnabled': resumeTunEnabled,
     'resumeSystemProxyEnabled': resumeSystemProxyEnabled,
-    'perAppProxy': perAppProxy,
-    'perAppMode': perAppMode,
-    'perAppSelected': perAppSelected,
+    'perApp': perApp.toJson(),
     'windowWidth': windowWidth,
     'windowHeight': windowHeight,
   };
@@ -148,9 +180,9 @@ class AppSettings {
     proxyEnabled: json['proxyEnabled'] as bool,
     resumeTunEnabled: json['resumeTunEnabled'] as bool,
     resumeSystemProxyEnabled: json['resumeSystemProxyEnabled'] as bool,
-    perAppProxy: json['perAppProxy'] as bool,
-    perAppMode: json['perAppMode'] as String,
-    perAppSelected: List<String>.from(json['perAppSelected'] as List),
+    perApp: json['perApp'] == null
+        ? null
+        : PerAppRules.fromJson(json['perApp'] as Map<String, dynamic>),
     windowWidth: json['windowWidth'] as int,
     windowHeight: json['windowHeight'] as int,
   );

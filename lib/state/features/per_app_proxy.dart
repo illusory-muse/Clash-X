@@ -4,32 +4,34 @@ import 'package:flutter/foundation.dart';
 
 import '../../models/models.dart';
 import '../../services/android_vpn.dart';
+import '../../utils/format.dart';
 import 'settings_store.dart';
 
-/// Owns the Android picker and batches rapid taps into one native rule update.
+/// The picker owns its draft across layout changes. Only Save publishes it.
 class PerAppProxy extends ChangeNotifier {
   PerAppProxy({
     required SettingsStore settings,
-    required this.persist,
-    required this.canApply,
+    required this.needsApply,
     required this.apply,
     required this.onToast,
   }) : _store = settings;
 
   final SettingsStore _store;
-  final Future<void> Function() persist;
-  final bool Function() canApply;
-  final Future<void> Function() apply;
+  final bool Function() needsApply;
+  final Future<bool> Function() apply;
   final ValueChanged<String> onToast;
-  AppSettings get _settings => _store.value;
-  String get mode => _settings.effectivePerAppMode;
-  Set<String> get selected => _settings.perAppSelected.toSet();
+  PerAppRules? _draft;
+  PerAppRules get _rules => _draft ?? _store.value.perApp;
+  String get mode => _rules.mode;
+  Set<String> get selected => _rules.selected;
+  bool get dirty => _draft != null || needsApply();
+  bool _saving = false;
+  bool get saving => _saving;
 
   List<InstalledApp>? _apps;
   bool _loading = false;
   bool get loading => _loading;
   bool get empty => _apps?.isEmpty ?? true;
-  Timer? _timer;
   bool _disposed = false;
 
   String _search = '';
@@ -69,50 +71,84 @@ class PerAppProxy extends ChangeNotifier {
     }
   }
 
-  Future<void> setMode(String next) async {
+  void setMode(String next) {
     if (_disposed ||
+        _saving ||
         next == mode ||
-        !const ['all', 'whitelist', 'blacklist'].contains(next)) {
+        !PerAppRules.modes.contains(next)) {
       return;
     }
     if (next == 'all') _search = '';
-    _settings.perAppProxy = next != 'all';
-    if (_settings.perAppProxy) {
-      _settings.perAppMode = next;
-      if (_settings.perAppSelected.isNotEmpty) {
-        _settings.perAppSelected = [];
-        onToast('已切换为${next == 'whitelist' ? '白名单' : '黑名单'}，已清空已选应用');
-      }
-      unawaited(load());
-    }
-    await _save();
+    _edit(
+      PerAppRules(
+        mode: next,
+        whitelist: _rules.whitelist,
+        blacklist: _rules.blacklist,
+      ),
+    );
+    unawaited(load());
   }
 
-  Future<void> toggle(String packageName) async {
-    if (_disposed) return;
-    final packages = selected;
+  void toggle(String packageName) {
+    if (_disposed || _saving || mode == 'all') return;
+    final packages = selected.toSet();
     if (!packages.add(packageName)) packages.remove(packageName);
-    _settings.perAppSelected = packages.toList();
-    await _save();
+    _edit(
+      PerAppRules(
+        mode: mode,
+        whitelist: mode == 'whitelist' ? packages : _rules.whitelist,
+        blacklist: mode == 'blacklist' ? packages : _rules.blacklist,
+      ),
+    );
   }
 
-  Future<void> _save() async {
-    cancelPending();
+  void _edit(PerAppRules next) {
+    final saved = _store.value.perApp;
+    final unchanged =
+        next.mode == saved.mode &&
+        setEquals(next.whitelist, saved.whitelist) &&
+        setEquals(next.blacklist, saved.blacklist);
+    _draft = unchanged ? null : next;
     notifyListeners();
-    await persist();
-    if (_disposed || !canApply()) return;
-    cancelPending();
-    _timer = Timer(const Duration(milliseconds: 450), () {
-      if (canApply()) unawaited(apply());
-    });
   }
 
-  void cancelPending() => _timer?.cancel();
+  void discard() {
+    if (_disposed) return;
+    _draft = null;
+    _search = '';
+    notifyListeners();
+  }
+
+  Future<void> save() async {
+    if (_disposed || _saving || !dirty) return;
+    _saving = true;
+    notifyListeners();
+    try {
+      if (_draft case final next?) {
+        await _store.save(perApp: next);
+        if (_disposed) return;
+        _draft = null;
+      }
+      // The queue rechecks the VPN after a pending start or stop. On retry
+      // only the native refresh is needed if the settings already persisted.
+      final applied = await apply();
+      if (_disposed) return;
+      if (applied) {
+        onToast('已保存分应用代理');
+      } else if (needsApply()) {
+        onToast('规则已保存，VPN 仍在使用旧规则，请再次点「保存」重试');
+      }
+    } catch (error) {
+      if (!_disposed) onToast('保存分应用代理失败：${errorText(error)}');
+    } finally {
+      _saving = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
 
   @override
   void dispose() {
     _disposed = true;
-    cancelPending();
     super.dispose();
   }
 }

@@ -213,7 +213,7 @@ void main() {
     'Per-app list scrolls under fixed mode tabs and rounded card',
     (tester) async {
       final controller = AppController()
-        ..settings = AppSettings(perAppProxy: true, perAppMode: 'whitelist')
+        ..settings = AppSettings(perApp: PerAppRules(mode: 'whitelist'))
         ..profiles = []
         ..activeProfileId = ''
         ..loaded = true;

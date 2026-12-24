@@ -230,15 +230,17 @@ class _TabButton extends StatelessWidget {
             color: selected ? cx.glassCardHover : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.text(
-              size: 12,
-              weight: selected ? FontWeight.w600 : unselectedWeight,
-              color: selected ? cx.text1 : cx.text2,
-              height: textHeight,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: context.text(
+                size: 12,
+                weight: selected ? FontWeight.w600 : unselectedWeight,
+                color: selected ? cx.text1 : cx.text2,
+                height: textHeight,
+              ),
             ),
           ),
         ),

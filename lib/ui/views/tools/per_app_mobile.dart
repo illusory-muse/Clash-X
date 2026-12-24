@@ -65,12 +65,12 @@ class _PerAppMobile extends StatelessWidget {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        '当前为全局接管',
+                        '全部应用模式',
                         style: context.text(size: 12, weight: FontWeight.w600),
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '切换到「白名单」或「黑名单」即可单独指定应用。',
+                        '如需单独指定应用，请选择「白名单」或「黑名单」，勾选应用后点「保存」。',
                         textAlign: TextAlign.center,
                         style: context.text(
                           size: 11,

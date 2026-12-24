@@ -7,6 +7,7 @@ import '../../theme/cx_theme.dart';
 import '../app_scope.dart';
 import '../views/profiles/profile_editor_dismissal.dart';
 import '../views/profiles/profile_editor_view.dart';
+import '../views/tools/per_app_view.dart';
 import '../widgets/app_logo.dart';
 import '../widgets/common.dart';
 import 'shell_page.dart';
@@ -188,16 +189,26 @@ class MobileShell extends StatelessWidget {
             const SizedBox(width: 8),
           ],
           Expanded(
-            child: Text(
-              page == ShellPage.control ? 'Clash-X' : page.mobileLabel,
-              style: context.text(
-                size: page.toolSubpage ? 16 : 18,
-                weight: FontWeight.w700,
-                letterSpacing: -0.3,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                page == ShellPage.control ? 'Clash-X' : page.mobileLabel,
+                style: context.text(
+                  size: page.toolSubpage ? 16 : 18,
+                  weight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                ),
               ),
             ),
           ),
           if (page == ShellPage.control) StatusOrb(on: c.running, size: 8),
+          if (page == ShellPage.perapp)
+            ListenableBuilder(
+              listenable: c.perApp,
+              builder: (_, _) =>
+                  PerAppSaveButton(apps: c.perApp, isMobile: true),
+            ),
           if (searchTarget != null) ...[
             button(
               LucideIcons.search,

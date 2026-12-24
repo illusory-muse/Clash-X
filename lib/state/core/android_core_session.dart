@@ -43,9 +43,8 @@ class AndroidCoreSession extends LocalCoreSession {
   bool get rulesCurrent {
     final applied = _applied;
     return applied != null &&
-        applied.perAppMode == settings.effectivePerAppMode &&
-        (applied.perAppMode == 'all' ||
-            setEquals(applied.packages, settings.perAppSelected.toSet()));
+        applied.perAppMode == settings.perApp.mode &&
+        setEquals(applied.packages, settings.perApp.selected);
   }
 
   int get _epoch {
@@ -139,11 +138,13 @@ class AndroidCoreSession extends LocalCoreSession {
       throw CoreException('需要授予 VPN 权限才能开启');
     }
     if (closed) throw CoreStopped('内核服务已停止');
-    final mode = settings.effectivePerAppMode;
-    final packages = enable && mode != 'all'
-        ? List<String>.of(settings.perAppSelected)
-        : const <String>[];
-    await _bridge.setVpnEnabled(enable, epoch, mode, packages);
+    final rules = settings.perApp;
+    await _bridge.setVpnEnabled(
+      enable,
+      epoch,
+      rules.mode,
+      enable ? rules.selected.toList() : const [],
+    );
     // The command is acknowledged only after the native transition and
     // durable recovery intent both succeeded, even if Flutter detached.
     if (closed) return CoreStatus(_version, vpnActive: enable);
@@ -156,13 +157,9 @@ class AndroidCoreSession extends LocalCoreSession {
 
   Future<CoreStatus> refreshRules() async {
     final epoch = _epoch;
-    final mode = settings.effectivePerAppMode;
     if (_applied!.vpnActive && !rulesCurrent) {
-      await _bridge.refreshRules(
-        epoch,
-        mode,
-        mode == 'all' ? const [] : List<String>.of(settings.perAppSelected),
-      );
+      final rules = settings.perApp;
+      await _bridge.refreshRules(epoch, rules.mode, rules.selected.toList());
     }
     return waitForRecovery();
   }

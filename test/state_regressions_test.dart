@@ -5,6 +5,7 @@ import 'package:clashx/services/mihomo_api.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/state/features/exit_ip_monitor.dart';
+import 'package:clashx/state/features/settings_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/memory_store.dart';
@@ -28,22 +29,42 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'returning from all to a restricted per-app mode clears old apps',
+    'both per-app lists survive all mode, other settings writes and restart',
     () async {
-      final c =
-          AppController(target: CoreTarget.android, storage: MemoryStore())
-            ..settings = AppSettings(
-              perAppProxy: true,
-              perAppMode: 'whitelist',
-              perAppSelected: ['com.example.one'],
-            );
+      final storage = MemoryStore();
+      final c = AppController(target: CoreTarget.android, storage: storage);
       addTearDown(c.dispose);
-      await c.perApp.setMode('all');
-      expect(c.settings.perAppSelected, ['com.example.one']);
-      await c.perApp.setMode('blacklist');
-      expect(c.settings.perAppSelected, isEmpty);
-      expect(c.settings.perAppMode, 'blacklist');
-      expect(c.settings.perAppProxy, isTrue);
+      final apps = c.perApp;
+      apps.setMode('whitelist');
+      apps.toggle('one');
+      apps.setMode('blacklist');
+      expect(apps.selected, isEmpty);
+      apps.toggle('two');
+      apps.setMode('all');
+      expect(apps.selected, isEmpty);
+      expect(apps.dirty, isTrue);
+      c.toggleTheme();
+      await c.pendingSettings;
+      final unchanged = SettingsStore(storage)..load();
+      expect(unchanged.value.perApp.whitelist, isEmpty);
+      expect(unchanged.value.perApp.blacklist, isEmpty);
+      await apps.save();
+      expect(apps.dirty, isFalse);
+      final restored = SettingsStore(storage)..load();
+      expect(restored.value.darkMode, isTrue);
+      expect(restored.value.perApp.mode, 'all');
+      expect(restored.value.perApp.selected, isEmpty);
+      expect(restored.value.perApp.whitelist, {'one'});
+      expect(restored.value.perApp.blacklist, {'two'});
+      c.settings = restored.value;
+      apps.setMode('whitelist');
+      expect(apps.selected, {'one'});
+      apps.setMode('blacklist');
+      expect(apps.selected, {'two'});
+      apps.toggle('one');
+      apps.toggle('one');
+      apps.setMode('all');
+      expect(apps.dirty, isFalse);
     },
   );
 

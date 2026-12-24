@@ -450,17 +450,10 @@ class CoreLifecycle {
     _transition(CorePhase.reconfiguring);
   }
 
-  void _finishRuntimeChange({bool reconcileRules = false}) {
+  void _finishRuntimeChange() {
     // A disconnect, shutdown or completed recovery owns the next phase.
     if (phase != CorePhase.reconfiguring || !running || needsLogin) return;
     _ready();
-    final session = _session;
-    if (reconcileRules &&
-        session is AndroidCoreSession &&
-        vpnActive &&
-        !session.rulesCurrent) {
-      unawaited(refreshPerAppRules());
-    }
   }
 
   void _reportLoss(CoreSession source, Object error, {int? watch}) {
@@ -736,11 +729,25 @@ class CoreLifecycle {
     }
   }
 
-  Future<void> refreshPerAppRules() => _serialize(() async {
-    if (vpnActive && !(_session! as AndroidCoreSession).rulesCurrent) {
+  bool get perAppRulesPending {
+    final session = _session;
+    return vpnActive && session is AndroidCoreSession && !session.rulesCurrent;
+  }
+
+  // Only Save queues a refresh. Reconfiguration must not retry a rejected
+  // policy or re-enable a VPN that was revoked during the write.
+  Future<bool> refreshPerAppRules() async {
+    var applied = false;
+    await _serialize(() async {
+      if (!perAppRulesPending) {
+        applied = true;
+        return;
+      }
       await _switchVpn(true, refresh: true);
-    }
-  });
+      applied = vpnActive && !perAppRulesPending;
+    });
+    return applied;
+  }
 
   Future<void> _switchVpn(bool enabled, {bool refresh = false}) async {
     final session = _session! as AndroidCoreSession;
@@ -762,7 +769,7 @@ class CoreLifecycle {
       if (!_exiting && running) _onError(errorText(error));
       return;
     }
-    _finishRuntimeChange(reconcileRules: enabled);
+    _finishRuntimeChange();
   }
 
   Future<void> _recoverAndroid(
@@ -838,7 +845,7 @@ class CoreLifecycle {
     } finally {
       _profileChange!.complete();
       _profileChange = null;
-      _finishRuntimeChange(reconcileRules: true);
+      _finishRuntimeChange();
     }
   }
 

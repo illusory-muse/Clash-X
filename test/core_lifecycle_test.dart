@@ -3794,6 +3794,7 @@ void main() {
       modeCommand = (_) async {};
       calls = [];
       messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'getInstalledApps') return [];
         calls.add(call.method);
         if (call.arguments['lease'] != 'test-lease') {
           throw StateError('invalid lease');
@@ -4228,48 +4229,183 @@ void main() {
       },
     );
 
-    for (final initial in [true, false]) {
-      testWidgets(
-        'new per-app selections survive ${initial ? 'activation' : 'a VPN restart'}',
-        (tester) async {
-          final settings = AppSettings(
-            perAppProxy: true,
-            perAppSelected: initial ? ['a'] : [],
-          );
-          final c = AppController(
-            target: CoreTarget.android,
-            launcher: _Launcher([session(_Api(), settings)]),
-            storage: MemoryStore(),
-            streams: _Streams(),
-          )..settings = settings;
-          addTearDown(c.dispose);
-          await c.reconnect();
-          if (!initial) await c.togglePower();
-          appliedPackages.clear();
-          establishing = Completer();
-          if (initial) {
-            unawaited(c.togglePower());
-          } else {
-            await c.perApp.toggle('a');
-          }
-          await tester.pump(const Duration(milliseconds: 460));
-          expect(appliedPackages, [
-            ['a'],
-          ]);
-          await c.perApp.toggle('b');
-          establishing!.complete();
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 500));
-          expect(appliedPackages, [
-            ['a'],
-            ['a', 'b'],
-          ]);
-          expect(c.settings.perAppSelected, appliedPackages.last);
-          expect(c.proxyMasterOn, isTrue);
-          await c.shutdown();
-        },
-      );
-    }
+    testWidgets('VPN only receives the active list on explicit Save', (
+      tester,
+    ) async {
+      final settings = AppSettings();
+      final storage = _Storage();
+      final c = AppController(
+        target: CoreTarget.android,
+        launcher: _Launcher([session(_Api(), settings)]),
+        storage: storage,
+        streams: _Streams(),
+      )..settings = settings;
+      addTearDown(c.dispose);
+      await c.reconnect();
+      await c.togglePower();
+      expect(perAppMode, 'all');
+      appliedPackages.clear();
+      final apps = c.perApp;
+      apps.setMode('whitelist');
+      apps.toggle('a');
+      apps.setMode('blacklist');
+      apps.toggle('b');
+      await tester.pump(const Duration(seconds: 1));
+      expect(appliedPackages, isEmpty);
+      expect(settings.perApp.mode, 'all');
+      expect(perAppMode, 'all');
+
+      storage.failWrites = true;
+      await apps.save();
+      expect(apps.dirty, isTrue);
+      expect(settings.perApp.mode, 'all');
+      expect(appliedPackages, isEmpty);
+      expect(c.toastNotifier.value?.message, contains('保存分应用代理失败'));
+      storage.failWrites = false;
+      storage.writing = Completer();
+      final commit = apps.save();
+      c.toggleTheme();
+      await tester.pump();
+      expect(settings.perApp.mode, 'all');
+      expect(appliedPackages, isEmpty);
+      storage.writing!.complete();
+      await commit;
+      await c.pendingSettings;
+      expect(apps.dirty, isFalse);
+      expect(perAppMode, 'blacklist');
+      expect(appliedPackages, [
+        ['b'],
+      ]);
+      final saved = SettingsStore(storage)..load();
+      expect(saved.value.perApp.whitelist, {'a'});
+      expect(saved.value.perApp.blacklist, {'b'});
+      expect(saved.value.darkMode, isTrue);
+
+      apps.setMode('whitelist');
+      apps.toggle('c');
+      apps.setMode('blacklist');
+      await apps.save();
+      expect(settings.perApp.whitelist, {'a', 'c'});
+      expect(appliedPackages, hasLength(1));
+      apps.setMode('whitelist');
+      await apps.save();
+      expect(perAppMode, 'whitelist');
+      expect(packages, ['a', 'c']);
+      apps.setMode('all');
+      expect(perAppMode, 'whitelist');
+      await apps.save();
+      await apps.save();
+      expect(perAppMode, 'all');
+      expect(appliedPackages, [
+        ['b'],
+        ['a', 'c'],
+        [],
+      ]);
+      await c.shutdown();
+    });
+
+    testWidgets('a late settings write cannot silently change per-app rules', (
+      tester,
+    ) async {
+      final storage = _Storage()..writing = Completer();
+      final c = AppController(target: CoreTarget.android, storage: storage);
+      addTearDown(c.dispose);
+      final apps = c.perApp;
+      apps.setMode('blacklist');
+      apps.toggle('mail');
+      final save = apps.save();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      await save;
+      expect(c.toastNotifier.value?.message, contains('超时'));
+      expect(apps.saving, isFalse);
+      expect(apps.dirty, isTrue);
+      storage.writing!.complete();
+      await c.pendingSettings;
+      expect(c.settings.perApp.mode, 'all');
+      final restored = SettingsStore(storage)..load();
+      expect(restored.value.perApp.mode, 'all');
+      expect(restored.value.perApp.blacklist, isEmpty);
+      expect(apps.selected, {'mail'});
+      await apps.save();
+      expect(c.settings.perApp.blacklist, {'mail'});
+      expect(apps.dirty, isFalse);
+    });
+
+    testWidgets('a rejected VPN refresh can be retried without another edit', (
+      tester,
+    ) async {
+      final c = await openTablet(tester);
+      await c.togglePower();
+      c.setTab('perapp');
+      final apps = c.perApp;
+      apps.setMode('whitelist');
+      apps.toggle('notes');
+      calls.clear();
+      rejectVpn = true;
+      await apps.save();
+      expect(c.settings.perApp.selected, {'notes'});
+      expect(perAppMode, 'all');
+      expect(apps.dirty, isTrue);
+      expect(c.toastNotifier.value?.message, contains('VPN 仍在使用旧规则'));
+      c.setTab('control');
+      c.setTab('perapp');
+      await tester.pump();
+      expect(apps.dirty, isTrue);
+      expect(calls.where((m) => m == 'refreshRules'), hasLength(1));
+      rejectVpn = false;
+      await apps.save();
+      expect(apps.dirty, isFalse);
+      expect(perAppMode, 'whitelist');
+      expect(packages, ['notes']);
+      expect(calls.where((m) => m == 'refreshRules'), hasLength(2));
+      expect(c.toastNotifier.value?.message, '已保存分应用代理');
+      await c.shutdown();
+    });
+
+    testWidgets(
+      'VPN activation uses saved selections and queues an explicit edit once',
+      (tester) async {
+        final settings = AppSettings();
+        final c = AppController(
+          target: CoreTarget.android,
+          launcher: _Launcher([session(_Api(), settings)]),
+          storage: MemoryStore(),
+          streams: _Streams(),
+        )..settings = settings;
+        addTearDown(c.dispose);
+        await c.reconnect();
+        final apps = c.perApp;
+        apps.setMode('whitelist');
+        apps.toggle('a');
+        await apps.save();
+        expect(appliedPackages, isEmpty);
+        expect(vpn, isFalse);
+        apps.toggle('b');
+        establishing = Completer();
+        final start = c.togglePower();
+        await tester.pump();
+        expect(appliedPackages, [
+          ['a'],
+        ]);
+        final commit = apps.save();
+        await tester.pump();
+        expect(appliedPackages, [
+          ['a'],
+        ]);
+        establishing!.complete();
+        await start;
+        await commit;
+        await tester.pump();
+        expect(appliedPackages, [
+          ['a'],
+          ['a', 'b'],
+        ]);
+        expect(settings.perApp.selected, {'a', 'b'});
+        expect(c.proxyMasterOn, isTrue);
+        await c.shutdown();
+      },
+    );
 
     test(
       'mode writes never smuggle the next profile past the native reload',

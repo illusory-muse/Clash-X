@@ -105,8 +105,8 @@ class _PerAppCard extends StatelessWidget {
     return ListenableBuilder(
       listenable: c.perApp,
       builder: (context, _) {
-        final mode = c.perApp.mode;
-        final count = c.settings.perAppSelected.length;
+        final mode = c.settings.perApp.mode;
+        final count = c.settings.perApp.selected.length;
         return Semantics(
           button: true,
           child: _ControlCard(

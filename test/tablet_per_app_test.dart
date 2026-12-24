@@ -100,6 +100,8 @@ void main() {
         await tester.tap(card('App 1'));
         await tester.pumpAndSettle();
         expect(c.perApp.selected, {'org.example.p1.app'});
+        expect(c.settings.perApp.mode, 'all');
+        expect(c.perApp.dirty, isTrue);
         expect(tester.widget<GlassCard>(card('App 1')).active, isTrue);
         expect(find.textContaining('已选'), findsNothing);
         await tester.enterText(search, 'p1.app');
@@ -107,11 +109,16 @@ void main() {
         expect(find.text('App 0'), findsNothing);
         expect(card('App 1').hitTestable(), findsOneWidget);
 
-        tester.view.physicalSize = const Size(720, 1024);
-        await tester.pumpAndSettle();
-        expect(tester.widget<TextField>(search).controller!.text, 'p1.app');
-        expect(find.text('App 0'), findsNothing);
-        expect(c.perApp.selected, {'org.example.p1.app'});
+        // Enter compact split screen, then return to the portrait tablet grid.
+        for (final size in [const Size(390, 844), const Size(720, 1024)]) {
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          expect(tester.widget<TextField>(search).controller!.text, 'p1.app');
+          expect(find.text('App 0'), findsNothing);
+          expect(c.perApp.selected, {'org.example.p1.app'});
+          expect(c.settings.perApp.mode, 'all');
+          expect(find.text('保存').hitTestable(), findsOneWidget);
+        }
         expect(tester.widget<GlassCard>(card('App 1')).active, isTrue);
         await tester.tap(card('App 1'));
         await tester.pumpAndSettle();
@@ -125,6 +132,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(c.perApp.mode, 'all');
+        expect(c.perApp.dirty, isFalse);
         expect(c.perApp.search, isEmpty);
         expect(search, findsNothing);
         expect(find.text('无匹配应用'), findsNothing);
@@ -180,6 +188,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'mail');
       tester.view.viewInsets = const FakeViewPadding(bottom: 460);
       await tester.pumpAndSettle();
+      expect(find.text('保存').hitTestable(), findsOneWidget);
       expect(find.text('Mail').hitTestable(), findsOneWidget);
       expect(find.text('Notes'), findsNothing);
       expect(

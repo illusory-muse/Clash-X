@@ -71,7 +71,9 @@ void main() {
 
   setUp(() {
     calls = [];
-    settings = AppSettings(perAppProxy: true, perAppSelected: ['a', 'b']);
+    settings = AppSettings(
+      perApp: PerAppRules(mode: 'whitelist', whitelist: ['a', 'b']),
+    );
     api = _Api();
     session = AndroidCoreSession(
       api,
@@ -420,12 +422,15 @@ void main() {
   );
 
   testWidgets(
-    'revocation between edit and debounce cannot re-enable; settings follow local fallback',
+    'revocation between save and refresh cannot re-enable; settings follow local fallback',
     (tester) async {
       final core = open();
       await core.start();
       expect(settings.proxyEnabled, isTrue);
-      settings.perAppSelected.add('c');
+      settings.perApp = PerAppRules(
+        mode: 'whitelist',
+        whitelist: ['a', 'b', 'c'],
+      );
       state['epoch'] = 4;
       state['vpnActive'] = false;
       handle = (call) async {
@@ -436,8 +441,8 @@ void main() {
         expect(call.arguments.containsKey('enabled'), isFalse);
         throw PlatformException(code: 'revoked', message: 'revoked');
       };
-      await core.refreshPerAppRules();
-      await core.refreshPerAppRules();
+      expect(await core.refreshPerAppRules(), isFalse);
+      expect(await core.refreshPerAppRules(), isTrue);
       expect(calls, ['getVpnState', 'refreshRules', 'getVpnState']);
       expect(errors, ['revoked']);
       expect(core.running, isTrue);

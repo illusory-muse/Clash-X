@@ -14,12 +14,7 @@ class ToolsView extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
-    final selectedApps = c.settings.perAppSelected.length;
     final isDark = c.settings.darkMode;
-    final mode = c.settings.effectivePerAppMode;
-    final perAppSubtitle = mode == 'all'
-        ? '全部应用按规则分流'
-        : '${mode == 'whitelist' ? '白名单' : '黑名单'} · 已选 $selectedApps 个应用';
 
     Widget section(String title, List<Widget> items) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -76,12 +71,21 @@ class ToolsView extends StatelessWidget {
           ]),
           section('偏好', [
             if (c.isAndroid)
-              _ToolTile(
-                icon: cxIconPerApp,
-                accent: mode != 'all',
-                title: '分应用代理',
-                subtitle: perAppSubtitle,
-                onTap: () => c.setTab('perapp'),
+              ListenableBuilder(
+                listenable: c.perApp,
+                builder: (_, _) {
+                  final mode = c.settings.perApp.mode;
+                  final count = c.settings.perApp.selected.length;
+                  return _ToolTile(
+                    icon: cxIconPerApp,
+                    accent: mode != 'all',
+                    title: '分应用代理',
+                    subtitle: mode == 'all'
+                        ? '全部应用按规则分流'
+                        : '${mode == 'whitelist' ? '白名单' : '黑名单'} · 已选 $count 个应用',
+                    onTap: () => c.setTab('perapp'),
+                  );
+                },
               ),
             _ToolTile(
               icon: isDark ? LucideIcons.moon : LucideIcons.sun,

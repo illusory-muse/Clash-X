@@ -205,7 +205,7 @@ class AndroidVpnBridge {
       final mode = map['perAppMode'];
       final packages = map['packages'];
       if (vpnActive &&
-          (!const {'all', 'whitelist', 'blacklist'}.contains(mode) ||
+          (!PerAppRules.modes.contains(mode) ||
               packages is! List ||
               packages.any((p) => p is! String))) {
         throw CoreException('无法读取 Android 分应用代理策略');

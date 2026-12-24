@@ -94,10 +94,7 @@ void main() {
       final c =
           AppController(target: CoreTarget.android, storage: MemoryStore())
             ..activeTab = 'perapp'
-            ..settings = AppSettings(
-              perAppProxy: true,
-              perAppMode: 'whitelist',
-            );
+            ..settings = AppSettings(perApp: PerAppRules(mode: 'whitelist'));
       await _open(tester, c);
       final field = find.byType(TextField);
       await tester.enterText(field, 'example');
@@ -119,10 +116,7 @@ void main() {
       final c =
           AppController(target: CoreTarget.android, storage: MemoryStore())
             ..activeTab = 'perapp'
-            ..settings = AppSettings(
-              perAppProxy: true,
-              perAppMode: 'whitelist',
-            );
+            ..settings = AppSettings(perApp: PerAppRules(mode: 'whitelist'));
       await _open(tester, c);
       final field = find.byType(TextField);
       var notifications = 0;
@@ -140,7 +134,7 @@ void main() {
       expect(notifications, 0);
       await tester.enterText(field, 'example');
       await tester.pumpAndSettle();
-      await c.perApp.setMode('all');
+      c.perApp.setMode('all');
       await tester.pumpAndSettle();
       expect(field, findsNothing);
       expect(c.hasSearchText, isFalse);
@@ -154,7 +148,7 @@ void main() {
   test('leaving the per-app tab retires its pending edits', () {
     final c = AppController(target: CoreTarget.android, storage: MemoryStore())
       ..activeTab = 'perapp'
-      ..settings = AppSettings(perAppProxy: true, perAppMode: 'whitelist');
+      ..settings = AppSettings(perApp: PerAppRules(mode: 'whitelist'));
     addTearDown(c.dispose);
     final input = c.searchInput(c.perApp.setSearch, mobile: false);
     input('example');

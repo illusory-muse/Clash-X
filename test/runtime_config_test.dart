@@ -780,8 +780,11 @@ rules:
     final settings = AppSettings(
       resumeTunEnabled: true,
       resumeSystemProxyEnabled: true,
-      perAppProxy: true,
-      perAppSelected: ['com.example.app'],
+      perApp: PerAppRules(
+        mode: 'whitelist',
+        whitelist: ['com.example.app'],
+        blacklist: ['com.example.other'],
+      ),
       windowWidth: 1280,
       windowHeight: 800,
     );
@@ -792,4 +795,18 @@ rules:
     expect(round.resumeTunEnabled, isTrue);
     expect(round.resumeSystemProxyEnabled, isTrue);
   });
+
+  test(
+    'missing per-app rules default to all without resetting other settings',
+    () {
+      final data = AppSettings(darkMode: true, mode: 'direct').toJson()
+        ..remove('perApp');
+      final settings = AppSettings.fromJson(data);
+      expect(settings.perApp.mode, 'all');
+      expect(settings.perApp.whitelist, isEmpty);
+      expect(settings.perApp.blacklist, isEmpty);
+      expect(settings.darkMode, isTrue);
+      expect(settings.mode, 'direct');
+    },
+  );
 }

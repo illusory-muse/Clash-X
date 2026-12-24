@@ -161,6 +161,7 @@ class AppController extends ChangeNotifier {
   String _activeTab = 'control';
   String get activeTab => _activeTab;
   set activeTab(String tab) {
+    if (_activeTab == 'perapp' && tab != 'perapp') perApp.discard();
     _activeTab = tab;
     if (isWeb && _webTabs.contains(tab)) PlatformAdapter.browserTab = tab;
   }
@@ -308,8 +309,7 @@ class AppController extends ChangeNotifier {
 
   late final perApp = PerAppProxy(
     settings: _settings,
-    persist: _persistSettings,
-    canApply: () => isAndroid && proxyMasterOn && !_closed,
+    needsApply: () => _core.perAppRulesPending,
     apply: _core.refreshPerAppRules,
     onToast: showToast,
   );
@@ -962,7 +962,6 @@ class AppController extends ChangeNotifier {
 
   Future<void> shutdown({bool fast = false}) async {
     if (isDesktopNative) _profiles.pauseWrites();
-    perApp.cancelPending();
     try {
       await _core.shutdown(fast: fast);
     } catch (_) {

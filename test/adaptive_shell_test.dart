@@ -359,7 +359,7 @@ void main() {
         ];
       });
       addTearDown(() => messenger.setMockMethodCallHandler(native, null));
-      c.settings.perAppProxy = true;
+      c.settings.perApp = PerAppRules(mode: 'whitelist');
       const bars = FakeViewPadding(top: 24, bottom: 16);
       tester.view
         ..padding = bars

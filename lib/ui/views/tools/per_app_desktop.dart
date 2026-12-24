@@ -21,6 +21,7 @@ class _PerAppDesktop extends StatelessWidget {
             title: '分应用代理',
             onBack: () => Navigator.maybePop(context),
             touchPadding: touchPadding,
+            action: PerAppSaveButton(apps: apps, isMobile: false),
           ),
           _toolbar(scale),
           if (apps.mode == 'all')

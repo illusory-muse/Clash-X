@@ -276,18 +276,26 @@ void main() {
       );
     }
 
-    for (final (mode, label) in [('whitelist', '白名单'), ('blacklist', '黑名单')]) {
+    for (final (mode, summary) in [
+      ('whitelist', '白名单 · 已选 1 个应用'),
+      ('blacklist', '黑名单 · 已选 2 个应用'),
+    ]) {
       c
         ..settings = AppSettings(
-          perAppProxy: true,
-          perAppMode: mode,
-          perAppSelected: ['com.example.one'],
+          perApp: PerAppRules(
+            mode: mode,
+            whitelist: ['com.example.one'],
+            blacklist: ['com.example.two', 'com.example.three'],
+          ),
         )
         ..publish();
       await tester.pump();
-      expectPerApp('$label · 已选 1 个应用');
+      expectPerApp(summary);
     }
-    await c.perApp.setMode('all');
+    c.perApp.setMode('all');
+    await tester.pump();
+    expectPerApp('黑名单 · 已选 2 个应用');
+    await c.perApp.save();
     await tester.pump();
     expectPerApp('全部应用');
     final settings = find.descendant(

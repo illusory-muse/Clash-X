@@ -37,6 +37,40 @@ class PerAppView extends StatelessWidget {
   }
 }
 
+class PerAppSaveButton extends StatelessWidget {
+  const PerAppSaveButton({
+    super.key,
+    required this.apps,
+    required this.isMobile,
+  });
+
+  final PerAppProxy apps;
+  final bool isMobile;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!apps.dirty && !apps.saving) return const SizedBox.shrink();
+    return Semantics(
+      button: true,
+      enabled: !apps.saving,
+      child: PrimaryButton(
+        label: apps.saving ? '保存中' : '保存',
+        icon: isMobile || apps.saving ? null : LucideIcons.check,
+        height: isMobile ? 28 : SecondaryPageHeader.buttonHeight,
+        touchPadding: SecondaryPageHeader.tabletPadding,
+        padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 14),
+        textHeight: 1,
+        textWeight: isMobile ? FontWeight.w500 : FontWeight.w600,
+        enabled: !apps.saving,
+        onTap: () {
+          FocusScope.of(context).unfocus();
+          apps.save();
+        },
+      ),
+    );
+  }
+}
+
 Widget _search(BuildContext context, PerAppProxy apps) => CxSearchField(
   value: apps.search,
   hint: '搜索应用或包名...',
