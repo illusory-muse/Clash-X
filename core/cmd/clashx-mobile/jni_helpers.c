@@ -232,3 +232,10 @@ void *cx_new_string(void *raw_env, const jchar *str, jsize length) {
 void cx_free(void *ptr) {
     free(ptr);
 }
+
+/* Concord worker threads call back into the VpnService; attach them to the
+ * JVM once at thread start. They are long-lived, so never detach here. */
+void cx_attach_current_thread(void) {
+    int attached = 0;
+    (void)cx_attach_env(&attached);
+}

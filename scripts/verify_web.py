@@ -135,15 +135,18 @@ def verify(archive: Path, web: Path, *, browser=False) -> None:
         root = Path(directory)
         binary = root / 'bin' / 'clashx-web'
         binary.parent.mkdir()
-        with tarfile.open(archive, 'r|gz') as tar:
-            entry = tar.next()
-            if not entry or entry.name != binary.name or not entry.isfile() or not entry.mode & 0o100:
-                raise ValueError('Expected a single clashx-web executable')
-            with tar.extractfile(entry) as src, binary.open('xb') as dst:
-                shutil.copyfileobj(src, dst)
-            if tar.next() is not None:
-                raise ValueError('Unexpected extra archive member')
-        binary.chmod(0o700)
+        # Random access: getmembers() then extractfile() seeks back.
+        with tarfile.open(archive, 'r:gz') as tar:
+            members = tar.getmembers()
+            names = sorted(member.name for member in members)
+            if names != ['clashx-web', 'concord', 'libconcord_easytier.so']:
+                raise ValueError(f'Unexpected archive members: {names}')
+            for member in members:
+                if not member.isfile() or not member.mode & 0o100:
+                    raise ValueError(f'Archive member is not executable: {member.name}')
+                with tar.extractfile(member) as src, (binary.parent / member.name).open('xb') as dst:
+                    shutil.copyfileobj(src, dst)
+                (binary.parent / member.name).chmod(0o700)
         cwd = root / 'empty'
         cwd.mkdir()
         home = root / 'data'
@@ -191,7 +194,7 @@ def verify(archive: Path, web: Path, *, browser=False) -> None:
                     except subprocess.TimeoutExpired:
                         server.kill()
                         raise
-                if server.returncode or list(cwd.iterdir()) or list(binary.parent.iterdir()) != [binary]:
+                if server.returncode or list(cwd.iterdir()):
                     raise RuntimeError('Unexpected server exit or files written outside the data directory')
 
         headers = {'Authorization': 'Bearer demo+test&only', 'Content-Type': 'application/json'}

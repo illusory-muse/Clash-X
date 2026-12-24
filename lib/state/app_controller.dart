@@ -555,11 +555,11 @@ class AppController extends ChangeNotifier {
     if (_core.phase == CorePhase.running && api != null && _api == null) {
       _api = api;
       if (isWeb) {
-        logs.addSystem('已连接 Clash-X 服务（Mihomo $coreVersion）');
+        logs.addSystem('已连接 Clash-X 服务（concord $coreVersion）');
       } else {
         _unifiedDelay = runtimeUnifiedDelay(activeProfileOrNull);
         logs.addSystem(
-          'Mihomo 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})',
+          'concord 内核已启动 (${coreVersion.isEmpty ? '未知版本' : coreVersion})',
         );
       }
       logs.addSystem('已加载配置：${activeProfileOrNull?.name ?? '无配置文件'}');

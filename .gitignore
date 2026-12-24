@@ -53,6 +53,7 @@ app.*.map.json
 key.properties
 
 # Clash-X build outputs
+/concord-src/
 /core/bin/
 /android/app/src/main/jniLibs/
 /dist/

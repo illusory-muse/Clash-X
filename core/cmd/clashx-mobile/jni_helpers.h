@@ -12,3 +12,4 @@ const jchar *cx_get_string(void *env, void *jstr, jsize *length);
 void cx_release_string(void *env, void *jstr, const jchar *chars);
 void *cx_new_string(void *env, const jchar *str, jsize length);
 void cx_free(void *ptr);
+void cx_attach_current_thread(void);

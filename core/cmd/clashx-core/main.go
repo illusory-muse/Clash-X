@@ -15,7 +15,6 @@ import (
 
 	"clashx/core/internal/cxcore"
 
-	"github.com/metacubex/mihomo/constant"
 	"github.com/sirupsen/logrus"
 )
 
@@ -119,7 +118,7 @@ func watchParent(pid int) {
 }
 
 func main() {
-	home := flag.String("home", "", "mihomo home directory")
+	home := flag.String("home", "", "core home directory")
 	configPath := flag.String("config", "", "runtime configuration file")
 	controller := flag.String("controller", "127.0.0.1:9090", "external controller listen address")
 	secretFile := flag.String("secret-file", "", "private controller credential file")
@@ -172,8 +171,8 @@ func main() {
 		logrus.Warnf("[ClashX] seed geodata failed: %v", err)
 	}
 
-	constant.SetHomeDir(absHome)
-	constant.SetConfig(absConfig)
+	cxcore.SetHome(absHome)
+	cxcore.SetConfigPath(absConfig)
 
 	if *parentPID > 0 {
 		go watchParent(*parentPID)
@@ -183,7 +182,7 @@ func main() {
 		failInit("%v", err)
 	}
 
-	fmt.Printf("CLASHX_READY controller=%s mihomo=%s\n", *controller, constant.Version)
+	fmt.Printf("CLASHX_READY controller=%s concord=%s\n", *controller, cxcore.ConcordVersion)
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)

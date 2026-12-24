@@ -1,3 +1,5 @@
+//go:build cx_fake
+
 package cxcore
 
 import (

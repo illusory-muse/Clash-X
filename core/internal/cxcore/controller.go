@@ -1,33 +1,21 @@
 package cxcore
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"strings"
+	"sync"
 	"time"
-	_ "unsafe" // go:linkname
 
-	"github.com/metacubex/chi"
-	"github.com/metacubex/http"
-	"github.com/metacubex/mihomo/config"
-	"github.com/metacubex/mihomo/hub/route"
-	"github.com/metacubex/mihomo/listener"
 	"github.com/sirupsen/logrus"
 
 	"clashx/core/internal/application"
 	"clashx/core/internal/netrefresh"
 )
-
-// Mihomo v1.19.35 exports only asynchronous ReCreateServer. Reuse its
-// authenticated REST/WS handler, but own the lifetime of the loopback listener.
-// Keep this signature in sync with hub/route/server.go on dependency upgrades.
-//
-//go:linkname controllerRouter github.com/metacubex/mihomo/hub/route.router
-func controllerRouter(debug bool, secret, dohServer string, cors route.Cors) *chi.Mux
 
 type controller struct {
 	server            *http.Server
@@ -40,63 +28,25 @@ type controller struct {
 	control           application.Control
 	probes            delayProbes
 	mobile            bool
-}
-
-// Server.Close excludes hijacked connections. Only take ownership after a
-// successful upgrade; ordinary HTTP errors still need to reach the client.
-type streamWriter struct {
-	http.ResponseWriter
-	ctx     context.Context
-	release func()
-}
-
-func (w *streamWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
-	if err == nil {
-		stop := context.AfterFunc(w.ctx, func() { _ = conn.Close() })
-		w.release = func() {
-			if stop() {
-				_ = conn.Close()
-			}
-		}
-	}
-	return conn, rw, err
-}
-
-func withStreamLifetime(ctx context.Context, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		s := &streamWriter{ResponseWriter: w, ctx: ctx}
-		defer func() {
-			if s.release != nil {
-				s.release()
-			}
-		}()
-		next.ServeHTTP(s, r)
-	})
+	tunActive         bool
+	home              string
 }
 
 var currentController *controller
 
-// Protected by coreMu. A stopped process can still have an outbound inside
-// URLTest. Never let a new engine update its shared resolver or dialer until
-// that outbound has actually returned.
-var retiredProbes <-chan struct{}
+// hostHome is the engine home directory for this process.
+var hostHome string
+
+// hostConfigPath is the startup config file, which provider caches must
+// never overwrite.
+var hostConfigPath string
+
+// SetConfigPath records the startup config file path.
+func SetConfigPath(path string) { hostConfigPath = path }
 
 func canStartLocked() error {
 	if currentController != nil {
 		return errors.New("内核已在运行")
-	}
-	if retiredProbes != nil {
-		select {
-		case <-retiredProbes:
-			retiredProbes = nil
-		default:
-			return errDelayBusy
-		}
 	}
 	return nil
 }
@@ -127,63 +77,77 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 		}
 		web.liveYAML = string(data)
 	}
-	cfg, err := parseRuntime(data)
+	cfg, err := parseRuntime(data, hostHome)
 	if err != nil {
 		return fmt.Errorf("无法加载内核运行配置: %w", err)
 	}
-	cfg.Controller.ExternalController = addr
-	cfg.Controller.Secret = secret
-	return startCoreLocked(cfg, false, nil, web)
+	return startCoreLocked(cfg, addr, secret, false, nil, web, nil)
 }
 
-func startCoreLocked(cfg *config.Config, mobile bool, networkHook func(), web *WebProfiles) error {
-	if err := normalizeBind(cfg.General); err != nil {
+// startCoreLocked starts the engine and the host controller. A nil engine
+// selects the desktop subprocess; Android passes its embedded engine.
+func startCoreLocked(cfg *RuntimeConfig, addr, secret string, mobile bool, networkHook func(), web *WebProfiles, eng Engine) error {
+	if err := normalizeBind(cfg); err != nil {
 		return err
 	}
 	if err := preflightListeners(nil, cfg); err != nil {
 		return err
 	}
-	c := cfg.Controller
-	ln, err := net.Listen("tcp", c.ExternalController)
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("控制端口监听失败: %w", err)
 	}
+	internalAddr, err := freeLoopbackAddr()
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	internalSecret := rand.Text()
+	client := newEngineClient(internalAddr, internalSecret)
+	if eng == nil {
+		eng = engineFactory(hostHome, internalAddr, internalSecret)
+	} else if binder, ok := eng.(interface{ bind(*engineClient) }); ok {
+		binder.bind(client)
+	}
 	ctrl := &controller{
-		web: web, mobile: mobile, runtime: runtimeState{active: cfg},
+		web: web, mobile: mobile, home: hostHome,
+		runtime: runtimeState{engine: eng, client: client, active: cfg, web: web != nil},
 		control: application.Control{SessionID: rand.Text()},
 		done:    make(chan struct{}),
 	}
-	err = ctrl.runtime.applyConfig(cfg, true)
-	// A Web host with no TUN device must still expose the console for repair.
-	if err == nil {
-		err = checkListeners(cfg, web == nil)
-	}
-	if err != nil {
+	if err := eng.Start(cfg); err != nil {
 		_ = ln.Close()
-		ctrl.runtime.stopDNS()
-		stopListeners()
 		return err
 	}
-	if web != nil && cfg.General.Tun.Enable && !listener.GetTunConf().Enable {
-		logrus.Warn("TUN 未就绪，已保留 Web 控制台供修复；未将失败写入配置库")
+	if err := ctrl.runtime.verify(cfg); err != nil {
+		// A Web host with no TUN device must still expose the console for repair.
+		if web == nil || cfg.Tun.Enable && checkListeners(cfg) == nil {
+			if web != nil {
+				logrus.Warn("TUN 未就绪，已保留 Web 控制台供修复；未将失败写入配置库")
+			} else {
+				eng.Stop()
+				_ = ln.Close()
+				return err
+			}
+		} else {
+			eng.Stop()
+			_ = ln.Close()
+			return err
+		}
 	}
-	recordExitProxy(cfg.General, cfg.Users)
-	RegisterRoutes()
-	router := controllerRouter(false, c.Secret, "", route.Cors{
-		AllowOrigins: c.Cors.AllowOrigins, AllowPrivateNetwork: c.Cors.AllowPrivateNetwork,
-	})
+	recordExitProxy(cfg)
 	ctx, cancel := context.WithCancel(context.Background())
 	ctrl.cancel = cancel
 	ctrl.server = &http.Server{
-		Handler:           withStreamLifetime(ctx, ctrl.guard(router, c.Secret)),
-		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second,
+		Handler:           ctrl.guard(client.proxy, secret),
+		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	ctrl.network = netrefresh.NewCoordinator(netrefresh.Options{
 		OnRefresh: func(reason string) {
 			ctrl.runtime.changes.Lock()
 			defer ctrl.runtime.changes.Unlock()
-			refreshNetworkState(reason, networkHook)
+			refreshNetworkState(ctrl, reason, networkHook)
 		},
 	})
 	if !mobile {
@@ -206,27 +170,48 @@ func startCoreLocked(cfg *config.Config, mobile bool, networkHook func(), web *W
 	return nil
 }
 
-func stopController() {
+func stopController() bool {
 	if currentController == nil {
-		return
+		return true
 	}
-	if err := currentController.probes.interrupt(); err != nil {
-		// Teardown only closes listeners. It does not swap DNS, proxy, or
-		// dialer configuration like ParseRawConfig and ApplyConfig do.
-		retiredProbes = currentController.probes.drained
-		logrus.Warn("测速未在限定时间内退出，已阻止同进程内核重启直至测速结束")
+	ctrl := currentController
+	currentController = nil
+	_ = ctrl.probes.interrupt()
+	if ctrl.stopNetworkEvents != nil {
+		ctrl.stopNetworkEvents()
+		ctrl.stopNetworkEvents = nil
 	}
-	if currentController.stopNetworkEvents != nil {
-		currentController.stopNetworkEvents()
-		currentController.stopNetworkEvents = nil
-	}
-	currentController.network.Close()
-	currentController.cancel()
-	if err := currentController.server.Close(); err != nil {
+	ctrl.network.Close()
+	ctrl.cancel()
+	if err := ctrl.server.Close(); err != nil {
 		logrus.Warnf("关闭控制服务失败: %v", err)
 	}
-	// Serve can start after Close; wait for it to release its listener too.
-	<-currentController.done
-	currentController.runtime.stopDNS()
-	currentController = nil
+	<-ctrl.done
+	return ctrl.runtime.engine.Stop()
 }
+
+var coreMu sync.RWMutex
+
+// StopAll tears down the controller and the engine.
+func StopAll() {
+	StopForRestart()
+}
+
+// StopForRestart tells embedded hosts whether this process can safely run a
+// new engine.
+func StopForRestart() bool {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	reusable := stopController()
+	recordExitProxy(nil)
+	return reusable
+}
+
+// SetHome records the engine home directory (desktop/Web startup, Android
+// JNI). Provider paths and the runtime file live under it.
+func SetHome(home string) {
+	hostHome = home
+}
+
+// Home returns the engine home directory.
+func Home() string { return hostHome }

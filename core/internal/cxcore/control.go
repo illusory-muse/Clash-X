@@ -2,18 +2,14 @@ package cxcore
 
 import (
 	"errors"
+	"net/http"
 	"strings"
-
-	"github.com/metacubex/chi/render"
-	"github.com/metacubex/http"
-	"github.com/metacubex/mihomo/hub/executor"
-	"github.com/metacubex/mihomo/tunnel"
 
 	"clashx/core/internal/application"
 )
 
 // These fields form the entire public snapshot. In particular, never serialize
-// config.General, which also contains credentials and platform-specific fields.
+// the full runtime configuration, which also contains credentials.
 type runtimeSnapshot struct {
 	application.Control
 	Protocol         int      `json:"protocol"`
@@ -30,20 +26,22 @@ type runtimeSnapshot struct {
 // guard holds coreMu. Both reads and publications observe the same lock order
 // as WebProfiles.put, so a mode can never be paired with another revision.
 func (c *controller) snapshot(w http.ResponseWriter, r *http.Request) {
-	g := executor.GetGeneral()
+	general := c.runtime.active
 	view := runtimeSnapshot{
 		Control: c.control, Protocol: 1, Host: "desktop",
-		Mode: g.Mode.String(), MixedPort: g.MixedPort, TunEnabled: g.Tun.Enable,
-		UnifiedDelay: g.UnifiedDelay, LANIPs: LANIPs(), RecoveryRequired: c.runtime.uncertain,
+		Mode: general.Mode, MixedPort: general.MixedPort, TunEnabled: general.Tun.Enable,
+		UnifiedDelay: general.UnifiedDelay, LANIPs: LANIPs(), RecoveryRequired: c.runtime.uncertain,
 	}
 	if c.mobile {
 		view.Host = "android"
+		// The VPN descriptor, not the saved YAML, decides TUN on Android.
+		view.TunEnabled = c.tunActive
 	} else if c.web != nil {
 		view.Host = "web"
 		view.CatalogRevision = c.web.revision()
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	render.JSON(w, r, view)
+	writeJSON(w, view)
 }
 
 // The desktop host owns one private writer. Web has catalog CAS, Android
@@ -60,16 +58,16 @@ func (c *controller) command(w http.ResponseWriter, r *http.Request, body []byte
 	}
 	err := c.control.Execute(cmd, func() error {
 		if cmd.Mode != nil {
-			mode, ok := tunnel.ModeMapping[strings.ToLower(*cmd.Mode)]
-			if !ok {
+			if !validMode(*cmd.Mode) {
 				return application.ErrCommand
 			}
-			return c.runtime.patch(runtimePatch{Mode: &mode}, nil)
+			mode := strings.ToLower(*cmd.Mode)
+			return c.runtime.patch(RuntimePatch{Mode: &mode}, nil)
 		}
 		if err := c.probes.interrupt(); err != nil {
 			return err
 		}
-		cfg, err := parseRuntime([]byte(*cmd.Payload))
+		cfg, err := parseRuntime([]byte(*cmd.Payload), c.home)
 		if err != nil {
 			return errInvalidProfiles
 		}
@@ -77,7 +75,7 @@ func (c *controller) command(w http.ResponseWriter, r *http.Request, body []byte
 	})
 	switch {
 	case err == nil:
-		render.JSON(w, r, c.control)
+		writeJSON(w, c.control)
 	case errors.Is(err, application.ErrStale):
 		writeJSONError(w, r, http.StatusConflict, err.Error())
 	case errors.Is(err, errInvalidProfiles):

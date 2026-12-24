@@ -4,6 +4,8 @@ import android.net.VpnService
 
 object NativeCore {
     init {
+        // The concord (Rust) engine first: libclashx_core links against it.
+        System.loadLibrary("concord")
         System.loadLibrary("clashx_core")
     }
 

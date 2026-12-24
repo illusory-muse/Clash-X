@@ -13,11 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/metacubex/chi/render"
-	"github.com/metacubex/http"
-	"github.com/metacubex/mihomo/component/auth"
-	"github.com/metacubex/mihomo/config"
-
 	"golang.org/x/net/proxy"
 )
 
@@ -27,27 +22,31 @@ type exitProxySnapshot struct {
 	mixedPort   int
 	socksPort   int
 	httpPort    int
-	users       []auth.AuthUser
+	users       []exitUser
 }
 
 var exitProxy atomic.Pointer[exitProxySnapshot]
 
-func recordExitProxy(g *config.General, users []auth.AuthUser) {
-	if g == nil {
+type exitUser struct{ user, pass string }
+
+func recordExitProxy(cfg *RuntimeConfig) {
+	if cfg == nil {
 		exitProxy.Store(nil)
 		return
 	}
-	var saved []auth.AuthUser
-	if len(users) > 0 {
-		saved = append([]auth.AuthUser(nil), users...)
+	var users []exitUser
+	for _, entry := range cfg.Auth {
+		if user, pass, ok := strings.Cut(entry, ":"); ok {
+			users = append(users, exitUser{user, pass})
+		}
 	}
 	exitProxy.Store(&exitProxySnapshot{
-		bindAddress: g.BindAddress,
-		allowLan:    g.AllowLan,
-		mixedPort:   g.MixedPort,
-		socksPort:   g.SocksPort,
-		httpPort:    g.Port,
-		users:       saved,
+		bindAddress: cfg.BindAddress,
+		allowLan:    cfg.AllowLan,
+		mixedPort:   cfg.MixedPort,
+		socksPort:   cfg.SocksPort,
+		httpPort:    cfg.Port,
+		users:       users,
 	})
 }
 
@@ -95,7 +94,7 @@ func exitProxyDialAddress(s *exitProxySnapshot) (network, address string, httpMo
 		}
 	}
 	if len(s.users) > 0 {
-		authInfo = &proxy.Auth{User: s.users[0].User, Password: s.users[0].Pass}
+		authInfo = &proxy.Auth{User: s.users[0].user, Password: s.users[0].pass}
 	}
 	return network, net.JoinHostPort(host, strconv.Itoa(port)), httpMode, authInfo, nil
 }
@@ -180,7 +179,7 @@ var geoProviders = []geoProvider{
 	},
 }
 
-func handleExitIP(w http.ResponseWriter, r *http.Request) {
+func handleExitIP(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 14*time.Second)
 	defer cancel()
 	direct := r.URL.Query().Get("direct") == "1"
@@ -189,7 +188,7 @@ func handleExitIP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, r, stdhttp.StatusBadGateway, err.Error())
 		return
 	}
-	render.JSON(w, r, result)
+	writeJSON(w, result)
 }
 
 func detectExitIP(ctx context.Context, direct bool) (*exitIPResponse, error) {
@@ -238,7 +237,7 @@ func detectExitIP(ctx context.Context, direct bool) (*exitIPResponse, error) {
 			lastErr = err
 			continue
 		}
-		req.Header.Set("User-Agent", "ClashX/1.0 (mihomo)")
+		req.Header.Set("User-Agent", "ClashX/1.0 (concord)")
 		req.Header.Set("Accept", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {

@@ -79,9 +79,9 @@ String? formatPerAppSelection(PerAppRules rules) {
 }
 
 String formatMihomoVersion(String version, {bool withName = false}) {
-  if (version.isEmpty) return 'mihomo';
+  if (version.isEmpty) return 'concord';
   final label = version.startsWith('v') ? version : 'v$version';
-  return withName ? 'mihomo $label' : label;
+  return withName ? 'concord $label' : label;
 }
 
 String twoDigits(int n) => n.toString().padLeft(2, '0');

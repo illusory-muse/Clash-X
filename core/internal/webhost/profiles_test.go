@@ -1,3 +1,5 @@
+//go:build cx_fake
+
 package webhost
 
 import (
@@ -15,7 +17,6 @@ import (
 	"testing/fstest"
 
 	"clashx/core/internal/cxcore"
-	"github.com/metacubex/mihomo/constant"
 )
 
 const (
@@ -68,8 +69,10 @@ func startProfiles(t *testing.T, home, explicit string) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	constant.SetHomeDir(home)
-	constant.SetConfig(source)
+	restore := cxcore.SetEngineFactory(cxcore.FakeEngineFactory())
+	defer restore()
+	cxcore.SetHome(home)
+	cxcore.SetConfigPath(source)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

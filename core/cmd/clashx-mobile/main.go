@@ -17,7 +17,6 @@ import (
 
 	"clashx/core/internal/cxcore"
 
-	"github.com/metacubex/mihomo/constant"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sys/unix"
 )
@@ -66,7 +65,7 @@ func startCore(env, vpn unsafe.Pointer, fd int, home, path, controller, secret s
 	}
 	applying := false
 	if vpn != nil {
-		// Before apply we own the detached descriptor. During apply sing-tun
+		// Before apply we own the detached descriptor. During apply concord
 		// may consume and close it even on error. Never close a reused socket.
 		defer func() {
 			if err != nil && (!applying || unix.IoctlIfreq(fd, unix.TUNGETIFF, &unix.Ifreq{}) == nil) {
@@ -100,11 +99,10 @@ func startCore(env, vpn unsafe.Pointer, fd int, home, path, controller, secret s
 	if err := cxcore.EnsureGeodata(home); err != nil {
 		logrus.Warnf("[ClashX] seed geodata failed: %v", err)
 	}
-	constant.SetHomeDir(home)
-	constant.SetConfig(path)
+	cxcore.SetHome(home)
 	cfg, err := cxcore.ParseMobileConfig(raw, controller, secret, fd)
 	if err != nil {
-		return fmt.Errorf("Mihomo 内核启动失败: %w", err)
+		return fmt.Errorf("concord 内核启动失败: %w", err)
 	}
 	if err := cxcore.SelectMobileMixedPort(cfg); err != nil {
 		return err
@@ -113,7 +111,7 @@ func startCore(env, vpn unsafe.Pointer, fd int, home, path, controller, secret s
 	if err := cxcore.ApplyMobileConfig(cfg, updateSystemDNS); err != nil {
 		return err
 	}
-	runningMixedPort = cfg.General.MixedPort
+	runningMixedPort = cfg.MixedPort()
 	return nil
 }
 

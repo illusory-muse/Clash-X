@@ -1,51 +1,32 @@
 package cxcore
 
 import (
-	"encoding/json"
+	"bufio"
 	"net"
+	"net/http"
 	"os"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/metacubex/chi"
-	"github.com/metacubex/chi/render"
-	"github.com/metacubex/http"
-	"github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/hub/executor"
-	"github.com/metacubex/mihomo/hub/route"
-	"github.com/metacubex/mihomo/tunnel"
+	"github.com/gobwas/ws"
+
+	"clashx/core/internal/netrefresh"
+	"clashx/core/internal/telemetry"
 )
 
 var (
-	registerOnce sync.Once
 	shutdownOnce sync.Once
 	shutdownCh   = make(chan struct{})
 )
-
-// RegisterRoutes adds Clash-X specific endpoints next to the standard Mihomo
-// controller routes. They inherit the controller secret authentication.
-func RegisterRoutes() {
-	registerOnce.Do(func() {
-		route.Register(func(r chi.Router) {
-			r.Get("/cx/info", handleInfo)
-			r.Post("/cx/shutdown", handleShutdown)
-			r.Get("/cx/exit-ip", handleExitIP)
-			r.Post("/cx/mode", handleMode)
-			r.Get("/cx/network", handleNetworkEvents)
-			r.Get("/cx/traffic", handleTrafficStream)
-			r.Get("/cx/logs", handleLogStream)
-		})
-	})
-}
 
 // ShutdownChan is closed once the core has finished its graceful shutdown.
 func ShutdownChan() <-chan struct{} {
 	return shutdownCh
 }
 
-// Shutdown stops all listeners and closes ShutdownChan.
+// Shutdown stops the controller and engine and closes ShutdownChan.
 func Shutdown() {
 	shutdownOnce.Do(func() {
 		StopAll()
@@ -64,20 +45,16 @@ type infoResponse struct {
 	LANIPs    []string `json:"lanIps"`
 }
 
-func handleInfo(w http.ResponseWriter, r *http.Request) {
-	general := executor.GetGeneral()
-	mode, mixedPort := "rule", 0
-	if general != nil {
-		mode, mixedPort = general.Mode.String(), general.MixedPort
-	}
-	render.JSON(w, r, infoResponse{
+func (c *controller) handleInfo(w http.ResponseWriter, r *http.Request) {
+	general := c.runtime.active
+	writeJSON(w, infoResponse{
 		App:       "clashx",
-		Version:   constant.Version,
+		Version:   ConcordVersion,
 		OS:        runtime.GOOS,
 		Arch:      runtime.GOARCH,
 		PID:       os.Getpid(),
-		MixedPort: mixedPort,
-		Mode:      mode,
+		MixedPort: general.MixedPort,
+		Mode:      general.Mode,
 		LANIPs:    LANIPs(),
 	})
 }
@@ -119,45 +96,55 @@ func LANIPs() []string {
 	}
 	out := append(private, public...)
 	if out == nil {
-		out = []string{}
+		return []string{}
 	}
 	return out
 }
 
-func handleShutdown(w http.ResponseWriter, r *http.Request) {
-	render.NoContent(w, r)
+func (c *controller) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
 	go func() {
 		time.Sleep(80 * time.Millisecond)
 		Shutdown()
 	}()
 }
 
-// handleMode switches the tunnel mode without going through PATCH /configs,
-// which mihomo disables in its CMFA/embed build (used by the Android core).
-func handleMode(w http.ResponseWriter, r *http.Request) {
+func (c *controller) handleMode(w http.ResponseWriter, r *http.Request, body []byte) {
 	var req struct {
 		Mode string `json:"mode"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, r, 400, "请求格式错误")
+	if decodeObject(body, &req) != nil || !validMode(req.Mode) {
+		writeJSONError(w, r, http.StatusBadRequest, "无效的模式")
 		return
 	}
-	mode, ok := tunnel.ModeMapping[strings.ToLower(strings.TrimSpace(req.Mode))]
-	if !ok {
-		writeJSONError(w, r, 400, "无效的模式")
+	mode := strings.ToLower(req.Mode)
+	if err := c.legacyChange(c.runtime.patch(RuntimePatch{Mode: &mode}, nil)); err != nil {
+		writeMutationError(w, r, err)
 		return
 	}
-	if tunnel.Mode() != mode {
-		tunnel.SetMode(mode)
-	}
-	// The controller guard holds coreMu until the command is published.
-	if currentController != nil && !currentController.mobile {
-		currentController.control.Supersede()
-	}
-	render.JSON(w, r, render.M{"mode": mode.String()})
+	writeJSON(w, map[string]string{"mode": mode})
 }
 
-func writeJSONError(w http.ResponseWriter, r *http.Request, status int, message string) {
-	render.Status(r, status)
-	render.JSON(w, r, render.M{"message": message})
+func (c *controller) handleNetworkEvents(w http.ResponseWriter, r *http.Request) {
+	revision, events, cancel := c.network.Subscribe()
+	defer cancel()
+	conn, rw, err := wsUpgrade(r, w)
+	if err != nil {
+		return
+	}
+	telemetry.Serve(r.Context(), conn, rw.Reader, events, netrefresh.Event{Revision: revision},
+		func(event netrefresh.Event) any { return event })
+}
+
+// wsUpgrade hijacks the connection after the WebSocket handshake.
+func wsUpgrade(r *http.Request, w http.ResponseWriter) (net.Conn, *bufio.ReadWriter, error) {
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		writeJSONError(w, r, http.StatusBadRequest, "需要 WebSocket 升级")
+		return nil, nil, http.ErrNotSupported
+	}
+	conn, rw, _, err := ws.UpgradeHTTP(r, w)
+	if err != nil {
+		return nil, nil, err
+	}
+	return conn, rw, nil
 }

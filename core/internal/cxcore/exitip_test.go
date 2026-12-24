@@ -3,8 +3,6 @@ package cxcore
 import (
 	"strings"
 	"testing"
-
-	"github.com/metacubex/mihomo/component/auth"
 )
 
 func TestExitProxyDialAddressSelectsReachableProtocol(t *testing.T) {
@@ -37,7 +35,7 @@ func TestExitProxyDialAddressSelectsReachableProtocol(t *testing.T) {
 func TestExitProxyDialAddressCarriesAuthentication(t *testing.T) {
 	snap := &exitProxySnapshot{
 		mixedPort: 7890,
-		users:     []auth.AuthUser{{User: "local", Pass: "secret"}},
+		users:     []exitUser{{user: "local", pass: "secret"}},
 	}
 	_, _, httpMode, info, err := exitProxyDialAddress(snap)
 	if err != nil || httpMode || info == nil || info.User != "local" || info.Password != "secret" {

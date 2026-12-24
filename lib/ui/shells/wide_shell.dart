@@ -124,7 +124,7 @@ class _Sidebar extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 16),
           child: Tooltip(
-            message: 'Mihomo 内核 ${c.coreVersion}',
+            message: 'concord 内核 ${c.coreVersion}',
             child: Text(
               formatMihomoVersion(c.coreVersion),
               maxLines: 1,

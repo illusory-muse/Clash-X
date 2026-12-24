@@ -1,8 +1,8 @@
 # Clash-X
 
-基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 的开源代理客户端，支持 Windows、macOS、Linux、Android 和 Web / Docker。
+开源代理客户端，支持 Windows、macOS、Linux、Android 和 Web / Docker。本 fork 跟随上游 [myflv/Clash-X](https://github.com/myflv/Clash-X)，仅把内核换成 [concord](https://github.com/concord-net/concord)（Rust，固定 v0.1.1+3），差异见 [docs/upstream-divergence.md](docs/upstream-divergence.md)。
 
-**[下载最新版](https://github.com/myflv/Clash-X/releases/tag/v0.7.9)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
+**[上游下载](https://github.com/myflv/Clash-X/releases/tag/v0.7.9)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
 
 ![Clash-X Android 平板首页，使用模拟数据](docs/screenshots/v0.7.2/android-tablet.png)
 

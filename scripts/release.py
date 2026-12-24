@@ -31,8 +31,10 @@ def bundles(channel: str):
     yield {'target': 'source', 'runner': 'ubuntu-24.04'}, ['source.tar.gz']
     yield {'target': 'windows', 'runner': 'windows-2022'}, ['windows-amd64.zip']
     yield {'target': 'web', 'runner': 'ubuntu-24.04'}, ['web-linux-amd64.tar.gz']
+    # Fork divergence: Linux ships in prerelease too (see
+    # docs/upstream-divergence.md); macOS stays stable-only upstream.
+    yield {'target': 'linux', 'runner': 'ubuntu-22.04'}, ['linux-amd64.tar.gz']
     if channel == 'stable':
-        yield {'target': 'linux', 'runner': 'ubuntu-22.04'}, ['linux-amd64.tar.gz']
         for target, runner, arch in [('macos-x64', 'macos-15-intel', 'amd64'),
                                      ('macos-arm64', 'macos-15', 'arm64')]:
             yield {'target': target, 'runner': runner, 'arch': arch}, [f'{target}.zip', f'{target}.dmg']

@@ -371,7 +371,7 @@ class _LoadingScreen extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            error ?? '正在准备 Mihomo 内核...',
+            error ?? '正在准备 concord 内核...',
             textAlign: TextAlign.center,
             style: context.text(size: 11, color: cx.text3),
           ),

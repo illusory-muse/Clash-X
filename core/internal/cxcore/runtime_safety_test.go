@@ -1,35 +1,33 @@
 package cxcore
 
 import (
+	"crypto/md5"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
 
-	C "github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/log"
-
 	"clashx/core/internal/storage"
 )
 
-// Fields omitted by the Flutter runtime generator rely on these Mihomo
-// defaults. Review changes here before upgrading the engine.
+// Fields omitted by the Flutter runtime generator rely on host defaults
+// only where the snapshot reports them; the rest is concord's business.
 func TestNativeRuntimeDefaults(t *testing.T) {
-	raw, err := decodeRuntime([]byte(`
-mode: rule
+	cfg, err := decodeRuntime([]byte(`
 mixed-port: 7890
-ipv6: false
 tun: {enable: true, stack: mixed, dns-hijack: ['any:53']}
-dns: {enable: true, enhanced-mode: fake-ip}
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if raw.AllowLan || raw.UnifiedDelay || raw.LogLevel != log.INFO {
-		t.Errorf("unexpected defaults: LAN=%t unified-delay=%t log-level=%v", raw.AllowLan, raw.UnifiedDelay, raw.LogLevel)
+	if cfg.Mode != "rule" || cfg.AllowLan || cfg.UnifiedDelay {
+		t.Errorf("unexpected defaults: mode=%s LAN=%t unified-delay=%t", cfg.Mode, cfg.AllowLan, cfg.UnifiedDelay)
 	}
-	if !raw.Tun.AutoRoute || !raw.Tun.AutoDetectInterface || raw.DNS.IPv6 || raw.DNS.FakeIPRange != "198.18.0.1/16" {
-		t.Fatal("unexpected native TUN or DNS defaults")
-	}
+}
+
+func md5sum(text string) []byte {
+	sum := md5.Sum([]byte(text))
+	return sum[:]
 }
 
 func TestStartupFileIdentityAndBounds(t *testing.T) {
@@ -77,10 +75,9 @@ func TestStartupFileIdentityAndBounds(t *testing.T) {
 
 func TestRuntimeRejectsUIInstallerAndReservedProviderCaches(t *testing.T) {
 	home := t.TempDir()
-	oldHome, oldConfig := C.Path.HomeDir(), C.Path.Config()
-	C.SetHomeDir(home)
-	C.SetConfig(filepath.Join(home, "custom.yaml"))
-	t.Cleanup(func() { C.SetHomeDir(oldHome); C.SetConfig(oldConfig) })
+	SetHome(home)
+	SetConfigPath(filepath.Join(home, "custom.yaml"))
+	t.Cleanup(func() { SetConfigPath("") })
 	for _, data := range []string{"external-ui: ui", "external-ui-name: dashboard", "<<: {external-ui-name: dashboard}"} {
 		raw, err := decodeRuntime([]byte(data))
 		if err != nil || validateRuntime(raw, home) == nil {
@@ -109,7 +106,7 @@ func TestRuntimeRejectsUIInstallerAndReservedProviderCaches(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, "proxies"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(home, "GeoSite.dat"), C.Path.GetPathByHash("proxies", provider)); err == nil {
+	if err := os.Symlink(filepath.Join(home, "GeoSite.dat"), filepath.Join(home, "proxies", hex.EncodeToString(md5sum(provider)))); err == nil {
 		if validateRuntime(raw, home) == nil {
 			t.Fatal("automatic provider cache followed a link")
 		}

@@ -1,10 +1,7 @@
 package cxcore
 
 import (
-	"reflect"
-
-	"github.com/metacubex/mihomo/config"
-	C "github.com/metacubex/mihomo/constant"
+	"strings"
 
 	"clashx/core/internal/policy"
 )
@@ -16,41 +13,50 @@ func (s *WebProfiles) subscriptionPolicy() policy.Subscription {
 	}
 }
 
-// Check the effective document before ParseRawConfig, which installs GeoX URLs
-// temporarily and can initialize providers and geodata while parsing rules.
-func validSubscriptionHost(raw, defaults *config.RawConfig) bool {
-	if raw.AllowLan || raw.Port != 0 || raw.SocksPort != 0 || raw.RedirPort != 0 || raw.TProxyPort != 0 ||
-		len(raw.Listeners) != 0 || len(raw.Tunnels) != 0 || raw.ShadowSocksConfig != "" || raw.VmessConfig != "" ||
-		raw.TuicServer.Enable || raw.DNS.Listen != "" || len(raw.Authentication) != 0 || len(raw.SkipAuthPrefixes) != 0 {
+// A subscription runtime must not request host privileges: no LAN or extra
+// inbound listeners, no controller or system settings of its own. The Web
+// client strips these when generating the runtime; this is the host check.
+func validSubscriptionHost(cfg *RuntimeConfig) bool {
+	if cfg.AllowLan || cfg.Port != 0 || cfg.SocksPort != 0 || cfg.RedirPort != 0 || cfg.TProxyPort != 0 ||
+		len(cfg.Listeners) != 0 || len(cfg.Tunnels) != 0 || cfg.ShadowSocksConfig != "" || cfg.VmessConfig != "" ||
+		cfg.TuicServer.Enable || cfg.DNS.Listen != "" || len(cfg.Auth) != 0 || len(cfg.SkipAuth) != 0 {
 		return false
 	}
-	if raw.NTP.Enable || raw.Interface != "" || raw.RoutingMark != 0 || raw.ExternalController != "" ||
-		raw.ExternalControllerPipe != "" || raw.ExternalControllerUnix != "" || raw.ExternalControllerTLS != "" ||
-		raw.ExternalControllerRoutingMark != 0 || raw.ExternalDohServer != "" || raw.Secret != "" ||
-		!reflect.DeepEqual(raw.ExternalControllerCors, defaults.ExternalControllerCors) || !reflect.DeepEqual(raw.TLS, defaults.TLS) {
+	if cfg.NTP.Enable || cfg.InterfaceName != "" || cfg.RoutingMark != 0 || cfg.ExternalController != "" ||
+		cfg.ExternalControllerPipe != "" || cfg.ExternalControllerUnix != "" || cfg.ExternalControllerTLS != "" ||
+		cfg.ExternalControllerRoutingMark != 0 || cfg.ExternalDohServer != "" || cfg.Secret != "" ||
+		cfg.CorsPresent || cfg.TLSPresent {
 		return false
 	}
-	if raw.GeoAutoUpdate || raw.GeoXUrl != defaults.GeoXUrl || raw.ExternalUIURL != "" && raw.ExternalUIURL != defaults.ExternalUIURL {
+	if cfg.GeoAutoUpdate || cfg.GeoXURLPresent || cfg.ExternalUIURL != "" {
 		return false
 	}
 	return true
 }
 
-func (s *WebProfiles) validSubscriptionRuntime(raw *config.RawConfig) bool {
-	defaults := config.DefaultRawConfig()
-	if !validSubscriptionHost(raw, defaults) {
+func (s *WebProfiles) validSubscriptionRuntime(cfg *RuntimeConfig) bool {
+	if !validSubscriptionHost(cfg) {
 		return false
 	}
 	// The Web client generates either an enable-only TUN block or its mixed
 	// template. A later user PATCH can flip enable on either representation.
-	tun := defaults.Tun
-	tun.Enable = raw.Tun.Enable
-	if raw.Tun.Stack == C.TunMixed {
-		tun.Stack = C.TunMixed
-		tun.DNSHijack = []string{"any:53"}
-	}
-	if !reflect.DeepEqual(raw.Tun, tun) {
+	if cfg.Tun.FileDescriptor != 0 {
 		return false
 	}
-	return s.subscriptionPolicy().ValidRuntimeProviders(raw.ProxyProvider, raw.RuleProvider)
+	if cfg.Tun.Stack != "" && !strings.EqualFold(cfg.Tun.Stack, "mixed") {
+		return false
+	}
+	for _, hijack := range cfg.Tun.DNSHijack {
+		if hijack != "any:53" {
+			return false
+		}
+	}
+	for _, key := range cfg.TunKeys {
+		switch key {
+		case "enable", "stack", "dns-hijack", "auto-route", "auto-detect-interface":
+		default:
+			return false
+		}
+	}
+	return s.subscriptionPolicy().ValidRuntimeProviders(cfg.ProxyProvider, cfg.RuleProvider)
 }

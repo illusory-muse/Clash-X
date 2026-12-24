@@ -186,7 +186,7 @@ $starterRawYaml
         busy?.close();
       }
       expect(controller.coreError, isNull, reason: 'no error in round $round');
-      expect(controller.coreVersion, contains('v1.19'));
+      expect(controller.coreVersion, contains('v0.1'));
     }
   });
 }

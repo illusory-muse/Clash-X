@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/metacubex/mihomo/listener"
 	"go.yaml.in/yaml/v3"
 
 	"clashx/core/internal/profiles"
@@ -61,21 +60,17 @@ func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 		return s.stage(next, false, nil)
 	}
 	return s.stage(next, true, func(publish func() error) error {
-		raw, err := decodeRuntime([]byte(next.Runtime))
+		cfg, err := parseRuntime([]byte(next.Runtime), s.home)
 		if err != nil {
 			return errInvalidProfiles
 		}
 		// Empty selection is also used when deleting the last profile. Neither
 		// that fallback nor a subscription can request new host privileges.
-		if !next.ActiveLocal() && (!s.validSubscriptionRuntime(raw) || raw.Tun.Enable != listener.GetTunConf().Enable) {
+		if !next.ActiveLocal() && (!s.validSubscriptionRuntime(cfg) || cfg.Tun.Enable != currentController.runtime.active.Tun.Enable) {
 			return errInvalidProfiles
 		}
 		if err := currentController.probes.interrupt(); err != nil {
 			return err
-		}
-		cfg, err := parseDecodedRuntime(raw)
-		if err != nil {
-			return errInvalidProfiles
 		}
 		return currentController.runtime.replace(cfg, publish)
 	})
@@ -83,7 +78,7 @@ func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 
 // Mode and TUN share the catalog revision. A delayed tab cannot overwrite
 // a newer selection, and a simple toggle does not rebuild proxy providers.
-func (s *WebProfiles) patch(p runtimePatch, match string) (string, error) {
+func (s *WebProfiles) patch(p RuntimePatch, match string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p.movesListener() {
@@ -114,14 +109,14 @@ func (s *WebProfiles) patch(p runtimePatch, match string) (string, error) {
 	return next.Revision, nil
 }
 
-func patchRuntimeYAML(source string, p runtimePatch) (string, error) {
+func patchRuntimeYAML(source string, p RuntimePatch) (string, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(source), &doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return "", errInvalidProfiles
 	}
 	root := doc.Content[0]
 	if p.Mode != nil {
-		setYAMLField(&doc, root, "mode", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: p.Mode.String()})
+		setYAMLField(&doc, root, "mode", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: *p.Mode})
 	}
 	if p.Tun != nil {
 		tun := yamlField(root, "tun")

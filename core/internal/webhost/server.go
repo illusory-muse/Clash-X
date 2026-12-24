@@ -22,7 +22,6 @@ import (
 	"clashx/core/internal/cxcore"
 	"clashx/core/internal/storage"
 
-	"github.com/metacubex/mihomo/constant"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -59,7 +58,7 @@ const defaultWebTunConfig = `tun:
     - any:53
 `
 
-// Only supply a missing TUN block. In particular, process lookup is up to Mihomo.
+// Only supply a missing TUN block.
 func ensureWebDefaults(raw []byte) []byte {
 	var document yaml.Node
 	d := yaml.NewDecoder(bytes.NewReader(raw))
@@ -157,7 +156,7 @@ func Run(args []string, files fs.FS) int {
 	flags := flag.NewFlagSet("clashx-web", flag.ContinueOnError)
 	listen := flags.String("listen", envOr("CLASHX_WEB_LISTEN", ":8080"), "Web listen address (env CLASHX_WEB_LISTEN)")
 	homeFlag := flags.String("home", envOr("CLASHX_HOME", ""), "data directory (env CLASHX_HOME)")
-	configFlag := flags.String("config", envOr("CLASHX_CONFIG", ""), "Mihomo config file (env CLASHX_CONFIG)")
+	configFlag := flags.String("config", envOr("CLASHX_CONFIG", ""), "core config file (env CLASHX_CONFIG)")
 	publicURL := flags.String("public-url", "", "optional base URL for the printed login link (env CLASHX_PUBLIC_URL)")
 	// Keep the environment value out of flag defaults printed by --help.
 	*publicURL = os.Getenv("CLASHX_PUBLIC_URL")
@@ -212,7 +211,7 @@ func Run(args []string, files fs.FS) int {
 		generatedSecret = true
 	}
 
-	// Pick a free loopback port for the internal Mihomo controller.
+	// Pick a free loopback port for the internal core controller.
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot allocate controller port: %v\n", err)
@@ -226,12 +225,11 @@ func Run(args []string, files fs.FS) int {
 	if err := cxcore.EnsureGeodata(absHome); err != nil {
 		fmt.Fprintf(os.Stderr, "WARN: seed geodata failed: %v\n", err)
 	}
-	constant.SetHomeDir(absHome)
+	cxcore.SetHome(absHome)
 	if profiles.HasRuntime() {
-		// The JSON library is not a Mihomo path configuration.
-		constant.SetConfig(filepath.Join(absHome, "config.yaml"))
+		cxcore.SetConfigPath(filepath.Join(absHome, "config.yaml"))
 	} else {
-		constant.SetConfig(configPath)
+		cxcore.SetConfigPath(configPath)
 	}
 	if err := profiles.Start(raw, coreAddr, coreSecret); err != nil {
 		fmt.Fprintf(os.Stderr, "INIT_ERROR: %v\n", err)

@@ -9,7 +9,7 @@ import (
 
 func TestWebPatchDetachesAnchoredTun(t *testing.T) {
 	// Exercise an actual false -> true change without creating a TUN device.
-	var patch runtimePatch
+	var patch RuntimePatch
 	if err := json.Unmarshal([]byte(`{"tun":{"enable":false}}`), &patch); err != nil {
 		t.Fatal(err)
 	}

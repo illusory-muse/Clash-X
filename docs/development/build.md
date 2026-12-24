@@ -9,7 +9,7 @@ flutter doctor -v
 flutter pub get --enforce-lockfile
 ```
 
-若锁文件与 Flutter 内置依赖不匹配，先核对 SDK，不要在发布构建中直接升级依赖。下列脚本使用 Bash 和 Python 3.11+。所有平台直接使用 `go.mod` 锁定的原版 Mihomo 或发行源码包中的 `vendor`。Web 在临时目录准备嵌入资源。可用 `go version -m <内核文件>` 检查模块版本。候选构建默认选 `prerelease`（Android ARM64、Windows x64、Web 和源码），只有显式选 `stable` 才打全平台包。两者的验证要求相同，见[发布流程](release.md)和 [`build.yml`](../../.github/workflows/build.yml)。
+若锁文件与 Flutter 内置依赖不匹配，先核对 SDK，不要在发布构建中直接升级依赖。下列脚本使用 Bash 和 Python 3.11+。内核为 concord（Rust，固定 rev 见 `build.yml` 的 `CONCORD_REV`），由 `scripts/build_concord.sh` 从 concord 源码构建（需 Rust 与 protoc 29.3，EasyTier 插件随包）；Go host 只剩协议层。Web 在临时目录准备嵌入资源。候选构建默认选 `prerelease`（Android ARM64、Linux、Windows x64、Web 和源码），只有显式选 `stable` 才打全平台包。两者的验证要求相同，见[发布流程](release.md)和 [`build.yml`](../../.github/workflows/build.yml)。
 
 ## Linux 桌面与回归测试
 
@@ -19,6 +19,7 @@ flutter pub get --enforce-lockfile
 sudo apt-get update
 sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev
 bash scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
+bash scripts/build_concord.sh desktop <concord-checkout> "$PWD/core/bin/concord" "$PWD/core/bin/libconcord_easytier.so"
 flutter run -d linux --no-pub
 ```
 
@@ -38,11 +39,9 @@ install -m 755 core/bin/clashx-core build/linux/x64/release/bundle/clashx-core
 
 [`test_android_runtime.sh`](../../scripts/test_android_runtime.sh) 在普通 JVM 上验证 Android 配置事务、调用超时、策略持久化和自动恢复预算。CI 使用 JDK 21 和 Kotlin 2.1.0，并在解压编译器前校验 SHA-256。设备上的授权、隧道、通知和进程回收仍需另测。
 
-`test` 运行默认和 `with_gvisor` 两组完整功能测试，并对宿主包、手动选择、控制器快照和测速执行竞态检测。关键的引擎场景分进程运行，避免上个测试的代理回收与下个测试的初始化交叠。`test-android` 在 Linux 主机测试 `cmfa` 配置、套接字保护回调、DNS 地址去重和切网时的连接保持。它不覆盖 Android 系统服务和真实 TUN。
+`test` 用 `cx_fake` 引擎替身运行 host 协议测试（事务、反代、Web profiles、mobile 源标记）；真实 concord 由 `scripts/host_smoke.py` 冒烟。`test-android` 只做 Android 包编译检查。它不覆盖 Android 系统服务和真实 TUN。
 
-`bash scripts/build_core.sh test-race` 对默认、`with_gvisor` 和 Android 主机配置执行完整竞态检测，检测到冲突时返回非零。原版 v1.19.35 在配置热重载期间可能报告认证、入站访问列表读写冲突，跨会话测试还可能报告代理回收日志与日志等级更新冲突。独立复现日志问题可在 `core/` 运行 `go test -race -tags upstream_diagnostics -run '^TestRuntimeConcurrentLogLevel$' ./internal/cxcore`。
-
-发布流程中的 `test-race-ci` 运行相同的三组测试，保留完整失败日志。[检查脚本](../../scripts/check_race_reports.py)只把上述 v1.19.35 已复现的读写函数对列为警告。出现新竞态、其他测试失败或无法识别的报告会阻止构建。升级内核后要重新核对报告。前面的 `test` 和 `test-android` 不使用该例外。
+`bash scripts/build_core.sh test-race` 对 host 全部包执行竞态检测，检测到冲突时返回非零；`test-race-ci` 相同。
 
 完整应用在 `build/linux/x64/release/bundle/`。保留 `data/` 和 `lib/`，不要只复制启动程序。
 

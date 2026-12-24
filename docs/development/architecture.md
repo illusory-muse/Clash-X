@@ -4,7 +4,7 @@
 
 > 本文描述当前代码。后续设计及尚未迁移的部分见 [0.x 目标架构](target-architecture.md)。
 
-Clash-X 用 Flutter 展示和操作配置，用 Go 接入原版 [Mihomo v1.19.35](https://github.com/MetaCubeX/mihomo/tree/v1.19.35)。构建时保持上游源码不变。桌面应用拥有一个子进程，Android 的 VPN 服务拥有隧道和独立转发进程，Web 浏览器则连接已经运行的共享服务。这三个所有权边界决定了谁可以启动、重载和停止内核。
+Clash-X 用 Flutter 展示和操作配置；本 fork 的 Go host 接入 [concord](https://github.com/concord-net/concord)（Rust，固定 fcd534e）替代上游 Mihomo，差异见 [upstream-divergence.md](../upstream-divergence.md)。下文 Mihomo 字样指上游设计。桌面应用拥有一个子进程，Android 的 VPN 服务拥有隧道和独立转发进程，Web 浏览器则连接已经运行的共享服务。这三个所有权边界决定了谁可以启动、重载和停止内核。
 
 ## 谁可以决定当前状态
 
