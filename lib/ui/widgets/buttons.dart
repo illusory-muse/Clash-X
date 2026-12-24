@@ -8,6 +8,7 @@ class SoftIconButton extends StatelessWidget {
     required this.icon,
     this.onTap,
     this.size = 28,
+    this.touchPadding = 0,
     this.iconSize = 14,
     this.bg,
     this.hoverBg,
@@ -22,6 +23,7 @@ class SoftIconButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onTap;
   final double size;
+  final double touchPadding;
   final double iconSize;
   final Color? bg;
   final Color? hoverBg;
@@ -44,17 +46,20 @@ class SoftIconButton extends StatelessWidget {
         : hover
         ? cx.text1
         : fg ?? cx.text2;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: background,
-        border: border,
-        borderRadius: BorderRadius.circular(radius),
-      ),
-      child: Center(
-        child: Icon(icon, size: iconSize, color: foreground),
+    return Padding(
+      padding: EdgeInsets.all(touchPadding),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: background,
+          border: border,
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        child: Center(
+          child: Icon(icon, size: iconSize, color: foreground),
+        ),
       ),
     );
   }
@@ -75,6 +80,7 @@ class PrimaryButton extends StatefulWidget {
     required this.onTap,
     this.icon,
     this.height = 34,
+    this.touchPadding = 0,
     this.padding = const EdgeInsets.symmetric(horizontal: 14),
     this.enabled = true,
     this.iconGap = 5,
@@ -86,6 +92,7 @@ class PrimaryButton extends StatefulWidget {
   final VoidCallback? onTap;
   final IconData? icon;
   final double height;
+  final double touchPadding;
   final EdgeInsetsGeometry padding;
   final bool enabled;
   final double iconGap;
@@ -112,47 +119,50 @@ class _PrimaryButtonState extends State<PrimaryButton> {
         onTapCancel: () => setState(() => _pressed = false),
         onTapUp: (_) => setState(() => _pressed = false),
         onTap: widget.enabled ? widget.onTap : null,
-        child: AnimatedScale(
-          scale: _pressed ? 0.96 : 1.0,
-          duration: const Duration(milliseconds: 120),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            height: widget.height,
-            padding: widget.padding,
-            decoration: BoxDecoration(
-              color: widget.enabled
-                  ? cx.accent
-                  : cx.accent.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: widget.enabled
-                  ? [
-                      BoxShadow(
-                        color: cx.accent.withValues(alpha: 0.28),
-                        blurRadius: 10,
-                        spreadRadius: -3,
-                        offset: const Offset(0, 3),
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (widget.icon != null) ...[
-                  Icon(widget.icon, size: 14, color: Colors.white),
-                  SizedBox(width: widget.iconGap),
-                ],
-                Text(
-                  widget.label,
-                  style: context.text(
-                    size: 12,
-                    weight: widget.textWeight,
-                    color: Colors.white,
-                    height: widget.textHeight,
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: widget.touchPadding),
+          child: AnimatedScale(
+            scale: _pressed ? 0.96 : 1.0,
+            duration: const Duration(milliseconds: 120),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              height: widget.height,
+              padding: widget.padding,
+              decoration: BoxDecoration(
+                color: widget.enabled
+                    ? cx.accent
+                    : cx.accent.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: widget.enabled
+                    ? [
+                        BoxShadow(
+                          color: cx.accent.withValues(alpha: 0.28),
+                          blurRadius: 10,
+                          spreadRadius: -3,
+                          offset: const Offset(0, 3),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (widget.icon != null) ...[
+                    Icon(widget.icon, size: 14, color: Colors.white),
+                    SizedBox(width: widget.iconGap),
+                  ],
+                  Text(
+                    widget.label,
+                    style: context.text(
+                      size: 12,
+                      weight: widget.textWeight,
+                      color: Colors.white,
+                      height: widget.textHeight,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -168,6 +178,7 @@ class SoftButton extends StatefulWidget {
     required this.onTap,
     this.icon,
     this.height = 34,
+    this.touchPadding = 0,
     this.bg,
     this.fg,
     this.padding = const EdgeInsets.symmetric(horizontal: 12),
@@ -182,6 +193,7 @@ class SoftButton extends StatefulWidget {
   final VoidCallback? onTap;
   final IconData? icon;
   final double height;
+  final double touchPadding;
   final Color? bg;
   final Color? fg;
   final EdgeInsetsGeometry padding;
@@ -240,38 +252,41 @@ class _SoftButtonState extends State<SoftButton>
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          height: widget.height,
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(12),
-            border: widget.border ? Border.all(color: cx.borderSoft) : null,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (widget.icon != null) ...[
-                RotationTransition(
-                  turns: widget.spinning
-                      ? _spin
-                      : const AlwaysStoppedAnimation(0),
-                  child: Icon(widget.icon, size: 14, color: fg),
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: widget.touchPadding),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            height: widget.height,
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(12),
+              border: widget.border ? Border.all(color: cx.borderSoft) : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (widget.icon != null) ...[
+                  RotationTransition(
+                    turns: widget.spinning
+                        ? _spin
+                        : const AlwaysStoppedAnimation(0),
+                    child: Icon(widget.icon, size: 14, color: fg),
+                  ),
+                  SizedBox(width: widget.iconGap),
+                ],
+                Text(
+                  widget.label,
+                  style: context.text(
+                    size: 12,
+                    weight: widget.textWeight,
+                    color: fg,
+                    height: widget.textHeight,
+                  ),
                 ),
-                SizedBox(width: widget.iconGap),
               ],
-              Text(
-                widget.label,
-                style: context.text(
-                  size: 12,
-                  weight: widget.textWeight,
-                  color: fg,
-                  height: widget.textHeight,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

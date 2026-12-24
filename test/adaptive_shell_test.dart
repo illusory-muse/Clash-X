@@ -13,9 +13,11 @@ import 'package:clashx/ui/views/profiles/profiles_view.dart';
 import 'package:clashx/ui/views/tools/per_app_view.dart';
 import 'package:clashx/ui/views/tools/tools_view.dart';
 import 'package:clashx/ui/widgets/app_logo.dart';
+import 'package:clashx/ui/widgets/buttons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'support/memory_store.dart';
 import 'support/mobile_shell.dart';
@@ -85,6 +87,38 @@ Future<void> _resize(WidgetTester tester, Size size) async {
   expect(tester.takeException(), isNull, reason: 'window $size');
 }
 
+void _expectEditorHeader(
+  WidgetTester tester,
+  String title, {
+  required bool tablet,
+}) {
+  final back = find.widgetWithText(SoftButton, '返回');
+  final button = tester.widget<SoftButton>(back);
+  final icon = find.descendant(of: back, matching: find.byType(Icon));
+  final heading = find.text(title);
+  final style = tester.widget<Text>(heading).style!;
+  expect(button.icon, LucideIcons.arrowLeft);
+  expect(button.height, 32);
+  expect(tester.widget<Icon>(icon).size, 14);
+  expect(tester.widget<Text>(find.text('返回')).style!.fontSize, 12);
+  expect(style.fontSize, 14);
+  expect(style.fontWeight, FontWeight.w600);
+  expect(tester.getRect(heading).left - tester.getRect(back).right, 10);
+  expect(tester.getCenter(heading).dy, closeTo(tester.getCenter(back).dy, 1));
+  if (tablet) {
+    expect(
+      tester.getSize(find.byTooltip('返回')).height,
+      greaterThanOrEqualTo(48),
+    );
+    expect(find.byType(WideShell), findsNothing);
+    expect(_bottom, findsNothing);
+    expect(
+      tester.getSize(find.byType(ProfileEditorView)).width,
+      tester.getSize(find.byType(AdaptiveShell)).width,
+    );
+  }
+}
+
 void main() {
   testWidgets(
     'Android uses the current logical short side without navigating',
@@ -114,11 +148,23 @@ void main() {
           tester.widget<ProfilesView>(find.byType(ProfilesView)).isMobile,
           !wide,
         );
+        expect(
+          tester.widget<Text>(find.text('示例')).style!.fontSize,
+          wide ? 14 : 15,
+        );
         expect(tester.state(find.byType(AdaptiveShell)), same(host));
         expect(c.activeTab, 'profiles');
         expect(c.activeProfileId, 'sample');
       }
       expect(changes, 0);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      await _resize(tester, const Size(600, 1024));
+      final name = find.descendant(
+        of: find.text('示例'),
+        matching: find.byType(RichText),
+      );
+      expect(tester.widget<RichText>(name).textScaler.scale(14), 21);
     },
     variant: androidVariant,
   );
@@ -369,6 +415,7 @@ void main() {
       expect(tester.getTopLeft(find.byType(WideContent)).dy, 32);
       expect(tester.getTopLeft(find.byType(ProfileEditorView)).dy, 32);
       await tester.pumpAndSettle();
+      _expectEditorHeader(tester, '编辑 · 示例', tablet: true);
       final editor = tester.state(find.byType(ProfileEditorView));
       final field = find.byType(TextField);
       const draft = 'rules: []\n# draft';
@@ -378,6 +425,8 @@ void main() {
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await _resize(tester, phone);
       expect(tester.state(find.byType(ProfileEditorView)), same(editor));
+      expect(find.text('返回'), findsNothing);
+      expect(find.byTooltip('返回'), findsOneWidget);
       expect(tester.getTopLeft(find.byType(ProfileEditorView)).dy, 32);
       expect(tester.widget<TextField>(field).controller!.selection, cursor);
       expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
@@ -391,7 +440,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.state(find.byType(ProfileEditorView)), same(editor));
       expect(c.editorSession?.text, draft);
-      await tester.binding.handlePopRoute();
+      _expectEditorHeader(tester, '编辑 · 示例', tablet: true);
+      await tester.tapAt(
+        tester.getCenter(find.byTooltip('返回')) + const Offset(0, 23),
+      );
       await tester.pumpAndSettle();
       await _resize(tester, phone);
       await tester.tap(find.text('放弃修改'));
@@ -403,6 +455,35 @@ void main() {
     },
     variant: androidVariant,
   );
+
+  for (final target in [CoreTarget.android, CoreTarget.desktop]) {
+    testWidgets(
+      '$target profile preview uses the desktop back button on wide screens',
+      (tester) async {
+        final tablet = target == CoreTarget.android;
+        final c = await _open(tester, target, const Size(1024, 720));
+        await tester.tap(_rail('profiles'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('更多操作'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('预览'));
+        await tester.pumpAndSettle();
+        expect(c.editorSession?.readOnly, isTrue);
+        _expectEditorHeader(tester, '预览 · 示例', tablet: tablet);
+        if (tablet) {
+          await tester.tapAt(
+            tester.getCenter(find.byTooltip('返回')) + const Offset(0, -23),
+          );
+        } else {
+          await tester.tap(find.text('返回'));
+        }
+        await tester.pumpAndSettle();
+        expect(c.editorSession, isNull);
+        expect(c.activeTab, 'profiles');
+      },
+      variant: target == CoreTarget.android ? androidVariant : _desktops,
+    );
+  }
 
   testWidgets(
     'desktop minimum window keeps the native frame and rail dimensions',
@@ -509,13 +590,19 @@ void main() {
   );
 
   testWidgets(
-    'Web keeps top navigation on small and large windows and respects the login gate',
+    'Web keeps a single navigation row and respects the login gate',
     (tester) async {
       final c = await _open(tester, CoreTarget.web, const Size(1080, 800));
-      for (final width in [1080.0, 600.0, 390.0]) {
+      for (final width in [1080.0, 1024.0, 600.0, 390.0]) {
         await _resize(tester, Size(width, 750));
         expect(find.byType(WebShell), findsOneWidget);
-        expect(tester.getTopLeft(find.text('控制')).dy, lessThan(100));
+        final logoY = tester.getCenter(find.byType(AppLogo)).dy;
+        for (final label in ['控制', '节点', '配置', '连接', '日志']) {
+          expect(tester.getCenter(find.text(label)).dy, closeTo(logoY, 1));
+          if (width >= 1024) {
+            expect(find.text(label).hitTestable(), findsOneWidget);
+          }
+        }
         expect(find.text('分应用'), findsNothing);
         expect(find.byType(WideShell), findsNothing);
         expect(_bottom, findsNothing);

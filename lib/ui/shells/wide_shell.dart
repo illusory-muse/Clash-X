@@ -111,8 +111,7 @@ class _Sidebar extends StatelessWidget {
           child: SoftIconButton(
             tooltip: dark ? '切换为浅色外观' : '切换为深色外观',
             icon: dark ? LucideIcons.sun : LucideIcons.moon,
-            size: tablet ? 48 : 28,
-            iconSize: tablet ? 16 : 14,
+            touchPadding: tablet ? 10 : 0,
             bg: Colors.transparent,
             onTap: c.toggleTheme,
           ),
@@ -154,7 +153,6 @@ class _RailItem extends StatelessWidget {
       size: 11,
       weight: active ? FontWeight.w600 : FontWeight.w500,
     );
-    final tablet = style == SidebarStyle.tablet;
     final windows = style == SidebarStyle.windows;
     final accent = active && !windows;
     bool highlighted(Set<WidgetState> states) =>
@@ -162,42 +160,29 @@ class _RailItem extends StatelessWidget {
         states.contains(WidgetState.hovered) ||
         states.contains(WidgetState.focused);
 
-    // Desktop buttons use the surrounding text metrics and explicit spacing.
-    // Material's compact desktop density would otherwise shrink every row.
-    final buttonStyle = tablet
-        ? TextButton.styleFrom(
-            foregroundColor: active ? cx.accent : cx.text2,
-            backgroundColor: active ? cx.accentSoft : Colors.transparent,
-            minimumSize: const Size(48, 52),
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          )
-        : ButtonStyle(
-            textStyle: WidgetStatePropertyAll(
-              DefaultTextStyle.of(context).style.merge(textStyle),
-            ),
-            visualDensity: VisualDensity.standard,
-            minimumSize: const WidgetStatePropertyAll(Size(48, 56)),
-            padding: const WidgetStatePropertyAll(
-              EdgeInsets.symmetric(vertical: 10),
-            ),
-            shape: WidgetStatePropertyAll(
-              RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(windows ? 6 : 12),
-              ),
-            ),
-            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-            backgroundColor: WidgetStateProperty.resolveWith((states) {
-              if (accent) return cx.accentSoft;
-              return highlighted(states) ? cx.glassSubtle : Colors.transparent;
-            }),
-            foregroundColor: WidgetStateProperty.resolveWith((states) {
-              if (accent) return cx.accent;
-              return highlighted(states) ? cx.text1 : cx.text2;
-            }),
-          );
+    // Use one set of metrics across platforms, independent of Material density.
+    final buttonStyle = ButtonStyle(
+      textStyle: WidgetStatePropertyAll(
+        DefaultTextStyle.of(context).style.merge(textStyle),
+      ),
+      visualDensity: VisualDensity.standard,
+      minimumSize: const WidgetStatePropertyAll(Size(48, 56)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 10)),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(windows ? 6 : 12),
+        ),
+      ),
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      backgroundColor: WidgetStateProperty.resolveWith((states) {
+        if (accent) return cx.accentSoft;
+        return highlighted(states) ? cx.glassSubtle : Colors.transparent;
+      }),
+      foregroundColor: WidgetStateProperty.resolveWith((states) {
+        if (accent) return cx.accent;
+        return highlighted(states) ? cx.text1 : cx.text2;
+      }),
+    );
     final button = TextButton(
       key: ValueKey('rail-${page.name}'),
       onPressed: onTap,
@@ -205,16 +190,7 @@ class _RailItem extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         spacing: 4,
-        children: [
-          Icon(page.icon, size: tablet ? 17 : 16),
-          Text(
-            page.label,
-            textAlign: tablet ? TextAlign.center : TextAlign.start,
-            style: tablet
-                ? textStyle.copyWith(color: active ? cx.accent : cx.text2)
-                : null,
-          ),
-        ],
+        children: [Icon(page.icon, size: 16), Text(page.label)],
       ),
     );
 

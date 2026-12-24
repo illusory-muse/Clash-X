@@ -73,10 +73,12 @@ class _VpnCard extends StatelessWidget {
       );
     } else {
       status = on ? '当前已连接' : '当前未连接';
-      indicator = StatusOrb(on: on);
+      // The whole card is one switch, including taps on the thumb.
+      indicator = MacSwitch(value: on, onChanged: null);
     }
     return Semantics(
-      button: true,
+      toggled: enabled && !unconfirmed ? on : null,
+      button: !enabled || unconfirmed,
       enabled: enabled,
       child: Tooltip(
         message: enabled ? c.powerAction : status,
@@ -113,10 +115,10 @@ class _PerAppCard extends StatelessWidget {
             detail: mode == 'all'
                 ? '全部应用'
                 : '${mode == 'whitelist' ? '白名单' : '黑名单'} · 已选 $count 个应用',
-            active: mode != 'all',
+            active: false,
             onTap: () => c.setTab('perapp'),
             trailing: Icon(
-              LucideIcons.chevronRight,
+              LucideIcons.settings,
               size: 18,
               color: context.cx.text3,
             ),

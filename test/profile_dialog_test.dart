@@ -1004,21 +1004,60 @@ void main() {
     expect(c.reloads, 0);
   });
 
-  testWidgets('cancel, outside click, Escape and back discard the draft', (
+  for (final (target, width) in [
+    (CoreTarget.android, 390.0),
+    (CoreTarget.android, 900.0),
+    (CoreTarget.desktop, 1100.0),
+    (CoreTarget.web, 1100.0),
+  ]) {
+    testWidgets('$target $width keeps add and edit drafts on backdrop taps', (
+      tester,
+    ) async {
+      final c = await _mount(tester, target, width: width);
+      final kind = target == CoreTarget.android
+          ? PointerDeviceKind.touch
+          : PointerDeviceKind.mouse;
+      for (final add in [true, false]) {
+        if (add) {
+          await tester.tap(
+            width < 600 ? find.byTooltip('添加配置') : find.text('添加'),
+          );
+          await tester.pumpAndSettle();
+        } else {
+          await _menu(tester);
+        }
+        final fields = find.byType(TextField);
+        await tester.enterText(fields.first, '未保存的名称');
+        await tester.enterText(fields.last, 'https://example.invalid/draft');
+        await tester.tapAt(const Offset(5, 5), kind: kind);
+        await tester.pumpAndSettle();
+        expect(find.byType(ProfileDialog), findsOneWidget);
+        expect(find.text('未保存的名称'), findsOneWidget);
+        expect(find.text('https://example.invalid/draft'), findsOneWidget);
+        expect(c.activeProfile.name, '示例配置');
+        expect(c.activeProfile.url, _url);
+        expect(c.reloads, 0);
+        await _tap(tester, '取消');
+        expect(find.byType(ProfileDialog), findsNothing);
+      }
+    });
+  }
+
+  testWidgets('cancel, Escape, back and close discard the draft', (
     tester,
   ) async {
     final c = await _mount(tester, CoreTarget.android, dark: true);
-    for (final action in ['取消', 'outside', 'escape', 'back', 'close']) {
+    for (final action in ['取消', 'escape', 'back', 'close']) {
       await _menu(tester);
       await tester.enterText(find.byType(TextField).first, '没有保存');
       c.file = _replacement;
       await _tap(tester, '上传');
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
       expect(find.textContaining('KB · 刚刚'), findsOneWidget);
       switch (action) {
         case '取消':
           await tester.tap(find.text('取消'));
-        case 'outside':
-          await tester.tapAt(const Offset(5, 5));
         case 'escape':
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         case 'back':
@@ -1054,6 +1093,7 @@ void main() {
         await tester.pump();
         expect(find.text('$action中...'), findsOneWidget);
         await tester.tap(find.text('$action中...'));
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.binding.handlePopRoute();
         await tester.tapAt(const Offset(5, 5));
         await tester.pumpAndSettle();
@@ -1188,6 +1228,8 @@ void main() {
     await _tap(tester, '添加');
     await _tap(tester, '本地文件');
     await _tap(tester, '点击选择本地配置文件');
+    await tester.tapAt(const Offset(5, 5), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
     expect(find.text('test.yml'), findsOneWidget);
     await _tap(tester, '导入');
     expect(find.byType(ProfileDialog), findsNothing);

@@ -93,18 +93,36 @@ class _WideHero extends _TrafficPanel {
     final exit = c.exitIpInfo;
     final ipText = c.checkingExitIp ? '检测中...' : (exit?.ip ?? '—');
     final regionText = _exitRegion(c, '点击刷新检测出口');
+    // On a tablet the refresh target extends into the surrounding space.
+    // Its extra height must not push the region or the chart down.
+    final scaler = MediaQuery.textScalerOf(context);
+    final lineHeight = math.max(22.0, scaler.scale(16) * 1.5);
+    final extra = c.isAndroid
+        ? math.max(0.0, (kMinInteractiveDimension - lineHeight) / 2)
+        : 0.0;
 
     return GlassCard(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, 16 - extra, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
-              final exitInfo = Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+              final exitInfo = Stack(
                 children: [
+                  Padding(
+                    padding: EdgeInsets.only(top: extra + lineHeight + 2),
+                    child: Text(
+                      regionText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text(
+                        size: 11,
+                        color: cx.text3,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -124,7 +142,7 @@ class _WideHero extends _TrafficPanel {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      if (!c.isAndroid) const SizedBox(width: 8),
                       _RefreshAction(
                         spinning: c.checkingExitIp,
                         onTap: c.canCheckExit ? c.checkExitIp : null,
@@ -132,13 +150,6 @@ class _WideHero extends _TrafficPanel {
                         tooltip: '重新检测出口',
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    regionText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text(size: 11, color: cx.text3, height: 1.5),
                   ),
                 ],
               );
@@ -155,7 +166,7 @@ class _WideHero extends _TrafficPanel {
                   _SpeedBlock(label: '↑ 上传', value: up.value, unit: up.unit),
                 ],
               );
-              final scale = MediaQuery.textScalerOf(context).scale(20) / 20;
+              final scale = scaler.scale(20) / 20;
               if (constraints.maxWidth <= 470 * math.max(1.0, scale)) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -167,7 +178,10 @@ class _WideHero extends _TrafficPanel {
                 spacing: 16,
                 children: [
                   Expanded(child: exitInfo),
-                  speeds,
+                  Padding(
+                    padding: EdgeInsets.only(top: extra),
+                    child: speeds,
+                  ),
                 ],
               );
             },

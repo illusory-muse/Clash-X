@@ -45,9 +45,15 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 接入原版 [Mihomo v1.19.35
 | --- | --- | --- |
 | Windows、macOS、Linux | [WideShell](../../lib/ui/shells/wide_shell.dart) 左侧栏 | [DesktopShell](../../lib/ui/shells/desktop_shell.dart) 提供标题栏、拖动、窗口按钮和侧滑编辑器。系统代理和 TUN 由桌面端控制 |
 | Android | 当前窗口短边达到 600 dp 时复用左侧栏，低于 600 dp 时显示底栏 | [MobileShell](../../lib/ui/shells/mobile_shell.dart) 处理系统返回、键盘、安全区域和全屏编辑器。两种布局都使用 Android VPN 和分应用代理 |
-| Web / Docker | 顶部导航，窄窗口分两行 | [WebShell](../../lib/ui/shells/web_shell.dart) 负责登录、重连提示和弹窗编辑器。浏览器预览其他布局时仍使用 Web 权限 |
+| Web / Docker | 单行顶部导航，桌面布局最小宽度为 1024 CSS 像素 | [WebShell](../../lib/ui/shells/web_shell.dart) 负责登录、重连提示和弹窗编辑器。浏览器预览其他布局时仍使用 Web 权限 |
 
-Android 从 [MediaQuery 的逻辑尺寸](../../lib/ui/widgets/navigation.dart) 判断可用窗口。横屏手机仍用底栏，平板分屏可自动收窄。键盘只改变内容的可用高度。页面内部根据实际宽度决定卡片列数。
+Android 的[导航](../../lib/ui/widgets/navigation.dart)和[字号](../../lib/theme/cx_theme.dart)共用窗口短边 600 dp 这个分界。横屏手机仍用底栏，平板分屏可自动收窄。只有手机布局额外放大字号，系统字体缩放在两种布局下都生效。键盘只改变内容的可用高度。页面内部根据实际宽度决定卡片列数。
+
+平板沿用桌面端的字号、侧栏按钮和配置卡片。配置预览、编辑和分应用代理共用 [SecondaryPageHeader](../../lib/ui/widgets/navigation.dart)。宽屏上的「返回」按钮显示左箭头和文字，高 32 dp。平板通过上下各 8 dp 的透明留白将点击区域扩至 48 dp。
+
+[分应用代理](../../lib/ui/views/tools/per_app_view.dart)是 Android 二级页面。[平板桌面布局](../../lib/ui/views/tools/per_app_desktop.dart)从控制页进入，在标题下方左侧切换模式，白名单和黑名单的搜索框位于右侧，应用列表按可用宽度分列。[手机布局](../../lib/ui/views/tools/per_app_mobile.dart)从工具页进入，保留单列列表。两者共用 [PerAppProxy](../../lib/state/features/per_app_proxy.dart) 的模式、选择、筛选和保存逻辑。
+
+Web 的[外层页面](../../web/index.html)让浏览器负责缩放。[同源内页](../../web/console.html)保持独立的 Flutter 画布，避免双指缩放改变绘制和点击坐标。[手势设置](../../web/viewport.js)在整页宽度可见时把纵向滑动留给 Flutter 列表，放大后允许浏览器平移。
 
 窗口变化不调用 `setTab`，也不重建 `AppController` 或触发内核命令。搜索词保存在各功能状态中。Android 编辑器位于两种导航布局之外，调整窗口时保留草稿、选区和放弃修改确认框。回归测试覆盖[窗口变化](../../test/adaptive_shell_test.dart)、[搜索](../../test/adaptive_search_test.dart)和[平板首页](../../test/tablet_control_test.dart)。
 

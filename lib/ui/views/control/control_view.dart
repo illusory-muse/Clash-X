@@ -229,7 +229,7 @@ class _ErrorBanner extends StatelessWidget {
           SoftButton(
             label: notice.action,
             icon: LucideIcons.refreshCw,
-            height: !compact && AppScope.of(context).isAndroid ? 48 : 34,
+            touchPadding: !compact && AppScope.of(context).isAndroid ? 7 : 0,
             onTap: notice.retry,
           ),
         ],

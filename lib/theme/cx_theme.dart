@@ -172,11 +172,13 @@ class _CxFonts {
   }
 }
 
-/// Mobile screens use a slightly larger body scale than the desktop canvas;
-/// sizes snap to whole logical pixels so text stays crisp across densities.
+/// Only the phone layout adds extra size on top of the requested font size.
 const double mobileFontScale = 1.1;
 
 extension CxContext on BuildContext {
+  /// The keyboard changes the available height, not the window size.
+  bool get compactWindow => MediaQuery.sizeOf(this).shortestSide < 600;
+
   CxColors get cx => Theme.of(this).extension<CxColors>() ?? CxColors.light;
 
   TextStyle text({
@@ -189,7 +191,8 @@ extension CxContext on BuildContext {
   }) {
     final theme = Theme.of(this);
     final fonts = _CxFonts.forPlatform(theme.platform);
-    final mobile = !kIsWeb && theme.platform == TargetPlatform.android;
+    final mobile =
+        !kIsWeb && theme.platform == TargetPlatform.android && compactWindow;
     final fontSize = mobile ? (size * mobileFontScale).roundToDouble() : size;
     return TextStyle(
       fontFamily: mono ? fonts.mono : fonts.sans,

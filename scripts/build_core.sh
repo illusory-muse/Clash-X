@@ -52,7 +52,7 @@ case "${1:-}" in
     OUT="${3:-$CORE_DIR/bin/clashx-web}"
     if [[ "$OUT" != /* ]]; then OUT="$PWD/$OUT"; fi
     WEB_DIR="$(cd "$WEB_DIR" && pwd)"
-    for asset in index.html flutter_bootstrap.js main.dart.js canvaskit/canvaskit.wasm assets/{LICENSE,THIRD_PARTY_NOTICES.md,NOTICES}; do
+    for asset in index.html viewport.js console.html flutter_bootstrap.js main.dart.js canvaskit/canvaskit.wasm assets/{LICENSE,THIRD_PARTY_NOTICES.md,NOTICES}; do
       [[ -s "$WEB_DIR/$asset" ]] || { printf 'Missing Web asset: %s\n' "$asset" >&2; exit 1; }
     done
     mkdir -p "$(dirname "$OUT")"

@@ -32,13 +32,16 @@ Future<T?> showGlassDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   required AppController controller,
+  bool barrierDismissible = true,
   bool avoidKeyboard = false,
   double maxWidth = 420,
 }) async {
   final navigator = Navigator.of(context, rootNavigator: true);
   final route = RawDialogRoute<T>(
-    barrierDismissible: true,
-    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierDismissible: barrierDismissible,
+    barrierLabel: barrierDismissible
+        ? MaterialLocalizations.of(context).modalBarrierDismissLabel
+        : null,
     barrierColor: Colors.transparent,
     transitionDuration: const Duration(milliseconds: 200),
     pageBuilder: (dialogContext, animation, secondaryAnimation) {

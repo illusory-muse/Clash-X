@@ -9,101 +9,96 @@ class _ProfileStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = AppScope.of(context);
-    final actionHeight = c.isAndroid && !isMobile ? 48.0 : 28.0;
     final p = c.activeProfileOrNull;
+    const actionHeight = 28.0;
+    final touchPadding = c.isAndroid && !isMobile
+        ? (kMinInteractiveDimension - actionHeight) / 2
+        : 0.0;
+    final String? subtitle;
     if (p == null) {
-      return GlassCard(
-        padding: isMobile
-            ? const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
-            : const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            Container(
+      subtitle = null;
+    } else {
+      final summary = c.profileNodeSummary(p);
+      subtitle = formatProfileSummary(
+        summary.nodes,
+        p.updatedAt,
+        loading: summary.loading,
+      );
+    }
+    final onUpdate = p != null && c.canUpdateProfile(p)
+        ? () => c.updateProfile(p.id)
+        : null;
+
+    return GlassCard(
+      padding: isMobile
+          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
+          : EdgeInsets.symmetric(horizontal: 14, vertical: 14 - touchPadding),
+      child: Row(
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: touchPadding),
+            child: Container(
               width: 32,
               height: 32,
               decoration: BoxDecoration(
-                color: cx.glassSubtle,
+                color: p == null ? cx.glassSubtle : cx.accentSoft,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(LucideIcons.filePlus2, size: 16, color: cx.text3),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                '暂无配置',
-                style: context.text(
-                  size: 12,
-                  weight: FontWeight.w600,
-                  height: 16 / 12,
-                ),
+              child: Icon(
+                p == null ? LucideIcons.filePlus2 : LucideIcons.fileCode2,
+                size: 16,
+                color: p == null ? cx.text3 : cx.accent,
               ),
             ),
-            const SizedBox(width: 12),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: touchPadding),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                spacing: 2,
+                children: [
+                  Text(
+                    p?.name ?? '暂无配置',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text(
+                      size: 12,
+                      weight: FontWeight.w600,
+                      height: 16 / 12,
+                    ),
+                  ),
+                  if (subtitle != null)
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text(
+                        size: 11,
+                        color: cx.text3,
+                        height: 1.5,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          if (p == null)
             PrimaryButton(
               label: isMobile ? '添加' : '添加配置',
               icon: isMobile ? null : LucideIcons.plus,
               height: actionHeight,
+              touchPadding: touchPadding,
               padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 14),
               iconGap: 4,
               textWeight: FontWeight.w500,
               textHeight: 16 / 12,
               onTap: () => showAddProfileModal(context, c),
-            ),
-          ],
-        ),
-      );
-    }
-    final summary = c.profileNodeSummary(p);
-    final onUpdate = c.canUpdateProfile(p) ? () => c.updateProfile(p.id) : null;
-    final subtitle = formatProfileSummary(
-      summary.nodes,
-      p.updatedAt,
-      loading: summary.loading,
-    );
-
-    return GlassCard(
-      padding: isMobile
-          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
-          : const EdgeInsets.all(14),
-      child: Row(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: cx.accentSoft,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(LucideIcons.fileCode2, size: 16, color: cx.accent),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  p.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text(
-                    size: 12,
-                    weight: FontWeight.w600,
-                    height: 16 / 12,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text(size: 11, color: cx.text3, height: 1.5),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          if (p.isSubscription && isMobile)
+            )
+          else if (p.isSubscription && isMobile)
             SoftIconButton(
               icon: LucideIcons.refreshCw,
               size: 32,
@@ -120,6 +115,7 @@ class _ProfileStrip extends StatelessWidget {
               bg: cx.glassSubtle,
               border: false,
               height: actionHeight,
+              touchPadding: touchPadding,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               iconGap: 4,
               textWeight: FontWeight.w400,

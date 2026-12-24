@@ -74,6 +74,40 @@ Future<_TabletController> _open(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('tablet keeps desktop card sizes around touch controls', (
+    tester,
+  ) async {
+    final c = await _open(tester);
+    tester.view.physicalSize = const Size(1024, 720);
+    c
+      ..profiles = [
+        Profile(
+          id: 'sample',
+          name: '示例订阅',
+          url: 'https://example.invalid/sample',
+          rawYaml: 'rules: []',
+          updatedAt: DateTime(2026),
+        ),
+      ]
+      ..activeProfileId = 'sample'
+      ..publish();
+    await tester.pumpAndSettle();
+
+    Rect card(String label) =>
+        tester.getRect(find.widgetWithText(GlassCard, label));
+    expect(card('↓ 下载').height, closeTo(146.5, 1));
+    expect(card('连接 VPN').height, closeTo(112.5, 1));
+    expect(card('示例订阅').height, closeTo(64.5, 1));
+    expect(tester.widget<Text>(find.text('连接 VPN')).style!.fontSize, 12);
+    final update = find.widgetWithText(SoftButton, '更新');
+    expect(tester.getSize(update).height, 48);
+    final face = find.descendant(
+      of: update,
+      matching: find.byType(AnimatedContainer),
+    );
+    expect(tester.getSize(face).height, 28);
+  });
+
   testWidgets('tablet controls reflow with the width left by the sidebar', (
     tester,
   ) async {
@@ -137,45 +171,58 @@ void main() {
     }
   });
 
-  testWidgets('the whole VPN card toggles once and locks during a switch', (
+  testWidgets('VPN card and switch each toggle once and lock while busy', (
     tester,
   ) async {
     final c = await _open(tester);
-    void expectVpn(bool on) {
+    final control = find.byType(MacSwitch);
+    void expectVpn(bool on, int toggles) {
+      expect(c.toggles, toggles);
       expect(c.running, isTrue);
+      expect(find.text(on ? '断开 VPN' : '连接 VPN'), findsOneWidget);
       expect(find.text(on ? '当前已连接' : '当前未连接'), findsOneWidget);
       final power = find.byIcon(LucideIcons.power);
       final cx = tester.element(power).cx;
       expect(tester.widget<Icon>(power).color, on ? Colors.white : cx.text2);
-      final orbs = tester.widgetList<StatusOrb>(find.byType(StatusOrb));
-      expect(orbs.map((orb) => orb.on), [on, on]);
+      expect(tester.widget<MacSwitch>(control).value, on);
+      final position = tester.getCenter(control);
+      expect(position.dx, greaterThan(tester.getCenter(power).dx));
+      expect(position.dy, closeTo(tester.getCenter(power).dy, 1));
+      final orb = find.byType(StatusOrb);
+      expect(tester.widget<StatusOrb>(orb).on, on);
+      expect(tester.getCenter(orb).dy, lessThan(tester.getCenter(power).dy));
     }
 
-    expectVpn(false);
+    expectVpn(false, 0);
     final corner =
         tester.getTopRight(find.byTooltip('连接 VPN')) + const Offset(-10, 10);
     await tester.tapAt(corner);
     await tester.pump();
-    expect(c.toggles, 1);
-    expect(find.text('断开 VPN'), findsOneWidget);
-    expectVpn(true);
+    expectVpn(true, 1);
+    final switchCenter = tester.getCenter(control);
+    await tester.tapAt(switchCenter);
+    await tester.pump();
+    expectVpn(false, 2);
+    await tester.tapAt(switchCenter);
+    await tester.pump();
+    expectVpn(true, 3);
 
     c
       ..busy = true
       ..publish();
     await tester.pump();
     expect(find.text('处理中…'), findsOneWidget);
+    expect(control, findsNothing);
     await tester.tapAt(corner);
-    expect(c.toggles, 1);
+    await tester.tapAt(switchCenter);
+    expect(c.toggles, 3);
     c
       ..busy = false
       ..publish();
     await tester.pump();
     await tester.tap(find.text('断开 VPN'));
     await tester.pump();
-    expect(c.toggles, 2);
-    expect(find.text('连接 VPN'), findsOneWidget);
-    expectVpn(false);
+    expectVpn(false, 4);
   });
 
   testWidgets(
@@ -189,6 +236,7 @@ void main() {
       await tester.pump();
       expect(find.text('当前未连接'), findsNothing);
       expect(find.text('状态待确认'), findsOneWidget);
+      expect(find.byType(MacSwitch), findsNothing);
       expect(find.text(c.coreError!), findsOneWidget);
       expect(find.text('重新连接并开启 VPN'), findsOneWidget);
       await tester.tap(find.text('重试'));
@@ -200,6 +248,7 @@ void main() {
         ..publish();
       await tester.pump();
       expect(find.text('重新加载'), findsOneWidget);
+      expect(find.byType(MacSwitch), findsNothing);
       await tester.tap(find.text('等待恢复'));
       expect(c.toggles, 0);
       expect(find.text('全局').hitTestable(), findsNothing);
@@ -214,17 +263,44 @@ void main() {
     final c = await _open(tester);
     await tester.tap(find.text('全局'));
     expect(c.requestedMode, 'global');
-    c
-      ..settings = AppSettings(
-        perAppProxy: true,
-        perAppSelected: ['com.example.one'],
-      )
-      ..publish();
-    await tester.pump();
-    expect(find.text('白名单 · 已选 1 个应用'), findsOneWidget);
+    final card = find.widgetWithText(GlassCard, '分应用代理');
+    final layers = find.descendant(
+      of: card,
+      matching: find.byIcon(cxIconPerApp),
+    );
+    void expectPerApp(String detail) {
+      expect(find.text(detail), findsOneWidget);
+      expect(
+        tester.widget<Icon>(layers).color,
+        tester.element(layers).cx.text2,
+      );
+    }
+
+    for (final (mode, label) in [('whitelist', '白名单'), ('blacklist', '黑名单')]) {
+      c
+        ..settings = AppSettings(
+          perAppProxy: true,
+          perAppMode: mode,
+          perAppSelected: ['com.example.one'],
+        )
+        ..publish();
+      await tester.pump();
+      expectPerApp('$label · 已选 1 个应用');
+    }
     await c.perApp.setMode('all');
     await tester.pump();
-    expect(find.text('全部应用'), findsOneWidget);
+    expectPerApp('全部应用');
+    final settings = find.descendant(
+      of: card,
+      matching: find.byIcon(LucideIcons.settings),
+    );
+    final gear = tester.getCenter(settings);
+    expect(gear.dx, greaterThan(tester.getCenter(layers).dx));
+    expect(gear.dy, closeTo(tester.getCenter(layers).dy, 1));
+    await tester.tapAt(gear);
+    expect(c.activeTab, 'perapp');
+    c.setTab('control');
+    await tester.pump();
     await tester.tap(find.text('分应用代理'));
     expect(c.activeTab, 'perapp');
     expect(c.toggles, 0);

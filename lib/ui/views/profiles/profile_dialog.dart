@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../state/app_controller.dart';
@@ -15,7 +16,19 @@ Future<void> showProfileDialog(
   controller: controller,
   maxWidth: ProfileDialog.maxWidth,
   avoidKeyboard: true,
-  builder: builder,
+  barrierDismissible: false,
+  // Flutter also disables Escape with the barrier. Keep explicit cancellation
+  // available before a field is focused and respect the form's busy PopScope.
+  builder: (dialog) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(
+        LogicalKeyboardKey.escape,
+        includeRepeats: false,
+      ): () =>
+          Navigator.maybePop(dialog),
+    },
+    child: FocusScope(autofocus: true, child: builder(dialog)),
+  ),
 );
 
 abstract class ProfileFormState<T extends StatefulWidget> extends State<T> {

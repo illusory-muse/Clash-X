@@ -9,6 +9,9 @@ import '../../../theme/cx_theme.dart';
 import '../../../utils/format.dart';
 import '../../widgets/common.dart';
 
+const _menuButtonSize = 32.0;
+const _menuTouchPadding = (kMinInteractiveDimension - _menuButtonSize) / 2;
+
 class _MenuPosition extends SingleChildLayoutDelegate {
   const _MenuPosition(this.anchor, this.offset, this.insets);
   final Rect anchor;
@@ -45,6 +48,7 @@ class _MenuPosition extends SingleChildLayoutDelegate {
 class _ProfileMenu extends StatefulWidget {
   const _ProfileMenu({
     required this.mobile,
+    required this.tablet,
     required this.onEdit,
     required this.onPreview,
     required this.onUpdate,
@@ -52,6 +56,7 @@ class _ProfileMenu extends StatefulWidget {
   });
 
   final bool mobile;
+  final bool tablet;
   final VoidCallback onEdit;
   final VoidCallback onPreview;
   final VoidCallback? onUpdate;
@@ -69,6 +74,7 @@ class _ProfileMenuState extends State<_ProfileMenu> {
   @override
   Widget build(BuildContext context) {
     final mobile = widget.mobile;
+    final touchPadding = widget.tablet ? _menuTouchPadding : 0.0;
     return OverlayPortal.overlayChildLayoutBuilder(
       controller: _portal,
       overlayChildBuilder: (context, info) {
@@ -96,7 +102,7 @@ class _ProfileMenuState extends State<_ProfileMenu> {
                   ),
                   CustomSingleChildLayout(
                     delegate: _MenuPosition(
-                      anchor,
+                      anchor.deflate(touchPadding),
                       mobile ? const Offset(4, 0) : const Offset(0, 6),
                       MediaQuery.paddingOf(context),
                     ),
@@ -110,7 +116,8 @@ class _ProfileMenuState extends State<_ProfileMenu> {
       },
       child: SoftIconButton(
         icon: LucideIcons.moreVertical,
-        size: mobile ? 48 : 32,
+        size: mobile ? kMinInteractiveDimension : _menuButtonSize,
+        touchPadding: touchPadding,
         iconSize: 16,
         radius: 8,
         bg: Colors.transparent,
@@ -135,6 +142,7 @@ class _ProfileMenuState extends State<_ProfileMenu> {
       icon: icon,
       label: label,
       mobile: mobile,
+      touch: mobile || widget.tablet,
       divider: mobile && divider,
       danger: danger,
       onTap: action == null
@@ -196,6 +204,7 @@ class _MenuRow extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.mobile,
+    required this.touch,
     required this.divider,
     required this.danger,
     required this.onTap,
@@ -203,6 +212,7 @@ class _MenuRow extends StatelessWidget {
   final IconData icon;
   final String label;
   final bool mobile;
+  final bool touch;
   final bool divider;
   final bool danger;
   final VoidCallback? onTap;
@@ -215,7 +225,9 @@ class _MenuRow extends StatelessWidget {
     return HoverRegion(
       onTap: onTap,
       builder: (context, hover) => Container(
-        constraints: mobile ? const BoxConstraints(minHeight: 48) : null,
+        constraints: touch
+            ? const BoxConstraints(minHeight: kMinInteractiveDimension)
+            : null,
         alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
           color: solid
@@ -294,6 +306,7 @@ class ProfileCard extends StatelessWidget {
   const ProfileCard({
     super.key,
     required this.mobile,
+    this.tablet = false,
     required this.profile,
     required this.active,
     required this.updating,
@@ -305,6 +318,7 @@ class ProfileCard extends StatelessWidget {
   });
 
   final bool mobile;
+  final bool tablet;
   final Profile profile;
   final bool active;
   final bool updating;
@@ -317,6 +331,9 @@ class ProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
+    // Keep the desktop card geometry by extending the hit area into the
+    // existing margins, leaving the text and icon at their original centers.
+    final extra = tablet ? _menuTouchPadding : 0.0;
     final name = Text(
       profile.name,
       maxLines: 1,
@@ -325,44 +342,48 @@ class ProfileCard extends StatelessWidget {
     );
     return GlassCard(
       radius: 13,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: EdgeInsets.fromLTRB(16, 14 - extra, 16 - extra, 14 - extra),
       active: active,
       hoverable: true,
       onTap: onSelect,
       child: Row(
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (mobile)
-                  name
-                else
-                  Tooltip(
-                    message: profile.name,
-                    excludeFromSemantics: true,
-                    child: name,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: extra),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (mobile)
+                    name
+                  else
+                    Tooltip(
+                      message: profile.name,
+                      excludeFromSemantics: true,
+                      child: name,
+                    ),
+                  const SizedBox(height: 4),
+                  Text(
+                    formatRelativeTime(profile.updatedAt),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text(size: 11, color: cx.text3),
                   ),
-                const SizedBox(height: 4),
-                Text(
-                  formatRelativeTime(profile.updatedAt),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text(size: 11, color: cx.text3),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: 12 - extra),
           if (updating)
             Padding(
-              padding: EdgeInsets.all(mobile ? 8 : 0),
+              padding: EdgeInsets.all(mobile || tablet ? _menuTouchPadding : 0),
               child: const ProfileUpdateSpinner(),
             )
           else
             _ProfileMenu(
               mobile: mobile,
+              tablet: tablet,
               onEdit: onEdit,
               onPreview: onPreview,
               onUpdate: profile.isSubscription ? onUpdate : null,

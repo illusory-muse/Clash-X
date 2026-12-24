@@ -21,7 +21,6 @@ class WebShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppScope.of(context);
     final showWorkspace = c.supportsProfiles;
-    final compact = MediaQuery.sizeOf(context).width < 720;
     late final nav = Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 4,
@@ -48,106 +47,92 @@ class WebShell extends StatelessWidget {
             alignment: Alignment.center,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1120),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: SizedBox(
-                      height: 47,
-                      child: Row(
-                        children: [
-                          const AppLogo(size: 24),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Clash-X',
-                            style: context.text(weight: FontWeight.w600),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: SizedBox(
+                  height: 47,
+                  child: Row(
+                    children: [
+                      const AppLogo(size: 24),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Clash-X',
+                        style: context.text(weight: FontWeight.w600),
+                      ),
+                      if (showWorkspace) ...[
+                        const SizedBox(width: 18),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: nav,
                           ),
-                          if (showWorkspace && !compact) ...[
-                            const SizedBox(width: 18),
-                            Expanded(
-                              child: SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: nav,
-                              ),
-                            ),
-                          ] else
-                            const Spacer(),
-                          SizedBox(
-                            width: 16,
-                            child: Center(
-                              child:
-                                  c.webReconnecting || c.webSnapshotUnavailable
-                                  ? Tooltip(
-                                      message: c.webSnapshotUnavailable
-                                          ? '运行状态未确认，已暂停更改，正在重新同步'
-                                          : '正在自动重连，当前显示上次同步的数据，暂不可提交更改',
-                                      child: Icon(
-                                        LucideIcons.wifiOff,
-                                        color: context.cx.warn,
-                                        size: 16,
-                                        semanticLabel: c.webSnapshotUnavailable
-                                            ? '运行状态未确认'
-                                            : '正在重连',
-                                      ),
-                                    )
-                                  : StatusOrb(on: showWorkspace, size: 7),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          SoftIconButton(
-                            icon: c.settings.darkMode
-                                ? LucideIcons.sun
-                                : LucideIcons.moon,
-                            size: 28,
-                            iconSize: 14,
-                            radius: 999,
-                            tooltip: c.settings.darkMode
-                                ? '切换为浅色外观'
-                                : '切换为深色外观',
-                            onTap: c.toggleTheme,
-                          ),
-                          if (showWorkspace) ...[
-                            const SizedBox(width: 8),
-                            Tooltip(
-                              message: '打开命令面板',
-                              child: MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: GestureDetector(
-                                  onTap: onOpenCommandPalette,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: context.cx.glassSubtle,
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      'Ctrl K',
-                                      style: context.text(
-                                        size: 11,
-                                        color: context.cx.text3,
-                                        mono: true,
-                                      ),
-                                    ),
+                        ),
+                      ] else
+                        const Spacer(),
+                      SizedBox(
+                        width: 16,
+                        child: Center(
+                          child: c.webReconnecting || c.webSnapshotUnavailable
+                              ? Tooltip(
+                                  message: c.webSnapshotUnavailable
+                                      ? '运行状态未确认，已暂停更改，正在重新同步'
+                                      : '正在自动重连，当前显示上次同步的数据，暂不可提交更改',
+                                  child: Icon(
+                                    LucideIcons.wifiOff,
+                                    color: context.cx.warn,
+                                    size: 16,
+                                    semanticLabel: c.webSnapshotUnavailable
+                                        ? '运行状态未确认'
+                                        : '正在重连',
+                                  ),
+                                )
+                              : StatusOrb(on: showWorkspace, size: 7),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      SoftIconButton(
+                        icon: c.settings.darkMode
+                            ? LucideIcons.sun
+                            : LucideIcons.moon,
+                        size: 28,
+                        iconSize: 14,
+                        radius: 999,
+                        tooltip: c.settings.darkMode ? '切换为浅色外观' : '切换为深色外观',
+                        onTap: c.toggleTheme,
+                      ),
+                      if (showWorkspace) ...[
+                        const SizedBox(width: 8),
+                        Tooltip(
+                          message: '打开命令面板',
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              onTap: onOpenCommandPalette,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: context.cx.glassSubtle,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  'Ctrl K',
+                                  style: context.text(
+                                    size: 11,
+                                    color: context.cx.text3,
+                                    mono: true,
                                   ),
                                 ),
                               ),
                             ),
-                          ],
-                        ],
-                      ),
-                    ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  if (showWorkspace && compact)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                      child: nav,
-                    ),
-                ],
+                ),
               ),
             ),
           ),

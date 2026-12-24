@@ -132,57 +132,33 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     );
 
     final mobile = widget.isMobile;
+    final tablet = c.isAndroid && !mobile;
+    final touchPadding = tablet ? SecondaryPageHeader.tabletPadding : 0.0;
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: mobile ? 10 : 14,
+      spacing: mobile ? 10 : 14 - touchPadding,
       children: [
-        Row(
-          spacing: mobile ? 8 : 10,
-          children: [
-            if (mobile)
-              SoftIconButton(
-                icon: LucideIcons.chevronLeft,
-                size: 32,
-                iconSize: 16,
-                radius: 999,
-                bg: cx.glassSubtle,
-                tooltip: '返回',
-                onTap: _saving ? null : _dismiss,
-              )
-            else
-              SoftButton(
-                label: '返回',
-                icon: LucideIcons.arrowLeft,
-                onTap: _saving ? null : _dismiss,
-                height: 32,
-                bg: cx.glassCard,
-              ),
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.text(
-                  size: mobile ? 16 : 14,
-                  weight: mobile ? FontWeight.w700 : FontWeight.w600,
-                  letterSpacing: mobile ? -0.2 : null,
+        SecondaryPageHeader(
+          title: title,
+          compact: mobile,
+          touchPadding: touchPadding,
+          onBack: _saving ? null : _dismiss,
+          action: _preview
+              ? null
+              : PrimaryButton(
+                  label: _saving ? '保存中...' : '保存',
+                  icon: _saving || mobile ? null : LucideIcons.check,
+                  height: SecondaryPageHeader.buttonHeight,
+                  touchPadding: touchPadding,
+                  onTap: _save,
+                  enabled: !_saving && !c.webReadOnly,
                 ),
-              ),
-            ),
-            if (!_preview)
-              PrimaryButton(
-                label: _saving ? '保存中...' : '保存',
-                icon: _saving || mobile ? null : LucideIcons.check,
-                height: 32,
-                onTap: _save,
-                enabled: !_saving && !c.webReadOnly,
-              ),
-          ],
         ),
         Expanded(child: editorCard),
       ],
     );
-    if (!mobile) {
+    // Android keeps one editor and one system Back handler across resizes.
+    if (!c.isAndroid && !mobile) {
       // Own focus without focusing the text field, so Escape still reaches
       // the editor after cancelling a dialog or leaving the field.
       return PopScope<Object?>(
@@ -209,15 +185,18 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
         ),
       );
     }
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     return AnimatedPadding(
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
-      padding: EdgeInsets.fromLTRB(
-        16,
-        4,
-        16,
-        16 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
+      padding: mobile
+          ? EdgeInsets.fromLTRB(16, 4, 16, 16 + keyboard)
+          : EdgeInsets.fromLTRB(
+              20,
+              20 - touchPadding,
+              20,
+              20 + keyboard + MediaQuery.paddingOf(context).bottom,
+            ),
       child: content,
     );
   }

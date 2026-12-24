@@ -64,7 +64,7 @@ class _AdaptiveGridScrollState extends State<AdaptiveGridScroll> {
         widget.rows == 0) {
       return;
     }
-    // Both callers are under LayoutBuilder: correct before the viewport lays
+    // Callers are under LayoutBuilder: correct before the viewport lays
     // out the new rows, so it never paints the previous pixel offset.
     final position = _controller.position;
     if (position.isScrollingNotifier.value) _record(position, oldWidget);

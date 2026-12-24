@@ -34,8 +34,8 @@ class ProfilesView extends StatelessWidget {
     final active = id == c.activeProfileId;
     return ProfileCard(
       key: isMobile ? ValueKey(id) : null,
-      // The grid changes with available width. Android menus remain touch-sized.
-      mobile: isMobile || c.isAndroid,
+      mobile: isMobile,
+      tablet: !isMobile && c.isAndroid,
       profile: profile,
       active: active,
       updating: c.updatingProfiles.contains(id),
@@ -54,8 +54,13 @@ class ProfilesView extends StatelessWidget {
   ) {
     const padding = EdgeInsets.fromLTRB(20, 20, 20, 24);
     const gap = 14.0;
-    final headerHeight = c.isAndroid ? 48.0 : 34.0;
+    const headerHeight = 34.0;
     const headerGap = 16.0;
+    // Borrow the extra hit area from the surrounding space so the grid and
+    // its scroll anchor start at the same height on every wide layout.
+    final touchPadding = c.isAndroid
+        ? (kMinInteractiveDimension - headerHeight) / 2
+        : 0.0;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth - padding.horizontal;
@@ -72,7 +77,7 @@ class ProfilesView extends StatelessWidget {
           insets: padding.copyWith(top: padding.top + headerHeight + headerGap),
           builder: (controller) => SingleChildScrollView(
             controller: controller,
-            padding: padding,
+            padding: padding.copyWith(top: padding.top - touchPadding),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -87,6 +92,7 @@ class ProfilesView extends StatelessWidget {
                     ),
                     SoftButton(
                       height: headerHeight,
+                      touchPadding: touchPadding,
                       label: '更新',
                       icon: LucideIcons.refreshCw,
                       spinning: c.updatingProfiles.isNotEmpty,
@@ -95,13 +101,14 @@ class ProfilesView extends StatelessWidget {
                     const SizedBox(width: 8),
                     PrimaryButton(
                       height: headerHeight,
+                      touchPadding: touchPadding,
                       label: '添加',
                       icon: LucideIcons.plus,
                       onTap: () => showAddProfileModal(context, c),
                     ),
                   ],
                 ),
-                const SizedBox(height: headerGap),
+                SizedBox(height: headerGap - touchPadding),
                 if (c.profiles.isEmpty)
                   _ProfilesEmptyCard(isMobile: false, controller: c)
                 else
@@ -174,11 +181,13 @@ class _ProfilesEmptyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
+    const buttonHeight = 36.0;
+    final touchPadding = !isMobile && controller.isAndroid
+        ? (kMinInteractiveDimension - buttonHeight) / 2
+        : 0.0;
+    final vertical = isMobile ? 48.0 : 56.0;
     return GlassCard(
-      padding: EdgeInsets.symmetric(
-        horizontal: 24,
-        vertical: isMobile ? 48 : 56,
-      ),
+      padding: EdgeInsets.fromLTRB(24, vertical, 24, vertical - touchPadding),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -202,11 +211,12 @@ class _ProfilesEmptyCard extends StatelessWidget {
             textAlign: TextAlign.center,
             style: context.text(size: 12, color: cx.text3, height: 1.4),
           ),
-          const SizedBox(height: 14),
+          SizedBox(height: 14 - touchPadding),
           PrimaryButton(
             label: '添加配置',
             icon: LucideIcons.plus,
-            height: 36,
+            height: buttonHeight,
+            touchPadding: touchPadding,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             onTap: () => showAddProfileModal(context, controller),
           ),

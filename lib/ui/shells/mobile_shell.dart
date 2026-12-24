@@ -69,7 +69,7 @@ class MobileShell extends StatelessWidget {
                     controller: c,
                     profile: profile,
                     session: editor,
-                    isMobile: true,
+                    isMobile: compact,
                   )
                 : compact
                 ? _buildCompactContent(context, c, page)
