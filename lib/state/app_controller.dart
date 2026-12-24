@@ -161,7 +161,13 @@ class AppController extends ChangeNotifier {
   String _activeTab = 'control';
   String get activeTab => _activeTab;
   set activeTab(String tab) {
-    if (_activeTab == 'perapp' && tab != 'perapp') perApp.discard();
+    if (tab == _activeTab) return;
+    if (_activeTab == 'perapp') {
+      _retireSearchInput();
+      perApp.discard();
+    } else if (isAndroid || _searchExpanded) {
+      clearSearch();
+    }
     _activeTab = tab;
     if (isWeb && _webTabs.contains(tab)) PlatformAdapter.browserTab = tab;
   }
@@ -215,7 +221,7 @@ class AppController extends ChangeNotifier {
 
   void toggleMobileSearch() {
     if (mobileSearchOpen) {
-      _closeMobileSearch();
+      clearSearch();
     } else {
       if (_activeSearch == null || activeTab == 'perapp') {
         throw StateError('No search toggle on $activeTab');
@@ -225,14 +231,14 @@ class AppController extends ChangeNotifier {
     _publish();
   }
 
-  void _closeMobileSearch() {
-    if (isAndroid || _searchExpanded) clearSearch();
-  }
-
-  void clearSearch() {
+  void _retireSearchInput() {
     // Retire callbacks even if a wide field has not received any text yet.
     _searchEpoch++;
     _searchExpanded = false;
+  }
+
+  void clearSearch() {
+    _retireSearchInput();
     _activeSearch?.update('');
   }
 
@@ -566,11 +572,10 @@ class AppController extends ChangeNotifier {
     _webSnapshot = null;
     lanIp = '—';
     _unifiedDelay = false;
-    _closeMobileSearch();
+    _retireSearchInput();
     if (profiles.isNotEmpty) _profiles.disconnect(clear: true);
-    _resetRuntimeState();
-    _proxyStore.activeGroup = '';
     _proxyStore.search = '';
+    _resetRuntimeState();
     connections.reset();
     connections.setSearch('');
     logs.clear();
@@ -925,7 +930,6 @@ class AppController extends ChangeNotifier {
 
   void _showEditor(ProfileEditSession session) {
     if (!supportsProfiles || !_editor.open(session)) return;
-    _closeMobileSearch();
     activeTab = 'profiles';
     _publish();
   }
@@ -942,7 +946,6 @@ class AppController extends ChangeNotifier {
 
   void setTab(String tab) {
     if (activeTab == tab || hasProtectedDraft) return;
-    _closeMobileSearch();
     activeTab = tab;
     if (isWeb && tab == 'profiles') unawaited(_web.sync());
     if (tab != 'profiles') _editor.reset();

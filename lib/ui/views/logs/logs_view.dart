@@ -14,8 +14,6 @@ import '../../widgets/feed_toolbar.dart';
 import 'log_rows.dart';
 
 class LogsView extends StatelessWidget {
-  static const _mobilePadding = EdgeInsets.fromLTRB(16, 4, 16, 8);
-
   const LogsView({super.key, required this.isMobile, this.onCloseMobileSearch});
 
   final bool isMobile;
@@ -40,7 +38,7 @@ class LogsView extends StatelessWidget {
         return entries.isEmpty
             ? Center(
                 child: Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Text(
                     logs.query.isEmpty
                         ? '暂无日志输出'
@@ -64,43 +62,24 @@ class LogsView extends StatelessWidget {
               );
       },
     );
-    return Padding(
-      padding: isMobile ? _mobilePadding : const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: isMobile ? 12 : 14,
-        children: [
-          ListenableBuilder(
-            listenable: logs.criteria,
-            builder: (context, _) => FeedToolbar(
-              isMobile: isMobile,
-              filters: _filters,
-              filter: logs.filter,
-              onFilter: logs.setFilter,
-              search: logs.search,
-              hint: isMobile ? '搜索日志关键字或域名' : '搜索日志',
-              onSearch: c.searchInput(logs.setSearch, mobile: isMobile),
-              onClear: logs.clear,
-              onCloseMobileSearch: onCloseMobileSearch,
-            ),
-          ),
-          Expanded(
-            child: isMobile
-                ? GlassCard.list(child: body)
-                : Container(
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: cx.codeBg,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.08),
-                      ),
-                    ),
-                    child: body,
-                  ),
-          ),
-        ],
+    return FeedLayout(
+      isMobile: isMobile,
+      code: true,
+      toolbar: ListenableBuilder(
+        listenable: logs.criteria,
+        builder: (context, _) => FeedToolbar(
+          isMobile: isMobile,
+          filters: _filters,
+          filter: logs.filter,
+          onFilter: logs.setFilter,
+          search: logs.search,
+          hint: isMobile ? '搜索日志关键字或域名' : '搜索日志',
+          onSearch: c.searchInput(logs.setSearch, mobile: isMobile),
+          onClear: logs.clear,
+          onCloseMobileSearch: onCloseMobileSearch,
+        ),
       ),
+      child: body,
     );
   }
 }
@@ -196,14 +175,7 @@ class _LogListState extends State<_LogList> {
           controller: _scroll,
           reverse: true,
           shrinkWrap: true,
-          padding: mobile
-              ? EdgeInsets.only(
-                  bottom: mobileKeyboardInset(
-                    context,
-                    pageMargin: LogsView._mobilePadding.bottom,
-                  ),
-                )
-              : const EdgeInsets.all(16),
+          padding: mobile ? EdgeInsets.zero : const EdgeInsets.all(16),
           cacheExtent: 120,
           itemCount: last + 1,
           findChildIndexCallback: (key) {

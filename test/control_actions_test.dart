@@ -49,7 +49,7 @@ Future<_Controller> _openPalette(
       theme: buildCxTheme(dark: false),
       home: AppScope(
         controller: c,
-        child: Material(child: ControlView(controller: c, isMobile: false)),
+        child: const Material(child: ControlView(isMobile: false)),
       ),
     ),
   );

@@ -117,8 +117,8 @@ class MobileListInsets extends InheritedWidget {
 double mobileKeyboardInset(BuildContext context, {double pageMargin = 0}) {
   final reserved = context
       .dependOnInheritedWidgetOfExactType<MobileListInsets>();
+  if (reserved == null) return 0;
   final overlap =
-      MediaQuery.viewInsetsOf(context).bottom -
-      (reserved == null ? 0 : reserved.bottom + pageMargin);
+      MediaQuery.viewInsetsOf(context).bottom - reserved.bottom - pageMargin;
   return overlap > 0 ? overlap : 0;
 }

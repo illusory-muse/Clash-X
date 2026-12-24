@@ -9,8 +9,6 @@ import '../../widgets/common.dart';
 import '../../widgets/feed_toolbar.dart';
 
 class ConnectionsView extends StatelessWidget {
-  static const _mobilePadding = EdgeInsets.fromLTRB(16, 4, 16, 8);
-
   const ConnectionsView({
     super.key,
     required this.isMobile,
@@ -35,68 +33,46 @@ class ConnectionsView extends StatelessWidget {
       listenable: feed,
       builder: (context, _) {
         final list = feed.visible;
-        return Padding(
-          padding: isMobile
-              ? _mobilePadding
-              : const EdgeInsets.fromLTRB(20, 20, 20, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: isMobile ? 12 : 14,
-            children: [
-              FeedToolbar(
-                isMobile: isMobile,
-                filters: _filters(feed.count.value),
-                filter: feed.filter,
-                onFilter: feed.setFilter,
-                search: feed.search,
-                hint: isMobile ? '筛选域名或节点' : '搜索域名或节点',
-                onSearch: c.searchInput(feed.setSearch, mobile: isMobile),
-                onClear: c.webReadOnly ? null : c.clearConnections,
-                onCloseMobileSearch: onCloseMobileSearch,
-              ),
-              Expanded(
-                child: GlassCard.list(
-                  child: list.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Text(
-                              c.hasRuntimeSnapshot ? '暂无活跃连接' : '内核未运行',
-                              style: context.text(size: 12, color: cx.text3),
-                            ),
-                          ),
-                        )
-                      : ListView.separated(
-                          padding: EdgeInsets.only(
-                            bottom: isMobile
-                                ? mobileKeyboardInset(
-                                    context,
-                                    pageMargin: _mobilePadding.bottom,
-                                  )
-                                : 0,
-                          ),
-                          itemCount: list.length,
-                          separatorBuilder: (_, __) => Divider(
-                            height: 1,
-                            thickness: 1,
-                            color: cx.borderSoft,
-                          ),
-                          itemBuilder: (context, index) {
-                            final item = list[index];
-                            return _ConnectionRow(
-                              key: ValueKey(item.id),
-                              item: item,
-                              mobile: isMobile,
-                              onClose: c.webReadOnly
-                                  ? null
-                                  : () => c.closeConnection(item),
-                            );
-                          },
-                        ),
-                ),
-              ),
-            ],
+        return FeedLayout(
+          isMobile: isMobile,
+          toolbar: FeedToolbar(
+            isMobile: isMobile,
+            filters: _filters(feed.count.value),
+            filter: feed.filter,
+            onFilter: feed.setFilter,
+            search: feed.search,
+            hint: isMobile ? '筛选域名或节点' : '搜索域名或节点',
+            onSearch: c.searchInput(feed.setSearch, mobile: isMobile),
+            onClear: c.webReadOnly ? null : c.clearConnections,
+            onCloseMobileSearch: onCloseMobileSearch,
           ),
+          child: list.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 32),
+                    child: Text(
+                      c.hasRuntimeSnapshot ? '暂无活跃连接' : '内核未运行',
+                      style: context.text(size: 12, color: cx.text3),
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: EdgeInsets.zero,
+                  itemCount: list.length,
+                  separatorBuilder: (_, __) =>
+                      Divider(height: 1, thickness: 1, color: cx.borderSoft),
+                  itemBuilder: (context, index) {
+                    final item = list[index];
+                    return _ConnectionRow(
+                      key: ValueKey(item.id),
+                      item: item,
+                      mobile: isMobile,
+                      onClose: c.webReadOnly
+                          ? null
+                          : () => c.closeConnection(item),
+                    );
+                  },
+                ),
         );
       },
     );

@@ -1,73 +1,31 @@
 part of 'control_view.dart';
 
-class _RefreshAction extends StatefulWidget {
-  const _RefreshAction({
-    required this.spinning,
-    required this.onTap,
-    this.size = 14,
-    this.tooltip,
-  });
-
-  final bool spinning;
-  final VoidCallback? onTap;
-  final double size;
-  final String? tooltip;
-
-  @override
-  State<_RefreshAction> createState() => _RefreshActionState();
-}
-
-class _RefreshActionState extends State<_RefreshAction>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ac = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.spinning) _ac.repeat();
-  }
-
-  @override
-  void didUpdateWidget(covariant _RefreshAction oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.spinning && !_ac.isAnimating) {
-      _ac.repeat();
-    } else if (!widget.spinning && _ac.isAnimating) {
-      _ac.stop();
-      _ac.value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _ac.dispose();
-    super.dispose();
-  }
+class _RefreshAction extends StatelessWidget {
+  const _RefreshAction();
 
   @override
   Widget build(BuildContext context) {
+    final c = AppScope.of(context);
     final cx = context.cx;
     return HoverRegion(
-      onTap: widget.onTap,
-      builder: (context, hover) {
-        final icon = RotationTransition(
-          turns: _ac,
-          child: Icon(
-            LucideIcons.refreshCw,
-            size: widget.size,
-            color: hover ? cx.text1 : cx.text3,
+      onTap: c.canCheckExit ? c.checkExitIp : null,
+      builder: (context, hover) => Tooltip(
+        message: '重新检测出口',
+        child: SizedBox.square(
+          dimension: c.isAndroid ? kMinInteractiveDimension : 22,
+          child: Center(
+            child: SpinningIcon(
+              spinning: c.checkingExitIp,
+              period: const Duration(milliseconds: 900),
+              child: Icon(
+                LucideIcons.refreshCw,
+                size: 14,
+                color: hover ? cx.text1 : cx.text3,
+              ),
+            ),
           ),
-        );
-        final padded = SizedBox.square(
-          dimension: AppScope.of(context).isAndroid ? 48 : widget.size + 8,
-          child: Center(child: icon),
-        );
-        if (widget.tooltip == null) return padded;
-        return Tooltip(message: widget.tooltip!, child: padded);
-      },
+        ),
+      ),
     );
   }
 }
@@ -143,12 +101,7 @@ class _WideHero extends _TrafficPanel {
                         ),
                       ),
                       if (!c.isAndroid) const SizedBox(width: 8),
-                      _RefreshAction(
-                        spinning: c.checkingExitIp,
-                        onTap: c.canCheckExit ? c.checkExitIp : null,
-                        size: 14,
-                        tooltip: '重新检测出口',
-                      ),
+                      const _RefreshAction(),
                     ],
                   ),
                 ],

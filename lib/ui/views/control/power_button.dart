@@ -1,9 +1,7 @@
 part of 'control_view.dart';
 
 class _VpnFab extends StatefulWidget {
-  const _VpnFab({required this.controller});
-
-  final AppController controller;
+  const _VpnFab();
 
   @override
   State<_VpnFab> createState() => _VpnFabState();
@@ -17,7 +15,7 @@ class _VpnFabState extends State<_VpnFab> {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final c = widget.controller;
+    final c = AppScope.of(context);
     final on = c.proxyMasterOn;
     final busy = c.masterBusy;
     final highlight = !on;

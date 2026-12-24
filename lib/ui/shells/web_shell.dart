@@ -167,19 +167,22 @@ class WebShell extends StatelessWidget {
     );
     final profile = c.editingProfile;
     final editor = c.editorSession;
-    if (profile == null || editor == null) return page;
+    final editing = profile != null && editor != null;
     return Stack(
       fit: StackFit.expand,
       children: [
-        page,
-        Positioned.fill(
-          child: WebProfileEditorModal(
+        // Keep the grid mounted so opening a modal preserves its scroll position.
+        IgnorePointer(
+          ignoring: editing,
+          child: ExcludeFocus(excluding: editing, child: page),
+        ),
+        if (editing)
+          WebProfileEditorModal(
             key: ValueKey(editor),
             controller: c,
             profile: profile,
             session: editor,
           ),
-        ),
       ],
     );
   }

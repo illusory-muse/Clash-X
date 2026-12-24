@@ -177,7 +177,7 @@ class _PrimaryButtonState extends State<PrimaryButton> {
   }
 }
 
-class SoftButton extends StatefulWidget {
+class SoftButton extends StatelessWidget {
   const SoftButton({
     super.key,
     required this.label,
@@ -210,94 +210,99 @@ class SoftButton extends StatefulWidget {
   final bool spinning;
 
   @override
-  State<SoftButton> createState() => _SoftButtonState();
+  Widget build(BuildContext context) => HoverRegion(
+    onTap: onTap,
+    builder: (context, hover) {
+      final cx = context.cx;
+      final foreground = fg ?? (hover ? cx.text1 : cx.text2);
+      return Padding(
+        padding: EdgeInsets.symmetric(vertical: touchPadding),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          height: height,
+          padding: padding,
+          decoration: BoxDecoration(
+            color: bg ?? cx.glassCard,
+            borderRadius: BorderRadius.circular(12),
+            border: border ? Border.all(color: cx.borderSoft) : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon case final symbol?) ...[
+                SpinningIcon(
+                  spinning: spinning,
+                  child: Icon(symbol, size: 14, color: foreground),
+                ),
+                SizedBox(width: iconGap),
+              ],
+              Text(
+                label,
+                style: context.text(
+                  size: 12,
+                  weight: textWeight,
+                  color: foreground,
+                  height: textHeight,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
-class _SoftButtonState extends State<SoftButton>
+class SpinningIcon extends StatefulWidget {
+  const SpinningIcon({
+    super.key,
+    required this.spinning,
+    required this.child,
+    this.period = const Duration(seconds: 1),
+  });
+
+  final bool spinning;
+  final Icon child;
+  final Duration period;
+
+  @override
+  State<SpinningIcon> createState() => _SpinningIconState();
+}
+
+class _SpinningIconState extends State<SpinningIcon>
     with SingleTickerProviderStateMixin {
-  bool _hover = false;
-  late final AnimationController _spin;
+  late final _turns = AnimationController(vsync: this);
 
   @override
   void initState() {
     super.initState();
-    _spin = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 1),
-    );
-    if (widget.spinning) _spin.repeat();
+    if (widget.spinning) _turns.repeat(period: widget.period);
   }
 
   @override
-  void didUpdateWidget(covariant SoftButton oldWidget) {
+  void didUpdateWidget(SpinningIcon oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.spinning == oldWidget.spinning) return;
+    if (widget.spinning == oldWidget.spinning &&
+        widget.period == oldWidget.period) {
+      return;
+    }
     if (widget.spinning) {
-      _spin.repeat();
+      _turns.repeat(period: widget.period);
     } else {
-      _spin.stop();
-      _spin.value = 0;
+      _turns.reset();
     }
   }
 
   @override
   void dispose() {
-    _spin.dispose();
+    _turns.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    final bg = widget.bg ?? cx.glassCard;
-    final fg = widget.fg ?? (_hover ? cx.text1 : cx.text2);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: widget.touchPadding),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            height: widget.height,
-            padding: widget.padding,
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(12),
-              border: widget.border ? Border.all(color: cx.borderSoft) : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (widget.icon != null) ...[
-                  RotationTransition(
-                    turns: widget.spinning
-                        ? _spin
-                        : const AlwaysStoppedAnimation(0),
-                    child: Icon(widget.icon, size: 14, color: fg),
-                  ),
-                  SizedBox(width: widget.iconGap),
-                ],
-                Text(
-                  widget.label,
-                  style: context.text(
-                    size: 12,
-                    weight: widget.textWeight,
-                    color: fg,
-                    height: widget.textHeight,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      RotationTransition(turns: _turns, child: widget.child);
 }
 
 /// Handles hover and opaque tap targets without owning the control’s styling.

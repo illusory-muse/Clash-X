@@ -30,6 +30,28 @@ class MobileShell extends StatelessWidget {
     final parent = compact ? page.mobileTab : page.wideTab;
     final subpage = parent != page;
     final widePage = !compact && !editing;
+    final Widget content;
+    if (editing) {
+      content = ProfileEditorView(
+        controller: c,
+        profile: profile,
+        session: editor,
+        isMobile: compact,
+      );
+    } else if (compact) {
+      content = _buildCompactContent(context, c, page);
+    } else {
+      content = MobileListInsets(
+        bottom: MediaQuery.viewPaddingOf(context).bottom,
+        child: const WideShell(
+          sidebar: SidebarStyle.tablet,
+          leading: Padding(
+            padding: EdgeInsets.only(top: 14, bottom: 16),
+            child: AppLogo(size: 28),
+          ),
+        ),
+      );
+    }
 
     final shell = ListenableBuilder(
       // A search can change back handling without rebuilding the whole UI.
@@ -55,33 +77,14 @@ class MobileShell extends StatelessWidget {
       },
       child: Scaffold(
         backgroundColor: widePage ? Colors.transparent : cx.glassContent,
-        // On compact pages the bottom bar stays anchored. The editor also
-        // handles its own keyboard inset. Wide pages use the resized viewport.
-        resizeToAvoidBottomInset: widePage,
+        // Feeds handle the keyboard inside their results, keeping both
+        // the toolbar and navigation fixed. The editor has its own insets.
+        resizeToAvoidBottomInset: widePage && !page.isFeed,
         body: CxPageSwitcher(
           pageKey: editor ?? 'shell',
           order: editing ? 100 : 0,
           // Keep each page's insets during the slide to and from the editor.
-          child: SafeArea(
-            top: !widePage,
-            bottom: false,
-            child: editing
-                ? ProfileEditorView(
-                    controller: c,
-                    profile: profile,
-                    session: editor,
-                    isMobile: compact,
-                  )
-                : compact
-                ? _buildCompactContent(context, c, page)
-                : const WideShell(
-                    sidebar: SidebarStyle.tablet,
-                    leading: Padding(
-                      padding: EdgeInsets.only(top: 14, bottom: 16),
-                      child: AppLogo(size: 28),
-                    ),
-                  ),
-          ),
+          child: SafeArea(top: !widePage, bottom: false, child: content),
         ),
       ),
     );
@@ -106,11 +109,12 @@ class MobileShell extends StatelessWidget {
     AppController c,
     ShellPage page,
   ) {
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0.5;
+    // In landscape, switch to the single-row feed toolbar when opening
+    // search. Waiting for the keyboard would move the field mid-input.
     final compactSearch =
-        keyboardOpen &&
         c.mobileSearchOpen &&
-        MediaQuery.orientationOf(context) == Orientation.landscape;
+        MediaQuery.orientationOf(context) == Orientation.landscape &&
+        (page.isFeed || MediaQuery.viewInsetsOf(context).bottom > 0.5);
     final header = compactSearch
         ? const SizedBox.shrink()
         : _buildHeader(context, c, page);
@@ -184,7 +188,7 @@ class MobileShell extends StatelessWidget {
             button(
               LucideIcons.chevronLeft,
               '返回',
-              () => c.setTab(page.mobileTab.name),
+              () => Navigator.maybePop(context),
             ),
             const SizedBox(width: 8),
           ],

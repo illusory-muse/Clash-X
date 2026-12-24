@@ -47,7 +47,9 @@ Clash-X 用 Flutter 展示和操作配置，用 Go 接入原版 [Mihomo v1.19.35
 | Android | 当前窗口短边达到 600 dp 时复用左侧栏，低于 600 dp 时显示底栏 | [MobileShell](../../lib/ui/shells/mobile_shell.dart) 处理系统返回、键盘、安全区域和全屏编辑器。两种布局都使用 Android VPN 和分应用代理 |
 | Web / Docker | 单行顶部导航，桌面布局最小宽度为 1024 CSS 像素 | [WebShell](../../lib/ui/shells/web_shell.dart) 负责登录、重连提示和弹窗编辑器。浏览器预览其他布局时仍使用 Web 权限 |
 
-Android 的[导航](../../lib/ui/widgets/navigation.dart)和[字号](../../lib/theme/cx_theme.dart)共用窗口短边 600 dp 这个分界。横屏手机仍用底栏，平板分屏可自动收窄。只有手机布局额外放大字号，系统字体缩放在两种布局下都生效。键盘只改变内容的可用高度。页面内部根据实际宽度决定卡片列数。
+Android 的[导航](../../lib/ui/widgets/navigation.dart)和[字号](../../lib/theme/cx_theme.dart)共用窗口短边 600 dp 这个分界。横屏手机仍用底栏，平板分屏可自动收窄。只有手机布局额外放大字号，系统字体缩放在两种布局下都生效。页面内部根据实际宽度决定卡片列数。
+
+「活跃连接」和「内核日志」共用 [FeedLayout](../../lib/ui/widgets/feed_toolbar.dart)。Android 横屏手机在打开搜索时就使用单行工具栏。键盘弹出和收起时，搜索框、筛选项和导航保持原位，只有结果区根据键盘实际遮挡的高度调整。[键盘回归测试](../../test/mobile_layout_test.dart)覆盖手机横竖屏和平板。
 
 平板沿用桌面端的字号、侧栏按钮和配置卡片。配置预览、编辑和分应用代理共用 [SecondaryPageHeader](../../lib/ui/widgets/navigation.dart)。宽屏上的「返回」按钮显示左箭头和文字，高 32 dp。平板通过上下各 8 dp 的透明留白将点击区域扩至 48 dp。
 

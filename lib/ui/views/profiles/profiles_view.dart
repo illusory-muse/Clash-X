@@ -8,6 +8,7 @@ import '../../../theme/cx_theme.dart';
 import '../../widgets/action_fab.dart';
 import '../../widgets/adaptive_grid_scroll.dart';
 import '../../widgets/common.dart';
+import '../../widgets/profile_empty_state.dart';
 import '../../app_scope.dart';
 
 import 'add_profile_modal.dart';
@@ -110,7 +111,11 @@ class ProfilesView extends StatelessWidget {
                 ),
                 SizedBox(height: headerGap - touchPadding),
                 if (c.profiles.isEmpty)
-                  _ProfilesEmptyCard(isMobile: false, controller: c)
+                  ProfileEmptyState.profiles(
+                    isMobile: false,
+                    tablet: c.isAndroid,
+                    onAdd: () => showAddProfileModal(context, c),
+                  )
                 else
                   Wrap(
                     spacing: gap,
@@ -141,14 +146,9 @@ class ProfilesView extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         if (c.profiles.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Center(
-              child: SizedBox(
-                width: double.infinity,
-                child: _ProfilesEmptyCard(isMobile: true, controller: c),
-              ),
-            ),
+          ProfileEmptyState.profiles(
+            isMobile: true,
+            onAdd: () => showAddProfileModal(context, c),
           )
         else
           ListView.separated(
@@ -168,60 +168,6 @@ class ProfilesView extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _ProfilesEmptyCard extends StatelessWidget {
-  const _ProfilesEmptyCard({required this.isMobile, required this.controller});
-
-  final bool isMobile;
-  final AppController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    const buttonHeight = 36.0;
-    final touchPadding = !isMobile && controller.isAndroid
-        ? (kMinInteractiveDimension - buttonHeight) / 2
-        : 0.0;
-    final vertical = isMobile ? 48.0 : 56.0;
-    return GlassCard(
-      padding: EdgeInsets.fromLTRB(24, vertical, 24, vertical - touchPadding),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: cx.glassSubtle,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Icon(LucideIcons.folderOpen, size: 24, color: cx.text3),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '还没有配置文件',
-            style: context.text(size: 14, weight: FontWeight.w600),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            isMobile ? '导入订阅链接或本地文件即可开始使用' : '导入订阅链接或本地配置文件即可开始使用',
-            textAlign: TextAlign.center,
-            style: context.text(size: 12, color: cx.text3, height: 1.4),
-          ),
-          SizedBox(height: 14 - touchPadding),
-          PrimaryButton(
-            label: '添加配置',
-            icon: LucideIcons.plus,
-            height: buttonHeight,
-            touchPadding: touchPadding,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            onTap: () => showAddProfileModal(context, controller),
-          ),
-        ],
-      ),
     );
   }
 }

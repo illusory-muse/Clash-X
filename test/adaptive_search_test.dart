@@ -10,6 +10,13 @@ import 'support/mobile_shell.dart';
 const _tablet = Size(1080, 800);
 const _phone = Size(390, 800);
 
+Profile _profile() => Profile(
+  id: 'p',
+  name: 'Test',
+  rawYaml: 'rules: []',
+  updatedAt: DateTime(2026),
+);
+
 Future<void> _open(WidgetTester tester, AppController c) async {
   addTearDown(tester.view.reset);
   tester.view
@@ -27,14 +34,7 @@ void main() {
       final c =
           AppController(target: CoreTarget.android, storage: MemoryStore())
             ..activeTab = tab
-            ..profiles = [
-              Profile(
-                id: 'p',
-                name: 'Test',
-                rawYaml: 'rules: []',
-                updatedAt: DateTime(2026),
-              ),
-            ];
+            ..profiles = [_profile()];
       final field = find.byType(TextField);
       await _open(tester, c);
       var notifications = 0;
@@ -97,16 +97,21 @@ void main() {
             ..settings = AppSettings(perApp: PerAppRules(mode: 'whitelist'));
       await _open(tester, c);
       final field = find.byType(TextField);
+      c.perApp.toggle('org.example.mail');
       await tester.enterText(field, 'example');
       await tester.pumpAndSettle();
+      final beforeBack = tester.widget<TextField>(field).onChanged!;
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      beforeBack('late');
       expect(c.activeTab, 'perapp');
       expect(c.perApp.search, isEmpty);
+      expect(c.perApp.selected, {'org.example.mail'});
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(c.activeTab, 'control');
+      expect(c.perApp.selected, isEmpty);
     },
   );
 
@@ -145,17 +150,45 @@ void main() {
     },
   );
 
-  test('leaving the per-app tab retires its pending edits', () {
+  for (final (action, leave) in <(String, void Function(AppController))>[
+    ('setTab', (c) => c.setTab('control')),
+    ('activeTab assignment', (c) => c.activeTab = 'tools'),
+    ('opening the editor', (c) => c.openEditor('p')),
+  ]) {
+    test('$action clears per-app search and draft in one notification', () {
+      final c =
+          AppController(target: CoreTarget.android, storage: MemoryStore())
+            ..activeTab = 'perapp'
+            ..profiles = [_profile()]
+            ..settings = AppSettings(perApp: PerAppRules(mode: 'whitelist'));
+      addTearDown(c.dispose);
+      c.perApp.toggle('org.example.mail');
+      final input = c.searchInput(c.perApp.setSearch, mobile: false);
+      input('example');
+      final changes = <(String, bool)>[];
+      c.perApp.addListener(
+        () => changes.add((c.perApp.search, c.perApp.dirty)),
+      );
+
+      leave(c);
+      expect(c.activeTab, isNot('perapp'));
+      input('late');
+      expect(changes, [('', false)]);
+    });
+  }
+
+  test('leaving a clean per-app tab retires input without notifying', () {
     final c = AppController(target: CoreTarget.android, storage: MemoryStore())
       ..activeTab = 'perapp'
       ..settings = AppSettings(perApp: PerAppRules(mode: 'whitelist'));
     addTearDown(c.dispose);
     final input = c.searchInput(c.perApp.setSearch, mobile: false);
-    input('example');
-    expect(c.hasSearchText, isTrue);
+    var notifications = 0;
+    c.perApp.addListener(() => notifications++);
     c.setTab('control');
     input('late');
     expect(c.perApp.search, isEmpty);
+    expect(notifications, 0);
   });
 
   for (final target in [CoreTarget.desktop, CoreTarget.web]) {

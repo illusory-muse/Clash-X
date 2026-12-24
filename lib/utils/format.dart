@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import '../models/models.dart' show PerAppRules;
+
 String errorText(Object error) {
   if (error is FormatException) return error.message;
   final text = error.toString();
@@ -68,6 +70,12 @@ String formatProfileSummary(
 }) {
   final count = nodes == null ? (loading ? '正在加载节点' : '应用后统计') : '$nodes 节点';
   return '$count · ${formatRelativeTime(updatedAt)}';
+}
+
+String? formatPerAppSelection(PerAppRules rules) {
+  if (rules.mode == 'all') return null;
+  final label = rules.mode == 'whitelist' ? '白名单' : '黑名单';
+  return '$label · 已选 ${rules.selected.length} 个应用';
 }
 
 String formatMihomoVersion(String version, {bool withName = false}) {

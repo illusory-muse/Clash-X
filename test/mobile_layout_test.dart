@@ -11,13 +11,14 @@ import 'support/starter_profile.dart';
 void _setViewport(
   WidgetTester tester,
   double height, {
+  double width = 392,
   double top = 0,
   double bottom = 24,
 }) {
   addTearDown(tester.view.reset);
   tester.view
     ..devicePixelRatio = 1
-    ..physicalSize = Size(392, height)
+    ..physicalSize = Size(width, height)
     ..viewPadding = FakeViewPadding(top: top, bottom: bottom)
     ..padding = FakeViewPadding(top: top, bottom: bottom);
 }
@@ -32,6 +33,87 @@ void _setKeyboardHeight(WidgetTester tester, double height) {
 }
 
 void main() {
+  for (final (size, keyboard, tablet) in [
+    (const Size(392, 760), 300.0, false),
+    (const Size(840, 400), 260.0, false),
+    (const Size(900, 600), 340.0, true),
+  ]) {
+    for (final tab in ['connections', 'logs']) {
+      testWidgets(
+        '$tab search and navigation stay anchored with the keyboard at $size',
+        (tester) async {
+          _setViewport(
+            tester,
+            size.height,
+            width: size.width,
+            top: 24,
+            bottom: 16,
+          );
+          final c = AppController()
+            ..loaded = true
+            ..activeTab = tab;
+          final logs = tab == 'logs';
+          final rows = List.generate(24, (i) => 'example$i.test');
+          if (logs) {
+            rows.forEach(c.logs.addSystem);
+          } else {
+            c.connections.accept({
+              'connections': [
+                for (final (i, host) in rows.indexed)
+                  {
+                    'id': host,
+                    'metadata': {'host': host},
+                    'start': DateTime(2026, 1, 24 - i).toIso8601String(),
+                  },
+              ],
+            });
+          }
+          await pumpMobileShell(tester, c);
+          await tester.pumpAndSettle();
+          if (!tablet) {
+            await tester.tap(find.byTooltip(logs ? '搜索日志' : '搜索连接'));
+            await tester.pumpAndSettle();
+          }
+          final field = find.byType(TextField);
+          await tester.enterText(field, 'example');
+          await tester.pumpAndSettle();
+          final anchors = [
+            field,
+            find.text(logs ? '警告' : '代理'),
+            if (tablet) ...[
+              find.byKey(ValueKey('rail-$tab')),
+              find.byTooltip('切换为深色外观'),
+            ] else
+              find.byKey(const ValueKey('mobile-bottom-nav')),
+          ];
+          final before = anchors.map(tester.getRect).toList();
+          for (final height in [keyboard / 2, keyboard, 0.0]) {
+            _setKeyboardHeight(tester, height);
+            await tester.pumpAndSettle();
+            expect(anchors.map(tester.getRect), before, reason: 'IME: $height');
+            // Logs follow the newest row. Connections scroll down to the oldest.
+            if (!logs) {
+              final top = tester.getTopLeft(find.byType(ListView));
+              await tester.dragFrom(
+                top + const Offset(20, 20),
+                const Offset(0, -2400),
+              );
+              await tester.pumpAndSettle();
+            }
+            final last = find.text(rows.last);
+            expect(last.hitTestable(), findsOneWidget);
+            expect(
+              tester.getBottomLeft(last).dy,
+              lessThanOrEqualTo(size.height - height),
+            );
+            expect(tester.takeException(), isNull);
+          }
+        },
+        variant: androidVariant,
+      );
+    }
+  }
+
   testWidgets(
     'portrait keyboard does not push the test FAB above it and keeps the last node reachable',
     (tester) async {

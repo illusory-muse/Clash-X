@@ -1,7 +1,63 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../theme/cx_theme.dart';
 import 'common.dart';
+
+/// Filters and navigation stay in place as the keyboard covers the panel.
+/// Only the results viewport needs to end above it, including empty results.
+class FeedLayout extends StatelessWidget {
+  const FeedLayout({
+    super.key,
+    required this.isMobile,
+    required this.toolbar,
+    required this.child,
+    this.code = false,
+  });
+
+  final bool isMobile;
+  final Widget toolbar;
+  final Widget child;
+  final bool code;
+
+  @override
+  Widget build(BuildContext context) {
+    final padding = isMobile
+        ? const EdgeInsets.fromLTRB(16, 4, 16, 8)
+        : EdgeInsets.fromLTRB(20, 20, 20, code ? 20 : 24);
+    final results = Padding(
+      padding: EdgeInsets.only(
+        bottom: mobileKeyboardInset(context, pageMargin: padding.bottom),
+      ),
+      child: child,
+    );
+    return Padding(
+      padding: padding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: isMobile ? 12 : 14,
+        children: [
+          toolbar,
+          Expanded(
+            child: code && !isMobile
+                ? Container(
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: context.cx.codeBg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: results,
+                  )
+                : GlassCard.list(child: results),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// Shared fixed filters and search for the connections and log feeds.
 class FeedToolbar extends StatelessWidget {

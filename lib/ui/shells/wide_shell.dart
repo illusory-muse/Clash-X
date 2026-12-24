@@ -42,7 +42,12 @@ class WideShell extends StatelessWidget {
       // Tablet backgrounds extend behind both system bars. Only controls
       // and scrollable content need the vertical safe area.
       if (sidebar == SidebarStyle.tablet) {
-        child = SafeArea(left: false, right: false, child: child);
+        child = SafeArea(
+          left: false,
+          right: false,
+          maintainBottomViewPadding: true,
+          child: child,
+        );
       }
       return blur
           ? GlassBlur(color: color, blur: radius, child: child)

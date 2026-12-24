@@ -129,10 +129,22 @@ void main() {
         expect(packages(), [notes, mail, clock]);
         await tap('Mail');
         expect(packages(), [notes, clock, mail]);
-        await tester.binding.handlePopRoute();
+        // Header and system Back must both dismiss the filter before
+        // leaving the picker and discarding either unsaved list.
+        await tester.tap(find.byTooltip('返回'));
         await tester.pumpAndSettle();
+        expect(c.activeTab, 'perapp');
+        expect(c.perApp.mode, 'blacklist');
+        expect(c.perApp.selected, {notes});
         expect(c.perApp.search, isEmpty);
         expect(packages(), [notes, clock, mail, maps]);
+        await tester.enterText(find.byType(TextField), 'EXAMPLE');
+        await tester.pumpAndSettle();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(c.activeTab, 'perapp');
+        expect(c.perApp.search, isEmpty);
+        expect(c.perApp.selected, {notes});
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(c.activeTab, parent);

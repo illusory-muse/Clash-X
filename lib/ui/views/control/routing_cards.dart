@@ -104,27 +104,21 @@ class _PerAppCard extends StatelessWidget {
     final c = AppScope.of(context);
     return ListenableBuilder(
       listenable: c.perApp,
-      builder: (context, _) {
-        final mode = c.settings.perApp.mode;
-        final count = c.settings.perApp.selected.length;
-        return Semantics(
-          button: true,
-          child: _ControlCard(
-            icon: cxIconPerApp,
-            title: '分应用代理',
-            detail: mode == 'all'
-                ? '全部应用'
-                : '${mode == 'whitelist' ? '白名单' : '黑名单'} · 已选 $count 个应用',
-            active: false,
-            onTap: () => c.setTab('perapp'),
-            trailing: Icon(
-              LucideIcons.settings,
-              size: 18,
-              color: context.cx.text3,
-            ),
+      builder: (context, _) => Semantics(
+        button: true,
+        child: _ControlCard(
+          icon: cxIconPerApp,
+          title: '分应用代理',
+          detail: formatPerAppSelection(c.settings.perApp) ?? '全部应用',
+          active: false,
+          onTap: () => c.setTab('perapp'),
+          trailing: Icon(
+            LucideIcons.settings,
+            size: 18,
+            color: context.cx.text3,
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

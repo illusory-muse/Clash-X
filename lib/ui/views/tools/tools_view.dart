@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../theme/cx_theme.dart';
+import '../../../utils/format.dart';
 import '../../app_scope.dart';
 import '../../widgets/common.dart';
 
@@ -74,15 +75,12 @@ class ToolsView extends StatelessWidget {
               ListenableBuilder(
                 listenable: c.perApp,
                 builder: (_, _) {
-                  final mode = c.settings.perApp.mode;
-                  final count = c.settings.perApp.selected.length;
+                  final selection = formatPerAppSelection(c.settings.perApp);
                   return _ToolTile(
                     icon: cxIconPerApp,
-                    accent: mode != 'all',
+                    accent: selection != null,
                     title: '分应用代理',
-                    subtitle: mode == 'all'
-                        ? '全部应用按规则分流'
-                        : '${mode == 'whitelist' ? '白名单' : '黑名单'} · 已选 $count 个应用',
+                    subtitle: selection ?? '全部应用按规则分流',
                     onTap: () => c.setTab('perapp'),
                   );
                 },

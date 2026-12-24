@@ -120,7 +120,7 @@ class PerAppProxy extends ChangeNotifier {
   }
 
   void discard() {
-    if (_disposed) return;
+    if (_disposed || (_draft == null && _search.isEmpty)) return;
     _draft = null;
     _search = '';
     notifyListeners();

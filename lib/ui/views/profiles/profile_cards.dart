@@ -91,24 +91,32 @@ class _ProfileMenuState extends State<_ProfileMenu> {
             bindings: {
               const SingleActivator(LogicalKeyboardKey.escape): _dismiss,
             },
-            child: Focus(
-              autofocus: true,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _dismiss,
-                  ),
-                  CustomSingleChildLayout(
-                    delegate: _MenuPosition(
-                      anchor.deflate(touchPadding),
-                      mobile ? const Offset(4, 0) : const Offset(0, 6),
-                      MediaQuery.paddingOf(context),
+            child: FocusScope(
+              child: Focus(
+                autofocus: true,
+                // A keyboard command can open a dialog without tapping outside.
+                onFocusChange: (focused) {
+                  if (!focused && _portal.isShowing) _dismiss();
+                },
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _dismiss,
                     ),
-                    child: SingleChildScrollView(child: _menu(context)),
-                  ),
-                ],
+                    CustomSingleChildLayout(
+                      delegate: _MenuPosition(
+                        anchor.deflate(touchPadding),
+                        mobile ? const Offset(4, 0) : const Offset(0, 6),
+                        // The anchor is in overlay coordinates. The card's
+                        // own SafeArea has already removed the system bars.
+                        MediaQuery.paddingOf(Overlay.of(context).context),
+                      ),
+                      child: SingleChildScrollView(child: _menu(context)),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

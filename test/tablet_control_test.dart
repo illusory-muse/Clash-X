@@ -66,7 +66,7 @@ Future<_TabletController> _open(WidgetTester tester) async {
       theme: buildCxTheme(dark: false),
       home: AppScope(
         controller: c,
-        child: Material(child: ControlView(controller: c, isMobile: false)),
+        child: const Material(child: ControlView(isMobile: false)),
       ),
     ),
   );

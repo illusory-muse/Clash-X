@@ -76,9 +76,7 @@ Future<void> _pumpHome(
       ),
       home: AppScope(
         controller: controller,
-        child: Material(
-          child: ControlView(controller: controller, isMobile: mobile),
-        ),
+        child: Material(child: ControlView(isMobile: mobile)),
       ),
     ),
   );
@@ -284,7 +282,7 @@ void main() {
         addTearDown(c.dispose);
         final body = switch (shell) {
           'web' => WebShell(onOpenCommandPalette: () {}),
-          'android' => ControlView(controller: c, isMobile: true),
+          'android' => const ControlView(isMobile: true),
           _ => DesktopShell(
             style: windows ? DesktopStyle.windows : DesktopStyle.linux,
           ),

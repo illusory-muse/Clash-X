@@ -34,13 +34,8 @@ abstract class _TrafficPanel extends StatelessWidget {
 }
 
 class ControlView extends StatelessWidget {
-  const ControlView({
-    super.key,
-    required this.controller,
-    required this.isMobile,
-  });
+  const ControlView({super.key, required this.isMobile});
 
-  final AppController controller;
   final bool isMobile;
 
   @override
@@ -68,7 +63,7 @@ class ControlView extends StatelessWidget {
   // ---------------------------------------------------------------------------
 
   Widget _buildMobile(BuildContext context, BoxConstraints bounds) {
-    final c = controller;
+    final c = AppScope.of(context);
     // Measure the body after safe areas, header and navigation. The original
     // 728dp breakpoint included a 24dp status bar, 44dp header and 84dp nav.
     final compact = bounds.maxHeight < 576;
@@ -118,10 +113,10 @@ class ControlView extends StatelessWidget {
           ),
         ),
         if (c.isAndroid)
-          Positioned(
+          const Positioned(
             right: 16,
             bottom: mobileFabBottom,
-            child: _VpnFab(controller: c),
+            child: _VpnFab(),
           ),
       ],
     );

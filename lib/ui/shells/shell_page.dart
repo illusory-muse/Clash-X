@@ -35,6 +35,7 @@ enum ShellPage {
   final IconData icon;
   final String mobileLabel;
   final IconData? mobileIcon;
+  bool get isFeed => this == connections || this == logs;
   bool get toolSubpage => mobileIcon == null;
   ShellPage get mobileTab => toolSubpage ? tools : this;
 
@@ -78,7 +79,7 @@ enum ShellPage {
             : const LogsView(isMobile: false),
       tools => ToolsView(isMobile: isMobile),
       perapp when c.isAndroid => PerAppView(isMobile: isMobile),
-      _ => ControlView(controller: c, isMobile: isMobile),
+      control || perapp => ControlView(isMobile: isMobile),
     };
   }
 }

@@ -284,6 +284,43 @@ void main() {
   );
 
   testWidgets(
+    'tablet subscription menu keeps Delete above the system navigation bar',
+    (tester) async {
+      final c = await _open(tester, CoreTarget.android, const Size(600, 600));
+      const bars = FakeViewPadding(top: 24, bottom: 48);
+      tester.view
+        ..viewPadding = bars
+        ..padding = bars;
+      c.profiles = [
+        ...c.profiles,
+        for (var i = 0; i < 18; i++)
+          Profile(
+            id: 'p$i',
+            name: '订阅$i',
+            url: 'https://example.invalid/$i',
+            rawYaml: 'rules: []',
+            updatedAt: DateTime(2026),
+          ),
+      ];
+      await tester.tap(_rail('profiles'));
+      await tester.pumpAndSettle();
+      // The menu fits below this button only if it overlaps the system bar.
+      final more = find.byTooltip('更多操作').at(8);
+      final scroll = Scrollable.of(tester.element(more)).position;
+      scroll.jumpTo(scroll.pixels + tester.getCenter(more).dy - 355);
+      await tester.pumpAndSettle();
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      final delete = find.widgetWithText(HoverRegion, '删除');
+      expect(
+        tester.getBottomLeft(delete).dy,
+        lessThanOrEqualTo(600 - bars.bottom),
+      );
+    },
+    variant: androidVariant,
+  );
+
+  testWidgets(
     'tablet opens per-app under Control and both back actions return there',
     (tester) async {
       final c = await _open(tester, CoreTarget.android, const Size(1000, 800));
@@ -347,7 +384,7 @@ void main() {
   );
 
   testWidgets(
-    'keyboard reduces the tablet viewport without switching navigation',
+    'tablet keeps feed pages full height and resizes proxy pickers for the keyboard',
     (tester) async {
       final c = await _open(tester, CoreTarget.android, const Size(900, 600));
       const native = MethodChannel('com.clashx/native');
@@ -374,7 +411,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(_bottom, findsNothing);
         expect(tester.getTopLeft(find.byType(WideContent)).dy, 24);
-        expect(tester.getBottomRight(find.byType(WideContent)).dy, 260);
+        final feed = tab == 'logs' || tab == 'connections';
+        expect(
+          tester.getBottomRight(find.byType(WideContent)).dy,
+          feed ? 584 : 260,
+        );
         expect(find.text('example').hitTestable(), findsOneWidget);
         expect(
           tester
@@ -629,4 +670,67 @@ void main() {
     },
     variant: androidVariant,
   );
+
+  testWidgets('Web keeps the profile grid in place during preview and edit', (
+    tester,
+  ) async {
+    final c = await _open(tester, CoreTarget.web, const Size(1080, 720));
+    c.profiles = [
+      ...c.profiles,
+      for (var i = 0; i < 30; i++)
+        Profile(
+          id: 'p$i',
+          name: '示例$i',
+          rawYaml: 'rules: []',
+          updatedAt: DateTime(2026),
+        ),
+    ];
+    c.setTab('profiles');
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('sample'));
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    double offset() => Scrollable.of(tester.element(card)).position.pixels;
+    final initial = offset();
+    expect(initial, greaterThan(0));
+
+    for (final open in [c.previewProfile, c.openEditor]) {
+      open('sample');
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileEditorView), findsOneWidget);
+      expect(offset(), initial);
+      expect(find.text('日志').hitTestable(), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileEditorView), findsNothing);
+      expect(offset(), initial);
+      expect(find.text('日志').hitTestable(), findsOneWidget);
+    }
+  });
+
+  testWidgets('Web command palette dismisses an open profile card menu', (
+    tester,
+  ) async {
+    final c = await _open(tester, CoreTarget.web, const Size(1080, 720));
+    c.setTab('profiles');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('预览').hitTestable(), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('预览'), findsNothing);
+    await tester.enterText(find.byType(TextField), '预览');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('预览配置'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileEditorView), findsOneWidget);
+    expect(find.text('预览'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileEditorView), findsNothing);
+    expect(find.byTooltip('更多操作').hitTestable(), findsOneWidget);
+  });
 }

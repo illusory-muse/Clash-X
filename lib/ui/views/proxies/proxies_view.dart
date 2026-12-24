@@ -10,6 +10,7 @@ import '../../app_scope.dart';
 import '../../widgets/action_fab.dart';
 import '../../widgets/adaptive_grid_scroll.dart';
 import '../../widgets/common.dart';
+import '../../widgets/profile_empty_state.dart';
 import '../profiles/add_profile_modal.dart' show showAddProfileModal;
 import 'proxy_node_card.dart';
 
@@ -68,16 +69,9 @@ class ProxiesView extends StatelessWidget {
     final margin = isMobile ? 16.0 : 20.0;
     final groups = c.visibleProxyGroups;
     if (c.profiles.isEmpty && (!c.isWeb || groups.isEmpty)) {
-      return Padding(
-        padding: isMobile
-            ? const EdgeInsets.fromLTRB(16, 0, 16, 16)
-            : const EdgeInsets.all(20),
-        child: Center(
-          child: SizedBox(
-            width: isMobile ? double.infinity : 384,
-            child: _ProxiesNoProfilesCard(controller: c, mobile: isMobile),
-          ),
-        ),
+      return ProfileEmptyState.proxies(
+        isMobile: isMobile,
+        onAdd: () => showAddProfileModal(context, c),
       );
     }
     final index = groups.indexWhere((g) => g.name == c.activeGroup);
@@ -340,57 +334,6 @@ class _GroupPills extends StatelessWidget {
             onTap: () => onSelect(group.name),
           ),
       ],
-    );
-  }
-}
-
-class _ProxiesNoProfilesCard extends StatelessWidget {
-  const _ProxiesNoProfilesCard({
-    required this.controller,
-    required this.mobile,
-  });
-
-  final AppController controller;
-  final bool mobile;
-
-  @override
-  Widget build(BuildContext context) {
-    final cx = context.cx;
-    return GlassCard(
-      padding: EdgeInsets.symmetric(
-        horizontal: mobile ? 24 : 32,
-        vertical: mobile ? 48 : 40,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: cx.glassSubtle,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Icon(LucideIcons.globe, size: 24, color: cx.text3),
-          ),
-          const SizedBox(height: 12),
-          Text('暂无节点', style: context.text(size: 14, weight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          Text(
-            '请先添加订阅链接或本地配置文件',
-            textAlign: TextAlign.center,
-            style: context.text(size: 12, color: cx.text3, height: 1.4),
-          ),
-          const SizedBox(height: 12),
-          PrimaryButton(
-            label: '添加配置',
-            icon: LucideIcons.plus,
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            onTap: () => showAddProfileModal(context, controller),
-          ),
-        ],
-      ),
     );
   }
 }
