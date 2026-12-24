@@ -16,10 +16,10 @@ Web 版管理的是**运行服务的那台 Linux 服务器**，不会自动接�
 
 ## 在本机试用
 
-下载并[核对](faq.md) `Clash-X-0.7.3-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
+下载并[核对](faq.md) `Clash-X-0.7.4-web-linux-amd64.tar.gz`，在 Linux x64 的空目录中运行：
 
 ```bash
-tar -xzf Clash-X-0.7.3-web-linux-amd64.tar.gz
+tar -xzf Clash-X-0.7.4-web-linux-amd64.tar.gz
 ./clashx-web --listen 127.0.0.1:8080
 ```
 
@@ -49,7 +49,7 @@ tar -xzf Clash-X-0.7.3-web-linux-amd64.tar.gz
 
 ## Docker
 
-可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.7.3`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
+可在 Linux amd64 上用 Docker 运行自带 Web 页面和内核的服务。镜像为 `ghcr.io/myflv/clash-x:0.7.4`，也提供 `latest`；版本标签适合长期部署。镜像基于固定摘要的 Alpine 3.22，包含 CA 证书、时区数据和 `/usr/share/licenses/Clash-X/` 许可文件，默认时区 `Asia/Shanghai`，默认监听容器内 `0.0.0.0:8080`，数据目录 `/data`。
 
 **容器默认直接以 `root`（UID 0）运行。** 这样做是为了让 `cap_add: NET_ADMIN` 真正提供有效的 `CAP_NET_ADMIN`，配合 `/dev/net/tun` 创建虚拟网卡（TUN）。Docker 不会给这里的非 root 进程授予有效能力。仍不需要 `privileged: true`。将容器直接作为宿主机的代理/虚拟网卡来用、避免在宿主机安装客户端，正是这套配置的用途；`network_mode: host` 会让 TUN 的路由和 DNS 变更直接作用于宿主机，请确认服务器有可用的恢复方式。
 
@@ -58,7 +58,7 @@ tar -xzf Clash-X-0.7.3-web-linux-amd64.tar.gz
 ```yaml
 services:
   clash-x:
-    image: ghcr.io/myflv/clash-x:0.7.3
+    image: ghcr.io/myflv/clash-x:0.7.4
     restart: unless-stopped
     network_mode: host
     cap_add:
@@ -96,7 +96,7 @@ docker compose logs -f
 
 ### 同时使用内网 IP 和绿联 UGLink
 
-同一个容器可以同时通过内网 IP 和绿联 Docker 端口链接（`ugdocker.link`）访问。无需填写 `CLASHX_PUBLIC_URL`。如果已填内网地址，可以保留。升级后请刷新页面，确保浏览器加载了新版控制台。
+从 v0.7.4 起，同一个容器可以同时通过内网 IP 和绿联 Docker 端口链接（`ugdocker.link`）访问。无需填写 `CLASHX_PUBLIC_URL`。如果已填内网地址，可以保留。升级后请刷新页面，确保浏览器加载了新版控制台。
 
 1. 在内网使用服务器 IP 和端口打开 Clash-X 登录链接。
 2. 在外网先登录绿联，打开该容器的 Docker 端口链接。确认地址栏是自己 NAS 的 HTTPS 控制台地址，再将 Clash-X 登录链接中的 `/?token=…` 部分接到这个地址后访问一次。不要把参数填到绿联账号登录页。
@@ -106,7 +106,7 @@ docker compose logs -f
 
 ### 自建反向代理
 
-建议使用专用域名，将服务监听地址限制在回环地址或可信内网。通过 HTTPS 代理转发根路径 `/` 和 `/api/`，支持 WebSocket 升级。保留浏览器发送的 `Origin`、`X-ClashX-Origin` 和 Cookie，并转发响应中的 `Set-Cookie`。禁止代理替浏览器生成来源请求头或开放跨域访问。建议由代理设置 `X-Forwarded-Proto: https`，让首次登录的 Cookie 带上 `Secure`。不要记录查询参数或 Cookie，也不要把混合代理端口或内核控制端口直接暴露到公网。
+建议使用专用域名，将服务监听地址限制在回环地址或可信内网。通过 HTTPS 代理转发根路径 `/` 和 `/api/`，支持 WebSocket 升级。保留浏览器发送的 `Origin`、`X-ClashX-Origin` 和 Cookie，并转发响应中的 `Set-Cookie`。禁止代理替浏览器生成来源请求头或开放跨域访问。建议由代理设置 `X-Forwarded-Proto: https`，让首次登录的 Cookie 带上 `Secure`。如果仍使用纯 HTTP 反向代理，请保留浏览器请求中的原始 `Host` 和端口。不要记录查询参数或 Cookie，也不要把混合代理端口或内核控制端口直接暴露到公网。
 
 ### 服务器网络权限
 
