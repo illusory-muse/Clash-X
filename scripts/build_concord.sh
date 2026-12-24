@@ -86,6 +86,11 @@ CMAKE
     export "BINDGEN_EXTRA_CLANG_ARGS_$underscored=--sysroot=$host/sysroot --target=${clang_prefix}$api"
     export BORING_BSSL_RUST_CPPLIB=c++_static
     rustup target add "$triple" >/dev/null 2>&1 || true
+    # A restored rust-cache carries boring-sys CMake dirs referencing the
+    # previous runner's /tmp toolchain file; drop them so BoringSSL
+    # reconfigures against this runner's NDK.
+    rm -rf "target/$triple/release/build/boring-sys" \
+      "plugins/easytier/target/$triple/release/build/boring-sys"
     (cd plugins/easytier && cargo build --release --locked --lib --target "$triple")
     install -m 755 "plugins/easytier/target/$triple/release/libconcord_easytier.so" "$plugin_out"
     # Android pins no library; empty overrides any pin the caller set.
