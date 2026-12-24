@@ -37,9 +37,9 @@ static void cx_thread_start(void *context) {
   if (cx_attach_current_thread) cx_attach_current_thread();
 }
 
-extern bool cxGoDeliver(void *context, const uint8_t *data, size_t len);
+extern bool cxGoDeliver(void *context, uint8_t *data, size_t len);
 extern bool cxGoProtect(void *context, int32_t fd);
-extern int32_t cxGoResolveUID(void *context, int32_t protocol, const char *source, const char *target);
+extern int32_t cxGoResolveUID(void *context, int32_t protocol, char *source, char *target);
 extern size_t cxGoResolvePackage(void *context, int32_t uid, uint8_t *buffer, size_t capacity);
 
 static int32_t cx_start(void) { return concord_start(cx_thread_start, NULL); }

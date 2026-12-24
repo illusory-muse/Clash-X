@@ -84,7 +84,12 @@ jobs:
             Windows) asset=protoc-29.3-win64.zip ;;
           esac
           curl -fsSL -o "$RUNNER_TEMP/protoc.zip" "https://github.com/protocolbuffers/protobuf/releases/download/v29.3/$asset"
-          unzip -q -o "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Git Bash on the Windows runner has no unzip.
+            powershell -NoProfile -Command "Expand-Archive -Force '$RUNNER_TEMP/protoc.zip' '$RUNNER_TEMP/protoc'"
+          else
+            unzip -q -o "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          fi
           echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
       - name: Install NASM (Windows concord build)
         if: matrix.target == 'windows'
