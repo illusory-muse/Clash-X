@@ -913,10 +913,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void openEditor(String profileId, {String? rawDraft}) {
+  void openEditor(String profileId) {
     final profile = _profiles.find(profileId);
     if (profile == null) return;
-    _showEditor(ProfileEditSession.edit(profile, rawDraft));
+    _showEditor(ProfileEditSession.edit(profile));
   }
 
   void previewProfile(String profileId) {

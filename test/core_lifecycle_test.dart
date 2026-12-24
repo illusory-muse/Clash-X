@@ -3096,7 +3096,8 @@ void main() {
       addTearDown(c.dispose);
       await c.connectWeb();
       await c.addLocalProfile(name: 'test', content: 'rules: []');
-      c.openEditor(c.activeProfileId, rawDraft: 'rules: [draft]');
+      c.openEditor(c.activeProfileId);
+      c.editorSession!.textChanged('rules: [draft]');
       streams.traffic({'up': 1, 'down': 2, 'upTotal': 10, 'downTotal': 20});
       first.connections['connections'] = [
         {

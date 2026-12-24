@@ -583,9 +583,6 @@ void main() {
         expect(_enabled(tester), isFalse);
         await _enter(tester, fields.first, '   ');
         expect(_enabled(tester), isFalse);
-        await _tap(tester, '编辑');
-        expect(c.editorSession, isNull);
-        expect(find.byType(ProfileDialog), findsOneWidget);
         await _enter(tester, fields.first, ' 更新名称 ');
         expect(_enabled(tester), isTrue);
         await _enter(tester, fields.first, '示例配置');
@@ -753,7 +750,7 @@ void main() {
 
   for (final openEditor in [false, true]) {
     testWidgets(
-      'replacing through the palette ${openEditor ? 'opens a new draft' : 'retires the old editor'}',
+      'replacing through the palette ${openEditor ? 'opens the saved YAML' : 'retires the old editor'}',
       (tester) async {
         final c = await _mount(tester, CoreTarget.desktop);
         c.openEditor('test');
@@ -763,8 +760,9 @@ void main() {
         await _tap(tester, '上传');
         await _tapDialog(tester, openEditor ? '编辑' : '保存');
         if (openEditor) {
-          expect(find.text(_replacement), findsOneWidget);
+          expect(find.text(_raw), findsOneWidget);
           expect(c.activeProfile.rawYaml, _raw);
+          await _enter(tester, find.byType(TextField), _replacement);
           await _tap(tester, '保存');
         }
         expect(find.byType(ProfileEditorView), findsNothing);
@@ -935,7 +933,8 @@ void main() {
     tester,
   ) async {
     final c = await _mount(tester, CoreTarget.desktop);
-    c.openEditor('test', rawDraft: _replacement);
+    c.openEditor('test');
+    c.editorSession!.textChanged(_replacement);
     await tester.pumpAndSettle();
     final pending = c.applying = Completer<void>();
     await tester.tap(find.text('保存'));
@@ -1044,7 +1043,8 @@ void main() {
     tester,
   ) async {
     final c = await _mount(tester, CoreTarget.desktop);
-    c.openEditor('test', rawDraft: _replacement);
+    c.openEditor('test');
+    c.editorSession!.textChanged(_replacement);
     final editor = c.editorSession!;
     await tester.pumpAndSettle();
     c.setTab('logs');
@@ -1069,7 +1069,8 @@ void main() {
     await _tap(tester, '日志');
     expect(c.editorSession, isNull);
     expect(c.activeTab, 'logs');
-    c.openEditor('test', rawDraft: _replacement);
+    c.openEditor('test');
+    c.editorSession!.textChanged(_replacement);
     await tester.pumpAndSettle();
     await _paletteCommand(tester, c, '前往 日志');
     await _tap(tester, '放弃修改');
@@ -1083,7 +1084,8 @@ void main() {
     tester,
   ) async {
     final c = await _mount(tester, CoreTarget.web);
-    c.openEditor('test', rawDraft: _replacement);
+    c.openEditor('test');
+    c.editorSession!.textChanged(_replacement);
     await tester.pumpAndSettle();
     final outside = tester
         .widget<GestureDetector>(
@@ -1095,7 +1097,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ProfileDialog), findsOneWidget);
     c.closeEditor(discard: true);
-    c.openEditor('test', rawDraft: 'rules: []');
+    c.openEditor('test');
+    c.editorSession!.textChanged('rules: []');
     await tester.pumpAndSettle();
     await _tap(tester, '放弃修改');
     expect(find.byType(ProfileDialog), findsNothing);
@@ -1111,7 +1114,8 @@ void main() {
     c.openEditor('test');
     await tester.pumpAndSettle();
     await _openPalette(tester, c);
-    c.openEditor('test', rawDraft: _replacement);
+    c.openEditor('test');
+    c.editorSession!.textChanged(_replacement);
     await tester.enterText(find.byType(TextField).last, '前往');
     await tester.pumpAndSettle();
     await _tap(tester, '前往 日志');
@@ -1174,7 +1178,6 @@ void main() {
     await _tap(tester, '上传');
     expect(_enabled(tester), isFalse);
     await _tap(tester, '保存');
-    await _tap(tester, '编辑');
     expect(find.byType(ProfileDialog), findsOneWidget);
     expect(c.editorSession, isNull);
     expect(c.activeProfile.rawYaml, _raw);
@@ -1205,7 +1208,7 @@ void main() {
       expect(find.text('刚刚'), findsOneWidget);
     });
 
-    testWidgets('$source honors an explicit upload of identical YAML', (
+    testWidgets('$source handles a dialog upload of identical YAML', (
       tester,
     ) async {
       final c = await _mount(tester, CoreTarget.desktop);
@@ -1216,8 +1219,8 @@ void main() {
       await _tap(tester, '保存');
       expect(find.byType(ProfileDialog), findsNothing);
       expect(c.editorSession, isNull);
-      expect(c.downloads.urls, isEmpty);
-      expect(c.activeProfile.rawYaml, _raw);
+      expect(c.downloads.urls, yaml ? [_url] : isEmpty);
+      expect(c.activeProfile.rawYaml, yaml ? _replacement : _raw);
     });
   }
 
@@ -1368,71 +1371,73 @@ void main() {
     expect(c.reloads, 1);
   });
 
-  testWidgets(
-    'inner edit saves metadata but file stays a draft until YAML save',
-    (tester) async {
-      final c = await _mount(tester, CoreTarget.desktop);
-      await _menu(tester);
-      await tester.enterText(find.byType(TextField).first, '重命名');
-      c.file = _replacement;
-      await _tap(tester, '上传');
-      await _tap(tester, '编辑');
-      expect(find.byType(ProfileEditorView), findsOneWidget);
-      expect(find.text('编辑 · 重命名'), findsOneWidget);
-      expect(find.text(_replacement), findsOneWidget);
-      expect(_enabled(tester), isTrue);
-      expect(c.activeProfile.rawYaml, _raw);
-      expect(c.reloads, 0);
-      await _tap(tester, '保存');
-      expect(c.activeProfile.rawYaml, _replacement);
-      expect(c.editorSession, isNull);
-      expect(c.downloads.urls, isEmpty);
-      expect(c.reloads, 1);
-      await _menu(tester, '预览');
-      expect(find.byType(ProfileDialog), findsNothing);
-      expect(find.text('预览 · 重命名'), findsOneWidget);
-      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
-      expect(find.text('保存'), findsNothing);
-      expect(c.reloads, 1);
-    },
-  );
+  for (final target in CoreTarget.values) {
+    testWidgets(
+      '$target Edit ignores all unsaved dialog fields and only edits stored YAML',
+      (tester) async {
+        final c = await _mount(tester, target);
+        final original = c.activeProfile;
+        await _menu(tester);
+        await _enter(tester, find.byType(TextField).first, '重命名');
+        await _enter(tester, find.byType(TextField).last, _newUrl);
+        c.file = _replacement;
+        await _tap(tester, '上传');
+        await tester.tap(find.text('编辑'));
+        await tester.pump();
+        expect(find.text('保存中...'), findsNothing);
+        await tester.pumpAndSettle();
+        expect(find.text('编辑 · 示例配置'), findsOneWidget);
+        expect(find.text(_raw), findsOneWidget);
+        expect(c.activeProfile, same(original));
+        expect(c.editorHasChanges, isFalse);
+        expect(c.downloads.urls, isEmpty);
+        expect(c.reloads, 0);
+        await _enter(tester, find.byType(TextField), _replacement);
+        await _tap(tester, '保存');
+        expect(c.activeProfile.rawYaml, _replacement);
+        expect(c.activeProfile.name, original.name);
+        expect(c.activeProfile.url, _url);
+        expect(c.editorSession, isNull);
+        expect(c.downloads.urls, isEmpty);
+        expect(c.reloads, 1);
+      },
+    );
+  }
 
-  testWidgets(
-    'backing out of an inactive profile requires discarding the uploaded draft',
-    (tester) async {
-      final c = await _mount(
-        tester,
-        CoreTarget.android,
-        extraProfiles: [
-          Profile(
-            id: 'other',
-            name: '备用',
-            rawYaml: 'mode: rule',
-            updatedAt: DateTime(2025),
-          ),
-        ],
-      );
-      await tester.tap(_profileMenu('other'));
-      await tester.pumpAndSettle();
-      await _tap(tester, '编辑');
-      expect(find.text('订阅地址'), findsNothing);
-      await tester.enterText(find.byType(TextField), '备用 2');
-      c.file = _replacement;
-      await _tap(tester, '上传');
-      await _tap(tester, '编辑');
-      expect(c.editingProfileId, 'other');
-      expect(find.text(_replacement), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(c.editorHasChanges, isTrue);
-      await _tap(tester, '放弃修改');
-      expect(c.editorSession, isNull);
-      expect(c.profiles.last.rawYaml, 'mode: rule');
-      expect(c.profiles.last.name, '备用 2');
-      expect(c.activeProfileId, 'test');
-      expect(c.reloads, 0);
-    },
-  );
+  testWidgets('opening an inactive profile ignores empty name and upload', (
+    tester,
+  ) async {
+    final c = await _mount(
+      tester,
+      CoreTarget.android,
+      extraProfiles: [
+        Profile(
+          id: 'other',
+          name: '备用',
+          rawYaml: 'mode: rule',
+          updatedAt: DateTime(2025),
+        ),
+      ],
+    );
+    await tester.tap(_profileMenu('other'));
+    await tester.pumpAndSettle();
+    await _tap(tester, '编辑');
+    expect(find.text('订阅地址'), findsNothing);
+    await _enter(tester, find.byType(TextField), '');
+    expect(_enabled(tester), isFalse);
+    c.file = _replacement;
+    await _tap(tester, '上传');
+    await _tap(tester, '编辑');
+    expect(c.editingProfileId, 'other');
+    expect(find.text('mode: rule'), findsOneWidget);
+    expect(c.editorHasChanges, isFalse);
+    await _back(tester, CoreTarget.android);
+    expect(c.editorSession, isNull);
+    expect(c.profiles.last.rawYaml, 'mode: rule');
+    expect(c.profiles.last.name, '备用');
+    expect(c.activeProfileId, 'test');
+    expect(c.reloads, 0);
+  });
 
   testWidgets(
     'import retries invalid input and unreadable files without losing the name',
