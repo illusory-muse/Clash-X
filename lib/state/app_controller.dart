@@ -46,6 +46,7 @@ class AppController extends ChangeNotifier {
     CoreLauncher launcher = const CoreLauncher(),
     SystemProxyWriter writeProxy = PlatformAdapter.setSystemProxy,
     MihomoStreamClient? streams,
+    Future<String> Function(String)? fetchSubscription,
   }) : _storage = storage ?? KeyValueStore() {
     _settings = SettingsStore(_storage);
     _core = CoreLifecycle(
@@ -88,6 +89,7 @@ class AppController extends ChangeNotifier {
     _profiles = ProfileLibrary(
       operations: _core.operations,
       storage: _storage,
+      fetch: fetchSubscription,
       applyActiveProfile: applyActiveProfile,
       commitRemote: isWeb ? commitWebProfile : null,
       onRemoteApplied: _refreshWebProfile,
@@ -880,6 +882,9 @@ class AppController extends ChangeNotifier {
 
   Future<void> addUrlProfile({required String name, required String url}) =>
       _profiles.addUrl(name: name, url: url);
+
+  Future<void> saveSubscription(Profile source, {String? name, String? url}) =>
+      _profiles.saveSubscription(source, name: name, url: url);
 
   Future<void> addLocalProfile({
     required String name,

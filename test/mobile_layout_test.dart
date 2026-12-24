@@ -1,5 +1,6 @@
 import 'package:clashx/models/models.dart';
 import 'package:clashx/state/app_controller.dart';
+import 'package:clashx/state/features/log_store.dart';
 import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
 import 'package:clashx/ui/widgets/common.dart';
 import 'package:flutter/material.dart';
@@ -85,22 +86,16 @@ void main() {
               find.byTooltip('切换为深色外观'),
             ] else
               find.byKey(const ValueKey('mobile-bottom-nav')),
+            // Pin the same visible message, even when newer ones are covered.
+            if (logs)
+              rows
+                  .map((message) => find.text(message))
+                  .firstWhere((row) => row.hitTestable().evaluate().isNotEmpty),
           ];
-          final before = anchors.map(tester.getRect).toList();
-          for (final height in [keyboard / 2, keyboard, 0.0]) {
-            _setKeyboardHeight(tester, height);
-            await tester.pumpAndSettle();
-            expect(anchors.map(tester.getRect), before, reason: 'IME: $height');
-            // Logs follow the newest row. Connections scroll down to the oldest.
-            if (!logs) {
-              final top = tester.getTopLeft(find.byType(ListView));
-              await tester.dragFrom(
-                top + const Offset(20, 20),
-                const Offset(0, -2400),
-              );
-              await tester.pumpAndSettle();
-            }
-            final last = find.text(rows.last);
+          List<Rect> positions() => anchors.map(tester.getRect).toList();
+          final before = positions();
+          final last = find.text(rows.last);
+          void expectLastVisible(double height) {
             expect(last.hitTestable(), findsOneWidget);
             expect(
               tester.getBottomLeft(last).dy,
@@ -108,11 +103,117 @@ void main() {
             );
             expect(tester.takeException(), isNull);
           }
+
+          for (final height in [
+            if (logs) keyboard / 4,
+            keyboard / 2,
+            keyboard,
+            if (logs) keyboard / 2,
+            0.0,
+          ]) {
+            _setKeyboardHeight(tester, height);
+            if (logs) {
+              await tester.pump(const Duration(milliseconds: 16));
+              expect(
+                positions(),
+                before,
+                reason: 'First frame at IME: $height',
+              );
+            }
+            await tester.pumpAndSettle();
+            expect(positions(), before, reason: 'IME: $height');
+            if (!logs) {
+              final top = tester.getTopLeft(find.byType(ListView));
+              await tester.dragFrom(
+                top + const Offset(20, 20),
+                const Offset(0, -2400),
+              );
+              await tester.pumpAndSettle();
+              expectLastVisible(height);
+            }
+          }
+          if (logs) {
+            expectLastVisible(0);
+            _setKeyboardHeight(tester, keyboard);
+            await tester.pumpAndSettle();
+            await tester.flingFrom(
+              Offset(size.width / 2, size.height - keyboard - 12),
+              const Offset(0, -100),
+              2200,
+            );
+            await tester.pumpAndSettle();
+            expectLastVisible(keyboard);
+          }
         },
         variant: androidVariant,
       );
     }
   }
+
+  testWidgets(
+    'log search holds the reading position and resumes following after IME',
+    (tester) async {
+      _setViewport(tester, 760);
+      final c = AppController()
+        ..loaded = true
+        ..activeTab = 'logs';
+      for (var i = 0; i < 80; i++) {
+        c.logs.addSystem('line $i');
+      }
+      await pumpMobileShell(tester, c);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('搜索日志'));
+      await tester.pumpAndSettle();
+      final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
+      expect(scroll.offset, 0);
+
+      for (final offset in [220.0, 0.0]) {
+        scroll.jumpTo(offset);
+        await tester.pumpAndSettle();
+        final anchor = find.text(offset == 0 ? 'line 75' : 'line 71');
+        final before = tester.getRect(anchor);
+        _setKeyboardHeight(tester, 300);
+        await tester.pumpAndSettle();
+        c.logs.addSystem('new $offset');
+        await tester.pump(LogStore.batchInterval);
+        expect(tester.getRect(anchor), before);
+        _setKeyboardHeight(tester, 0);
+        await tester.pumpAndSettle();
+        expect(scroll.offset, offset);
+        if (offset != 0) expect(tester.getRect(anchor), before);
+      }
+      expect(find.text('new 0.0').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: androidVariant,
+  );
+
+  testWidgets(
+    'short logs stay at the top when only part of the list is covered',
+    (tester) async {
+      _setViewport(tester, 760);
+      final c = AppController()
+        ..loaded = true
+        ..activeTab = 'logs';
+      for (var i = 0; i < 6; i++) {
+        c.logs.addSystem('line $i');
+      }
+      await pumpMobileShell(tester, c);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('搜索日志'));
+      await tester.pumpAndSettle();
+      final first = find.text('line 0');
+      final before = tester.getRect(first);
+      for (final height in [180.0, 400.0, 180.0, 0.0]) {
+        _setKeyboardHeight(tester, height);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(first), before);
+        expect(tester.takeException(), isNull);
+      }
+      expect(find.text('line 5').hitTestable(), findsOneWidget);
+    },
+    variant: androidVariant,
+  );
 
   testWidgets(
     'portrait keyboard does not push the test FAB above it and keeps the last node reachable',

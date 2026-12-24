@@ -6,6 +6,7 @@ import 'package:clashx/models/models.dart';
 import 'package:clashx/models/profile_catalog.dart';
 import 'package:clashx/services/profile_file_picker.dart';
 import 'package:clashx/services/key_value_store.dart';
+import 'package:clashx/services/subscription.dart';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/theme/cx_theme.dart';
@@ -28,13 +29,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/memory_store.dart';
 
 const _url = 'https://example.invalid/old?token=demo';
+const _newUrl = 'https://example.invalid/new';
 const _raw = 'rules: ["MATCH,DIRECT"]';
 const _replacement = 'rules: ["MATCH,REJECT"]';
 
-class _Controller extends AppController {
-  _Controller(CoreTarget target)
-    : super(target: target, storage: MemoryStore());
+class _Downloads {
+  final urls = <String>[];
+  String? body = _replacement;
 
+  Future<String> fetch(String url) async {
+    urls.add(url);
+    return body ?? (throw SubscriptionFetchException('订阅下载失败'));
+  }
+}
+
+class _Controller extends AppController {
+  _Controller(CoreTarget target, this.downloads)
+    : super(
+        target: target,
+        storage: MemoryStore(),
+        fetchSubscription: downloads.fetch,
+      );
+
+  final _Downloads downloads;
   String? file;
   bool failRead = false;
   int reloads = 0;
@@ -104,7 +121,7 @@ Future<_Controller> _mount(
       : const Size(1100, 720);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
-  final c = _Controller(target)
+  final c = _Controller(target, _Downloads())
     ..profiles = [
       Profile(
         id: 'test',
@@ -201,6 +218,13 @@ Future<void> _menu(WidgetTester tester, [String action = '编辑']) async {
 
 Future<void> _tap(WidgetTester tester, String label) async {
   await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tapDialog(WidgetTester tester, String label) async {
+  await tester.tap(
+    find.descendant(of: find.byType(ProfileDialog), matching: find.text(label)),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -533,7 +557,7 @@ void main() {
     );
 
     testWidgets(
-      '$target edits the selected subscription without replacing YAML',
+      '$target saving a subscription fetches the submitted URL exactly once',
       (tester) async {
         final c = await _mount(tester, target);
         await _menu(tester);
@@ -570,6 +594,7 @@ void main() {
         expect(_enabled(tester), isTrue);
         await _tap(tester, '保存');
         expect(find.textContaining('有效的 HTTP'), findsOneWidget);
+        expect(c.downloads.urls, isEmpty);
         expect(c.activeProfile.name, '示例配置');
         expect(_enabled(tester), isTrue);
         await _enter(tester, fields.last, _url);
@@ -578,23 +603,56 @@ void main() {
         expect(find.byType(ProfileDialog), findsNothing);
         expect(c.activeProfile.name, '示例配置');
         expect(c.activeProfile.url, _url);
+        expect(c.downloads.urls, [_url]);
+        expect(c.activeProfile.rawYaml, _replacement);
+        expect(c.reloads, 1);
 
+        c.downloads.body = _raw;
         await _menu(tester);
         await _enter(tester, fields.first, ' 更新名称 ');
         await _enter(tester, fields.last, '');
         expect(_enabled(tester), isFalse);
         await _enter(tester, fields.last, '   ');
         expect(_enabled(tester), isFalse);
-        await _enter(tester, fields.last, 'https://example.invalid/new');
+        await _enter(tester, fields.last, ' $_newUrl ');
         await _tap(tester, '保存');
         expect(find.byType(ProfileDialog), findsNothing);
         expect(c.activeProfile.name, '更新名称');
-        expect(c.activeProfile.url, 'https://example.invalid/new');
+        expect(c.activeProfile.url, _newUrl);
+        expect(c.downloads.urls, [_url, _newUrl]);
         expect(c.activeProfile.rawYaml, _raw);
-        expect(c.reloads, 0);
+        expect(c.reloads, 2);
       },
     );
   }
+
+  testWidgets('failed subscription save keeps both inputs for retry', (
+    tester,
+  ) async {
+    final c = await _mount(tester, CoreTarget.android, width: 900);
+    final original = c.activeProfile;
+    c.downloads.body = null;
+    await _menu(tester);
+    await _enter(tester, find.byType(TextField).first, '新名称');
+    await _enter(tester, find.byType(TextField).last, _newUrl);
+    await _tap(tester, '保存');
+    expect(find.textContaining('订阅下载失败'), findsOneWidget);
+    expect(find.text('新名称'), findsOneWidget);
+    expect(find.text(_newUrl), findsOneWidget);
+    expect(_enabled(tester), isTrue);
+    expect(c.downloads.urls, [_newUrl]);
+    expect(c.activeProfile, same(original));
+    expect(c.reloads, 0);
+
+    c.downloads.body = _replacement;
+    await _tap(tester, '保存');
+    expect(find.byType(ProfileDialog), findsNothing);
+    expect(c.downloads.urls, [_newUrl, _newUrl]);
+    expect(c.activeProfile.name, '新名称');
+    expect(c.activeProfile.url, _newUrl);
+    expect(c.activeProfile.rawYaml, _replacement);
+    expect(c.reloads, 1);
+  });
 
   testWidgets(
     'Escape dismisses the palette and its profile dialog separately',
@@ -677,13 +735,7 @@ void main() {
 
       await _menu(tester);
       expect(find.byType(ProfileDialog), findsOneWidget);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(ProfileDialog),
-          matching: find.text('编辑'),
-        ),
-      );
-      await tester.pumpAndSettle();
+      await _tapDialog(tester, '编辑');
       expect(find.byType(ProfileDialog), findsNothing);
       expect(dialog, findsOneWidget);
       expect(find.text('编辑 · 示例配置'), findsOneWidget);
@@ -693,6 +745,7 @@ void main() {
       await _enter(tester, find.byType(TextField), _replacement);
       await _tap(tester, '保存');
       expect(dialog, findsNothing);
+      expect(c.downloads.urls, isEmpty);
       expect(c.activeProfile.rawYaml, _replacement);
       expect(c.reloads, 1);
     },
@@ -708,19 +761,14 @@ void main() {
         await _editFromPalette(tester, c);
         c.file = _replacement;
         await _tap(tester, '上传');
-        await tester.tap(
-          find.descendant(
-            of: find.byType(ProfileDialog),
-            matching: find.text(openEditor ? '编辑' : '保存'),
-          ),
-        );
-        await tester.pumpAndSettle();
+        await _tapDialog(tester, openEditor ? '编辑' : '保存');
         if (openEditor) {
           expect(find.text(_replacement), findsOneWidget);
           expect(c.activeProfile.rawYaml, _raw);
           await _tap(tester, '保存');
         }
         expect(find.byType(ProfileEditorView), findsNothing);
+        expect(c.downloads.urls, isEmpty);
         expect(c.activeProfile.rawYaml, _replacement);
         expect(c.reloads, 1);
       },
@@ -729,9 +777,32 @@ void main() {
 
   for (final target in CoreTarget.values) {
     testWidgets(
-      '$target saving unchanged metadata and YAML closes without reloading',
+      '$target opening YAML defers the subscription refresh until Save',
       (tester) async {
         final c = await _mount(tester, target);
+        await _menu(tester);
+        await _tap(tester, '编辑');
+        expect(c.downloads.urls, isEmpty);
+        expect(find.text(_raw), findsOneWidget);
+        c.downloads.body = null;
+        await _tap(tester, '保存');
+        expect(c.downloads.urls, [_url]);
+        expect(c.editorSession?.text, _raw);
+        expect(_enabled(tester), isTrue);
+        expect(c.reloads, 0);
+        c.downloads.body = _replacement;
+        await _tap(tester, '保存');
+        expect(c.editorSession, isNull);
+        expect(c.downloads.urls, [_url, _url]);
+        expect(c.activeProfile.rawYaml, _replacement);
+        expect(c.reloads, 1);
+      },
+    );
+
+    testWidgets(
+      '$target saving unchanged local metadata and YAML closes without reloading',
+      (tester) async {
+        final c = await _mount(tester, target, local: true);
         await _menu(tester);
         expect(_enabled(tester), isTrue);
         await _tap(tester, '保存');
@@ -743,6 +814,7 @@ void main() {
         await _tap(tester, '保存');
         expect(find.byType(ProfileEditorView), findsNothing);
         expect(c.editorSession, isNull);
+        expect(c.downloads.urls, isEmpty);
         expect(c.activeProfile.rawYaml, _raw);
         expect(c.reloads, 0);
       },
@@ -950,8 +1022,17 @@ void main() {
       await tester.pumpAndSettle();
       await _tap(tester, '放弃修改');
       expect(c.editorSession, isNull);
+      c.openEditor('test');
+      await tester.pumpAndSettle();
       await shortcut();
       expect(find.byType(CommandPaletteDialog), findsOneWidget);
+      await _enter(tester, find.byType(TextField).last, '编辑');
+      await _tap(tester, '编辑配置');
+      await _tapDialog(tester, '保存');
+      expect(c.downloads.urls, [_url]);
+      expect(c.activeProfile.rawYaml, _replacement);
+      expect(c.editorSession, isNull);
+      expect(find.byType(ProfileEditorView), findsNothing);
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.windows,
@@ -1048,12 +1129,17 @@ void main() {
     expect(find.text(_replacement), findsOneWidget);
   });
 
-  testWidgets('a palette upload cannot discard unsaved YAML', (tester) async {
+  testWidgets('a palette refresh or upload cannot discard unsaved YAML', (
+    tester,
+  ) async {
     final c = await _mount(tester, CoreTarget.desktop);
     c.openEditor('test');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'rules: []');
     await _editFromPalette(tester, c);
+    await _tapDialog(tester, '保存');
+    expect(find.textContaining('未保存的修改'), findsOneWidget);
+    expect(c.downloads.urls, isEmpty);
     c.file = _replacement;
     await _tap(tester, '上传');
     await _tap(tester, '编辑');
@@ -1100,6 +1186,40 @@ void main() {
     expect(c.activeProfile.rawYaml, _replacement);
     expect(c.reloads, 1);
   });
+
+  for (final yaml in [false, true]) {
+    final source = yaml ? 'YAML editor' : 'profile dialog';
+    testWidgets('$source updates the card time on an identical download', (
+      tester,
+    ) async {
+      final c = await _mount(tester, CoreTarget.web);
+      final before = c.activeProfile.updatedAt;
+      c.downloads.body = _raw;
+      expect(find.text('刚刚'), findsNothing);
+      await _menu(tester);
+      if (yaml) await _tap(tester, '编辑');
+      await _tap(tester, '保存');
+      expect(c.downloads.urls, [_url]);
+      expect(c.activeProfile.rawYaml, _raw);
+      expect(c.activeProfile.updatedAt.isAfter(before), isTrue);
+      expect(find.text('刚刚'), findsOneWidget);
+    });
+
+    testWidgets('$source honors an explicit upload of identical YAML', (
+      tester,
+    ) async {
+      final c = await _mount(tester, CoreTarget.desktop);
+      await _menu(tester);
+      c.file = _raw;
+      await _tap(tester, '上传');
+      if (yaml) await _tap(tester, '编辑');
+      await _tap(tester, '保存');
+      expect(find.byType(ProfileDialog), findsNothing);
+      expect(c.editorSession, isNull);
+      expect(c.downloads.urls, isEmpty);
+      expect(c.activeProfile.rawYaml, _raw);
+    });
+  }
 
   testWidgets('a failed second upload never saves the first candidate', (
     tester,
@@ -1266,6 +1386,7 @@ void main() {
       await _tap(tester, '保存');
       expect(c.activeProfile.rawYaml, _replacement);
       expect(c.editorSession, isNull);
+      expect(c.downloads.urls, isEmpty);
       expect(c.reloads, 1);
       await _menu(tester, '预览');
       expect(find.byType(ProfileDialog), findsNothing);
@@ -1402,5 +1523,7 @@ void main() {
     expect(tester.getBottomRight(find.text('保存')).dy, lessThan(270));
     await _tap(tester, '保存');
     expect(c.activeProfile.name, '小屏');
+    expect(c.downloads.urls, [_url]);
+    expect(c.activeProfile.rawYaml, _replacement);
   });
 }

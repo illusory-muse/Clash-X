@@ -5,20 +5,24 @@ import '../../utils/format.dart';
 import 'profile_library.dart';
 
 class ProfileEditSession {
-  ProfileEditSession.edit(this.profile, String? draft)
-    : original = profile.rawYaml,
+  ProfileEditSession.edit(Profile profile, String? draft)
+    : _profile = profile,
+      readOnly = false,
+      uploaded = draft != null,
       initialText = draft ?? profile.rawYaml;
 
-  ProfileEditSession.preview(this.profile, this.initialText) : original = null;
+  ProfileEditSession.preview(this._profile, this.initialText)
+    : readOnly = true,
+      uploaded = false;
 
-  final Profile profile;
-  String get id => profile.id;
-  String? original;
+  Profile _profile;
+  final bool readOnly;
+  final bool uploaded;
+  String get id => _profile.id;
   final String initialText;
   late String text = initialText;
   bool saving = false;
-  bool get readOnly => original == null;
-  bool get modified => !readOnly && text != original;
+  bool get modified => !readOnly && text != _profile.rawYaml;
   bool get canSave => !readOnly && !saving && text.trim().isNotEmpty;
 
   void textChanged(String value) => text = value;
@@ -45,7 +49,7 @@ class ProfileEditor {
     final current = _session;
     return current == null
         ? null
-        : _library.find(current.id) ?? current.profile;
+        : _library.find(current.id) ?? current._profile;
   }
 
   bool open(ProfileEditSession next) {
@@ -69,18 +73,27 @@ class ProfileEditor {
   Future<void> save(ProfileEditSession draft) async {
     if (!identical(_session, draft) || !draft.canSave) return;
     final submitted = draft.text;
+    final source = draft._profile;
+    final modified = draft.modified;
     draft.saving = true;
     onChanged();
     try {
-      await _library.save(
-        profileId: draft.id,
-        // An explicit YAML write reapplies the active Web profile. Keep
-        // the conflict check without reloading when nothing changed.
-        rawYaml: submitted == draft.original ? null : submitted,
-        expectedRawYaml: draft.original,
-      );
-      draft.original = submitted;
-      if (identical(_session, draft) && draft.text == submitted) reset();
+      if (source.isSubscription && !modified && !draft.uploaded) {
+        await _library.saveSubscription(source);
+      } else {
+        await _library.save(
+          profileId: draft.id,
+          rawYaml: modified ? submitted : null,
+          expectedRawYaml: source.rawYaml,
+        );
+      }
+      if (!identical(_session, draft)) return;
+      if (draft.text == submitted) {
+        reset();
+      } else {
+        // A late input event can keep this editor open after the commit.
+        draft._profile = _library.find(draft.id) ?? source;
+      }
     } catch (error) {
       if (identical(_session, draft)) onToast(errorText(error));
     } finally {

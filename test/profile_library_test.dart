@@ -551,6 +551,71 @@ void main() {
   );
 
   test(
+    'saving an identical subscription persists a fresh timestamp only',
+    () async {
+      final original = library.activeProfileOrNull!;
+      fetch = (_) async => original.rawYaml;
+      final start = DateTime.now();
+      await library.saveSubscription(original);
+      library.load();
+      final saved = library.activeProfileOrNull!;
+      expect(saved.updatedAt.isBefore(start), isFalse);
+      expect(saved.toJson(), {
+        ...original.toJson(),
+        'updatedAt': saved.updatedAt.toIso8601String(),
+      });
+      expect(storage.writes, 1);
+      expect(applied, isEmpty);
+    },
+  );
+
+  test(
+    'a rejected download and edit leave no partial metadata or timestamp',
+    () async {
+      final original = library.activeProfileOrNull!;
+      final before = storage.profileSnapshot;
+      apply = (_) async => throw CoreException('rejected');
+      for (final body in ['error: expired', _reject]) {
+        fetch = (_) async => body;
+        await expectLater(
+          library.saveSubscription(
+            original,
+            name: 'new',
+            url: 'https://example.invalid/new',
+          ),
+          throwsA(isA<Exception>()),
+        );
+        expect(library.updatingProfiles, isEmpty);
+        expect(storage.profileSnapshot, before);
+        expect(library.activeProfileOrNull, same(original));
+      }
+      expect(applied, ['a']);
+    },
+  );
+
+  test(
+    'an edit waits outside the queue and cannot overwrite a later rename',
+    () async {
+      final original = library.activeProfileOrNull!;
+      final download = Completer<String>();
+      fetch = (_) => download.future;
+      final saving = library.saveSubscription(
+        original,
+        name: 'new',
+        url: 'https://example.invalid/new',
+      );
+      expect(await library.update('a'), isFalse);
+      await library.save(profileId: 'a', name: 'later');
+      final before = storage.profileSnapshot;
+      download.complete(_reject);
+      await expectLater(saving, throwsA(isA<CoreException>()));
+      expect(storage.profileSnapshot, before);
+      expect(library.updatingProfiles, isEmpty);
+      expect(applied, isEmpty);
+    },
+  );
+
+  test(
     'invalid metadata and file replacements do not change the profile',
     () async {
       final before = storage.profileSnapshot;

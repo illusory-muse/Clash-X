@@ -419,24 +419,56 @@ class ProfileLibrary {
       return false;
     }
     final session = _generation;
-    updatingProfiles.add(id);
+    try {
+      await saveSubscription(profile);
+      return true;
+    } catch (e) {
+      if (session == _generation && find(id) != null) {
+        _onToast('更新失败：${errorText(e)}');
+      }
+      return false;
+    }
+  }
+
+  // Fetch outside the write queue. Commit the submitted details and the
+  // downloaded YAML together, even when only the update time has changed.
+  Future<void> saveSubscription(
+    Profile source, {
+    String? name,
+    String? url,
+  }) async {
+    final id = source.id;
+    final current = find(id);
+    if (!source.isSubscription ||
+        current == null ||
+        current.url != source.url ||
+        current.rawYaml != source.rawYaml ||
+        name != null && current.name != source.name) {
+      throw CoreException('配置已更改，请重新打开后再保存');
+    }
+    final nextName = name?.trim();
+    if (nextName != null && nextName.isEmpty) {
+      throw const FormatException('请输入配置名称');
+    }
+    if (!updatingProfiles.add(id)) throw CoreException('订阅正在更新，请稍后重试');
+    final session = _session;
     _onChanged();
     try {
-      return await _refresh(profile);
-    } catch (e) {
-      if (session == _generation) _onToast('更新失败：${errorText(e)}');
-      return false;
+      if (!await _refresh(source, name: nextName, url: url)) {
+        throw CoreException('运行状态或配置已变化，请重新打开后再保存');
+      }
     } finally {
-      if (session.catalog == _session) {
+      if (session == _session) {
         updatingProfiles.remove(id);
         _onChanged();
       }
     }
   }
 
-  Future<bool> _refresh(Profile source) async {
+  Future<bool> _refresh(Profile source, {String? name, String? url}) async {
     final session = _generation;
-    final raw = await _download(source.url);
+    final address = url?.trim() ?? source.url;
+    final raw = await _download(address);
     return _changes.run(() async {
       if (session != _generation) return false;
       final current = find(source.id);
@@ -447,8 +479,13 @@ class ProfileLibrary {
       if (current.rawYaml != source.rawYaml) {
         throw CoreException('下载期间已编辑原始配置，请重新更新');
       }
+      if (name != null && current.name != source.name) {
+        throw CoreException('下载期间已更改配置名称，请重新打开后再保存');
+      }
       await _replace(
         current,
+        name: name,
+        url: address,
         rawYaml: raw,
         reapply: sharedCore && current.id == activeProfileId,
       );

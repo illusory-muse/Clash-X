@@ -45,27 +45,34 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
   Future<void> _save({bool openYaml = false}) {
     final c = widget.controller;
     final profile = widget.profile;
-    final name = _name.text.trim();
-    final url = _url?.text.trim();
+    final enteredName = _name.text.trim();
+    final enteredUrl = _url?.text.trim();
+    final name = enteredName == profile.name ? null : enteredName;
+    final url = enteredUrl == profile.url ? null : enteredUrl;
     final draft = file?.content;
-    if ((openYaml || draft != null) && c.editorHasChanges) {
+    final refresh = profile.isSubscription && !openYaml && draft == null;
+    final replacesEditor =
+        (refresh || draft != null) && c.editingProfileId == profile.id;
+    if ((openYaml || replacesEditor) && c.editorHasChanges) {
       setState(() => error = '编辑器有未保存的修改，请先保存或返回后再替换');
       return Future.value();
     }
-    // Opening the editor commits the metadata, not the uploaded draft.
+    final editor = c.editorSession;
     return submit(
-      () => c.saveProfile(
-        profileId: profile.id,
-        expectedMetadata: profile,
-        name: name == profile.name ? null : name,
-        url: url == profile.url ? null : url,
-        rawYaml: openYaml ? null : draft,
-        expectedRawYaml: draft == null ? null : profile.rawYaml,
-      ),
+      () => refresh
+          ? c.saveSubscription(profile, name: name, url: url)
+          : c.saveProfile(
+              profileId: profile.id,
+              expectedMetadata: profile,
+              name: name,
+              url: url,
+              rawYaml: openYaml ? null : draft,
+              expectedRawYaml: draft == null ? null : profile.rawYaml,
+            ),
       afterClose: () {
         if (openYaml) {
           c.openEditor(profile.id, rawDraft: draft);
-        } else if (draft != null && c.editingProfileId == profile.id) {
+        } else if (replacesEditor && identical(c.editorSession, editor)) {
           c.closeEditor();
         }
       },
@@ -107,10 +114,7 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
         _ProfileFileActions(
           metadata: '${file?.size ?? _originalSize} · $updated',
           onEdit: canSubmit ? () => _save(openYaml: true) : null,
-          onUpload: picking
-              ? null
-              : () =>
-                    pickFile(widget.controller, originalYaml: profile.rawYaml),
+          onUpload: picking ? null : () => pickFile(widget.controller),
         ),
       ],
     );

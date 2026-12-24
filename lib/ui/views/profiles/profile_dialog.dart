@@ -42,7 +42,6 @@ abstract class ProfileFormState<T extends StatefulWidget> extends State<T> {
   Future<void> pickFile(
     AppController controller, {
     TextEditingController? suggestName,
-    String? originalYaml,
   }) async {
     if (saving || picking) return;
     setState(() => picking = true);
@@ -52,13 +51,11 @@ abstract class ProfileFormState<T extends StatefulWidget> extends State<T> {
       if (picked.content.trim().isEmpty) {
         throw const FormatException('配置文件内容为空');
       }
-      file = picked.content == originalYaml
-          ? null
-          : (
-              name: picked.name,
-              content: picked.content,
-              size: formatProfileSize(picked.content),
-            );
+      file = (
+        name: picked.name,
+        content: picked.content,
+        size: formatProfileSize(picked.content),
+      );
       if (suggestName != null && suggestName.text.trim().isEmpty) {
         suggestName.text = picked.name.replaceFirst(
           RegExp(r'\.(ya?ml|txt)$', caseSensitive: false),

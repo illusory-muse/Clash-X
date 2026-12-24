@@ -96,7 +96,8 @@ class _LogList extends StatefulWidget {
 
 class _LogListState extends State<_LogList> {
   final _scroll = ScrollController(keepScrollOffset: false);
-  static const _followDistance = 48.0;
+  double _keyboard = 0;
+  double get _followDistance => _keyboard > 0 ? 0 : 48;
   LogEntry? _readingFrom;
   late Map<LogEntry, int> _indices = _indexEntries();
 
@@ -164,9 +165,7 @@ class _LogListState extends State<_LogList> {
     // short feed at the top without laying out the entire history on entry.
     final list = NotificationListener<ScrollMetricsNotification>(
       onNotification: (event) {
-        if (_readingFrom != null && event.metrics.pixels <= _followDistance) {
-          setState(() => _readingFrom = null);
-        }
+        _trackReadingPosition();
         return false;
       },
       child: Align(
@@ -194,12 +193,31 @@ class _LogListState extends State<_LogList> {
         ),
       ),
     );
-    if (mobile) return list;
+    final viewport = AppScope.read(context).isAndroid
+        ? LayoutBuilder(
+            builder: (context, constraints) {
+              final inset = MediaQuery.viewInsetsOf(context).bottom;
+              if (inset != _keyboard && _scroll.hasClients) {
+                // Reverse scrolling measures from the bottom. Compensate before
+                // layout, using the actual height of a short, shrink-wrapped list.
+                final position = _scroll.position;
+                final delta =
+                    position.viewportDimension - constraints.maxHeight;
+                position.correctBy(
+                  delta.clamp(-position.pixels, double.infinity),
+                );
+              }
+              _keyboard = inset;
+              return list;
+            },
+          )
+        : list;
+    if (mobile) return viewport;
     return Scrollbar(
       controller: _scroll,
       thumbVisibility: true,
       child: SelectionArea(
-        child: SelectionContainer(delegate: _selection, child: list),
+        child: SelectionContainer(delegate: _selection, child: viewport),
       ),
     );
   }
