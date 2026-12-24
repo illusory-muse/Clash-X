@@ -34,6 +34,12 @@ concord 以 host home 下的 `.cx-concord/` 为自己的 home（它会把含内�
 读，host 在下发 YAML 时翻译为 `dns.nameserver` 末尾追加
 `system://` 并删键（与旧 concord 分支客户端翻译一致）。
 
+Android 注册 VpnService 回调（protect 等）前必须先
+`concord_start`：`concord_set_platform_host` 在 core 未运行时丢弃
+host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之前，
+曾导致出站 socket 全部未 protect、全节点超时（手动重启才恢复）。
+`registerPlatformHost` 保证顺序并检查返回值，有回归测试。
+
 ## 必需差异（逐条）
 
 1. **内核与打包**：每端多带 `concord` 二进制 + EasyTier 插件

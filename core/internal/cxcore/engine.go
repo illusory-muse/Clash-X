@@ -44,6 +44,24 @@ type Engine interface {
 	Stop() bool
 }
 
+// registerPlatformHost applies the Android VpnService callbacks to
+// concord. concord_set_platform_host drops the host (returns -1) while
+// the core is not running, and a cold VPN restore registers the host
+// before the engine starts, so registering must start the core first;
+// without the host every outbound socket stays unprotected and deferred,
+// and all nodes time out until a manual restart re-registers it.
+func registerPlatformHost(enabled bool, start func() error, set func() int32) error {
+	if enabled {
+		if err := start(); err != nil {
+			return err
+		}
+	}
+	if set() != 0 {
+		return errors.New("concord 未接受 VpnService 回调注册")
+	}
+	return nil
+}
+
 // EngineFactory builds the engine for a host controller. The internal
 // controller address and secret are where concord's REST API must listen.
 type EngineFactory func(home, addr, secret string) Engine

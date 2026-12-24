@@ -77,6 +77,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/sirupsen/logrus"
+
 	"clashx/core/internal/storage"
 )
 
@@ -99,10 +101,15 @@ func SetPlatformHost(host *PlatformHost) {
 	platformMu.Lock()
 	platformHost = host
 	platformMu.Unlock()
+	enabled := 0
 	if host != nil {
-		C.cx_set_host(1)
-	} else {
-		C.cx_set_host(0)
+		enabled = 1
+	}
+	err := registerPlatformHost(host != nil, startConcord, func() int32 {
+		return int32(C.cx_set_host(C.int(enabled)))
+	})
+	if err != nil {
+		logrus.Warnf("[ClashX] register VpnService callbacks failed: %v", err)
 	}
 }
 
@@ -214,12 +221,23 @@ func rpcCall(method string, params any) error {
 
 var concordStarted bool
 
+// startConcord starts the embedded core once per process. Registering
+// the platform host needs it running (see registerPlatformHost), and a
+// cold VPN restore registers before the engine's first Start.
+func startConcord() error {
+	if concordStarted {
+		return nil
+	}
+	if C.cx_start() != 0 {
+		return errors.New("concord 内核启动失败")
+	}
+	concordStarted = true
+	return nil
+}
+
 func ensureConcordSession() error {
-	if !concordStarted {
-		if C.cx_start() != 0 {
-			return errors.New("concord 内核启动失败")
-		}
-		concordStarted = true
+	if err := startConcord(); err != nil {
+		return err
 	}
 	rpcMu.Lock()
 	opened := rpcSession != 0
