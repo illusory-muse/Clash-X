@@ -45,14 +45,21 @@ class PerAppProxy extends ChangeNotifier {
   List<InstalledApp> get matching {
     final apps = _apps ?? const <InstalledApp>[];
     final query = search.trim().toLowerCase();
-    if (query.isEmpty) return apps;
-    return apps
-        .where(
-          (app) =>
-              app.name.toLowerCase().contains(query) ||
-              app.packageName.toLowerCase().contains(query),
-        )
-        .toList();
+    final packages = selected;
+    if (query.isEmpty && packages.isEmpty) return apps;
+
+    // Keep Android's order within each group, including search results.
+    final checked = <InstalledApp>[];
+    final unchecked = <InstalledApp>[];
+    for (final app in apps) {
+      if (query.isNotEmpty &&
+          !app.name.toLowerCase().contains(query) &&
+          !app.packageName.toLowerCase().contains(query)) {
+        continue;
+      }
+      (packages.contains(app.packageName) ? checked : unchecked).add(app);
+    }
+    return checked..addAll(unchecked);
   }
 
   Future<void> load() async {
@@ -120,7 +127,11 @@ class PerAppProxy extends ChangeNotifier {
   }
 
   Future<void> save() async {
-    if (_disposed || _saving || !dirty) return;
+    if (_disposed || _saving) return;
+    if (!dirty) {
+      onToast('当前设置已保存');
+      return;
+    }
     _saving = true;
     notifyListeners();
     try {

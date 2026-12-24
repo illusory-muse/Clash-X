@@ -35,16 +35,6 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
       : null;
   late final _originalSize = formatProfileSize(widget.profile.rawYaml);
 
-  String? get _changedName {
-    final name = _name.text.trim();
-    return name.isEmpty || name == widget.profile.name ? null : name;
-  }
-
-  String? get _changedUrl {
-    final url = _url?.text.trim();
-    return url == widget.profile.url ? null : url;
-  }
-
   @override
   void dispose() {
     _name.dispose();
@@ -55,6 +45,8 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
   Future<void> _save({bool openYaml = false}) {
     final c = widget.controller;
     final profile = widget.profile;
+    final name = _name.text.trim();
+    final url = _url?.text.trim();
     final draft = file?.content;
     if ((openYaml || draft != null) && c.editorHasChanges) {
       setState(() => error = '编辑器有未保存的修改，请先保存或返回后再替换');
@@ -65,8 +57,8 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
       () => c.saveProfile(
         profileId: profile.id,
         expectedMetadata: profile,
-        name: _changedName,
-        url: _changedUrl,
+        name: name == profile.name ? null : name,
+        url: url == profile.url ? null : url,
         rawYaml: openYaml ? null : draft,
         expectedRawYaml: draft == null ? null : profile.rawYaml,
       ),
@@ -83,23 +75,30 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
   @override
   Widget build(BuildContext context) {
     final profile = widget.profile;
-    final hasSource = _url?.text.trim().isNotEmpty ?? true;
-    final modified =
-        _changedName != null || _changedUrl != null || file != null;
+    final canSubmit =
+        !widget.controller.webReadOnly &&
+        !picking &&
+        _name.text.trim().isNotEmpty &&
+        (_url?.text.trim().isNotEmpty ?? true);
     final updated = file == null ? formatRelativeTime(profile.updatedAt) : '刚刚';
     return ProfileDialog(
       title: '编辑配置',
-      canSubmit:
-          !widget.controller.webReadOnly && !picking && hasSource && modified,
+      canSubmit: canSubmit,
       action: '保存',
       busy: saving,
       error: error,
       onSubmit: _save,
       fields: [
-        ProfileField(label: '名称', controller: _name, onChanged: fieldChanged),
+        ProfileField(
+          label: '名称',
+          hintText: '请输入配置名称',
+          controller: _name,
+          onChanged: fieldChanged,
+        ),
         if (_url case final url?)
           ProfileField(
             label: '订阅地址',
+            hintText: '请输入订阅URL',
             controller: url,
             url: true,
             lines: 2,
@@ -107,9 +106,7 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
           ),
         _ProfileFileActions(
           metadata: '${file?.size ?? _originalSize} · $updated',
-          onEdit: picking || widget.controller.webReadOnly
-              ? null
-              : () => _save(openYaml: true),
+          onEdit: canSubmit ? () => _save(openYaml: true) : null,
           onUpload: picking
               ? null
               : () =>
@@ -162,6 +159,7 @@ class _ProfileFileActions extends StatelessWidget {
           icon: LucideIcons.pencil,
           height: 30,
           bg: cx.glassSubtle,
+          fg: onEdit == null ? cx.disabledButtonColors.foreground : null,
           onTap: onEdit,
         ),
         SoftButton(

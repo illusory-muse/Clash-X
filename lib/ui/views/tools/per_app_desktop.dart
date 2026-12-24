@@ -133,7 +133,7 @@ class _DesktopGrid extends StatelessWidget {
         );
         final rows = (count + columns - 1) ~/ columns;
         return AdaptiveGridScroll(
-          key: ValueKey(apps.search),
+          key: ValueKey((apps.mode, apps.search)),
           columns: columns,
           rows: rows,
           gap: gap,

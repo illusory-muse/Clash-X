@@ -226,7 +226,10 @@ void main() {
         await _menu(tester);
       }
       final fields = find.byType(TextField);
-      expect(tester.widget<TextField>(fields.first).decoration!.hintText, '选填');
+      expect(
+        tester.widget<TextField>(fields.first).decoration!.hintText,
+        add ? '选填' : '请输入配置名称',
+      );
       expect(
         tester.widget<TextField>(fields.last).decoration!.hintText,
         '请输入订阅URL',
@@ -551,11 +554,18 @@ void main() {
           lessThanOrEqualTo(448),
         );
         final fields = find.byType(TextField);
+        expect(_enabled(tester), isTrue);
+        await _enter(tester, fields.first, '');
         expect(_enabled(tester), isFalse);
+        await _enter(tester, fields.first, '   ');
+        expect(_enabled(tester), isFalse);
+        await _tap(tester, '编辑');
+        expect(c.editorSession, isNull);
+        expect(find.byType(ProfileDialog), findsOneWidget);
         await _enter(tester, fields.first, ' 更新名称 ');
         expect(_enabled(tester), isTrue);
         await _enter(tester, fields.first, '示例配置');
-        expect(_enabled(tester), isFalse);
+        expect(_enabled(tester), isTrue);
         await _enter(tester, fields.last, 'bad address');
         expect(_enabled(tester), isTrue);
         await _tap(tester, '保存');
@@ -563,8 +573,16 @@ void main() {
         expect(c.activeProfile.name, '示例配置');
         expect(_enabled(tester), isTrue);
         await _enter(tester, fields.last, _url);
-        expect(_enabled(tester), isFalse);
+        expect(_enabled(tester), isTrue);
+        await _tap(tester, '保存');
+        expect(find.byType(ProfileDialog), findsNothing);
+        expect(c.activeProfile.name, '示例配置');
+        expect(c.activeProfile.url, _url);
+
+        await _menu(tester);
         await _enter(tester, fields.first, ' 更新名称 ');
+        await _enter(tester, fields.last, '');
+        expect(_enabled(tester), isFalse);
         await _enter(tester, fields.last, '   ');
         expect(_enabled(tester), isFalse);
         await _enter(tester, fields.last, 'https://example.invalid/new');
@@ -710,16 +728,40 @@ void main() {
   }
 
   for (final target in CoreTarget.values) {
+    testWidgets(
+      '$target saving unchanged metadata and YAML closes without reloading',
+      (tester) async {
+        final c = await _mount(tester, target);
+        await _menu(tester);
+        expect(_enabled(tester), isTrue);
+        await _tap(tester, '保存');
+        expect(find.byType(ProfileDialog), findsNothing);
+
+        c.openEditor('test');
+        await tester.pumpAndSettle();
+        expect(_enabled(tester), isTrue);
+        await _tap(tester, '保存');
+        expect(find.byType(ProfileEditorView), findsNothing);
+        expect(c.editorSession, isNull);
+        expect(c.activeProfile.rawYaml, _raw);
+        expect(c.reloads, 0);
+      },
+    );
+
     testWidgets('$target back protects only modified YAML', (tester) async {
       final c = await _mount(tester, target);
       c.openEditor('test');
       await tester.pumpAndSettle();
       final editor = c.editorSession;
+      final field = find.byType(TextField);
+      await _enter(tester, field, '');
+      expect(_enabled(tester), isFalse);
+      await _enter(tester, field, '  \n\t ');
       expect(_enabled(tester), isFalse);
       await _tap(tester, '保存');
       expect(c.editorSession, same(editor));
       expect(c.reloads, 0);
-      await _enter(tester, find.byType(TextField), _replacement);
+      await _enter(tester, field, _replacement);
       expect(_enabled(tester), isTrue);
       await _back(tester, target);
       expect(find.text('放弃未保存的修改？'), findsOneWidget);
@@ -745,9 +787,9 @@ void main() {
 
       c.openEditor('test');
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), _replacement);
-      await _enter(tester, find.byType(TextField), _raw);
-      expect(_enabled(tester), isFalse);
+      await tester.enterText(field, _replacement);
+      await _enter(tester, field, _raw);
+      expect(_enabled(tester), isTrue);
       await _back(tester, target);
       expect(c.editorSession, isNull);
       expect(find.byType(ProfileDialog), findsNothing);
@@ -765,6 +807,7 @@ void main() {
       await tester.tap(find.text('保存'));
       await tester.pump();
       expect(editor.saving, isTrue);
+      expect(_enabled(tester, '保存中...'), isFalse);
       expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
       await tester.tap(find.text('保存中...'));
       await _back(tester, target);
@@ -1021,21 +1064,39 @@ void main() {
     expect(c.reloads, 0);
   });
 
-  testWidgets('blank edit names keep the original name when files change', (
+  testWidgets('local profiles require an edit name even with an upload', (
     tester,
   ) async {
     final c = await _mount(tester, CoreTarget.android, local: true, width: 900);
     await _menu(tester);
-    await _enter(tester, find.byType(TextField), '');
+    final name = find.byType(TextField);
+    await _enter(tester, name, '');
     expect(_enabled(tester), isFalse);
     c.file = _raw;
     await _tap(tester, '上传');
     expect(_enabled(tester), isFalse);
-    c.file = _replacement;
-    await _tap(tester, '上传');
+    await _enter(tester, name, '示例配置');
     expect(_enabled(tester), isTrue);
     await _tap(tester, '保存');
+    expect(find.byType(ProfileDialog), findsNothing);
     expect(c.activeProfile.name, '示例配置');
+    expect(c.reloads, 0);
+
+    await _menu(tester);
+    await _enter(tester, name, '   ');
+    c.file = _replacement;
+    await _tap(tester, '上传');
+    expect(_enabled(tester), isFalse);
+    await _tap(tester, '保存');
+    await _tap(tester, '编辑');
+    expect(find.byType(ProfileDialog), findsOneWidget);
+    expect(c.editorSession, isNull);
+    expect(c.activeProfile.rawYaml, _raw);
+    expect(c.reloads, 0);
+    await _enter(tester, name, ' 本地配置 ');
+    expect(_enabled(tester), isTrue);
+    await _tap(tester, '保存');
+    expect(c.activeProfile.name, '本地配置');
     expect(c.activeProfile.rawYaml, _replacement);
     expect(c.reloads, 1);
   });
@@ -1050,8 +1111,9 @@ void main() {
     c.failRead = true;
     await _tap(tester, '上传');
     expect(find.textContaining('读取文件失败'), findsOneWidget);
-    expect(_enabled(tester), isFalse);
+    expect(_enabled(tester), isTrue);
     await _tap(tester, '保存');
+    expect(find.byType(ProfileDialog), findsNothing);
     expect(c.activeProfile.rawYaml, _raw);
     expect(c.reloads, 0);
   });
@@ -1143,7 +1205,7 @@ void main() {
         final action = importing ? '导入' : '保存';
         await tester.tap(find.text(action));
         await tester.pump();
-        expect(find.text('$action中...'), findsOneWidget);
+        expect(_enabled(tester, '$action中...'), isFalse);
         await tester.tap(find.text('$action中...'));
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.binding.handlePopRoute();
@@ -1167,7 +1229,7 @@ void main() {
     expect(find.text('订阅地址'), findsNothing);
     expect(
       tester.widget<TextField>(find.byType(TextField)).decoration!.hintText,
-      '选填',
+      '请输入配置名称',
     );
     await tester.enterText(find.byType(TextField), '新名称');
     c.file = 'rules: [';
@@ -1276,8 +1338,13 @@ void main() {
       c.failRead = true;
       await _tap(tester, '点击选择本地配置文件');
       expect(find.text('读取文件失败：文件不可读'), findsOneWidget);
+      expect(_enabled(tester, '导入'), isFalse);
       expect(c.profiles, hasLength(1));
       c.failRead = false;
+      c.file = ' \n\t ';
+      await _tap(tester, '点击选择本地配置文件');
+      expect(find.textContaining('配置文件内容为空'), findsOneWidget);
+      expect(_enabled(tester, '导入'), isFalse);
       c.file = _replacement;
       await _tap(tester, '点击选择本地配置文件');
       expect(find.textContaining('读取文件失败'), findsNothing);

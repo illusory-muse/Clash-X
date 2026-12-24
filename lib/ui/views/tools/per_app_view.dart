@@ -49,7 +49,7 @@ class PerAppSaveButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = apps.dirty && !apps.saving;
+    final enabled = !apps.saving;
     return Semantics(
       button: true,
       enabled: enabled,

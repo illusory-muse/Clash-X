@@ -49,6 +49,9 @@ abstract class ProfileFormState<T extends StatefulWidget> extends State<T> {
     try {
       final picked = await controller.pickProfileFile();
       if (!mounted || picked == null) return;
+      if (picked.content.trim().isEmpty) {
+        throw const FormatException('配置文件内容为空');
+      }
       file = picked.content == originalYaml
           ? null
           : (
@@ -211,6 +214,7 @@ class ProfileField extends StatelessWidget {
   const ProfileField({
     super.key,
     required this.label,
+    required this.hintText,
     required this.controller,
     this.onChanged,
     this.url = false,
@@ -218,6 +222,7 @@ class ProfileField extends StatelessWidget {
   });
 
   final String label;
+  final String hintText;
   final TextEditingController controller;
   final ValueChanged<String>? onChanged;
   final bool url;
@@ -259,7 +264,7 @@ class ProfileField extends StatelessWidget {
               isDense: true,
               filled: true,
               fillColor: cx.glassSubtle,
-              hintText: url ? '请输入订阅URL' : '选填',
+              hintText: hintText,
               hintStyle: context.text(size: 12, color: cx.text3),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,

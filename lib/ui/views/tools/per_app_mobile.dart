@@ -107,6 +107,7 @@ class _PerAppMobile extends StatelessWidget {
     final cx = context.cx;
     return GlassCard.list(
       child: ListView.builder(
+        key: ValueKey((apps.mode, apps.search)),
         shrinkWrap: true,
         primary: false,
         padding: EdgeInsets.only(

@@ -153,7 +153,7 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
                     height: SecondaryPageHeader.buttonHeight,
                     touchPadding: touchPadding,
                     onTap: _save,
-                    enabled: !_saving && !c.webReadOnly && _session.modified,
+                    enabled: !c.webReadOnly && _session.canSave,
                     disabledColors: cx.disabledButtonColors,
                   ),
                 ),

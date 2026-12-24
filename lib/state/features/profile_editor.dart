@@ -19,6 +19,7 @@ class ProfileEditSession {
   bool saving = false;
   bool get readOnly => original == null;
   bool get modified => !readOnly && text != original;
+  bool get canSave => !readOnly && !saving && text.trim().isNotEmpty;
 
   void textChanged(String value) => text = value;
 }
@@ -66,14 +67,16 @@ class ProfileEditor {
   void reset() => _session = null;
 
   Future<void> save(ProfileEditSession draft) async {
-    if (!identical(_session, draft) || draft.saving || !draft.modified) return;
+    if (!identical(_session, draft) || !draft.canSave) return;
     final submitted = draft.text;
     draft.saving = true;
     onChanged();
     try {
       await _library.save(
         profileId: draft.id,
-        rawYaml: submitted,
+        // An explicit YAML write reapplies the active Web profile. Keep
+        // the conflict check without reloading when nothing changed.
+        rawYaml: submitted == draft.original ? null : submitted,
         expectedRawYaml: draft.original,
       );
       draft.original = submitted;

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/core_session.dart';
 import 'package:clashx/ui/widgets/buttons.dart';
+import 'package:flutter/material.dart' show Text, TextField;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -30,14 +31,18 @@ void main() {
       '$device saves both per-app lists explicitly and discards unsaved changes on Back',
       (tester) async {
         const native = MethodChannel('com.clashx/native');
+        const clock = 'org.example.clock';
         const notes = 'org.example.notes';
         const mail = 'org.example.mail';
+        const maps = 'org.maps';
         final messenger = tester.binding.defaultBinaryMessenger;
         messenger.setMockMethodCallHandler(native, (call) async {
           expect(call.method, 'getInstalledApps');
           return [
+            {'name': 'Clock', 'packageName': clock},
             {'name': 'Notes', 'packageName': notes},
             {'name': 'Mail', 'packageName': mail},
+            {'name': 'Maps', 'packageName': maps},
           ];
         });
         addTearDown(() => messenger.setMockMethodCallHandler(native, null));
@@ -56,21 +61,25 @@ void main() {
         }
 
         final save = find.text('保存');
-        bool saveEnabled() => tester
-            .widget<PrimaryButton>(find.widgetWithText(PrimaryButton, '保存'))
+        bool saveEnabled([String label = '保存']) => tester
+            .widget<PrimaryButton>(find.widgetWithText(PrimaryButton, label))
             .enabled;
+        Iterable<String?> packages() => tester
+            .widgetList<Text>(find.textContaining('org.'))
+            .map((text) => text.data);
         if (parent == 'tools') await tap('工具');
         await tap('分应用代理');
         expect(save.hitTestable(), findsOneWidget);
-        expect(saveEnabled(), isFalse);
+        expect(saveEnabled(), isTrue);
         final position = tester.getRect(save);
         await tap('保存');
+        expect(c.toastNotifier.value?.message, '当前设置已保存');
         expect(store.writes, 0);
         await tap('白名单');
         expect(saveEnabled(), isTrue);
         expect(tester.getRect(save), position);
         await tap('全部应用');
-        expect(saveEnabled(), isFalse);
+        expect(saveEnabled(), isTrue);
         await tap('白名单');
         final title = tester.getCenter(find.text('分应用代理'));
         final button = tester.getCenter(save);
@@ -78,26 +87,31 @@ void main() {
         expect(button.dy, closeTo(title.dy, 2));
         expect(c.settings.perApp.mode, 'all');
         await tap('Notes');
+        expect(packages(), [notes, clock, mail, maps]);
         await tap('黑名单');
         expect(c.perApp.selected, isEmpty);
+        expect(packages(), [clock, notes, mail, maps]);
         await tap('Mail');
+        expect(packages(), [mail, clock, notes, maps]);
         await tap('白名单');
         expect(c.perApp.selected, {notes});
+        expect(packages(), [notes, clock, mail, maps]);
         await tester.pump(const Duration(seconds: 1));
         expect(c.settings.perApp.mode, 'all');
         expect(store.writes, 0);
 
         await tester.tap(save);
         await tester.pumpAndSettle();
-        expect(find.text('保存中'), findsOneWidget);
+        expect(saveEnabled('保存中'), isFalse);
         await tester.tap(find.text('保存中'));
         store.firstWrite.complete();
         await tester.pumpAndSettle();
         expect(store.writes, 1);
         expect(c.activeTab, 'perapp');
-        expect(saveEnabled(), isFalse);
+        expect(saveEnabled(), isTrue);
         expect(tester.getRect(save), position);
         await tap('保存');
+        expect(c.toastNotifier.value?.message, '当前设置已保存');
         expect(store.writes, 1);
         expect(c.settings.perApp.mode, 'whitelist');
         expect(c.settings.perApp.selected, {notes});
@@ -106,8 +120,19 @@ void main() {
 
         await tap('黑名单');
         expect(c.perApp.selected, {mail});
+        await tester.enterText(find.byType(TextField), 'EXAMPLE');
+        await tester.pumpAndSettle();
+        expect(packages(), [mail, clock, notes]);
+        // Selection order differs from the native list order.
         await tap('Notes');
         expect(c.perApp.selected, {notes, mail});
+        expect(packages(), [notes, mail, clock]);
+        await tap('Mail');
+        expect(packages(), [notes, clock, mail]);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(c.perApp.search, isEmpty);
+        expect(packages(), [notes, clock, mail, maps]);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(c.activeTab, parent);
@@ -115,9 +140,10 @@ void main() {
         expect(store.settingsSnapshot, saved);
 
         await tap('分应用代理');
-        expect(saveEnabled(), isFalse);
+        expect(saveEnabled(), isTrue);
         expect(c.perApp.mode, 'whitelist');
         expect(c.perApp.selected, {notes});
+        expect(packages(), [notes, clock, mail, maps]);
         await tap('黑名单');
         expect(c.perApp.selected, {mail});
         await tap('保存');

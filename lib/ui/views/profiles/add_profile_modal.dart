@@ -76,10 +76,11 @@ class _AddProfileDialogState extends ProfileFormState<_AddProfileDialog> {
             error = null;
           }),
         ),
-        ProfileField(label: '配置名称', controller: _name),
+        ProfileField(label: '配置名称', hintText: '选填', controller: _name),
         if (_mode == 'url')
           ProfileField(
             label: '订阅 URL',
+            hintText: '请输入订阅URL',
             controller: _url,
             onChanged: fieldChanged,
             url: true,
