@@ -18,6 +18,7 @@
 
 ## 发行记录
 
+- [v0.7.2](releases/v0.7.2.md) · [Android 平板首页](screenshots/v0.7.2/android-tablet.png) · [分应用代理](screenshots/v0.7.2/android-per-app.png)
 - [v0.7.1](releases/v0.7.1.md) · [Android 平板界面示例](screenshots/v0.7.1/android-tablet.png)
 - [v0.7.0](releases/v0.7.0.md) · [Android 平板和手机界面示例](screenshots/v0.7.0/)
 - [v0.6.3](releases/v0.6.3.md) · [v0.6.2](releases/v0.6.2.md) · [v0.6.1](releases/v0.6.1.md) · [v0.6.0](releases/v0.6.0.md)

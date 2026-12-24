@@ -6,7 +6,7 @@
 
 **0.x 不迁移旧格式。** 更新前请备份订阅地址和原始 YAML，必要时重新导入。不要把含密码的配置放进公开仓库。
 
-- **Android 官方 v0.6.0 至 v0.7.0 可直接覆盖升级至 v0.7.1。** 请先断开 VPN，安装后打开应用再连接。若升级后仍只看到 `REJECT`，请断开 VPN，在系统设置中强行停止 Clash-X，再打开应用，让它从原文重新生成运行配置。无需修改订阅，详见[空代理组策略](profiles.md#代理组没有节点时会怎样)。
+- **Android 官方 v0.6.0 至 v0.7.1 可直接覆盖升级至 v0.7.2。** 请先断开 VPN，安装后打开应用再连接。若升级后仍只看到 `REJECT`，请断开 VPN，在系统设置中强行停止 Clash-X，再打开应用，让它从原文重新生成运行配置。无需修改订阅，详见[空代理组策略](profiles.md#代理组没有节点时会怎样)。
 - **Android v0.5.5 及更早版本需要备份后卸载重装。** v0.6.0 起发布签名发生变化，包名仍为 `com.clashx.app`。先把订阅地址、原始 YAML 和需要保留的分应用设置记录在应用外的安全位置。确认备份可读取、新包来源和证书无误后，断开 VPN，卸载旧版，再安装新版。**卸载会清空本地数据。** 重新导入配置，恢复分应用设置并授权 VPN。
 - **桌面**：从托盘退出旧版，再把新包解压到新目录，保留所有文件。不要只替换 `clashx.exe` 或 `clashx-core`。打开时只出现旧窗口，通常是旧版仍在运行。
 - **Web**：备份 `profiles.json` 和 `config.yaml`，确认启动参数后运行 `clashx-web`。
@@ -17,14 +17,14 @@
 从[项目发布页](https://github.com/myflv/Clash-X/releases)下载相同版本的 `SHA256SUMS.txt`，将本地文件的 SHA-256 与对应文件名那一行逐字比较。不一致时不要运行。下列命令中的文件名按实际下载内容替换：
 
 ```powershell
-Get-FileHash .\Clash-X-0.7.1-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\Clash-X-0.7.2-windows-amd64.zip -Algorithm SHA256
 ```
 
 ```bash
 # Linux
-sha256sum Clash-X-0.7.1-web-linux-amd64.tar.gz
+sha256sum Clash-X-0.7.2-web-linux-amd64.tar.gz
 # macOS
-shasum -a 256 Clash-X-0.7.1-source.tar.gz
+shasum -a 256 Clash-X-0.7.2-source.tar.gz
 ```
 
 Windows 未使用 Authenticode 签名，macOS 使用临时签名且未经 Apple 公证。来源无法确认时不要关闭系统安全保护。可用 Android SDK 的 `apksigner verify --print-certs 文件名.apk` 核对以下 SHA-256 证书指纹。
@@ -44,6 +44,12 @@ B9:C2:98:05:09:47:4B:19:18:20:94:96:E8:81:87:89:FB:E2:1F:82:F9:F0:21:AE:F9:A7:6D
 ## Android 平板需要手动启用桌面布局吗？
 
 从 v0.7.0 起，应用自动识别当前应用窗口。短边达到 600 dp 时显示左侧栏，分屏后短边不足 600 dp 时显示底栏。恢复全屏后自动恢复左侧栏。普通手机横屏仍用底栏，弹出键盘不会改变导航位置。调整窗口时可以继续编辑未保存的配置。
+
+从 v0.7.2 起，平板使用桌面字号、卡片和菜单样式。打开「控制 → 分应用代理」，选择「白名单」或「黑名单」，按应用名或包名搜索，点按[应用卡片](../screenshots/v0.7.2/android-per-app.png)即可勾选或取消勾选。手机从「工具」进入。
+
+## 为什么点击配置弹窗外面没有反应？
+
+为避免丢失输入，点按「添加配置」或「编辑配置」弹窗外的空白处不会关闭表单。要放弃输入，请点「取消」或右上角的关闭按钮，也可按 Esc 或 Android 返回键。正在选取文件或保存时，请等待操作完成。
 
 ## 没开代理，为什么还有节点和日志？
 
