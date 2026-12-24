@@ -49,10 +49,10 @@ class PerAppSaveButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!apps.dirty && !apps.saving) return const SizedBox.shrink();
+    final enabled = apps.dirty && !apps.saving;
     return Semantics(
       button: true,
-      enabled: !apps.saving,
+      enabled: enabled,
       child: PrimaryButton(
         label: apps.saving ? '保存中' : '保存',
         icon: isMobile || apps.saving ? null : LucideIcons.check,
@@ -61,7 +61,16 @@ class PerAppSaveButton extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 14),
         textHeight: 1,
         textWeight: isMobile ? FontWeight.w500 : FontWeight.w600,
-        enabled: !apps.saving,
+        enabled: enabled,
+        disabledColors: context.cx.isDark
+            ? (
+                background: const Color(0xff303540),
+                foreground: const Color(0xffa6b0c0),
+              )
+            : (
+                background: const Color(0xffdfe4eb),
+                foreground: const Color(0xff657184),
+              ),
         onTap: () {
           FocusScope.of(context).unfocus();
           apps.save();

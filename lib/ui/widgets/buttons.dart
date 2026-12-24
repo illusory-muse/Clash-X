@@ -83,6 +83,7 @@ class PrimaryButton extends StatefulWidget {
     this.touchPadding = 0,
     this.padding = const EdgeInsets.symmetric(horizontal: 14),
     this.enabled = true,
+    this.disabledColors,
     this.iconGap = 5,
     this.textWeight = FontWeight.w600,
     this.textHeight,
@@ -95,6 +96,7 @@ class PrimaryButton extends StatefulWidget {
   final double touchPadding;
   final EdgeInsetsGeometry padding;
   final bool enabled;
+  final ({Color background, Color foreground})? disabledColors;
   final double iconGap;
   final FontWeight textWeight;
   final double? textHeight;
@@ -109,13 +111,17 @@ class _PrimaryButtonState extends State<PrimaryButton> {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
+    final disabled = widget.enabled ? null : widget.disabledColors;
+    final labelColor = disabled?.foreground ?? Colors.white;
     return MouseRegion(
       cursor: widget.enabled && widget.onTap != null
           ? SystemMouseCursors.click
           : SystemMouseCursors.basic,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
+        onTapDown: widget.enabled
+            ? (_) => setState(() => _pressed = true)
+            : null,
         onTapCancel: () => setState(() => _pressed = false),
         onTapUp: (_) => setState(() => _pressed = false),
         onTap: widget.enabled ? widget.onTap : null,
@@ -131,7 +137,7 @@ class _PrimaryButtonState extends State<PrimaryButton> {
               decoration: BoxDecoration(
                 color: widget.enabled
                     ? cx.accent
-                    : cx.accent.withValues(alpha: 0.45),
+                    : disabled?.background ?? cx.accent.withValues(alpha: 0.45),
                 borderRadius: BorderRadius.circular(12),
                 boxShadow: widget.enabled
                     ? [
@@ -149,7 +155,7 @@ class _PrimaryButtonState extends State<PrimaryButton> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   if (widget.icon != null) ...[
-                    Icon(widget.icon, size: 14, color: Colors.white),
+                    Icon(widget.icon, size: 14, color: labelColor),
                     SizedBox(width: widget.iconGap),
                   ],
                   Text(
@@ -157,7 +163,7 @@ class _PrimaryButtonState extends State<PrimaryButton> {
                     style: context.text(
                       size: 12,
                       weight: widget.textWeight,
-                      color: Colors.white,
+                      color: labelColor,
                       height: widget.textHeight,
                     ),
                   ),

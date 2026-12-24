@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:clashx/state/app_controller.dart';
 import 'package:clashx/state/core/core_session.dart';
+import 'package:clashx/ui/widgets/buttons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -55,11 +56,22 @@ void main() {
         }
 
         final save = find.text('保存');
+        bool saveEnabled() => tester
+            .widget<PrimaryButton>(find.widgetWithText(PrimaryButton, '保存'))
+            .enabled;
         if (parent == 'tools') await tap('工具');
         await tap('分应用代理');
-        expect(save, findsNothing);
-        await tap('白名单');
         expect(save.hitTestable(), findsOneWidget);
+        expect(saveEnabled(), isFalse);
+        final position = tester.getRect(save);
+        await tap('保存');
+        expect(store.writes, 0);
+        await tap('白名单');
+        expect(saveEnabled(), isTrue);
+        expect(tester.getRect(save), position);
+        await tap('全部应用');
+        expect(saveEnabled(), isFalse);
+        await tap('白名单');
         final title = tester.getCenter(find.text('分应用代理'));
         final button = tester.getCenter(save);
         expect(button.dx, greaterThan(size.width * 0.75));
@@ -83,7 +95,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(store.writes, 1);
         expect(c.activeTab, 'perapp');
-        expect(save, findsNothing);
+        expect(saveEnabled(), isFalse);
+        expect(tester.getRect(save), position);
+        await tap('保存');
+        expect(store.writes, 1);
         expect(c.settings.perApp.mode, 'whitelist');
         expect(c.settings.perApp.selected, {notes});
         final saved = store.settingsSnapshot;
@@ -100,7 +115,7 @@ void main() {
         expect(store.settingsSnapshot, saved);
 
         await tap('分应用代理');
-        expect(save, findsNothing);
+        expect(saveEnabled(), isFalse);
         expect(c.perApp.mode, 'whitelist');
         expect(c.perApp.selected, {notes});
         await tap('黑名单');
