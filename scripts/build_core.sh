@@ -19,20 +19,6 @@ prepare_web() {
   cd "$MK"
 }
 
-build_abi() {
-  local abi="$1" goarch="$2" cc_name="$3" goarm="${4:-}"
-  local out_dir="$OUT_ROOT/$abi"
-  mkdir -p "$out_dir"
-  echo "Building Android core: $abi -> $out_dir/libclashx_core.so"
-  CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM="$goarm" \
-    CC="$TOOLCHAIN/bin/$cc_name" \
-    CGO_CFLAGS="-I$TOOLCHAIN/sysroot/usr/include" \
-    CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
-    go build -tags 'with_gvisor cmfa' -buildmode=c-shared -trimpath -ldflags "$LDFLAGS" \
-      -o "$out_dir/libclashx_core.so" ./cmd/clashx-mobile
-  rm -f "$out_dir/libclashx_core.h"
-}
-
 case "${1:-}" in
   desktop)
     GOOS_TARGET="${2:-$(go env GOOS)}"
@@ -48,6 +34,8 @@ case "${1:-}" in
       go build -tags with_gvisor -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-core
     ;;
   web)
+    ARCH="${4:-amd64}"
+    [[ "$ARCH" == amd64 || "$ARCH" == arm64 ]] || { echo "Unsupported Web architecture: $ARCH" >&2; exit 1; }
     WEB_DIR="${2:-$ROOT/build/web}"
     OUT="${3:-$CORE_DIR/bin/clashx-web}"
     if [[ "$OUT" != /* ]]; then OUT="$PWD/$OUT"; fi
@@ -59,7 +47,7 @@ case "${1:-}" in
     prepare_web
     cp -R "$WEB_DIR" cmd/clashx-web/web
     python3 -I "$ROOT/scripts/embed_web_fonts.py" cmd/clashx-web/web/assets
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
       go build -tags 'with_gvisor cx_web' -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-web
     ;;
   test)
@@ -96,12 +84,11 @@ case "${1:-}" in
     exit "$result"
     ;;
   android)
-    if (( $# != 3 )) || [[ -z "$2" || ( "$3" != prerelease && "$3" != stable ) ]]; then
-      echo 'Expected android <ndk-dir> <prerelease|stable>' >&2
+    if (( $# != 2 )) || [[ -z "$2" ]]; then
+      echo 'Expected android <ndk-dir>' >&2
       exit 1
     fi
     NDK_DIR="$2"
-    channel="$3"
     HOST_TAG=linux-x86_64
     if [[ "$(uname -s)" == Darwin ]]; then HOST_TAG=darwin-x86_64; fi
     TOOLCHAIN="${NDK_DIR}/toolchains/llvm/prebuilt/$HOST_TAG"
@@ -113,14 +100,18 @@ case "${1:-}" in
     OUT_ROOT="${ANDROID_JNI_OUT:-$ROOT/android/app/src/main/jniLibs}"
     if [[ "$OUT_ROOT" != /* ]]; then OUT_ROOT="$PWD/$OUT_ROOT"; fi
     cd "$CORE_DIR"
-    build_abi arm64-v8a arm64 aarch64-linux-android24-clang
-    if [[ "$channel" == stable ]]; then
-      build_abi armeabi-v7a arm armv7a-linux-androideabi24-clang 7
-      build_abi x86_64 amd64 x86_64-linux-android24-clang
-    fi
+    out_dir="$OUT_ROOT/arm64-v8a"
+    mkdir -p "$out_dir"
+    CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
+      CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang" \
+      CGO_CFLAGS="-I$TOOLCHAIN/sysroot/usr/include" \
+      CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
+      go build -tags 'with_gvisor cmfa' -buildmode=c-shared -trimpath -ldflags "$LDFLAGS" \
+        -o "$out_dir/libclashx_core.so" ./cmd/clashx-mobile
+    rm -f "$out_dir/libclashx_core.h"
     ;;
   *)
-    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] | android <ndk-dir> <prerelease|stable> | test [go-test-flags] | test-android | test-race | test-race-ci\n' "$0" >&2
+    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] [amd64|arm64] | android <ndk-dir> | test [go-test-flags] | test-android | test-race | test-race-ci\n' "$0" >&2
     exit 1
     ;;
 esac

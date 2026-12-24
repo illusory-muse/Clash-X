@@ -11,11 +11,13 @@ LABEL org.opencontainers.image.title="Clash-X" \
 # TUN needs CAP_NET_ADMIN and /dev/net/tun. A non-root entrypoint does not
 # receive effective capabilities from compose's cap_add, so run as root;
 # the container still needs no privileged flag.
-RUN test "$(apk --print-arch)" = "x86_64" || { echo "Build with --platform linux/amd64 for the x86_64 Web binary" >&2; exit 1; } \
- && apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata \
  && mkdir -p /data /usr/share/licenses/Clash-X
 
 COPY --chmod=0755 clashx-web /usr/local/bin/clashx-web
+# QEMU can run a mismatched binary. Compare the ELF e_machine fields directly.
+RUN test "$(od -An -tu2 -j18 -N2 /usr/local/bin/clashx-web)" = "$(od -An -tu2 -j18 -N2 /bin/busybox)" \
+ || { echo "clashx-web does not match the target architecture" >&2; exit 1; }
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/licenses/Clash-X/
 COPY licenses/ /usr/share/licenses/Clash-X/licenses/
 

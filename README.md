@@ -2,23 +2,27 @@
 
 基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 的开源代理客户端，支持 Windows、macOS、Linux、Android 和 Web / Docker。
 
-**[下载最新版](https://github.com/myflv/Clash-X/releases/tag/v0.7.9)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
+**[下载最新版](https://github.com/myflv/Clash-X/releases/tag/v0.8.0)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
 
 ![Clash-X Android 平板首页，使用模拟数据](docs/screenshots/v0.7.2/android-tablet.png)
 
 ## 下载
 
-> **Android 升级前请先断开 VPN。** 官方 v0.6.0 至 v0.7.8 可覆盖安装。v0.7.5 至 v0.7.8 已保存的两份分应用名单会保留。使用 v0.7.4 或更早版本的用户请先记录旧名单，升级后重新勾选并保存。v0.5.5 及更早版本须先备份再卸载重装。详见[升级步骤](docs/guide/faq.md#如何安全升级)。
+> **Android 升级前请先断开 VPN。** 官方 v0.6.0 至 v0.7.9 可覆盖安装。v0.7.5 至 v0.7.9 已保存的两份分应用名单会保留。使用 v0.7.4 或更早版本的用户请先记录旧名单，升级后重新勾选并保存。v0.5.5 及更早版本须先备份再卸载重装。详见[升级步骤](docs/guide/faq.md#如何安全升级)。
 
-[v0.7.9 预发布版](docs/releases/v0.7.9.md) 修复 Android 键盘弹出时日志内容上移的问题。编辑订阅时，即使没改内容，点击「保存」也会重新获取订阅，成功后刷新更新时间。
+[v0.8.0 正式版](docs/releases/v0.8.0.md) 提供五个平台的安装包。配置弹窗中的「编辑」直接打开已保存的 YAML，未保存的名称、地址和上传文件不会带入编辑页。
 
-| 平台 | 选择 |
+| 平台 | 下载 |
 | --- | --- |
-| Windows x64 | [下载 ZIP](https://github.com/myflv/Clash-X/releases/download/v0.7.9/Clash-X-0.7.9-windows-amd64.zip)（未签名） |
-| Android 7.0+ | [下载 ARM64 APK](https://github.com/myflv/Clash-X/releases/download/v0.7.9/Clash-X-0.7.9-android-arm64-v8a.apk)（手机和平板通用） |
-| Linux 服务器 | [下载 Web 版](https://github.com/myflv/Clash-X/releases/download/v0.7.9/Clash-X-0.7.9-web-linux-amd64.tar.gz)，或 Docker 镜像 `ghcr.io/myflv/clash-x:0.7.9` |
+| macOS 12+ · Apple Silicon | [DMG](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-macos-arm64.dmg) · [ZIP](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-macos-arm64.zip) |
+| macOS 12+ · Intel | [DMG](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-macos-x64.dmg) · [ZIP](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-macos-x64.zip) |
+| Linux 桌面 | [x64](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-linux-amd64.tar.gz) · [ARM64](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-linux-arm64.tar.gz) |
+| Windows x64 | [ZIP](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-windows-amd64.zip) |
+| Android 7.0+ 手机和平板 | [ARM64 APK](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-android-arm64-v8a.apk) |
+| Web · Linux 服务器和 NAS | [x64](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-web-linux-amd64.tar.gz) · [ARM64](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-web-linux-arm64.tar.gz) |
+| Docker · Linux x64 / ARM64 | `ghcr.io/myflv/clash-x:0.8.0` |
 
-本次预发布未提供 macOS、Linux 桌面及其他 Android 架构的安装包。如有需要，可按[构建指南](docs/development/build.md)从源码构建。
+macOS 应用使用临时签名，未经 Apple 公证。Windows 应用未签名。安装前请核对 [SHA256SUMS.txt](https://github.com/myflv/Clash-X/releases/download/v0.8.0/SHA256SUMS.txt)。
 
 ## 快速开始
 

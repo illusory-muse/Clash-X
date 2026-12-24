@@ -11,10 +11,8 @@ import re
 import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
-ABIS = {
-    'prerelease': ('arm64-v8a',),
-    'stable': ('arm64-v8a', 'armeabi-v7a', 'x86_64'),
-}
+ABIS = {channel: ('arm64-v8a',) for channel in ('stable', 'prerelease')}
+LINUX_ARCHES = ('amd64', 'arm64')
 
 
 @cache
@@ -26,21 +24,25 @@ def version() -> tuple[str, int]:
     return match[1], int(match[2])
 
 
-def bundles(channel: str):
+def bundles():
     """Each non-Android build job and the exact files it contributes."""
     yield {'target': 'source', 'runner': 'ubuntu-24.04'}, ['source.tar.gz']
     yield {'target': 'windows', 'runner': 'windows-2022'}, ['windows-amd64.zip']
-    yield {'target': 'web', 'runner': 'ubuntu-24.04'}, ['web-linux-amd64.tar.gz']
-    if channel == 'stable':
-        yield {'target': 'linux', 'runner': 'ubuntu-22.04'}, ['linux-amd64.tar.gz']
-        for target, runner, arch in [('macos-x64', 'macos-15-intel', 'amd64'),
-                                     ('macos-arm64', 'macos-15', 'arm64')]:
-            yield {'target': target, 'runner': runner, 'arch': arch}, [f'{target}.zip', f'{target}.dmg']
+    yield {'target': 'web', 'runner': 'ubuntu-24.04'}, [
+        f'web-linux-{arch}.tar.gz' for arch in LINUX_ARCHES
+    ]
+    for arch in LINUX_ARCHES:
+        target = f'linux-{arch}'
+        runner = 'ubuntu-22.04-arm' if arch == 'arm64' else 'ubuntu-22.04'
+        yield {'target': target, 'runner': runner, 'arch': arch}, [f'{target}.tar.gz']
+    for target, runner, arch in [('macos-x64', 'macos-15-intel', 'amd64'),
+                                 ('macos-arm64', 'macos-15', 'arm64')]:
+        yield {'target': target, 'runner': runner, 'arch': arch}, [f'{target}.zip', f'{target}.dmg']
 
 
-def matrix(channel: str) -> dict:
+def matrix() -> dict:
     android = {'target': 'android', 'runner': 'ubuntu-24.04'}
-    return {'include': [android, *(job for job, _ in bundles(channel))]}
+    return {'include': [android, *(job for job, _ in bundles())]}
 
 
 def require_files(directory: Path, names) -> list[Path]:
@@ -62,9 +64,9 @@ def apk_names(channel: str) -> list[str]:
     return [f'{prefix}{abi}.apk' for abi in ABIS[channel]]
 
 
-def archive_names(channel: str) -> dict[str, list[str]]:
+def archive_names() -> dict[str, list[str]]:
     prefix = f'Clash-X-{version()[0]}-'
-    return {job['target']: [prefix + name for name in names] for job, names in bundles(channel)}
+    return {job['target']: [prefix + name for name in names] for job, names in bundles()}
 
 
 def sha256(file: Path) -> str:
@@ -76,7 +78,7 @@ def manifest(channel: str, run: str, artifacts: Path, signed: Path, dist: Path) 
     if not re.fullmatch(r'[1-9][0-9]*', run):
         raise ValueError('Invalid candidate run ID')
     prefix = f'artifact-{channel}-{run}-'
-    targets = archive_names(channel)
+    targets = archive_names()
     if {p.name for p in artifacts.iterdir()} != {prefix + t for t in [*targets, 'android']}:
         raise ValueError('Missing, extra or mixed candidate artifacts')
     unsigned_apks(channel, artifacts / (prefix + 'android'))
@@ -132,7 +134,7 @@ def check_published(channel: str, release_id: str, run_id: str, created: str, pa
 def check_release(channel: str, release: dict, dist: Path, complete: bool) -> None:
     if release['prerelease'] is not (channel == 'prerelease') or release['tag_name'] != f'v{version()[0]}':
         raise ValueError('Wrong release channel or tag')
-    expected_names = apk_names(channel) + [name for group in archive_names(channel).values() for name in group]
+    expected_names = apk_names(channel) + [name for group in archive_names().values() for name in group]
     sums = dist / 'SHA256SUMS.txt'
     require_files(dist, [*expected_names, sums.name])
     expected = {name: 'sha256:' + digest for digest, name in
@@ -178,7 +180,7 @@ if __name__ == '__main__':
     published.add_argument('dist', type=Path)
     args = parser.parse_args()
     if args.command == 'matrix':
-        print(json.dumps(matrix(args.channel)))
+        print(json.dumps(matrix()))
     elif args.command == 'unsigned':
         unsigned_apks(args.channel, args.directory)
         print(' '.join(ABIS[args.channel]))

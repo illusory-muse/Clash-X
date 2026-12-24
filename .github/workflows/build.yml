@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Prerelease (Android ARM64, Windows x64, Web, source) or full stable
+        description: Release channel (both build all supported platforms)
         required: true
         type: choice
-        default: prerelease
-        options: [prerelease, stable]
+        default: stable
+        options: [stable, prerelease]
 
 permissions:
   contents: read
@@ -74,15 +74,27 @@ jobs:
           unzip -q kotlin.zip
           echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        if: matrix.target != 'linux-arm64'
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - name: Install Linux build dependencies
-        if: matrix.target == 'linux'
+        if: startsWith(matrix.target, 'linux-')
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev
+      # The 3.35.7 Linux SDK archive is x64-only. The official source checkout
+      # downloads the matching ARM64 Dart SDK and engine on an ARM64 host.
+      - name: Bootstrap Flutter on Linux ARM64
+        if: matrix.target == 'linux-arm64'
+        shell: bash
+        run: |
+          sdk="$RUNNER_TEMP/flutter"
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = adc901062556672b4138e18a4dc62a4be8f4b3c2
+          "$sdk/bin/flutter" precache --linux
+          echo "$sdk/bin" >> "$GITHUB_PATH"
       - name: Resolve Flutter dependencies
         run: flutter pub get --enforce-lockfile
       - name: Build unsigned Android APKs
@@ -90,10 +102,8 @@ jobs:
         shell: bash
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;27.1.12297006' 'ndk;27.0.12077973'
-          bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006" "$RELEASE_CHANNEL"
-          platforms=android-arm64
-          if [[ "$RELEASE_CHANNEL" == stable ]]; then platforms=android-arm,android-arm64,android-x64; fi
-          flutter build apk --release --split-per-abi --target-platform="$platforms" --no-pub
+          bash scripts/build_core.sh android "$ANDROID_HOME/ndk/27.1.12297006"
+          flutter build apk --release --split-per-abi --target-platform=android-arm64 --no-pub
           mkdir dist
           cp build/app/outputs/flutter-apk/*.apk dist/
           python3 -I scripts/release.py "$RELEASE_CHANNEL" unsigned dist
@@ -121,16 +131,29 @@ jobs:
           python3 -I -B scripts/test_race_reports.py
           bash scripts/build_core.sh test-race-ci
       - name: Build Linux desktop and its native core
-        if: matrix.target == 'linux'
+        if: startsWith(matrix.target, 'linux-')
         shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          bash scripts/build_core.sh desktop linux amd64 core/bin/clashx-core
-          flutter build linux --release --no-pub
-          stage=build/linux/x64/release/bundle
-          install -m 755 core/bin/clashx-core "$stage/clashx-core"
+          test "$(go env GOHOSTARCH)" = "$ARCH"
+          case "$ARCH" in
+            amd64) flutter_arch=x64; machine='Advanced Micro Devices X86-64' ;;
+            arm64) flutter_arch=arm64; machine=AArch64 ;;
+            *) exit 1 ;;
+          esac
+          flutter build linux --release --no-pub --target-platform="linux-$flutter_arch"
+          stage="build/linux/$flutter_arch/release/bundle"
+          bash scripts/build_core.sh desktop linux "$ARCH" "$stage/clashx-core"
+          for binary in "$stage"/{clashx,clashx-core,lib/*.so}; do
+            LC_ALL=C readelf -h "$binary" | grep -F "$machine"
+          done
+          ldd "$stage/clashx" | tee "$RUNNER_TEMP/ldd.txt"
+          if grep -F 'not found' "$RUNNER_TEMP/ldd.txt"; then exit 1; fi
+          CLASHX_CORE_BIN="$PWD/$stage/clashx-core" flutter test --no-pub --concurrency=1 test/core_continuity_test.dart test/desktop_proxy_ownership_test.dart test/desktop_tray_test.dart
           cp -R LICENSE THIRD_PARTY_NOTICES.md licenses "$stage/"
           mkdir -p dist
-          tar --transform='s,^\.,Clash-X-linux-amd64,' -C "$stage" -czf "dist/Clash-X-$APP_VERSION-linux-amd64.tar.gz" .
+          tar --transform="s,^\.,Clash-X-linux-$ARCH," -C "$stage" -czf "dist/Clash-X-$APP_VERSION-linux-$ARCH.tar.gz" .
       - name: Build Windows and its native core
         if: matrix.target == 'windows'
         shell: bash
@@ -151,22 +174,25 @@ jobs:
           Copy-Item -Path LICENSE,THIRD_PARTY_NOTICES.md,licenses -Destination $stage -Recurse
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/Clash-X-$env:APP_VERSION-windows-amd64.zip"
-      - name: Build and sign macOS bundle
+      - name: Build, sign and verify macOS ZIP and DMG
         if: startsWith(matrix.target, 'macos-')
         shell: bash
         env:
           ARCH: ${{ matrix.arch }}
           TARGET: ${{ matrix.target }}
         run: |
-          flutter build macos --release --no-pub
+          arch=$ARCH
+          if [[ "$arch" == amd64 ]]; then arch=x86_64; fi
+          test "$(uname -m)" = "$arch"
+          FLUTTER_XCODE_ARCHS="$arch" flutter build macos --release --no-pub
           app='build/macos/Build/Products/Release/Clash-X.app'
           test -d "$app"
           bash scripts/build_core.sh desktop darwin "$ARCH" "$app/Contents/MacOS/clashx-core"
           cp -R LICENSE THIRD_PARTY_NOTICES.md licenses "$app/Contents/Resources/"
-          arch=$ARCH
-          if [[ "$arch" == amd64 ]]; then arch=x86_64; fi
           lipo "$app/Contents/MacOS/Clash-X" -verify_arch "$arch"
           lipo "$app/Contents/MacOS/clashx-core" -verify_arch "$arch"
+          lipo "$app/Contents/Frameworks/App.framework/App" -verify_arch "$arch"
+          lipo "$app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS" -verify_arch "$arch"
           codesign --force --sign - "$app/Contents/MacOS/clashx-core"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
@@ -174,15 +200,29 @@ jobs:
           mkdir -p dist
           dest="dist/Clash-X-$APP_VERSION-$TARGET"
           ditto -c -k --keepParent "$app" "$dest.zip"
-          hdiutil create -volname Clash-X -srcfolder "$app" -format UDZO "$dest.dmg"
+          # Build the disk image from the extracted ZIP so both ship the same signed app.
+          stage=$(mktemp -d "$RUNNER_TEMP/macos.XXXXXXXX")
+          ditto -x -k "$dest.zip" "$stage"
+          codesign --verify --deep --strict "$stage/Clash-X.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname Clash-X -srcfolder "$stage" -format UDZO "$dest.dmg"
           hdiutil verify "$dest.dmg"
-      - name: Build and exercise standalone Web executable
+          mountpoint=$(mktemp -d "$RUNNER_TEMP/mount.XXXXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$dest.dmg"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          test -x "$mountpoint/Clash-X.app/Contents/MacOS/Clash-X"
+          test -x "$mountpoint/Clash-X.app/Contents/MacOS/clashx-core"
+          codesign --verify --deep --strict "$mountpoint/Clash-X.app"
+      - name: Build and exercise both standalone Web executables
         if: matrix.target == 'web'
         shell: bash
         run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user
           flutter build web --release --no-pub --no-web-resources-cdn --pwa-strategy=none
           bash scripts/package_web.sh "$APP_VERSION"
           python3 -I scripts/verify_web.py "dist/Clash-X-$APP_VERSION-web-linux-amd64.tar.gz" build/web
+          python3 -I scripts/verify_web.py "dist/Clash-X-$APP_VERSION-web-linux-arm64.tar.gz" build/web --arch arm64 --emulator "$(command -v qemu-aarch64)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: artifact-${{ inputs.channel }}-${{ github.run_id }}-${{ matrix.target }}
