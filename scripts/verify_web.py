@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise a locally built Linux web release without the Flutter build tree nearby."""
 
+import argparse
 from contextlib import ExitStack, closing, contextmanager
 from http.client import HTTPConnection
 import json
@@ -8,7 +9,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tarfile
 import tempfile
 import time
@@ -87,7 +87,36 @@ def check_service(port: int, login_path: str, web: Path, stack: ExitStack) -> No
         raise RuntimeError('Missing HTTP traffic sample')
 
 
-def verify(archive: Path, web: Path) -> None:
+def check_mobile_canvas(port: int, login_path: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    # A desktop Chromium GPU may accept the full 3072 x 5382 bitmap even
+    # though a phone clips it. Check the actual canvas as well as its CSS box.
+    with sync_playwright() as playwright, closing(playwright.chromium.launch()) as browser:
+        portrait = dict(width=400, height=701)
+        page = browser.new_page(viewport=portrait, is_mobile=True, has_touch=True,
+                                device_scale_factor=3)
+        page.route('**/api/cx/exit-ip', lambda route: route.fulfill(json={'ip': '192.0.2.1'}))
+        page.goto(f'http://127.0.0.1:{port}{login_path}')
+        for size in (portrait, dict(width=701, height=400), portrait):
+            page.set_viewport_size(size)
+            bitmap = page.wait_for_function('''portrait => {
+                const frame = document.querySelector('iframe');
+                const canvas = frame?.contentDocument?.querySelector('flt-glass-pane')
+                    ?.shadowRoot?.querySelector('canvas');
+                return canvas && frame.clientWidth === 1024 &&
+                    (frame.clientHeight > frame.clientWidth) === portrait &&
+                    Math.abs(canvas.clientWidth - frame.clientWidth) <= 1 &&
+                    Math.abs(canvas.clientHeight - frame.clientHeight) <= 1 &&
+                    [canvas.width, canvas.height, window.devicePixelRatio];
+            }''', arg=size == portrait, timeout=15000)
+            width, height, ratio = bitmap.json_value()
+            if not (0 < width <= 4096 and 0 < height <= 4096 and ratio == 3):
+                raise ValueError(f'Unexpected mobile canvas {width} x {height}, outer pixel ratio {ratio}')
+        print('Mobile Web: desktop layout and canvas bounds verified across rotation')
+
+
+def verify(archive: Path, web: Path, *, browser=False) -> None:
     if not (web / 'index.html').is_file():
         raise ValueError('Missing Flutter web build')
     with tempfile.TemporaryDirectory() as directory:
@@ -180,6 +209,8 @@ rules: ["MATCH,DIRECT"]
         other = dict(original, id='p_2', name='Local', url='', rawYaml='rules: []')
         with ExitStack() as stack, instance() as (port, login_path):
             check_service(port, login_path, web, stack)
+            if browser:
+                check_mobile_canvas(port, login_path)
             contender = subprocess.run(
                 [binary, '--listen', '127.0.0.1:0', '--home', home], cwd=cwd,
                 env={'HOME': str(root)}, capture_output=True, timeout=5)
@@ -250,4 +281,9 @@ rules: ["MATCH,DIRECT"]
 
 
 if __name__ == '__main__':
-    verify(Path(sys.argv[1]), Path(sys.argv[2]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('archive', type=Path)
+    parser.add_argument('web', type=Path)
+    parser.add_argument('--browser', action='store_true', help='also check mobile layout with Playwright Chromium')
+    args = parser.parse_args()
+    verify(args.archive, args.web, browser=args.browser)

@@ -131,6 +131,8 @@ python3 -I scripts/verify_web.py dist/Clash-X-0.7.2-web-linux-amd64.tar.gz build
 
 验证脚本只用于自己的构建：从压缩包取出唯一的程序，在空工作目录和临时数据目录启动它，核对嵌入文件、登录、鉴权、API 和 WebSocket。实际部署见 [Web 指南](../guide/web.md)。
 
+修改 Web 布局或缩放时，可在装有 Python Playwright 和 Chromium 的环境中给上面的验证命令追加 `--browser`。它会模拟 400 × 701 的 3 倍屏，在竖屏、横屏、再转回竖屏时检查 1024 CSS 像素的桌面布局、画布覆盖范围和实际像素数。部分手机浏览器会裁掉超过 4096 像素的画布顶部，即使页面本身没有滚动。
+
 ### Docker 镜像
 
 根目录的 [`Dockerfile`](../../Dockerfile) 只封装已验证的 `clashx-web` 发布程序，不在镜像构建中重新编译 Flutter/Go。基础镜像固定为 `alpine:3.22` 的多架构索引摘要和 `linux/amd64`，运行时安装 CA 证书、时区数据，包含许可证。镜像默认直接以 `root` 运行，使 Compose 的 `cap_add: NET_ADMIN` 与 `/dev/net/tun` 可以启用 TUN；数据目录 `/data`。构建上下文需要把提取出的 `clashx-web` 与仓库中的许可证、Dockerfile 放在一起：

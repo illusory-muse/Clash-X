@@ -10,6 +10,25 @@
   </style>
 </head>
 <body>
+  <script>
+    // A phone can fit the entire desktop page on screen while CanvasKit
+    // requests a much taller bitmap. Some mobile WebGL buffers stop at 4096px
+    // and drop the top of the frame. Limit only the embedded renderer.
+    if (window.frameElement && navigator.maxTouchPoints > 0) {
+      const fitCanvas = () => {
+        const limit = 4096 / Math.max(innerWidth, innerHeight);
+        // Keep the same density when the keyboard shortens the viewport.
+        if (devicePixelRatio > limit) {
+          Reflect.defineProperty(window, 'devicePixelRatio', {
+            configurable: true,
+            get: () => Math.min(parent.devicePixelRatio, limit),
+          });
+        }
+      };
+      fitCanvas();
+      window.addEventListener('resize', fitCanvas);
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
