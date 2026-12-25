@@ -8,7 +8,7 @@ Clash-X 的原创代码采用 GNU GPL 3.0（见 `LICENSE`）。各第三方组�
 
 ## 内核与数据
 
-- [MetaCubeX/Mihomo v1.19.35](https://github.com/MetaCubeX/mihomo/tree/v1.19.35)：[GNU GPL v3](https://github.com/MetaCubeX/mihomo/blob/v1.19.35/LICENSE)。Clash-X 独立实现控制器生命周期及平台桥接。所有平台直接使用固定版本的上游源码，发行源码包中的 Go 依赖由 `go mod vendor` 生成。
+- [MetaCubeX/Mihomo v1.19.36](https://github.com/MetaCubeX/mihomo/tree/v1.19.36)：[GNU GPL v3](https://github.com/MetaCubeX/mihomo/blob/v1.19.36/LICENSE)。Clash-X 独立实现控制器生命周期及平台桥接。所有平台直接使用固定版本的上游源码，发行源码包中的 Go 依赖由 `go mod vendor` 生成。
 - Go 运行库的许可见 `licenses/Go-BSD.txt`。Go 模块的版本、许可及通知汇总见 `licenses/Go-dependencies.txt` 和 `licenses/MetaCubeX-chacha.txt`。go-lzo 的 GPL-2.0-or-later 说明见[上游澄清](https://github.com/rasky/go-lzo/commit/ad21c35a111113348567708a4db74f998be1a4c3)。
 - `GeoSite.dat` 与 `geoip.metadb` 是 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 的内置快照，原样分发，不代表最新数据。上游采用 GPL-3.0，并列有[各列表的数据来源](https://github.com/MetaCubeX/meta-rules-dat#致谢)和[构建方法](https://github.com/MetaCubeX/meta-rules-dat/blob/d5c07fe6e90ce163e73b52e74e03965cf03b9f3a/.github/workflows/run.yml)。域名列表含 [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community) 的数据（MIT，见 `licenses/domain-list-community-MIT.txt`）。
 - [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip) 的数据由上游转换为 Meta 数据库格式。上游列明 CC BY-SA 4.0 及 GPL-3.0，许可见 `licenses/GeoIP-CC-BY-SA-4.0.txt` 和 `LICENSE`。This product includes GeoLite2 data created by MaxMind, available from [MaxMind](https://www.maxmind.com).

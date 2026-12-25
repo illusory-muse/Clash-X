@@ -62,7 +62,7 @@ github.com/metacubex/jls-tls v0.0.0-20260723084315-67adc0e2f796
 github.com/metacubex/jsonv2 v0.0.0-20260721082349-16b4998c8f89
 github.com/metacubex/kcp-go v0.0.0-20260105040817-550693377604
 github.com/metacubex/mhurl v0.1.0
-github.com/metacubex/mihomo v1.19.35
+github.com/metacubex/mihomo v1.19.36
 github.com/metacubex/mipstack v0.0.0-20261019124225-9a80a07eaeb9
 github.com/metacubex/mlkem v0.1.0
 github.com/metacubex/nftables v0.0.0-20260426003805-208c2c1ba2cb

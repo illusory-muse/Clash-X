@@ -31,7 +31,7 @@ def known_report(report):
         if name == 'reflect.typedmemmove':
             if '  clashx/core/internal/cxcore.decodeRuntime()' not in report:
                 return False
-        elif not name.startswith(MIHOMO) or '/mihomo@v1.19.35/' not in source:
+        elif not name.startswith(MIHOMO) or '/mihomo@v1.19.36/' not in source:
             return False
     return frozenset(name.removeprefix(MIHOMO) for name, _ in frames) in KNOWN
 
@@ -74,4 +74,4 @@ if __name__ == '__main__':
             sys.stdout.write(event.get('Output', ''))
         if result.returncode != 1 or not only_known_races(events):
             sys.exit(1)
-        print('::warning::Mihomo v1.19.35 reported known data races. See the full stacks above.')
+        print('::warning::Mihomo v1.19.36 reported known data races. See the full stacks above.')

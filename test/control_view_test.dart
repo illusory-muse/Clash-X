@@ -21,7 +21,7 @@ class _TrafficController extends AppController {
 
   @override
   String get coreVersion => _coreVersion;
-  String _coreVersion = 'v1.19.35';
+  String _coreVersion = 'v1.19.36';
 
   void setCoreVersion(String version) {
     _coreVersion = version;
@@ -163,7 +163,7 @@ void main() {
         expect(tester.getSize(find.text(label)).width, greaterThan(0));
       }
       final version = find.byKey(const ValueKey('web-mihomo-version'));
-      expect(tester.widget<Text>(version).data, 'mihomo v1.19.35');
+      expect(tester.widget<Text>(version).data, 'mihomo v1.19.36');
       final versionRect = tester.getRect(version);
       expect(versionRect.bottom, lessThanOrEqualTo(700));
       expect(versionRect.bottom, greaterThan(680));
