@@ -11,11 +11,11 @@ REPORT = f"""==================
 WARNING: DATA RACE
 Read at 0x123 by goroutine 2:
   {MIHOMO}log.print()
-      /cache/{MIHOMO[:-1]}@v1.19.35/log/log.go:42 +0x11
+      /cache/{MIHOMO[:-1]}@v1.19.36/log/log.go:42 +0x11
 
 Previous write at 0x123 by goroutine 1:
   {MIHOMO}log.SetLevel()
-      /cache/{MIHOMO[:-1]}@v1.19.35/log/log.go:79 +0x12
+      /cache/{MIHOMO[:-1]}@v1.19.36/log/log.go:79 +0x12
 ==================
 """
 
@@ -36,7 +36,7 @@ class RaceReports(unittest.TestCase):
         self.assertTrue(only_known_races(events(REPORT)))
 
     def test_another_version_unknown_access_or_incomplete_report(self):
-        for other in [REPORT.replace('v1.19.35', 'v1.19.36'), REPORT.replace('log.print', 'log.Level'),
+        for other in [REPORT.replace('v1.19.36', 'v1.19.35'), REPORT.replace('log.print', 'log.Level'),
                       REPORT.replace(MIHOMO, 'clashx/core/'), REPORT[:-10]]:
             with self.subTest(report=other):
                 self.assertFalse(only_known_races(events(REPORT + other)))

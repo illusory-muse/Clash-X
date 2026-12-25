@@ -12,7 +12,7 @@ import (
 
 // The controller can serialize user commands, but Mihomo routes new connections
 // independently. Give each call an immutable choice without holding a lock
-// across DNS, TCP or UDP I/O. In v1.19.35 Selector contains a *GroupBase and
+// across DNS, TCP or UDP I/O. In v1.19.36 Selector contains a *GroupBase and
 // scalar options. Copies share the providers and their synchronized caches.
 type liveSelector struct {
 	*outboundgroup.GroupBase

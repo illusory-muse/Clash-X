@@ -65,9 +65,9 @@ CLASHX_CORE_BIN="$PWD/core/bin/clashx-core" flutter test --no-pub --concurrency=
 
 `test` 运行默认和 `with_gvisor` 两组完整功能测试，并对宿主包、手动选择、控制器快照和测速执行竞态检测。关键的引擎场景分进程运行，避免上个测试的代理回收与下个测试的初始化交叠。`test-android` 在 Linux 主机测试 `cmfa` 配置、套接字保护回调、DNS 地址去重和切网时的连接保持。它不覆盖 Android 系统服务和真实 TUN。
 
-`bash scripts/build_core.sh test-race` 对默认、`with_gvisor` 和 Android 主机配置执行完整竞态检测，检测到冲突时返回非零。原版 v1.19.35 在配置热重载期间可能报告认证、入站访问列表读写冲突，跨会话测试还可能报告代理回收日志与日志等级更新冲突。独立复现日志问题可在 `core/` 运行 `go test -race -tags upstream_diagnostics -run '^TestRuntimeConcurrentLogLevel$' ./internal/cxcore`。
+`bash scripts/build_core.sh test-race` 对默认、`with_gvisor` 和 Android 主机配置执行完整竞态检测，检测到冲突时返回非零。原版 v1.19.36 在配置热重载期间可能报告认证、入站访问列表读写冲突，跨会话测试还可能报告代理回收日志与日志等级更新冲突。独立复现日志问题可在 `core/` 运行 `go test -race -tags upstream_diagnostics -run '^TestRuntimeConcurrentLogLevel$' ./internal/cxcore`。
 
-发布流程中的 `test-race-ci` 运行相同的三组测试，保留完整失败日志。[检查脚本](../../scripts/check_race_reports.py)只把上述 v1.19.35 已复现的读写函数对列为警告。出现新竞态、其他测试失败或无法识别的报告会阻止构建。升级内核后要重新核对报告。前面的 `test` 和 `test-android` 不使用该例外。
+发布流程中的 `test-race-ci` 运行相同的三组测试，保留完整失败日志。[检查脚本](../../scripts/check_race_reports.py)只把上述 v1.19.36 已复现的读写函数对列为警告。出现新竞态、其他测试失败或无法识别的报告会阻止构建。升级内核后要重新核对报告。前面的 `test` 和 `test-android` 不使用该例外。
 
 ## Windows x64
 

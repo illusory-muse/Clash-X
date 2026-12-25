@@ -22,7 +22,7 @@ import (
 	"clashx/core/internal/netrefresh"
 )
 
-// Mihomo v1.19.35 exports only asynchronous ReCreateServer. Reuse its
+// Mihomo v1.19.36 exports only asynchronous ReCreateServer. Reuse its
 // authenticated REST/WS handler, but own the lifetime of the loopback listener.
 // Keep this signature in sync with hub/route/server.go on dependency upgrades.
 //

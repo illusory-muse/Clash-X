@@ -13,7 +13,7 @@ github.com/coreos/go-iptables v0.8.0
 github.com/dlclark/regexp2 v1.12.0
 github.com/dunglas/httpsfv v1.0.2
 github.com/easytier/easytier/easytier-go v0.0.0-20261111015056-2abb1676b475
-github.com/enfein/mieru/v3 v3.40.0
+github.com/enfein/mieru/v3 v3.41.0
 github.com/ericlagergren/aegis v0.0.0-20250325060835-cd0defd64358
 github.com/ericlagergren/polyval v0.0.0-20220411101811-e25bc10ba391
 github.com/ericlagergren/siv v0.0.0-20220507050439-0b757b3aa5f1
@@ -62,17 +62,18 @@ github.com/metacubex/jls-tls v0.0.0-20260723084315-67adc0e2f796
 github.com/metacubex/jsonv2 v0.0.0-20260721082349-16b4998c8f89
 github.com/metacubex/kcp-go v0.0.0-20260105040817-550693377604
 github.com/metacubex/mhurl v0.1.0
-github.com/metacubex/mihomo v1.19.35
+github.com/metacubex/mihomo v1.19.36
 github.com/metacubex/mipstack v0.0.0-20261019124225-9a80a07eaeb9
 github.com/metacubex/mlkem v0.1.0
+github.com/metacubex/naiveproxy-go v0.0.0-20261223031852-b6ff08cb6b1f
 github.com/metacubex/nftables v0.0.0-20260426003805-208c2c1ba2cb
 github.com/metacubex/qpack v0.6.0
 github.com/metacubex/quic-go v0.61.1-0.20260727080200-2548683b76f4
 github.com/metacubex/randv2 v0.2.0
 github.com/metacubex/restls-client-go v0.1.9
-github.com/metacubex/sevenzip v1.6.4
-github.com/metacubex/sing v0.5.9
-github.com/metacubex/sing-mux v0.3.12
+github.com/metacubex/sevenzip v1.6.6-alpha.1
+github.com/metacubex/sing v0.5.11
+github.com/metacubex/sing-mux v0.3.14
 github.com/metacubex/sing-quic v0.0.0-20260904234848-1c242664697a
 github.com/metacubex/sing-shadowsocks v0.2.14
 github.com/metacubex/sing-shadowsocks2 v0.2.8
@@ -80,13 +81,13 @@ github.com/metacubex/sing-tun v0.4.30
 github.com/metacubex/sing-vmess v0.2.5
 github.com/metacubex/sing-wireguard v0.0.0-20261002050126-e5fa1a607406
 github.com/metacubex/smux v0.0.0-20260105030934-d0c8756d3141
-github.com/metacubex/ssh v0.1.0
+github.com/metacubex/ssh v0.1.1
 github.com/metacubex/tailscale v0.0.0-20260821153257-ff0ecd818181
 github.com/metacubex/tailscale-wireguard-go v0.0.0-20260725073821-e61ab99cede2
-github.com/metacubex/tfo-go v0.0.0-20261026151606-08d83ec08c84
+github.com/metacubex/tfo-go v0.0.0-20261223020103-e3b22b78be54
 github.com/metacubex/tls v0.1.9
 github.com/metacubex/utls v1.9.0-alpha.1
-github.com/metacubex/wazero v0.0.0-20261211153333-8380624ed325
+github.com/metacubex/wazero v0.0.0-20261217195645-b15c98c172b5
 github.com/metacubex/wireguard-go v0.0.0-20250820062549-a6cecdd7f57f
 github.com/metacubex/yamux v0.0.0-20250918083631-dd5f17c0be49
 github.com/metacubex/zerotier-go v0.0.0-20260813124750-13fa6f45da5f
@@ -96,7 +97,7 @@ github.com/mroth/weightedrand/v2 v2.1.0
 github.com/oasisprotocol/deoxysii v0.0.0-20220228165953-2091330c22b7
 github.com/openacid/low v0.1.21
 github.com/oschwald/maxminddb-golang v1.12.0
-github.com/pierrec/lz4/v4 v4.1.27
+github.com/pierrec/lz4/v4 v4.1.30
 github.com/pires/go-proxyproto v0.8.0
 github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e
 github.com/safchain/ethtool v0.3.0
@@ -112,7 +113,7 @@ github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55
 github.com/tailscale/hujson v0.0.0-20221223112325-20486734a56a
 github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc
 github.com/u-root/uio v0.0.0-20230220225925-ffce2a382923
-github.com/ulikunitz/xz v0.5.15
+github.com/ulikunitz/xz v0.5.17
 github.com/vishvananda/netns v0.0.5
 github.com/vmihailenco/msgpack/v5 v5.4.1
 github.com/vmihailenco/tagparser/v2 v2.0.0
@@ -4478,6 +4479,38 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
+
+========================================================================
+
+github.com/metacubex/naiveproxy-go/LICENSE
+
+// Copyright 2015 The Chromium Authors. All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//    * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//    * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//    * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
 
