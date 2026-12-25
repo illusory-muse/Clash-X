@@ -1,9 +1,10 @@
 # 上游差异清单（concord 换核）
 
-基底：myflv/Clash-X `main` b17f321（v0.7.9）。姿态：follow upstream
-closely，仅把内核 Go Mihomo 换成 concord Rust（固定 fcd534e，
-v0.1.1+3）。上游 UI/布局/行为/版本号原样；不带旧 fork 的
-sanitizer/覆写/内存卡/磁贴等增量。
+基底：myflv/Clash-X `main` 7cb25cb（v0.8.1）。姿态：follow upstream
+closely，仅把内核 Go Mihomo 换成 concord Rust（固定 7305c41，
+v0.1.1+3 之后的主线，无新 release）。上游 UI/布局/行为/版本号
+原样；不带旧 fork 的 sanitizer/覆写/内存卡等增量。唯一用户批准
+的增量是 Android 快捷设置磁贴（见下）。
 
 ## 架构：最小 host/shim 层
 
@@ -15,9 +16,9 @@ host 保留协议层（`application`/`profiles`/`policy`/`storage`/
 
 | 平台 | concord 形态 | host 驱动方式 |
 |---|---|---|
-| Linux/macOS/Windows | `concord` 子进程（随包，EasyTier 插件在旁） | 写 runtime YAML（注入内部 controller/secret）启动；换配置走 concord REST `PUT /configs` payload，模式/TUN/端口走 `PATCH /configs`；标准 REST/WS 由 host 反代 concord 内部 controller |
+| Linux/macOS/Windows | `concord` 子进程（随包，EasyTier 内置） | 写 runtime YAML（注入内部 controller/secret）启动；换配置走 concord REST `PUT /configs` payload，模式/TUN/端口走 `PATCH /configs`；标准 REST/WS 由 host 反代 concord 内部 controller |
 | Web/Docker | 同上，`concord` 与 `clashx-web` 同目录 | 同上；Docker 基底改 Debian bookworm-slim（glibc concord 在 Alpine 跑不了） |
-| Android | `libconcord.so`（jniLibs，EasyTier 插件同目录） | Go host 仍是 `libclashx_core.so`，cgo 调 concord C ABI + JSON-RPC（config.apply/engine/tun/network.update）；protect/resolveUid/resolvePackage/systemDns 回调经既有 JNI helpers；标准 REST/WS 反代 concord externalController |
+| Android | `libconcord.so`（jniLibs，EasyTier 内置） | Go host 仍是 `libclashx_core.so`，cgo 调 concord C ABI + JSON-RPC（config.apply/engine/tun/network.update）；protect/resolveUid/resolvePackage/systemDns 回调经既有 JNI helpers；标准 REST/WS 反代 concord externalController |
 
 `/cx/*` 等价实现都在 host：`/cx/v1/snapshot`、`/cx/v1/runtime`
 （事务：apply→verify 监听→失败回滚旧配置→回滚失败标记
@@ -42,9 +43,9 @@ host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之�
 
 ## 必需差异（逐条）
 
-1. **内核与打包**：每端多带 `concord` 二进制 + EasyTier 插件
-   （桌面/Web 哈希钉、Android 无钉，见 `scripts/build_concord.sh`）；
-   Android 多带 `libconcord.so` + `libconcord_easytier.so`，
+1. **内核与打包**：每端多带 `concord` 二进制（EasyTier 自
+   concord 7305c41 起内置于核心，无插件、无 protoc，见
+   `scripts/build_concord.sh`）；Android 多带 `libconcord.so`，
    `NativeCore.kt` 先加载 `concord` 再加载 `clashx_core`。
    Tailscale Go 库：concord 构建要求 Go 1.27.3，上游 CI 的
    Go 1.26.x 不满足，当前各端均警告跳过（tailscale 节点会被
@@ -57,9 +58,12 @@ host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之�
    沿用旧分支固定签名，CI 在 Secrets 存在时直接签名（打印证书指纹），
    保证覆盖安装。publish.yml 的本地签名流程与此不兼容，未适配
    （发布走 CI artifact 时需另行处理）。
-4. **prerelease 矩阵含 Linux**：上游 prerelease 只有
-   Android/Windows/Web/source；本 fork 把 Linux 加入 prerelease
-   （`scripts/release.py` 一行），macOS 仍只在 stable。
+4. **构建矩阵**：上游 v0.8 起两渠道都打全平台（Linux/Web
+   双架构、macOS 双架构、Android 仅 arm64）。本 fork 的矩阵
+   （`scripts/release.py`）：Linux amd64/arm64 与上游一致；
+   Web 拆成 web-amd64/web-arm64 两个原生 runner job（concord
+   不交叉编译，上游单 job 双归档）；macOS 两 job 暂缓不跑
+   （CI 容量，用户决定），代码已适配 concord。
 5. **桌面网络事件**：上游用 sing-tun 路由监听；host 改为轮询
    接口地址变化发 `/cx/network` 事件，concord 子进程自理网络
    变化。Android 仍由 ConnectivityManager 经 JNI 通知，
@@ -71,12 +75,19 @@ host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之�
 7. **CI 触发**：push `concord` 分支自动构建 prerelease 候选
    （上游仅手动 dispatch，且 dispatch 要求 workflow 在默认分支，
    本 fork 默认分支保持上游 main）。
-8. **版本字符串**：`/version` 与 `/cx/info` 返回 concord 版本；
-   应用版本仍为上游 0.7.9。
+8. **版本字符串**：`/version` 与 `/cx/info` 返回 concord 版本
+   （`v0.1.1+7305c41`）；应用版本为上游 0.8.1。
+9. **Android 快捷设置磁贴**（用户批准的 fork 增量，2026-12-25
+   加回）：`ClashXTileService` 在 `:vpn` 进程读 `CoreRuntime`
+   快照，副标题已连接/未连接；点按关闭走与 UI 开关相同的
+   durable disable + 本地回退，点按开启拉起 app（VPN 授权与
+   已保存 plan 自动恢复都在 UI 路径）；长按进 app。图标为当前
+   logo（`assets/icon/clash-x-logo.svg` 双斜杠+圆点）的单色
+   矢量 `ic_stat_clashx`，系统按磁贴状态染色。
 
 ## 未验证（交付时同步报告）
 
-真机 TUN/VPN 流量、Android EasyTier dlopen、:core 被杀恢复、
-Windows TUN 提权、macOS 打包与 CI、Docker 内 TUN 真流量、
-Web 前端浏览器实机、真实订阅连通性、Android armv7/x86_64
-（stable ABI）concord 构建。
+真机 TUN/VPN 流量、Android 磁贴添加/点按与状态同步、:vpn
+进程被杀恢复、Windows TUN 提权、macOS 打包与 CI、Docker
+双架构镜像与 TUN 真流量、Web 前端浏览器实机、真实订阅
+连通性。

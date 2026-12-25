@@ -78,6 +78,7 @@ class ClashXVpnService : VpnService() {
     }
 
     private fun settle(startId: Int? = null) {
+        ClashXTileService.requestUpdate(this)
         if (stopping) return
         val state = CoreRuntime.current
         if (state.service !== this || state.plan == null) notifications.hide()
@@ -549,6 +550,33 @@ class ClashXVpnService : VpnService() {
         private class Lease(val client: Long, val id: String = UUID.randomUUID().toString())
         @Volatile private var owner: Lease? = null
         @Volatile private var latestClient = 0L
+
+        /** QS tile state: same snapshot the UI reads, in-process. */
+        internal fun vpnActive(): Boolean {
+            val state = CoreRuntime.current
+            return state.started && state.plan != null
+        }
+
+        /** QS tile OFF: same durable disable + local fallback as the UI switch. */
+        internal fun tileTurnOff(context: Context) {
+            val disabled = disable(context)
+            operations.execute {
+                try {
+                    val service = CoreRuntime.current.service
+                    if (service != null && !service.stopping) {
+                        service.turnOff(disabled, stop = false)
+                    } else {
+                        disabled.getChecked()
+                    }
+                } catch (error: Exception) {
+                    CoreRuntime.current.service?.warn(
+                        (error as? Failure)?.message ?: "关闭 VPN 失败，请重新连接")
+                } finally {
+                    CoreRuntime.current.service?.settle()
+                    ClashXTileService.requestUpdate(context)
+                }
+            }
+        }
 
         const val ACTION_START_CORE = "com.clashx.app.action.START_CORE"
         const val ACTION_VPN_ON = "com.clashx.app.action.VPN_ON"
