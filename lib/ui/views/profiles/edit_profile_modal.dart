@@ -42,7 +42,17 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
     super.dispose();
   }
 
-  Future<void> _save({bool openYaml = false}) {
+  void _openEditor() {
+    final c = widget.controller;
+    if (c.hasProtectedDraft) {
+      setState(() => error = '编辑器有未保存的修改，请先保存或返回后再替换');
+      return;
+    }
+    Navigator.of(context).pop();
+    c.openEditor(widget.profile.id);
+  }
+
+  Future<void> _save() {
     final c = widget.controller;
     final profile = widget.profile;
     final enteredName = _name.text.trim();
@@ -50,10 +60,10 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
     final name = enteredName == profile.name ? null : enteredName;
     final url = enteredUrl == profile.url ? null : enteredUrl;
     final draft = file?.content;
-    final refresh = profile.isSubscription && !openYaml && draft == null;
+    final refresh = profile.isSubscription && draft == null;
     final replacesEditor =
         (refresh || draft != null) && c.editingProfileId == profile.id;
-    if ((openYaml || replacesEditor) && c.editorHasChanges) {
+    if (replacesEditor && c.hasProtectedDraft) {
       setState(() => error = '编辑器有未保存的修改，请先保存或返回后再替换');
       return Future.value();
     }
@@ -66,13 +76,11 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
               expectedMetadata: profile,
               name: name,
               url: url,
-              rawYaml: openYaml ? null : draft,
+              rawYaml: draft,
               expectedRawYaml: draft == null ? null : profile.rawYaml,
             ),
       afterClose: () {
-        if (openYaml) {
-          c.openEditor(profile.id, rawDraft: draft);
-        } else if (replacesEditor && identical(c.editorSession, editor)) {
+        if (replacesEditor && identical(c.editorSession, editor)) {
           c.closeEditor();
         }
       },
@@ -82,9 +90,9 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
   @override
   Widget build(BuildContext context) {
     final profile = widget.profile;
+    final canEdit = !widget.controller.webReadOnly && !picking;
     final canSubmit =
-        !widget.controller.webReadOnly &&
-        !picking &&
+        canEdit &&
         _name.text.trim().isNotEmpty &&
         (_url?.text.trim().isNotEmpty ?? true);
     final updated = file == null ? formatRelativeTime(profile.updatedAt) : '刚刚';
@@ -113,7 +121,7 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
           ),
         _ProfileFileActions(
           metadata: '${file?.size ?? _originalSize} · $updated',
-          onEdit: canSubmit ? () => _save(openYaml: true) : null,
+          onEdit: canEdit ? _openEditor : null,
           onUpload: picking ? null : () => pickFile(widget.controller),
         ),
       ],

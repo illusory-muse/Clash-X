@@ -5,19 +5,15 @@ import '../../utils/format.dart';
 import 'profile_library.dart';
 
 class ProfileEditSession {
-  ProfileEditSession.edit(Profile profile, String? draft)
+  ProfileEditSession.edit(Profile profile)
     : _profile = profile,
       readOnly = false,
-      uploaded = draft != null,
-      initialText = draft ?? profile.rawYaml;
+      initialText = profile.rawYaml;
 
-  ProfileEditSession.preview(this._profile, this.initialText)
-    : readOnly = true,
-      uploaded = false;
+  ProfileEditSession.preview(this._profile, this.initialText) : readOnly = true;
 
   Profile _profile;
   final bool readOnly;
-  final bool uploaded;
   String get id => _profile.id;
   final String initialText;
   late String text = initialText;
@@ -78,7 +74,7 @@ class ProfileEditor {
     draft.saving = true;
     onChanged();
     try {
-      if (source.isSubscription && !modified && !draft.uploaded) {
+      if (source.isSubscription && !modified) {
         await _library.saveSubscription(source);
       } else {
         await _library.save(

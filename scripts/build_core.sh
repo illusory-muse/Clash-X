@@ -22,7 +22,7 @@ build_android_abi() {
   mkdir -p "$out_dir"
   echo "Building concord + host core: $abi -> $out_dir"
   bash "$ROOT/scripts/build_concord.sh" android "$CONCORD_SRC" "$NDK_DIR" "$abi" \
-    "$out_dir/libconcord.so" "$out_dir/libconcord_easytier.so"
+    "$out_dir/libconcord.so"
   CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM="$goarm" \
     CC="$TOOLCHAIN/bin/$cc_name" \
     CGO_CFLAGS="-I$TOOLCHAIN/sysroot/usr/include" \
@@ -47,6 +47,8 @@ case "${1:-}" in
       go build -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-core
     ;;
   web)
+    ARCH="${4:-amd64}"
+    [[ "$ARCH" == amd64 || "$ARCH" == arm64 ]] || { echo "Unsupported Web architecture: $ARCH" >&2; exit 1; }
     WEB_DIR="${2:-$ROOT/build/web}"
     OUT="${3:-$CORE_DIR/bin/clashx-web}"
     if [[ "$OUT" != /* ]]; then OUT="$PWD/$OUT"; fi
@@ -58,7 +60,7 @@ case "${1:-}" in
     prepare_web
     cp -R "$WEB_DIR" cmd/clashx-web/web
     python3 -I "$ROOT/scripts/embed_web_fonts.py" cmd/clashx-web/web/assets
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
       go build -tags cx_web -trimpath -ldflags "$LDFLAGS" -o "$OUT" ./cmd/clashx-web
     ;;
   test)
@@ -77,12 +79,11 @@ case "${1:-}" in
     GOOS=android GOARCH=arm64 CGO_ENABLED=0 go vet ./internal/cxcore/ ./cmd/clashx-core/
     ;;
   android)
-    if (( $# != 3 )) || [[ -z "$2" || ( "$3" != prerelease && "$3" != stable ) ]]; then
-      echo 'Expected android <ndk-dir> <prerelease|stable>' >&2
+    if (( $# != 2 )) || [[ -z "$2" ]]; then
+      echo 'Expected android <ndk-dir>' >&2
       exit 1
     fi
     NDK_DIR="$2"
-    channel="$3"
     CONCORD_SRC="${CONCORD_SRC:?Set CONCORD_SRC to the pinned concord checkout}"
     HOST_TAG=linux-x86_64
     if [[ "$(uname -s)" == Darwin ]]; then HOST_TAG=darwin-x86_64; fi
@@ -96,13 +97,9 @@ case "${1:-}" in
     if [[ "$OUT_ROOT" != /* ]]; then OUT_ROOT="$PWD/$OUT_ROOT"; fi
     cd "$CORE_DIR"
     build_android_abi arm64-v8a arm64 aarch64-linux-android24-clang
-    if [[ "$channel" == stable ]]; then
-      build_android_abi armeabi-v7a arm armv7a-linux-androideabi24-clang 7
-      build_android_abi x86_64 amd64 x86_64-linux-android24-clang
-    fi
     ;;
   *)
-    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] | android <ndk-dir> <prerelease|stable> | test [go-test-flags] | test-android | test-race\n' "$0" >&2
+    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] [amd64|arm64] | android <ndk-dir> | test [go-test-flags] | test-android | test-race | test-race-ci\n' "$0" >&2
     exit 1
     ;;
 esac

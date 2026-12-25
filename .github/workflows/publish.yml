@@ -8,7 +8,7 @@ on:
         description: Must match the candidate and draft (stable publishes a full release)
         required: true
         type: choice
-        default: prerelease
+        default: stable
         options: [prerelease, stable]
       build_run:
         description: Successful candidate run at the tagged commit
@@ -120,35 +120,44 @@ jobs:
           fi
           for archive in dist/*.zip; do unzip -tq "$archive"; done
           for archive in dist/*.tar.gz; do tar -tzf "$archive" > /dev/null; done
-      - name: Build and smoke-test the verified Web image
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+          cache-image: false
+      - name: Build and smoke-test both verified Web images
         shell: bash
         run: |
-          context="$RUNNER_TEMP/clash-x-image"
-          mkdir -p "$context"
-          tar -xzf "dist/$PREFIX-web-linux-amd64.tar.gz" -C "$context"
-          cp Dockerfile LICENSE THIRD_PARTY_NOTICES.md "$context/"
-          cp -R licenses "$context/licenses"
-          docker build --platform linux/amd64 --pull \
-            --label "org.opencontainers.image.source=https://github.com/${GH_REPO}" \
-            --label "org.opencontainers.image.version=${VERSION}" \
-            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
-            --tag "$IMAGE:$VERSION" "$context"
-          smoke_secret=$(openssl rand -hex 24)
-          docker run -d --name clashx-image-smoke \
-            -e "CLASHX_SECRET=$smoke_secret" "$IMAGE:$VERSION" >/dev/null
           trap 'docker rm -f clashx-image-smoke >/dev/null 2>&1 || true' EXIT
-          ready=0
-          for _ in $(seq 1 30); do
-            if docker exec clashx-image-smoke wget -q -O /dev/null http://127.0.0.1:8080/; then
-              ready=1
-              break
-            fi
-            sleep 1
+          for arch in amd64 arm64; do
+            context="$RUNNER_TEMP/clash-x-image-$arch"
+            mkdir "$context"
+            tar -xzf "dist/$PREFIX-web-linux-$arch.tar.gz" -C "$context"
+            cp Dockerfile LICENSE THIRD_PARTY_NOTICES.md "$context/"
+            cp -R licenses "$context/licenses"
+            ref="$IMAGE:$VERSION-$arch"
+            docker buildx build --load --provenance=false --platform "linux/$arch" --pull \
+              --label "org.opencontainers.image.source=https://github.com/${GH_REPO}" \
+              --label "org.opencontainers.image.version=${VERSION}" \
+              --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+              --tag "$ref" "$context"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")" = "linux/$arch"
+            docker run -d --platform "linux/$arch" --name clashx-image-smoke \
+              -e "CLASHX_SECRET=$(openssl rand -hex 24)" "$ref" >/dev/null
+            ready=0
+            for _ in $(seq 1 30); do
+              if docker exec clashx-image-smoke wget -q -O /dev/null http://127.0.0.1:8080/; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            test "$ready" = 1
+            test "$(docker exec clashx-image-smoke id -u)" = 0
+            docker exec clashx-image-smoke test -r /usr/share/licenses/Clash-X/LICENSE
+            docker exec clashx-image-smoke test -s /data/config.yaml
+            docker rm -f clashx-image-smoke
           done
-          test "$ready" = 1
-          test "$(docker exec clashx-image-smoke id -u)" = 0
-          docker exec clashx-image-smoke test -r /usr/share/licenses/Clash-X/LICENSE
-          docker exec clashx-image-smoke test -s /data/config.yaml
       - name: Upload missing assets and publish only after verifying all GitHub digests
         if: env.RELEASE_STATE == 'draft'
         shell: bash
@@ -192,7 +201,7 @@ jobs:
             jq --arg id "$DRAFT_ID" 'map(map(if (.id | tostring) == $id then . else {id, draft, tag_name, published_at} end))' > "$RUNNER_TEMP/releases.json"
           python3 -I scripts/release.py "$CHANNEL" published "$DRAFT_ID" "$GITHUB_RUN_ID" "$PUBLISH_STARTED" "$RUNNER_TEMP/releases.json" dist
           test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$(git rev-parse HEAD)"
-      - name: Push the verified Web image to GHCR (both channels update latest)
+      - name: Push the multi-platform Web image to GHCR (both channels update latest)
         shell: bash
         env:
           GHCR_TOKEN: ${{ github.token }}
@@ -200,6 +209,19 @@ jobs:
         run: |
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          docker push "$IMAGE:$VERSION"
-          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
-          docker push "$IMAGE:latest"
+          declare -A digests
+          for arch in amd64 arm64; do
+            ref="$IMAGE:$VERSION-$arch"
+            docker push "$ref"
+            digests[$arch]=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$ref")
+          done
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" \
+            "$IMAGE@${digests[amd64]}" "$IMAGE@${digests[arm64]}"
+          index="$RUNNER_TEMP/image-index.json"
+          docker buildx imagetools inspect --raw "$IMAGE:$VERSION" > "$index"
+          jq -e --arg amd64 "${digests[amd64]}" --arg arm64 "${digests[arm64]}" '
+            (.manifests | map([.platform.os, .platform.architecture, .digest]) | sort) ==
+            [["linux","amd64",$amd64], ["linux","arm64",$arm64]]' "$index"
+          digest="sha256:$(sha256sum "$index" | cut -d' ' -f1)"
+          docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$digest"
+          test "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:latest")" = "$digest"

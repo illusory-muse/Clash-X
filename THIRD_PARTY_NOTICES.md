@@ -8,7 +8,7 @@ Clash-X 的原创代码采用 GNU GPL 3.0（见 `LICENSE`）。各第三方组�
 
 ## 内核与数据
 
-- [concord v0.1.1+3](https://github.com/concord-net/concord)（固定 rev `fcd534e`）：[GNU GPL v3](https://github.com/concord-net/concord/blob/main/LICENSE)。Rust 内核，桌面/Web 以子进程运行、Android 以 `libconcord.so` 链接；EasyTier 插件随包分发。Clash-X 独立实现控制器生命周期及平台桥接。发行源码包中的 Go 依赖由 `go mod vendor` 生成。
+- [concord](https://github.com/concord-net/concord)（固定 rev `7305c41`，v0.1.1+3 之后的主线）：[GNU GPL v3](https://github.com/concord-net/concord/blob/main/LICENSE)。Rust 内核，桌面/Web 以子进程运行、Android 以 `libconcord.so` 链接；EasyTier 已内置于内核。Clash-X 独立实现控制器生命周期及平台桥接。发行源码包中的 Go 依赖由 `go mod vendor` 生成。
 - Go 运行库的许可见 `licenses/Go-BSD.txt`。Go 模块的版本、许可及通知汇总见 `licenses/Go-dependencies.txt`。
 - `GeoSite.dat` 与 `geoip.metadb` 是 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 的内置快照，原样分发，不代表最新数据。上游采用 GPL-3.0，并列有[各列表的数据来源](https://github.com/MetaCubeX/meta-rules-dat#致谢)和[构建方法](https://github.com/MetaCubeX/meta-rules-dat/blob/d5c07fe6e90ce163e73b52e74e03965cf03b9f3a/.github/workflows/run.yml)。域名列表含 [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community) 的数据（MIT，见 `licenses/domain-list-community-MIT.txt`）。
 - [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip) 的数据由上游转换为 Meta 数据库格式。上游列明 CC BY-SA 4.0 及 GPL-3.0，许可见 `licenses/GeoIP-CC-BY-SA-4.0.txt` 和 `LICENSE`。This product includes GeoLite2 data created by MaxMind, available from [MaxMind](https://www.maxmind.com).

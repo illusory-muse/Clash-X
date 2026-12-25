@@ -64,18 +64,9 @@ rules:
                            capture_output=True, text=True, timeout=30)
     print("concord -t:", check.stdout.strip())
     assert check.returncode == 0, check.stderr
-    plugin = next((host.parent / name for name in
-                   ("libconcord_easytier.so", "libconcord_easytier.dylib",
-                    "concord_easytier.dll")
-                   if (host.parent / name).is_file()), None)
-    if plugin is not None:
-        assert "easytier" not in check.stdout.lower(), \
-            "EasyTier node parked or warned despite plugin"
-    else:
-        # Local prebuilt concord without the plugin: the node must be
-        # quarantined with a warning, everything else still exercised.
-        # CI always builds the plugin, so the strict branch runs there.
-        print("note: no EasyTier plugin beside concord; strict check skipped")
+    # EasyTier is built into the core since concord 7305c41.
+    assert "easytier" not in check.stdout.lower(), \
+        "EasyTier node parked or warned"
 
     (home / "runtime.yaml").write_text(cfg)
     credential = home / "credential"
@@ -118,7 +109,7 @@ rules:
         assert req("GET", "/version")[0] == 200
         assert req("GET", "/proxies", auth=False)[0] == 401
         status, body = req("GET", "/proxies")
-        assert status == 200 and (plugin is None or "EasyTier" in body), body[:200]
+        assert status == 200 and "EasyTier" in body, body[:200]
 
         server = http.server.HTTPServer(("127.0.0.1", 0),
                                         http.server.SimpleHTTPRequestHandler)

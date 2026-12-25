@@ -18,7 +18,7 @@ class ReleaseChecks(unittest.TestCase):
     def candidate(self, channel='prerelease'):
         base = self.root / channel
         artifacts, signed, self.dist = base / 'artifacts', base / 'signed', base / 'dist'
-        targets = release.archive_names(channel)
+        targets = release.archive_names()
         targets['android'] = [f'app-{abi}-release.apk' for abi in release.ABIS[channel]]
         for target, files in targets.items():
             folder = artifacts / f'artifact-{channel}-123-{target}'
@@ -37,6 +37,27 @@ class ReleaseChecks(unittest.TestCase):
 
     def published(self, target, *others, channel='prerelease'):
         release.check_published(channel, '7', '456', '2026-01-02T11:00:00Z', [[target], list(others)], self.dist)
+
+    def test_platforms_and_release_files(self):
+        jobs = release.matrix()['include']
+        runners = {job['target']: job['runner'] for job in jobs}
+        self.assertEqual(len(jobs), 7)
+        self.assertEqual(runners, {
+            'android': 'ubuntu-24.04', 'source': 'ubuntu-24.04', 'windows': 'windows-2022',
+            'web-amd64': 'ubuntu-24.04', 'web-arm64': 'ubuntu-24.04-arm',
+            'linux-amd64': 'ubuntu-22.04', 'linux-arm64': 'ubuntu-22.04-arm',
+        })
+        for channel in release.ABIS:
+            target = self.candidate(channel)
+            files = [a['name'] for a in target['assets']]
+            self.assertCountEqual(files, ['SHA256SUMS.txt'] + ['Clash-X-1.2.9-' + name for name in (
+                'android-arm64-v8a.apk', 'windows-amd64.zip', 'source.tar.gz',
+                'linux-amd64.tar.gz', 'linux-arm64.tar.gz', 'web-linux-amd64.tar.gz', 'web-linux-arm64.tar.gz',
+            )])
+            unsigned = self.root / channel / 'artifacts' / f'artifact-{channel}-123-android'
+            (unsigned / 'app-x86_64-release.apk').write_text('unexpected')
+            with self.assertRaises(ValueError):
+                release.unsigned_apks(channel, unsigned)
 
     def test_both_channels_accept_only_complete_public_releases(self):
         for channel in release.ABIS:

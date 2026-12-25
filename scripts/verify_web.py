@@ -128,7 +128,7 @@ def check_mobile_canvas(port: int, login_path: str) -> None:
         print('Mobile Web: desktop layout and canvas bounds verified across rotation')
 
 
-def verify(archive: Path, web: Path, *, browser=False) -> None:
+def verify(archive: Path, web: Path, *, arch='amd64', emulator=None, browser=False) -> None:
     if not (web / 'index.html').is_file():
         raise ValueError('Missing Flutter web build')
     with tempfile.TemporaryDirectory() as directory:
@@ -139,7 +139,7 @@ def verify(archive: Path, web: Path, *, browser=False) -> None:
         with tarfile.open(archive, 'r:gz') as tar:
             members = tar.getmembers()
             names = sorted(member.name for member in members)
-            if names != ['clashx-web', 'concord', 'libconcord_easytier.so']:
+            if names != ['clashx-web', 'concord']:
                 raise ValueError(f'Unexpected archive members: {names}')
             for member in members:
                 if not member.isfile() or not member.mode & 0o100:
@@ -147,6 +147,13 @@ def verify(archive: Path, web: Path, *, browser=False) -> None:
                 with tar.extractfile(member) as src, (binary.parent / member.name).open('xb') as dst:
                     shutil.copyfileobj(src, dst)
                 (binary.parent / member.name).chmod(0o700)
+        machine = {'amd64': 62, 'arm64': 183}[arch]
+        for name in ('clashx-web', 'concord'):
+            with (binary.parent / name).open('rb') as executable:
+                header = executable.read(20)
+            if header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != machine:
+                raise ValueError(f'Expected a Linux {arch} executable: {name}')
+        command = [emulator, binary] if emulator else [binary]
         cwd = root / 'empty'
         cwd.mkdir()
         home = root / 'data'
@@ -157,7 +164,7 @@ def verify(archive: Path, web: Path, *, browser=False) -> None:
         unused.write_text('rules: [')
         invalid_url = 'https://proxy.example/?token=private-fixture'
         for args, expected in [(['--help'], 0), (['unexpected'], 2)]:
-            result = subprocess.run([binary, *args], cwd=cwd,
+            result = subprocess.run([*command, *args], cwd=cwd,
                                     env={'HOME': str(root), 'CLASHX_PUBLIC_URL': invalid_url},
                                     capture_output=True, timeout=5)
             if result.returncode != expected or b'clashx-web' not in result.stderr:
@@ -171,7 +178,7 @@ def verify(archive: Path, web: Path, *, browser=False) -> None:
             if public_url is not None:
                 env['CLASHX_PUBLIC_URL'] = public_url
             with log.open('wb') as output, subprocess.Popen(
-                [binary, '--listen', '127.0.0.1:0', '--home', home], cwd=cwd,
+                [*command, '--listen', '127.0.0.1:0', '--home', home], cwd=cwd,
                 env=env,
                 stdout=output, stderr=subprocess.STDOUT,
             ) as server:
@@ -231,7 +238,7 @@ rules: ["MATCH,DIRECT"]
             if browser:
                 check_mobile_canvas(port, login_path)
             contender = subprocess.run(
-                [binary, '--listen', '127.0.0.1:0', '--home', home], cwd=cwd,
+                [*command, '--listen', '127.0.0.1:0', '--home', home], cwd=cwd,
                 env={'HOME': str(root)}, capture_output=True, timeout=5)
             if contender.returncode != 2 or b'cannot lock data directory' not in contender.stderr:
                 raise RuntimeError('Another service could open the active data directory')
@@ -304,6 +311,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', type=Path)
     parser.add_argument('web', type=Path)
+    parser.add_argument('--arch', choices=['amd64', 'arm64'], default='amd64')
+    parser.add_argument('--emulator', help='user-mode emulator for a non-native executable')
     parser.add_argument('--browser', action='store_true', help='also check mobile layout with Playwright Chromium')
     args = parser.parse_args()
-    verify(args.archive, args.web, browser=args.browser)
+    verify(args.archive, args.web, arch=args.arch, emulator=args.emulator, browser=args.browser)
