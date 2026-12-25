@@ -1,0 +1,42 @@
+name: Cleanup old GHCR images
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OWNER: myflv
+      PACKAGE: clash-x
+    steps:
+      - name: Delete versions below 0.8.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "users/$OWNER/packages/container/$PACKAGE/versions?per_page=100" > versions.json
+          jq -c '.[]' versions.json | while IFS= read -r item; do
+            id=$(jq -r '.id' <<<"$item")
+            tags=$(jq -r '.metadata.container.tags[]?' <<<"$item")
+            keep=0
+            while IFS= read -r tag; do
+              case "$tag" in
+                latest|0.8.0|0.8.0-*) keep=1 ;;
+              esac
+            done <<<"$tags"
+            if (( keep == 0 )); then
+              echo "Deleting GHCR version $id (tags: ${tags//$'\n'/,})"
+              gh api --method DELETE "users/$OWNER/packages/container/$PACKAGE/versions/$id"
+            else
+              echo "Keeping GHCR version $id (tags: ${tags//$'\n'/,})"
+            fi
+          done
+          echo 'Remaining GHCR versions:'
+          gh api --paginate "users/$OWNER/packages/container/$PACKAGE/versions?per_page=100" \
+            --jq '.[] | [.id, ((.metadata.container.tags // []) | join(","))] | @tsv'
