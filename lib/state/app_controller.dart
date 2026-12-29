@@ -285,7 +285,9 @@ class AppController extends ChangeNotifier {
   String? get coreError => _core.error;
 
   bool get showStartupScreen =>
-      !loaded || initializationError != null || (!isWeb && !running);
+      !loaded ||
+      initializationError != null ||
+      (!isWeb && !running && !_switchPending);
 
   bool get startupLoading {
     if (initializationError != null) return false;

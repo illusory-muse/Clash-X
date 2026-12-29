@@ -7,7 +7,6 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:window_manager/window_manager.dart';
 
-import 'models/models.dart' show AppSettings;
 import 'services/desktop_single_instance.dart';
 import 'services/desktop_tray.dart';
 import 'services/platform_adapter.dart';
@@ -89,10 +88,9 @@ class _CxAppState extends State<CxApp> with WindowListener {
     }
     _controller.addListener(_syncTheme);
     unawaited(
-      _controller.initialize().then((_) async {
+      _controller.initialize().then((_) {
         if (!mounted || _quitting) return;
         _syncTheme();
-        await _restoreWindowSize();
       }),
     );
     if (isDesktopNative) {
@@ -108,24 +106,6 @@ class _CxAppState extends State<CxApp> with WindowListener {
     _tray = null;
     final service = await pending;
     await service?.destroy();
-  }
-
-  Future<void> _restoreWindowSize() async {
-    if (!isDesktopNative) return;
-    final w = _controller.settings.windowWidth.clamp(
-      AppSettings.minWindowWidth,
-      4096,
-    );
-    final h = _controller.settings.windowHeight.clamp(
-      AppSettings.minWindowHeight,
-      3000,
-    );
-    try {
-      final current = await windowManager.getSize();
-      if ((current.width - w).abs() > 1 || (current.height - h).abs() > 1) {
-        await windowManager.setSize(Size(w.toDouble(), h.toDouble()));
-      }
-    } catch (_) {}
   }
 
   void _scheduleWindowSizeSave() {
@@ -359,19 +339,7 @@ class _AppHome extends StatelessWidget {
               child: AdaptiveShell(),
             );
           }
-          final content = AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            layoutBuilder: (currentChild, previousChildren) => Stack(
-              fit: StackFit.expand,
-              children: [
-                ...previousChildren,
-                if (currentChild != null) currentChild,
-              ],
-            ),
-            child: page,
-          );
+          final content = SizedBox.expand(child: page);
           final Widget surface;
           if (c.showStartupScreen && !c.isWeb) {
             surface = ColoredBox(

@@ -1,13 +1,38 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
 import 'models/models.dart';
 import 'services/desktop_single_instance.dart';
+import 'services/key_value_store.dart';
+
+Future<Size> _restoreWindowSize() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(KeyValueStore.settingsKey);
+    if (raw != null) {
+      final settings = AppSettings.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+      return Size(
+        settings.windowWidth.clamp(AppSettings.minWindowWidth, 4096).toDouble(),
+        settings.windowHeight
+            .clamp(AppSettings.minWindowHeight, 3000)
+            .toDouble(),
+      );
+    }
+  } catch (_) {}
+  return Size(
+    AppSettings.defaultWindowWidth.toDouble(),
+    AppSettings.defaultWindowHeight.toDouble(),
+  );
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,11 +54,9 @@ Future<void> main() async {
     // Protect cleanup even during the short interval before CxApp attaches
     // its window listener.
     await windowManager.setPreventClose(true);
+    final windowSize = await _restoreWindowSize();
     final options = WindowOptions(
-      size: Size(
-        AppSettings.defaultWindowWidth.toDouble(),
-        AppSettings.defaultWindowHeight.toDouble(),
-      ),
+      size: windowSize,
       minimumSize: Size(
         AppSettings.minWindowWidth.toDouble(),
         AppSettings.minWindowHeight.toDouble(),

@@ -10,7 +10,7 @@ typedef ProfileCommit = Future<void> Function([PublishStagedProfile? publish]);
 
 /// Only settings use preferences. Native profiles are committed as one file.
 class KeyValueStore {
-  static const _settingsKey = 'cx_settings_v1';
+  static const settingsKey = 'cx_settings_v1';
   static const maxLibraryBytes = 64 << 20;
 
   late SharedPreferences _prefs;
@@ -32,7 +32,7 @@ class KeyValueStore {
       _profiles ?? (throw StateError('本地配置库尚未加载'));
 
   String? get profileSnapshot => _profileFile.current;
-  String? get settingsSnapshot => _prefs.getString(_settingsKey);
+  String? get settingsSnapshot => _prefs.getString(settingsKey);
 
   Future<void> replaceProfiles(
     String snapshot, [
@@ -49,7 +49,7 @@ class KeyValueStore {
   }
 
   Future<void> saveSettings(String snapshot) async {
-    final saved = await _prefs.setString(_settingsKey, snapshot);
+    final saved = await _prefs.setString(settingsKey, snapshot);
     if (!saved) throw StateError('无法写入应用设置');
   }
 }
