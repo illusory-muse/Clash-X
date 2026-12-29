@@ -45,7 +45,7 @@ class ReleaseChecks(unittest.TestCase):
         self.assertEqual(runners, {
             'android': 'ubuntu-24.04', 'source': 'ubuntu-24.04', 'windows': 'windows-2022',
             'web': 'ubuntu-24.04', 'linux-amd64': 'ubuntu-22.04', 'linux-arm64': 'ubuntu-22.04-arm',
-            'macos-x64': 'macos-15-intel', 'macos-arm64': 'macos-15',
+            'macos-x64': 'macos-15-intel', 'macos-arm64': 'macos-26',
         })
         for channel in release.ABIS:
             target = self.candidate(channel)
