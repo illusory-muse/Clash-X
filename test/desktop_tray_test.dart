@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:re_editor/re_editor.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'support/memory_store.dart';
@@ -270,8 +271,10 @@ void main() {
       controller.activeProfileId = 'demo';
       controller.openEditor('demo');
       await tester.pumpAndSettle();
-      final field = find.byType(TextField);
-      await tester.showKeyboard(field);
+      final field = find.byType(CodeEditor);
+      await tester.tap(field);
+      await tester.pump(const Duration(milliseconds: 20));
+      final editor = tester.widget<CodeEditor>(field).controller!;
       expect(controller.editorHasChanges, isFalse);
 
       size = const Size(1200, 800);
@@ -280,7 +283,8 @@ void main() {
       await tester.pump();
       expect(controller.settings.windowWidth, 1200);
       expect(controller.shutdowns, 0);
-      await tester.enterText(field, 'mode: direct');
+      editor.text = 'mode: direct';
+      await tester.pump();
       storage.writing!.complete();
       expect(await exit, AppExitResponse.cancel);
       expect(controller.editorSession!.text, 'mode: direct');
@@ -288,7 +292,8 @@ void main() {
       expect(tray.removals, 0);
       expect(methods, containsAllInOrder(['show', 'focus']));
 
-      await tester.enterText(field, 'mode: rule');
+      editor.text = 'mode: rule';
+      await tester.pump();
       controller.editorSession!.saving = true;
       methods.clear();
       expect(
@@ -302,7 +307,7 @@ void main() {
       final pendingExit = tester.binding.handleRequestAppExit();
       await tester.pump();
       await tester.pump();
-      final focus = tester.widget<TextField>(field).focusNode!;
+      final focus = tester.widget<CodeEditor>(field).focusNode!;
       expect(focus.canRequestFocus, isFalse);
       expect(focus.hasFocus, isFalse);
       controller.stopping!.completeError(StateError('proxy restore failed'));

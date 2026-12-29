@@ -42,6 +42,7 @@ import 'package:flutter/material.dart'
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:re_editor/re_editor.dart';
 
 import 'support/memory_store.dart';
 
@@ -2601,11 +2602,17 @@ void main() {
     await _mountWeb(tester, c);
     await tester.pumpAndSettle();
     const draft = 'rules: ["MATCH,DIRECT"]\n# draft';
-    final field = find.byType(TextField);
-    await tester.enterText(field, draft);
-    final editor = tester.widget<TextField>(field).controller!;
-    const selection = TextSelection(baseOffset: 2, extentOffset: 7);
+    final field = find.byType(CodeEditor);
+    final editor = tester.widget<CodeEditor>(field).controller!;
+    editor.text = draft;
+    const selection = CodeLineSelection(
+      baseIndex: 0,
+      baseOffset: 2,
+      extentIndex: 0,
+      extentOffset: 7,
+    );
     editor.selection = selection;
+    await tester.pump();
     final save = find.widgetWithText(PrimaryButton, '保存');
     expect(c.editorHasChanges, isTrue);
     old.version = () async => throw ApiException('backend offline');
@@ -2615,7 +2622,7 @@ void main() {
     expect(c.running, isFalse);
     expect(c.webReconnecting, isTrue);
     expect(c.activeTab, 'profiles');
-    expect(tester.widget<TextField>(field).controller, same(editor));
+    expect(tester.widget<CodeEditor>(field).controller, same(editor));
     expect(editor.selection, selection);
     expect(tester.widget<PrimaryButton>(save).enabled, isFalse);
     await tester.tap(save);
@@ -2625,7 +2632,7 @@ void main() {
     await tester.pump();
     expect(c.running, isTrue);
     expect(c.editorSession!.text, draft);
-    expect(tester.widget<TextField>(field).controller, same(editor));
+    expect(tester.widget<CodeEditor>(field).controller, same(editor));
     expect(editor.selection, selection);
     expect(tester.widget<PrimaryButton>(save).enabled, isTrue);
     expect(next.writes, isEmpty);

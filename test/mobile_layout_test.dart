@@ -5,6 +5,7 @@ import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
 import 'package:clashx/ui/widgets/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:re_editor/re_editor.dart';
 
 import 'support/mobile_shell.dart';
 import 'support/starter_profile.dart';
@@ -357,7 +358,7 @@ void main() {
       await tester.pumpAndSettle();
       final save = tester.getRect(find.text('保存'));
       expect(save.bottom, lessThanOrEqualTo(760 - 300));
-      final editor = tester.getRect(find.byType(TextField));
+      final editor = tester.getRect(find.byType(CodeEditor));
       expect(editor.bottom, lessThanOrEqualTo(760 - 300));
       expect(editor.height, greaterThan(60));
       expect(tester.takeException(), isNull);

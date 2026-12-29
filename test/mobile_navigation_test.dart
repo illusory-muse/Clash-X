@@ -7,6 +7,7 @@ import 'package:clashx/ui/widgets/segmented_controls.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:re_editor/re_editor.dart';
 
 import 'support/memory_store.dart';
 import 'support/mobile_shell.dart';
@@ -302,6 +303,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.editingProfileId, 'p_test');
     expect(find.text('编辑配置'), findsNothing);
-    expect(find.text(starterRawYaml), findsOneWidget);
+    expect(
+      tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!.text,
+      starterRawYaml,
+    );
   }, variant: androidVariant);
 }
