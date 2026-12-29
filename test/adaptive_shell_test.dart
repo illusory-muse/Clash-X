@@ -663,9 +663,10 @@ void main() {
       expect(_rail('perapp'), findsNothing);
       c.running = false;
       c.preview('mobile');
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.byType(WebShell), findsOneWidget);
-      expect(find.text('重新启动'), findsOneWidget);
+      expect(find.text('等待核心启动...'), findsOneWidget);
       expect(_bottom, findsNothing);
     },
     variant: androidVariant,

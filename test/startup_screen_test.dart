@@ -14,20 +14,11 @@ class _GateController extends AppController {
     : super(target: target, storage: MemoryStore());
 
   bool coreRunning = false;
-  bool coreLoading = true;
   bool autoLoad = true;
-  String? coreFailure;
-  int retries = 0;
   int initializes = 0;
 
   @override
   bool get running => coreRunning;
-
-  @override
-  bool get startupLoading => coreLoading;
-
-  @override
-  String? get coreError => coreFailure;
 
   @override
   Future<void> initialize() async {
@@ -37,11 +28,6 @@ class _GateController extends AppController {
       notifyListeners();
     }
   }
-
-  @override
-  Future<void> reconnect() async {
-    retries++;
-  }
 }
 
 Widget _host(Widget child, {bool dark = false}) => MaterialApp(
@@ -50,21 +36,19 @@ Widget _host(Widget child, {bool dark = false}) => MaterialApp(
 );
 
 void main() {
-  testWidgets('loading shows the bare logo, name and spinner row', (
+  testWidgets('waiting screen shows the bare logo, name and spinner row', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(880, 600);
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      _host(StartupScreen(loading: true, onRetry: () {})),
-    );
+    await tester.pumpWidget(_host(const StartupScreen()));
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.byType(AppLogo), findsOneWidget);
     expect(tester.getSize(find.byType(AppLogo)), const Size(52, 52));
     expect(find.text('Clash-X'), findsOneWidget);
-    expect(find.text('正在启动核心...'), findsOneWidget);
+    expect(find.text('等待核心启动...'), findsOneWidget);
     expect(find.text('核心未启动'), findsNothing);
     expect(find.text('重新启动'), findsNothing);
     expect(find.text('内核未运行'), findsNothing);
@@ -72,69 +56,25 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('loading stays centred in dark mode on phone and desktop', (
-    tester,
-  ) async {
-    for (final size in const [Size(390, 844), Size(1280, 800)]) {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = size;
-      await tester.pumpWidget(
-        _host(StartupScreen(loading: true, onRetry: () {}), dark: true),
-      );
-      await tester.pump();
-      expect(tester.takeException(), isNull);
-      final logo = tester.getCenter(find.byType(AppLogo));
-      expect(logo.dx, closeTo(size.width / 2, 0.5));
-      expect(logo.dy, lessThan(size.height / 2));
-    }
-    tester.view.reset();
-  });
-
   testWidgets(
-    'desktop retry button keeps its 36px height at 860x580',
+    'waiting screen stays centred in dark mode on phone and desktop',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(860, 580);
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        _host(StartupScreen(loading: false, onRetry: () {})),
-      );
-      await tester.pump();
-      final button = find.ancestor(
-        of: find.text('重新启动'),
-        matching: find.byType(Container),
-      );
-      expect(tester.getSize(button.first).height, 36);
+      for (final size in const [Size(390, 844), Size(1280, 800)]) {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(_host(const StartupScreen(), dark: true));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        final logo = tester.getCenter(find.byType(AppLogo));
+        expect(logo.dx, closeTo(size.width / 2, 0.5));
+        expect(logo.dy, lessThan(size.height / 2));
+      }
+      tester.view.reset();
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
-  testWidgets('stopped state shows only the status and restart button', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
-    addTearDown(tester.view.reset);
-    var retries = 0;
-    await tester.pumpWidget(
-      _host(StartupScreen(loading: false, onRetry: () => retries++)),
-    );
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-    expect(find.byType(AppLogo), findsOneWidget);
-    expect(tester.getSize(find.byType(AppLogo)), const Size(52, 52));
-    expect(find.text('核心未启动'), findsOneWidget);
-    expect(find.text('重新启动'), findsOneWidget);
-    expect(find.text('找不到内核程序'), findsNothing);
-    expect(find.text('退出 Clash-X'), findsNothing);
-    expect(find.text('Clash-X'), findsNothing);
-    await tester.tap(find.text('重新启动'));
-    await tester.pump();
-    expect(retries, 1);
-  });
-
   testWidgets(
-    'CxApp gates the workspace behind loading and stopped screens',
+    'CxApp gates the workspace behind the waiting screen',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
@@ -143,56 +83,36 @@ void main() {
       await tester.pumpWidget(CxApp(createController: () => controller));
       await tester.pump();
       expect(controller.initializes, 1);
-      expect(find.text('正在启动核心...'), findsOneWidget);
+      expect(find.text('等待核心启动...'), findsOneWidget);
+      expect(find.text('核心未启动'), findsNothing);
+      expect(find.text('重新启动'), findsNothing);
       expect(find.byType(AdaptiveShell), findsNothing);
       final background = tester.widget<ColoredBox>(
         find.byKey(const ValueKey('startup-native-background')),
       );
       expect(background.color, const Color(0xFFF8FAFD));
-
-      controller
-        ..coreLoading = false
-        ..coreFailure = '内核意外退出，正在自动重启…'
-        ..notifyListeners();
-      await tester.pump();
-      expect(find.text('核心未启动'), findsOneWidget);
-      expect(find.text('内核意外退出，正在自动重启…'), findsNothing);
-      expect(find.byType(AdaptiveShell), findsNothing);
       controller.showToast('找不到内核程序 clashx-core，请先构建内核或重新安装 Clash-X');
       await tester.pump();
       expect(find.textContaining('找不到内核程序'), findsNothing);
-      final stoppedBackground = tester.widget<ColoredBox>(
-        find.byKey(const ValueKey('startup-native-background')),
-      );
-      expect(stoppedBackground.color, const Color(0xFFF8FAFD));
-      await tester.tap(find.text('重新启动'));
-      await tester.pump();
-      expect(controller.retries, 1);
-
-      controller.coreLoading = true;
-      controller.notifyListeners();
       await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('正在启动核心...'), findsOneWidget);
+      expect(find.text('等待核心启动...'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(
-    'initialization failure offers retry without a workspace',
+    'initialization failure stays on the waiting screen without a workspace',
     (tester) async {
       final controller = _GateController()
-        ..initializationError = '无法读取本地数据，请检查存储空间和访问权限后重试'
-        ..coreLoading = false;
+        ..autoLoad = false
+        ..initializationError = '无法读取本地数据，请检查存储空间和访问权限后重试';
       await tester.pumpWidget(CxApp(createController: () => controller));
       await tester.pump();
-      expect(find.text('核心未启动'), findsOneWidget);
-      expect(find.text('重新启动'), findsOneWidget);
+      expect(find.text('等待核心启动...'), findsOneWidget);
       expect(find.text('无法读取本地数据，请检查存储空间和访问权限后重试'), findsNothing);
+      expect(find.text('重新启动'), findsNothing);
       expect(find.byType(AdaptiveShell), findsNothing);
-      await tester.tap(find.text('重新启动'));
-      await tester.pump();
-      expect(controller.initializes, 2);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
@@ -205,7 +125,6 @@ void main() {
     );
     addTearDown(controller.dispose);
     expect(controller.showStartupScreen, isTrue);
-    expect(controller.startupLoading, isTrue);
   });
 
   testWidgets(
@@ -215,7 +134,7 @@ void main() {
         ..autoLoad = false;
       await tester.pumpWidget(CxApp(createController: () => controller));
       await tester.pump();
-      expect(find.text('正在启动核心...'), findsOneWidget);
+      expect(find.text('等待核心启动...'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('startup-native-background')),
         findsNothing,

@@ -212,10 +212,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   Future<void> selectNode(String nodeName, {String? revision}) async {
     final api = _apiProvider();
     final group = currentGroup;
-    if (api == null) {
-      _onToast('核心未启动');
-      return;
-    }
+    if (api == null) return;
     if (group == null || !group.nodes.any((node) => node.name == nodeName)) {
       _onToast('节点列表已变化，请刷新后重试');
       return;

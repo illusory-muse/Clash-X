@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -248,25 +246,11 @@ class _WebGate extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = controller;
-    if (!c.webNeedsLogin && c.connecting && c.coreError == null) {
-      return Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: StartupScreen(
-            loading: true,
-            onRetry: () => unawaited(c.reconnect()),
-          ),
-        ),
-      );
-    }
     if (!c.webNeedsLogin) {
-      return Center(
+      return const Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: StartupScreen(
-            loading: false,
-            onRetry: () => unawaited(c.reconnect()),
-          ),
+          padding: EdgeInsets.all(24),
+          child: StartupScreen(),
         ),
       );
     }

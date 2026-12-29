@@ -157,7 +157,6 @@ class AppController extends ChangeNotifier {
   Profile? get activeProfileOrNull => _profiles.activeProfileOrNull;
 
   bool loaded = false;
-  bool _coreEverReady = false;
   String? previewShell;
   bool get isWeb => _core.target == CoreTarget.web;
   bool get isAndroid => _core.target == CoreTarget.android;
@@ -285,20 +284,7 @@ class AppController extends ChangeNotifier {
   String? get coreError => _core.error;
 
   bool get showStartupScreen =>
-      !loaded ||
-      initializationError != null ||
-      (!isWeb && !running && !_switchPending);
-
-  bool get startupLoading {
-    if (initializationError != null) return false;
-    if (!loaded) return true;
-    if (isWeb || running) return false;
-    if (coreError != null) return false;
-    if (!_coreEverReady) return true;
-    return _core.phase == CorePhase.starting ||
-        _core.phase == CorePhase.reconfiguring ||
-        _core.phase == CorePhase.stopping;
-  }
+      !loaded || (!isWeb && !running && !_switchPending);
 
   String? _webVersion;
   String get coreVersion => isWeb ? _webVersion ?? '' : _core.version;
@@ -570,7 +556,6 @@ class AppController extends ChangeNotifier {
 
   void _coreChanged() {
     if (_closed) return;
-    if (_core.phase == CorePhase.running) _coreEverReady = true;
     final api = webNeedsLogin ? null : _core.api;
     if (_api != null && !identical(_api, api)) _stopSession();
     if (webNeedsLogin) {

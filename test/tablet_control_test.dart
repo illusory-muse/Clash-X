@@ -19,10 +19,6 @@ class _TabletController extends AppController {
   bool running = true;
   @override
   bool proxyMasterOn = false;
-  @override
-  String? coreError;
-  @override
-  bool reloadRequired = false;
   bool busy = false;
   @override
   bool get masterBusy => busy || super.masterBusy;
@@ -36,7 +32,6 @@ class _TabletController extends AppController {
   int get upTotal => 100 * 1024 * 1024 * 1024;
 
   int toggles = 0;
-  int retries = 0;
   String? requestedMode;
 
   @override
@@ -45,9 +40,6 @@ class _TabletController extends AppController {
     proxyMasterOn = !proxyMasterOn;
     notifyListeners();
   }
-
-  @override
-  Future<void> reconnect() async => retries++;
 
   @override
   Future<void> setMode(String mode) async => requestedMode = mode;
@@ -224,38 +216,6 @@ void main() {
     await tester.pump();
     expectVpn(false, 4);
   });
-
-  testWidgets(
-    'VPN state errors offer recovery without assuming disconnection',
-    (tester) async {
-      final c = await _open(tester);
-      c
-        ..running = false
-        ..coreError = '暂时无法确认 VPN 状态'
-        ..publish();
-      await tester.pump();
-      expect(find.text('当前未连接'), findsNothing);
-      expect(find.text('状态待确认'), findsOneWidget);
-      expect(find.byType(MacSwitch), findsNothing);
-      expect(find.text(c.coreError!), findsOneWidget);
-      expect(find.text('重新连接并开启 VPN'), findsOneWidget);
-      await tester.tap(find.text('重试'));
-      expect(c.retries, 1);
-      expect(c.toggles, 0);
-
-      c
-        ..reloadRequired = true
-        ..publish();
-      await tester.pump();
-      expect(find.text('重新加载'), findsOneWidget);
-      expect(find.byType(MacSwitch), findsNothing);
-      await tester.tap(find.text('等待恢复'));
-      expect(c.toggles, 0);
-      expect(find.text('全局').hitTestable(), findsNothing);
-      await tester.tapAt(tester.getCenter(find.text('全局')));
-      expect(c.requestedMode, isNull);
-    },
-  );
 
   testWidgets('routing and app selection use distinct controller actions', (
     tester,

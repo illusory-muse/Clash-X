@@ -468,27 +468,23 @@ void main() {
     );
     addTearDown(c.dispose);
     expect(c.showStartupScreen, isTrue);
-    expect(c.startupLoading, isTrue);
 
     c.loaded = true;
     await c.startLocal();
     expect(c.running, isTrue);
     expect(c.showStartupScreen, isFalse);
-    expect(c.startupLoading, isFalse);
 
     first.exit();
     await tester.pump();
     await tester.pump();
     expect(c.running, isFalse);
     expect(c.showStartupScreen, isTrue);
-    expect(c.startupLoading, isFalse);
     expect(c.coreError, contains('意外退出'));
 
     second.starting = Completer<void>();
     final retry = c.reconnect();
     await tester.pump();
     expect(c.showStartupScreen, isTrue);
-    expect(c.startupLoading, isTrue);
     second.starting!.complete();
     await retry;
     await tester.pump();
@@ -498,7 +494,6 @@ void main() {
     await c.stopLocal();
     await tester.pump();
     expect(c.showStartupScreen, isTrue);
-    expect(c.startupLoading, isFalse);
     expect(c.coreError, isNull);
     await c.shutdown();
   });
@@ -1022,7 +1017,7 @@ void main() {
       expect(first.stops, 1);
       expect(c.activeProfileOrNull, isNull);
       expect(c.reloadRequired, isTrue);
-      expect(c.recoveryNotice?.action, '重新加载');
+      expect(c.showStartupScreen, isTrue);
       expect(launcher.attempts, 1);
       await c.reconnect();
       await tester.pump(const Duration(minutes: 2));
@@ -1030,7 +1025,7 @@ void main() {
       expect(launcher.attempts, 1);
       expect(c.running, isFalse);
       store.unavailable = false;
-      await c.recoveryNotice!.retry();
+      await c.reconnect();
       expect(store.loads, 2);
       expect(c.activeProfileOrNull?.name, 'New');
       expect(launcher.attempts, 2);
@@ -3469,7 +3464,7 @@ void main() {
     await tester.pump(const Duration(minutes: 2));
     expect(c.connecting, isFalse);
     expect(c.webReconnecting, isFalse);
-    expect(find.text('重新启动'), findsOneWidget);
+    expect(find.text('等待核心启动...'), findsOneWidget);
     expect(find.text('日志'), findsNothing);
     await c.shutdown();
     await tester.pumpWidget(const SizedBox.shrink());
@@ -4226,8 +4221,7 @@ void main() {
         expect(calls, isNot(contains('stopVpn')));
         expect(c.settings.proxyEnabled, isTrue);
         expect(c.coreError, 'controller failed');
-        expect(c.recoveryNotice?.title, 'VPN 状态待确认');
-        expect(c.powerAction, '重新连接并开启 VPN');
+        expect(c.showStartupScreen, isTrue);
         expect(started, isTrue);
         expect(c.proxyMasterOn, isFalse);
         await c.togglePower();

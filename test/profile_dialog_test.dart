@@ -676,7 +676,8 @@ void main() {
       await _menu(tester);
       expect(find.text(_url), findsOneWidget);
       c.disconnect();
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.text(_url), findsNothing);
       expect(find.byType(ProfileDialog), findsNothing);
       expect(find.byTooltip('打开命令面板'), findsNothing);

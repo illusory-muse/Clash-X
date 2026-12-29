@@ -320,22 +320,9 @@ class _AppHome extends StatelessWidget {
           final dark = Theme.of(context).brightness == Brightness.dark;
           final Widget page;
           if (c.showStartupScreen) {
-            final loading = c.startupLoading;
-            final initFailed = c.initializationError != null;
-            page = KeyedSubtree(
-              key: ValueKey(loading ? 'startup-loading' : 'startup-stopped'),
-              child: _StartupWindowFrame(
-                child: StartupScreen(
-                  loading: loading,
-                  onRetry: () {
-                    if (initFailed) {
-                      unawaited(c.initialize());
-                    } else {
-                      unawaited(c.reconnect());
-                    }
-                  },
-                ),
-              ),
+            page = const KeyedSubtree(
+              key: ValueKey('startup'),
+              child: _StartupWindowFrame(child: StartupScreen()),
             );
           } else {
             page = const KeyedSubtree(
