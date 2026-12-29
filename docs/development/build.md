@@ -84,7 +84,7 @@ CLASHX_CORE_BIN="$(cygpath -aw "$stage/clashx-core.exe")" flutter test --no-pub 
 
 ## macOS Intel / Apple Silicon
 
-应用最低支持 macOS 12。使用 Xcode、CocoaPods 和对应架构的 Flutter 工具链。CI 分别在 `macos-15-intel`、`macos-15` 打包。在原生架构终端中执行以下命令。
+应用最低支持 macOS 12。使用 Xcode、CocoaPods 和对应架构的 Flutter 工具链。CI 分别在 `macos-15-intel`、`macos-26` 打包。在原生架构终端中执行以下命令。
 
 ```bash
 cpu=$(uname -m)
