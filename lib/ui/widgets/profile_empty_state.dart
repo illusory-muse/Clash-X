@@ -16,8 +16,8 @@ class ProfileEmptyState extends StatelessWidget {
     super.key,
     required this.isMobile,
     required this.onAdd,
-  }) : _proxies = true,
-       tablet = false;
+    this.tablet = false,
+  }) : _proxies = true;
 
   final bool isMobile;
   final bool tablet;
@@ -32,15 +32,11 @@ class ProfileEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    final buttonHeight = _proxies ? 34.0 : 36.0;
+    const buttonHeight = 36.0;
     final touchPadding = tablet
         ? (kMinInteractiveDimension - buttonHeight) / 2
         : 0.0;
-    final (horizontal, vertical) = switch ((isMobile, _proxies)) {
-      (true, _) => (24.0, 48.0),
-      (false, true) => (32.0, 40.0),
-      (false, false) => (24.0, 56.0),
-    };
+    final (horizontal, vertical) = isMobile ? (24.0, 48.0) : (32.0, 56.0);
     final card = GlassCard(
       padding: EdgeInsets.fromLTRB(
         horizontal,
@@ -75,7 +71,7 @@ class ProfileEmptyState extends StatelessWidget {
             textAlign: TextAlign.center,
             style: context.text(size: 12, color: cx.text3, height: 1.4),
           ),
-          SizedBox(height: (_proxies ? 12 : 14) - touchPadding),
+          SizedBox(height: 14 - touchPadding),
           PrimaryButton(
             label: '添加配置',
             icon: LucideIcons.plus,
@@ -88,15 +84,13 @@ class ProfileEmptyState extends StatelessWidget {
       ),
     );
 
-    // The wide profiles grid already scrolls with its header.
-    if (!isMobile && !_proxies) return card;
+    // Wide layouts already scroll with their page header.
+    if (!isMobile) return card;
     return Center(
       child: SingleChildScrollView(
         primary: false,
-        padding: isMobile
-            ? const EdgeInsets.fromLTRB(16, 0, 16, 16)
-            : const EdgeInsets.all(20),
-        child: SizedBox(width: isMobile ? double.infinity : 384, child: card),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: SizedBox(width: double.infinity, child: card),
       ),
     );
   }

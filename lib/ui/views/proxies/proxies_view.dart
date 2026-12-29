@@ -69,9 +69,40 @@ class ProxiesView extends StatelessWidget {
     final margin = isMobile ? 16.0 : 20.0;
     final groups = c.visibleProxyGroups;
     if (c.profiles.isEmpty && (!c.isWeb || groups.isEmpty)) {
-      return ProfileEmptyState.proxies(
-        isMobile: isMobile,
-        onAdd: () => showAddProfileModal(context, c),
+      void onAdd() => showAddProfileModal(context, c);
+      if (isMobile) {
+        return ProfileEmptyState.proxies(isMobile: true, onAdd: onAdd);
+      }
+      const padding = EdgeInsets.fromLTRB(20, 20, 20, 24);
+      const headerHeight = 34.0;
+      const headerGap = 16.0;
+      return SingleChildScrollView(
+        primary: false,
+        padding: padding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: headerHeight,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '节点',
+                      style: context.text(size: 14, weight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: headerGap),
+            ProfileEmptyState.proxies(
+              isMobile: false,
+              tablet: c.isAndroid,
+              onAdd: onAdd,
+            ),
+          ],
+        ),
       );
     }
     final index = groups.indexWhere((g) => g.name == c.activeGroup);

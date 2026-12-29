@@ -11,7 +11,7 @@ void main() {
     for (final (size, cardWidth, scroll) in [
       (const Size(800, 360), 768.0, true),
       (const Size(390, 844), 358.0, false),
-      (const Size(1024, 720), tab == 'profiles' ? 912.0 : 384.0, false),
+      (const Size(1024, 720), 912.0, false),
     ]) {
       testWidgets('empty $tab keeps Add reachable at $size', (tester) async {
         addTearDown(tester.view.reset);
@@ -42,4 +42,28 @@ void main() {
       }, variant: androidVariant);
     }
   }
+
+  testWidgets(
+    'empty profiles and proxies cards share the wide layout',
+    (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(1024, 720);
+      Future<Size> measure(String tab, String title) async {
+        final c = AppController()
+          ..activeTab = tab
+          ..loaded = true;
+        await pumpMobileShell(tester, c);
+        await tester.pumpAndSettle();
+        return tester.getSize(find.widgetWithText(GlassCard, title));
+      }
+
+      final profiles = await measure('profiles', '还没有配置文件');
+      final proxies = await measure('proxies', '暂无节点');
+      expect(proxies, profiles);
+      expect(profiles.width, 912);
+    },
+    variant: androidVariant,
+  );
 }
