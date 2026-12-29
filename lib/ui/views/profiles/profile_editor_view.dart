@@ -89,20 +89,30 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     final c = widget.controller;
     final title = '${_preview ? '预览' : '编辑'} · ${widget.profile.name}';
 
-    final editorCard = GlassCard(
-      padding: const EdgeInsets.all(12),
-      child: Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: cx.codeBg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+    final editor = Container(
+      key: const ValueKey('profile-editor-surface'),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: cx.codeBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: cx.isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : const Color(0x1F0F172A),
         ),
-        child: YamlEditor(
-          controller: _text,
-          focusNode: _focus,
-          readOnly: _preview || _saving,
-        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x400F172A),
+            blurRadius: 24,
+            spreadRadius: -14,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: YamlEditor(
+        controller: _text,
+        focusNode: _focus,
+        readOnly: _preview || _saving,
       ),
     );
 
@@ -133,7 +143,7 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
                   ),
                 ),
         ),
-        Expanded(child: editorCard),
+        Expanded(child: editor),
       ],
     );
     // Android keeps one editor and one system Back handler across resizes.

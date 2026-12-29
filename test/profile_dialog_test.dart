@@ -19,6 +19,7 @@ import 'package:clashx/ui/views/profiles/profile_dialog.dart';
 import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
 import 'package:clashx/ui/widgets/common.dart'
     show PrimaryButton, showGlassDialog;
+import 'package:clashx/ui/widgets/glass_card.dart';
 import 'package:clashx/ui/widgets/page_transitions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -1511,6 +1512,61 @@ void main() {
     expect(c.activeProfile.rawYaml, _replacement);
     expect(c.reloads, 1);
   });
+
+  for (final preview in [false, true]) {
+    testWidgets(
+      '${preview ? 'preview' : 'edit'} YAML editor lays out directly without an outer card',
+      (tester) async {
+        await _mount(tester, CoreTarget.desktop);
+        if (preview) {
+          await _menu(tester, '预览');
+        } else {
+          await _menu(tester);
+          await _tapDialog(tester, '编辑');
+        }
+        final view = find.byType(ProfileEditorView);
+        expect(
+          find.descendant(of: view, matching: find.byType(GlassCard)),
+          findsNothing,
+        );
+        final surfaceFinder = find.byKey(
+          const ValueKey('profile-editor-surface'),
+        );
+        final surface = tester.widget<Container>(surfaceFinder);
+        final decoration = surface.decoration! as BoxDecoration;
+        expect(decoration.color, CxColors.light.codeBg);
+        expect(decoration.borderRadius, BorderRadius.circular(14));
+        final border = decoration.border! as Border;
+        expect(border.top.color, const Color(0x1F0F172A));
+        expect(decoration.boxShadow, const [
+          BoxShadow(
+            color: Color(0x400F172A),
+            blurRadius: 24,
+            spreadRadius: -14,
+            offset: Offset(0, 8),
+          ),
+        ]);
+        final surfaceRect = tester.getRect(surfaceFinder);
+        final editorRect = tester.getRect(find.byType(CodeEditor));
+        expect(editorRect, surfaceRect.deflate(1));
+        expect(
+          tester.getRect(
+            find.byKey(const ValueKey('yaml-line-number-gutter')),
+          ).width,
+          38,
+        );
+        expect(
+          tester
+              .widget<Container>(
+                find.byKey(const ValueKey('yaml-gutter-divider')),
+              )
+              .color,
+          Colors.white.withValues(alpha: 0.06),
+        );
+        expect(find.byType(DefaultCodeLineNumber), findsOneWidget);
+      },
+    );
+  }
 
   for (final preview in [false, true]) {
     testWidgets(

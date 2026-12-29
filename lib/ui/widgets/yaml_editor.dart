@@ -71,26 +71,38 @@ class YamlEditor extends StatelessWidget {
         autofocus: false,
         autocompleteSymbols: false,
         wordWrap: true,
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(10, 12, 14, 12),
         scrollbarBuilder: _scrollbar,
         verticalScrollbarWidth: 6,
         horizontalScrollbarHeight: 6,
         chunkAnalyzer: const NonCodeChunkAnalyzer(),
         leadingDivider: Container(
+          key: const ValueKey('yaml-gutter-divider'),
           width: 1,
-          color: Colors.white.withValues(alpha: 0.08),
+          color: Colors.white.withValues(alpha: 0.06),
         ),
         indicatorBuilder:
             (context, editingController, chunkController, notifier) =>
-                DefaultCodeLineNumber(
-                  controller: editingController,
-                  notifier: notifier,
-                  minNumberCount: 2,
-                  textStyle: base.copyWith(
-                    color: cx.codeFg.withValues(alpha: 0.28),
-                  ),
-                  focusedTextStyle: base.copyWith(
-                    color: cx.codeFg.withValues(alpha: 0.55),
+                ConstrainedBox(
+                  key: const ValueKey('yaml-line-number-gutter'),
+                  constraints: const BoxConstraints(minWidth: 38),
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    widthFactor: 1,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 11),
+                      child: DefaultCodeLineNumber(
+                        controller: editingController,
+                        notifier: notifier,
+                        minNumberCount: 2,
+                        textStyle: base.copyWith(
+                          color: cx.codeFg.withValues(alpha: 0.28),
+                        ),
+                        focusedTextStyle: base.copyWith(
+                          color: cx.codeFg.withValues(alpha: 0.55),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
         style: CodeEditorStyle(
