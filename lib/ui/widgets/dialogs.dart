@@ -158,7 +158,11 @@ class _ToastHostState extends State<ToastHost> {
   @override
   void didUpdateWidget(ToastHost oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.enabled && oldWidget.enabled) _hide();
+    if (!widget.enabled && oldWidget.enabled) {
+      _timer?.cancel();
+      _message = '';
+      _visible = false;
+    }
   }
 
   void _hide() {

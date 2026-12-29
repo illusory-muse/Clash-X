@@ -12,7 +12,15 @@ import 'models/models.dart';
 import 'services/desktop_single_instance.dart';
 import 'services/key_value_store.dart';
 
-Future<Size> _restoreWindowSize() async {
+({Size size, bool dark}) _defaultWindowState() => (
+  size: Size(
+    AppSettings.defaultWindowWidth.toDouble(),
+    AppSettings.defaultWindowHeight.toDouble(),
+  ),
+  dark: false,
+);
+
+Future<({Size size, bool dark})> _loadWindowState() async {
   try {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(KeyValueStore.settingsKey);
@@ -20,18 +28,20 @@ Future<Size> _restoreWindowSize() async {
       final settings = AppSettings.fromJson(
         jsonDecode(raw) as Map<String, dynamic>,
       );
-      return Size(
-        settings.windowWidth.clamp(AppSettings.minWindowWidth, 4096).toDouble(),
-        settings.windowHeight
-            .clamp(AppSettings.minWindowHeight, 3000)
-            .toDouble(),
+      return (
+        size: Size(
+          settings.windowWidth
+              .clamp(AppSettings.minWindowWidth, 4096)
+              .toDouble(),
+          settings.windowHeight
+              .clamp(AppSettings.minWindowHeight, 3000)
+              .toDouble(),
+        ),
+        dark: settings.darkMode,
       );
     }
   } catch (_) {}
-  return Size(
-    AppSettings.defaultWindowWidth.toDouble(),
-    AppSettings.defaultWindowHeight.toDouble(),
-  );
+  return _defaultWindowState();
 }
 
 Future<void> main() async {
@@ -54,9 +64,9 @@ Future<void> main() async {
     // Protect cleanup even during the short interval before CxApp attaches
     // its window listener.
     await windowManager.setPreventClose(true);
-    final windowSize = await _restoreWindowSize();
+    final windowState = await _loadWindowState();
     final options = WindowOptions(
-      size: windowSize,
+      size: windowState.size,
       minimumSize: Size(
         AppSettings.minWindowWidth.toDouble(),
         AppSettings.minWindowHeight.toDouble(),
@@ -65,7 +75,9 @@ Future<void> main() async {
       title: 'Clash-X',
       titleBarStyle: TitleBarStyle.hidden,
       windowButtonVisibility: false,
-      backgroundColor: const Color(0xFFF8FAFD),
+      backgroundColor: windowState.dark
+          ? const Color(0xFF121722)
+          : const Color(0xFFF8FAFD),
       skipTaskbar: false,
     );
     final ready = Completer<void>();

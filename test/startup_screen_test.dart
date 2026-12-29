@@ -90,6 +90,25 @@ void main() {
     tester.view.reset();
   });
 
+  testWidgets(
+    'desktop retry button keeps its 36px height at 860x580',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(860, 580);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _host(StartupScreen(loading: false, onRetry: () {})),
+      );
+      await tester.pump();
+      final button = find.ancestor(
+        of: find.text('重新启动'),
+        matching: find.byType(Container),
+      );
+      expect(tester.getSize(button.first).height, 36);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
   testWidgets('stopped state shows only the status and restart button', (
     tester,
   ) async {

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../theme/cx_theme.dart';
@@ -21,7 +22,10 @@ class StartupScreen extends StatelessWidget {
     final dark = cx.isDark;
     final text1 = dark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     final text2 = dark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-    final phone = MediaQuery.sizeOf(context).shortestSide < 600;
+    final phone =
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        MediaQuery.sizeOf(context).shortestSide < 600;
     return Semantics(
       container: true,
       liveRegion: true,
