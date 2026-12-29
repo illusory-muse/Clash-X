@@ -1514,6 +1514,40 @@ void main() {
     expect(c.reloads, 1);
   });
 
+  for (final preview in [false, true]) {
+    testWidgets(
+      '${preview ? 'preview' : 'edit'} YAML editor uses the code scrollbar palette',
+      (tester) async {
+        await _mount(tester, CoreTarget.desktop);
+        if (preview) {
+          await _menu(tester, '预览');
+        } else {
+          await _menu(tester);
+          await _tapDialog(tester, '编辑');
+        }
+        expect(find.byType(ProfileEditorView), findsOneWidget);
+        final field = find.byType(TextField);
+        final theme = ScrollbarTheme.of(tester.element(field));
+        expect(theme.thumbVisibility?.resolve({}), isTrue);
+        expect(theme.thickness?.resolve({}), 6);
+        expect(theme.radius, const Radius.circular(999));
+        expect(
+          theme.thumbColor?.resolve({}),
+          Colors.white.withValues(alpha: 0.22),
+        );
+        expect(
+          theme.thumbColor?.resolve({WidgetState.hovered}),
+          Colors.white.withValues(alpha: 0.34),
+        );
+        expect(
+          theme.thumbColor?.resolve({WidgetState.dragged}),
+          Colors.white.withValues(alpha: 0.34),
+        );
+        expect(theme.trackColor?.resolve({}), Colors.transparent);
+      },
+    );
+  }
+
   testWidgets('small screen with a keyboard still allows scrolling to save', (
     tester,
   ) async {

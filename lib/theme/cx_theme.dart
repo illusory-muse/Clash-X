@@ -223,6 +223,25 @@ extension CxContext on BuildContext {
   }
 }
 
+/// Code surfaces stay dark in both themes, so their scrollbar keeps the
+/// mockup's translucent white thumb regardless of the app palette.
+ScrollbarThemeData codeScrollbarTheme() => ScrollbarThemeData(
+  thumbVisibility: const WidgetStatePropertyAll(true),
+  thickness: const WidgetStatePropertyAll(6),
+  radius: const Radius.circular(999),
+  thumbColor: WidgetStateProperty.resolveWith(
+    (states) => Colors.white.withValues(
+      alpha:
+          states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.dragged)
+          ? 0.34
+          : 0.22,
+    ),
+  ),
+  trackColor: const WidgetStatePropertyAll(Colors.transparent),
+  crossAxisMargin: 0,
+);
+
 ThemeData buildCxTheme({required bool dark}) {
   final colors = dark ? CxColors.dark : CxColors.light;
   final fonts = _CxFonts.forPlatform(defaultTargetPlatform);
