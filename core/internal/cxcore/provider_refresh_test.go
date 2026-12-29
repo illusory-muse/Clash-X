@@ -449,6 +449,19 @@ proxy-groups:
 	case <-time.After(2 * time.Second):
 		t.Fatal("refresh handler stayed blocked after StopAll")
 	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		coreMu.Lock()
+		pending := retiredProviderRefreshesPendingLocked()
+		coreMu.Unlock()
+		if !pending {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("canceled provider download did not retire")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestProviderApplyReason(t *testing.T) {

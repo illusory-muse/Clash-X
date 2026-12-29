@@ -240,7 +240,7 @@ func (c *controller) refreshProviders(w http.ResponseWriter, r *http.Request) {
 		snapshot := snapshotRefreshProvidersLocked()
 		m.mu.Lock()
 		if existing := m.batch; existing != nil {
-			same := existing.key == snapshot.key
+			same := existing.key == snapshot.key && existing.ctx.Err() == nil
 			done := existing.done
 			m.mu.Unlock()
 			coreMu.RUnlock()
