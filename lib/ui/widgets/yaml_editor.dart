@@ -114,7 +114,6 @@ class YamlEditor extends StatelessWidget {
           backgroundColor: Colors.transparent,
           selectionColor: cx.accent.withValues(alpha: 0.28),
           cursorColor: cx.accent2,
-          cursorLineColor: Colors.white.withValues(alpha: 0.035),
           codeTheme: CodeHighlightTheme(
             languages: {'yaml': CodeHighlightThemeMode(mode: langYaml)},
             theme: _highlightTheme,

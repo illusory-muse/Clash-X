@@ -1564,6 +1564,7 @@ void main() {
           Colors.white.withValues(alpha: 0.06),
         );
         expect(find.byType(DefaultCodeLineNumber), findsOneWidget);
+        expect(_yamlWidget(tester).style!.cursorLineColor, isNull);
       },
     );
   }
