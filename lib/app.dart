@@ -37,9 +37,11 @@ class CxApp extends StatefulWidget {
     super.key,
     this.createController = AppController.new,
     this.initTray = DesktopTrayService.init,
+    this.initialDark = false,
   });
 
   final AppController Function() createController;
+  final bool initialDark;
   final Future<DesktopTrayService?> Function({
     required Future<void> Function() onShow,
     required Future<void> Function() onQuit,
@@ -52,7 +54,9 @@ class CxApp extends StatefulWidget {
 
 class _CxAppState extends State<CxApp> with WindowListener {
   late final AppController _controller = widget.createController();
-  final ValueNotifier<bool> _dark = ValueNotifier<bool>(false);
+  late final ValueNotifier<bool> _dark = ValueNotifier<bool>(
+    widget.initialDark,
+  );
   bool _windowHookInstalled = false;
   Future<bool>? _exit;
   bool get _quitting => _exit != null;

@@ -46,6 +46,7 @@ Future<({Size size, bool dark})> _loadWindowState() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  var initialDark = false;
 
   if (isDesktopNative) {
     await windowManager.ensureInitialized();
@@ -65,6 +66,7 @@ Future<void> main() async {
     // its window listener.
     await windowManager.setPreventClose(true);
     final windowState = await _loadWindowState();
+    initialDark = windowState.dark;
     final options = WindowOptions(
       size: windowState.size,
       minimumSize: Size(
@@ -112,7 +114,7 @@ Future<void> main() async {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
-  runApp(const CxApp());
+  runApp(CxApp(initialDark: initialDark));
 }
 
 class _ActivationErrorApp extends StatelessWidget {
