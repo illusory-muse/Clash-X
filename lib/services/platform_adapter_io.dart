@@ -176,9 +176,13 @@ class PlatformAdapter {
         await _probePort(preferred, udp: udp, host: host) != null) {
       return preferred;
     }
-    for (var i = 0; i < 8; i++) {
+    for (var attempt = 0; attempt < 64; attempt++) {
       final port = await _probePort(0, udp: udp, host: host);
       if (port != null && port != excluding) return port;
+      // Windows can transiently reject the matching UDP bind.
+      if (attempt >= 7) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
     }
     throw const SocketException('无法分配本地端口');
   }
