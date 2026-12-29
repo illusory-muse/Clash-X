@@ -34,6 +34,9 @@ class _Controller extends AppController {
   bool visible = true;
 
   @override
+  bool get running => true;
+
+  @override
   Future<void> initialize() async => loaded = true;
 
   @override

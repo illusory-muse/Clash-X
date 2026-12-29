@@ -455,6 +455,54 @@ class _Harness {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('startup gate tracks core readiness, loss, retry and stop', (
+    tester,
+  ) async {
+    final first = _Session();
+    final second = _Session();
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([first, second]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    expect(c.showStartupScreen, isTrue);
+    expect(c.startupLoading, isTrue);
+
+    c.loaded = true;
+    await c.startLocal();
+    expect(c.running, isTrue);
+    expect(c.showStartupScreen, isFalse);
+    expect(c.startupLoading, isFalse);
+
+    first.exit();
+    await tester.pump();
+    await tester.pump();
+    expect(c.running, isFalse);
+    expect(c.showStartupScreen, isTrue);
+    expect(c.startupLoading, isFalse);
+    expect(c.coreError, contains('意外退出'));
+
+    second.starting = Completer<void>();
+    final retry = c.reconnect();
+    await tester.pump();
+    expect(c.showStartupScreen, isTrue);
+    expect(c.startupLoading, isTrue);
+    second.starting!.complete();
+    await retry;
+    await tester.pump();
+    expect(c.running, isTrue);
+    expect(c.showStartupScreen, isFalse);
+
+    await c.stopLocal();
+    await tester.pump();
+    expect(c.showStartupScreen, isTrue);
+    expect(c.startupLoading, isFalse);
+    expect(c.coreError, isNull);
+    await c.shutdown();
+  });
+
   for (final quit in [true, false]) {
     test(
       'early ${quit ? 'shutdown' : 'dispose'} cancels initialization',
@@ -3421,7 +3469,7 @@ void main() {
     await tester.pump(const Duration(minutes: 2));
     expect(c.connecting, isFalse);
     expect(c.webReconnecting, isFalse);
-    expect(find.text('重新检测'), findsOneWidget);
+    expect(find.text('重新启动'), findsOneWidget);
     expect(find.text('日志'), findsNothing);
     await c.shutdown();
     await tester.pumpWidget(const SizedBox.shrink());

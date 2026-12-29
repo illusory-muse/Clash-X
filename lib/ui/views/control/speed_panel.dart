@@ -37,7 +37,7 @@ String _exitRegion(AppController c, String prompt) {
   if (c.checkingExitIp) return '正在探测出口';
   if (c.exitIpInfo case final exit?) return exit.region;
   if (c.webReconnecting) return '正在重连';
-  return c.exitIpError ?? (c.running ? prompt : '内核未运行');
+  return c.exitIpError ?? prompt;
 }
 
 class _WideHero extends _TrafficPanel {

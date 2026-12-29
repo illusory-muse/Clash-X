@@ -51,14 +51,16 @@ extension ControlActions on AppController {
     }
     final message = coreError;
     if (running || message == null) return null;
+    final title = cleanupPending
+        ? '内核退出待确认'
+        : reloadRequired
+        ? '配置库待核对'
+        : vpnUnconfirmed
+        ? 'VPN 状态待确认'
+        : null;
+    if (title == null) return null;
     return (
-      title: cleanupPending
-          ? '内核退出待确认'
-          : reloadRequired
-          ? '配置库待核对'
-          : vpnUnconfirmed
-          ? 'VPN 状态待确认'
-          : '内核未运行',
+      title: title,
       message: message,
       action: reloadRequired ? '重新加载' : '重试',
       retry: reconnect,

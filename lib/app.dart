@@ -4,6 +4,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'models/models.dart' show AppSettings;
@@ -14,8 +15,8 @@ import 'state/app_controller.dart';
 import 'theme/cx_theme.dart';
 import 'ui/shells/adaptive_shell.dart';
 import 'ui/app_scope.dart';
-import 'ui/widgets/app_logo.dart';
 import 'ui/widgets/common.dart';
+import 'ui/widgets/startup_screen.dart';
 
 export 'ui/shells/adaptive_shell.dart' show AdaptiveShell;
 
@@ -333,16 +334,85 @@ class _AppHome extends StatelessWidget {
         builder: (context) {
           final c = AppScope.of(context);
           final dark = Theme.of(context).brightness == Brightness.dark;
+          final Widget page;
+          if (c.showStartupScreen) {
+            final loading = c.startupLoading;
+            final initFailed = c.initializationError != null;
+            page = KeyedSubtree(
+              key: ValueKey(loading ? 'startup-loading' : 'startup-stopped'),
+              child: _StartupWindowFrame(
+                child: StartupScreen(
+                  loading: loading,
+                  onRetry: () {
+                    if (initFailed) {
+                      unawaited(c.initialize());
+                    } else {
+                      unawaited(c.reconnect());
+                    }
+                  },
+                ),
+              ),
+            );
+          } else {
+            page = const KeyedSubtree(
+              key: ValueKey('shell'),
+              child: AdaptiveShell(),
+            );
+          }
+          final content = AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            layoutBuilder: (currentChild, previousChildren) => Stack(
+              fit: StackFit.expand,
+              children: [
+                ...previousChildren,
+                if (currentChild != null) currentChild,
+              ],
+            ),
+            child: page,
+          );
+          final Widget surface;
+          if (c.showStartupScreen && !c.isWeb) {
+            surface = ColoredBox(
+              key: const ValueKey('startup-native-background'),
+              color: dark ? const Color(0xFF121722) : const Color(0xFFF8FAFD),
+              child: content,
+            );
+          } else if (c.isWeb && !c.supportsProfiles) {
+            surface = DecoratedBox(
+              key: const ValueKey('startup-web-background'),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: const Alignment(-0.82, -0.57),
+                  end: const Alignment(0.82, 0.57),
+                  colors: dark
+                      ? const [
+                          Color(0xFF101A28),
+                          Color(0xFF121722),
+                          Color(0xFF161529),
+                        ]
+                      : const [
+                          Color(0xFFE2F4FF),
+                          Color(0xFFF1F6FE),
+                          Color(0xFFE8F8F0),
+                          Color(0xFFECE9FF),
+                        ],
+                  stops: dark ? const [0, 0.5, 1] : const [0, 0.42, 0.72, 1],
+                ),
+              ),
+              child: content,
+            );
+          } else {
+            surface = MeshBackground(dark: dark, child: content);
+          }
           return Material(
             type: MaterialType.transparency,
             child: ToastHost(
               controller: controller,
-              child: MeshBackground(
-                dark: dark,
-                child: c.loaded
-                    ? const AdaptiveShell()
-                    : const _LoadingScreen(),
-              ),
+              enabled:
+                  !c.showStartupScreen && !(c.isWeb && !c.supportsProfiles),
+              child: surface,
             ),
           );
         },
@@ -351,43 +421,210 @@ class _AppHome extends StatelessWidget {
   }
 }
 
-class _LoadingScreen extends StatelessWidget {
-  const _LoadingScreen();
+class _StartupWindowFrame extends StatelessWidget {
+  const _StartupWindowFrame({required this.child});
+
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final cx = context.cx;
-    final controller = AppScope.of(context);
-    final error = controller.initializationError;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const AppLogo(size: 44),
-          const SizedBox(height: 14),
-          Text(
-            'Clash-X',
-            style: context.text(size: 15, weight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            error ?? '正在准备 Mihomo 内核...',
-            textAlign: TextAlign.center,
-            style: context.text(size: 11, color: cx.text3),
-          ),
-          if (error != null) ...[
-            TextButton(
-              onPressed: controller.initialize,
-              child: const Text('重试'),
-            ),
-            if (controller.isDesktopNative)
-              TextButton(
-                onPressed: () =>
-                    const DesktopWindowRequest.quit().dispatch(context),
-                child: const Text('退出 Clash-X'),
+    final c = AppScope.of(context);
+    if (!c.isDesktopNative || kIsWeb) return child;
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    final linux = defaultTargetPlatform == TargetPlatform.linux;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: mac ? 40 : (linux ? 36 : 32),
+          child: Row(
+            children: [
+              if (mac)
+                const Padding(
+                  padding: EdgeInsets.only(left: 14, top: 12),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      _StartupWindowButton(
+                        _StartupWindowAction.close,
+                        mac: true,
+                        linux: false,
+                      ),
+                      _StartupWindowButton(
+                        _StartupWindowAction.minimize,
+                        mac: true,
+                        linux: false,
+                      ),
+                      _StartupWindowButton(
+                        _StartupWindowAction.maximize,
+                        mac: true,
+                        linux: false,
+                      ),
+                    ],
+                  ),
+                ),
+              const Expanded(
+                child: _StartupDragArea(
+                  doubleTapMaximize: true,
+                  child: SizedBox.expand(),
+                ),
               ),
-          ],
-        ],
+              if (!mac)
+                Padding(
+                  padding: EdgeInsets.only(right: linux ? 16 : 0),
+                  child: Row(
+                    spacing: linux ? 6 : 0,
+                    children: [
+                      _StartupWindowButton(
+                        _StartupWindowAction.minimize,
+                        mac: false,
+                        linux: linux,
+                      ),
+                      _StartupWindowButton(
+                        _StartupWindowAction.maximize,
+                        mac: false,
+                        linux: linux,
+                      ),
+                      _StartupWindowButton(
+                        _StartupWindowAction.close,
+                        mac: false,
+                        linux: linux,
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> _toggleStartupMaximize() async {
+  if (await windowManager.isMaximized()) {
+    await windowManager.unmaximize();
+  } else {
+    await windowManager.maximize();
+  }
+}
+
+class _StartupDragArea extends StatelessWidget {
+  const _StartupDragArea({required this.child, this.doubleTapMaximize = false});
+
+  final Widget child;
+  final bool doubleTapMaximize;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppScope.of(context);
+    if (!c.isDesktopNative || kIsWeb) return child;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onPanStart: (_) => unawaited(windowManager.startDragging()),
+      onDoubleTap: doubleTapMaximize ? _toggleStartupMaximize : null,
+      child: child,
+    );
+  }
+}
+
+enum _StartupWindowAction {
+  close('关闭', LucideIcons.x, Color(0xFFFF5F57)),
+  minimize('最小化', LucideIcons.minus, Color(0xFFFEBC2E)),
+  maximize('最大化 / 还原', LucideIcons.square, Color(0xFF28C840));
+
+  const _StartupWindowAction(this.label, this.icon, this.dotColor);
+
+  final String label;
+  final IconData icon;
+  final Color dotColor;
+
+  void invoke(BuildContext context) {
+    switch (this) {
+      case close:
+        const DesktopWindowRequest.close().dispatch(context);
+      case minimize:
+        unawaited(windowManager.minimize());
+      case maximize:
+        unawaited(_toggleStartupMaximize());
+    }
+  }
+}
+
+class _StartupWindowButton extends StatelessWidget {
+  const _StartupWindowButton(
+    this.action, {
+    required this.mac,
+    required this.linux,
+  });
+
+  final _StartupWindowAction action;
+  final bool mac;
+  final bool linux;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: action.label,
+    child: HoverRegion(
+      onTap: () => action.invoke(context),
+      builder: (context, hover) =>
+          mac ? _trafficLight(hover) : _captionButton(context, hover),
+    ),
+  );
+
+  Widget _trafficLight(bool hover) => Container(
+    width: 10,
+    height: 10,
+    decoration: BoxDecoration(
+      color: hover ? action.dotColor : action.dotColor.withValues(alpha: 0.95),
+      shape: BoxShape.circle,
+      border: Border.all(
+        color: Colors.black.withValues(alpha: 0.08),
+        width: 0.5,
+      ),
+    ),
+    child: hover
+        ? Icon(
+            action == _StartupWindowAction.maximize
+                ? LucideIcons.plus
+                : action.icon,
+            size: 6,
+            color: Colors.black.withValues(alpha: 0.55),
+          )
+        : null,
+  );
+
+  Widget _captionButton(BuildContext context, bool hover) {
+    final cx = context.cx;
+    final close = action == _StartupWindowAction.close;
+    final maximize = action == _StartupWindowAction.maximize;
+    final background = close
+        ? const Color(0xFFE81123)
+        : (cx.isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.05));
+    final closeColor = linux ? cx.bad : Colors.white;
+    final hoverColor = close ? closeColor : cx.text1;
+    final iconSize = linux ? 10.0 : 12.0;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      width: linux ? 20 : 46,
+      height: linux ? 20 : 32,
+      alignment: Alignment.center,
+      decoration: linux
+          ? BoxDecoration(color: cx.glassSubtle, shape: BoxShape.circle)
+          : BoxDecoration(
+              color: hover ? background : background.withValues(alpha: 0),
+              borderRadius: BorderRadius.circular(4),
+            ),
+      child: Icon(
+        action.icon,
+        size: maximize ? iconSize - 2 : iconSize,
+        color: hover ? hoverColor : cx.text3,
       ),
     );
   }

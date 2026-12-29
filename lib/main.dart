@@ -42,7 +42,7 @@ Future<void> main() async {
       title: 'Clash-X',
       titleBarStyle: TitleBarStyle.hidden,
       windowButtonVisibility: false,
-      backgroundColor: const Color(0xFFEEF4FF),
+      backgroundColor: const Color(0xFFF8FAFD),
       skipTaskbar: false,
     );
     final ready = Completer<void>();

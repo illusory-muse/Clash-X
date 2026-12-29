@@ -106,8 +106,7 @@ class AppController extends ChangeNotifier {
     );
     _providerRefresh = ProviderRefreshCoordinator(
       apiProvider: () => _visibleApi,
-      coreRunning: () =>
-          _core.phase == CorePhase.running && !webReadOnly,
+      coreRunning: () => _core.phase == CorePhase.running && !webReadOnly,
       profiles: () => profiles,
       activeProfileId: () => activeProfileId,
       onToast: showToast,
@@ -158,6 +157,7 @@ class AppController extends ChangeNotifier {
   Profile? get activeProfileOrNull => _profiles.activeProfileOrNull;
 
   bool loaded = false;
+  bool _coreEverReady = false;
   String? previewShell;
   bool get isWeb => _core.target == CoreTarget.web;
   bool get isAndroid => _core.target == CoreTarget.android;
@@ -259,8 +259,7 @@ class AppController extends ChangeNotifier {
     library: _profiles,
     onChanged: _publish,
     onToast: showToast,
-    onSubscriptionUpdated: (profile) =>
-        _providerRefresh.markUpdated(profile),
+    onSubscriptionUpdated: (profile) => _providerRefresh.markUpdated(profile),
   );
   ProfileEditSession? get editorSession => _editor.session;
   bool get editorHasChanges => _editor.modified;
@@ -284,6 +283,21 @@ class AppController extends ChangeNotifier {
   bool get running => _core.running;
   bool get connecting => _core.busy;
   String? get coreError => _core.error;
+
+  bool get showStartupScreen =>
+      !loaded || initializationError != null || (!isWeb && !running);
+
+  bool get startupLoading {
+    if (initializationError != null) return false;
+    if (!loaded) return true;
+    if (isWeb || running) return false;
+    if (coreError != null) return false;
+    if (!_coreEverReady) return true;
+    return _core.phase == CorePhase.starting ||
+        _core.phase == CorePhase.reconfiguring ||
+        _core.phase == CorePhase.stopping;
+  }
+
   String? _webVersion;
   String get coreVersion => isWeb ? _webVersion ?? '' : _core.version;
   RuntimeSnapshot? _webSnapshot;
@@ -554,6 +568,7 @@ class AppController extends ChangeNotifier {
 
   void _coreChanged() {
     if (_closed) return;
+    if (_core.phase == CorePhase.running) _coreEverReady = true;
     final api = webNeedsLogin ? null : _core.api;
     if (_api != null && !identical(_api, api)) _stopSession();
     if (webNeedsLogin) {
@@ -932,9 +947,7 @@ class AppController extends ChangeNotifier {
     if (profile == null || !canUpdateProfile(profile)) return false;
     final updated = await _profiles.update(id);
     final current = _profiles.find(id);
-    if (updated &&
-        current != null &&
-        _subscriptionChanged(profile, current)) {
+    if (updated && current != null && _subscriptionChanged(profile, current)) {
       _providerRefresh.markUpdated(current);
     }
     return updated;

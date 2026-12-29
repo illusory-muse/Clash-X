@@ -665,7 +665,7 @@ void main() {
       c.preview('mobile');
       await tester.pumpAndSettle();
       expect(find.byType(WebShell), findsOneWidget);
-      expect(find.text('重新检测'), findsOneWidget);
+      expect(find.text('重新启动'), findsOneWidget);
       expect(_bottom, findsNothing);
     },
     variant: androidVariant,

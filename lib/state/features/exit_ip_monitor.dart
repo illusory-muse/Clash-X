@@ -48,7 +48,7 @@ class ExitIpMonitor {
     if (checking || _disposed) return;
     final api = _apiProvider();
     if (!_canProbe() || api == null) {
-      if (!silent) _onToast('内核未运行');
+      if (!silent) _onToast('核心未启动');
       return;
     }
     // An immediate check also satisfies a pending refresh on this route.

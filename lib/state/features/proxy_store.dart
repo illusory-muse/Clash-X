@@ -213,7 +213,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
     final api = _apiProvider();
     final group = currentGroup;
     if (api == null) {
-      _onToast('内核未运行');
+      _onToast('核心未启动');
       return;
     }
     if (group == null || !group.nodes.any((node) => node.name == nodeName)) {

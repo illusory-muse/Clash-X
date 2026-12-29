@@ -640,7 +640,7 @@ class CoreLifecycle {
       return;
     }
     if (enabled && !running) {
-      _onError('内核未运行，请先启动内核');
+      _onError('核心未启动，请先启动核心');
       return;
     }
     if (enabled && !_allowsSystemProxy(_profile())) {

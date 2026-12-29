@@ -121,10 +121,16 @@ class _DialogPadding extends StatelessWidget {
 }
 
 class ToastHost extends StatefulWidget {
-  const ToastHost({super.key, required this.controller, required this.child});
+  const ToastHost({
+    super.key,
+    required this.controller,
+    required this.child,
+    this.enabled = true,
+  });
 
   final AppController controller;
   final Widget child;
+  final bool enabled;
 
   @override
   State<ToastHost> createState() => _ToastHostState();
@@ -149,18 +155,31 @@ class _ToastHostState extends State<ToastHost> {
     super.dispose();
   }
 
-  void _onToast() {
-    final data = widget.controller.toastNotifier.value;
-    if (data == null) {
-      _timer?.cancel();
+  @override
+  void didUpdateWidget(ToastHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && oldWidget.enabled) _hide();
+  }
+
+  void _hide() {
+    _timer?.cancel();
+    if (_visible || _message.isNotEmpty) {
       setState(() {
         _message = '';
         _visible = false;
       });
+    }
+  }
+
+  void _onToast() {
+    final data = widget.controller.toastNotifier.value;
+    if (data == null) {
+      _hide();
       return;
     }
     if (data.id == _lastId) return;
     _lastId = data.id;
+    if (!widget.enabled) return;
     _timer?.cancel();
     setState(() {
       _message = data.message;

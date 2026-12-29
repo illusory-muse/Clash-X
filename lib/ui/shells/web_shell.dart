@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -9,6 +11,7 @@ import '../widgets/app_logo.dart';
 import '../views/profiles/profile_editor_dismissal.dart';
 import '../views/profiles/web_profile_editor_modal.dart';
 import '../widgets/common.dart';
+import '../widgets/startup_screen.dart';
 import 'shell_page.dart';
 import 'wide_content.dart';
 
@@ -245,113 +248,93 @@ class _WebGate extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = controller;
-    final needsLogin = c.webNeedsLogin;
-    final busy = !needsLogin && c.connecting && c.coreError == null;
-
-    Widget body;
-    if (busy) {
-      body = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 26,
-            height: 26,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.4,
-              color: cx.accent,
-            ),
+    if (!c.webNeedsLogin && c.connecting && c.coreError == null) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: StartupScreen(
+            loading: true,
+            onRetry: () => unawaited(c.reconnect()),
           ),
-          const SizedBox(height: 14),
-          Text(
-            '正在连接 Clash-X 服务...',
-            style: context.text(size: 12, color: cx.text2),
-          ),
-        ],
-      );
-    } else {
-      body = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              color: needsLogin
-                  ? cx.accentSoft
-                  : cx.bad.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Icon(
-              needsLogin ? LucideIcons.lock : LucideIcons.serverOff,
-              size: 26,
-              color: needsLogin ? cx.accent : cx.bad,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            needsLogin ? '需要登录' : '无法连接到 Clash-X 服务',
-            style: context.text(
-              size: 16,
-              weight: FontWeight.w700,
-              letterSpacing: -0.2,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            needsLogin
-                ? '请打开 clashx-web 启动日志中的“登录链接”。\n打开后浏览器会自动完成登录，再返回这里即可使用。'
-                : (c.coreError ?? '请确认 clashx-web 服务正在运行。'),
-            textAlign: TextAlign.center,
-            style: context.text(size: 12, color: cx.text2, height: 1.6),
-          ),
-          if (needsLogin) ...[
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: cx.glassSubtle,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                '示例：http://<主机地址>:8080/?token=<密钥>',
-                style: context.text(size: 11, color: cx.text3, mono: true),
-              ),
-            ),
-          ],
-          const SizedBox(height: 18),
-          PrimaryButton(
-            label: '重新检测',
-            icon: LucideIcons.refreshCw,
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            onTap: c.reconnect,
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '登录链接由服务端日志输出，浏览器不需要填写后端地址或密钥',
-            textAlign: TextAlign.center,
-            style: context.text(size: 11, color: cx.text3),
-          ),
-        ],
+        ),
       );
     }
-
-    final content = ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 440),
-      child: body,
+    if (!c.webNeedsLogin) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: StartupScreen(
+            loading: false,
+            onRetry: () => unawaited(c.reconnect()),
+          ),
+        ),
+      );
+    }
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            color: cx.accentSoft,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Icon(LucideIcons.lock, size: 26, color: cx.accent),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          '需要登录',
+          style: context.text(
+            size: 16,
+            weight: FontWeight.w700,
+            letterSpacing: -0.2,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          '请打开 clashx-web 启动日志中的“登录链接”。\n打开后浏览器会自动完成登录，再返回这里即可使用。',
+          textAlign: TextAlign.center,
+          style: context.text(size: 12, color: cx.text2, height: 1.6),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: cx.glassSubtle,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(
+            '示例：http://<主机地址>:8080/?token=<密钥>',
+            style: context.text(size: 11, color: cx.text3, mono: true),
+          ),
+        ),
+        const SizedBox(height: 18),
+        PrimaryButton(
+          label: '重新检测',
+          icon: LucideIcons.refreshCw,
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          onTap: c.reconnect,
+        ),
+        const SizedBox(height: 10),
+        Text(
+          '登录链接由服务端日志输出，浏览器不需要填写后端地址或密钥',
+          textAlign: TextAlign.center,
+          style: context.text(size: 11, color: cx.text3),
+        ),
+      ],
     );
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
-        child: busy
-            ? content
-            : GlassCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 28,
-                  vertical: 32,
-                ),
-                child: content,
-              ),
+        child: GlassCard(
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: body,
+          ),
+        ),
       ),
     );
   }
