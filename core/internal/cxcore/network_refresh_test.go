@@ -77,6 +77,13 @@ func TestNetworkChangeRunsHookAndPushesEvent(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("missing initial network refresh")
 	}
+	deadline := time.Now().Add(time.Second)
+	for currentController.network.Revision() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("network refresh did not publish its initial revision")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	stream, err := websocket.Dial(
 		fmt.Sprintf("ws://%s/cx/network?token=test-secret", ctrlAddr),
 		"", "http://127.0.0.1/",
