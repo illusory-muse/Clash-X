@@ -70,7 +70,7 @@ func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 		if !next.ActiveLocal() && (!s.validSubscriptionRuntime(raw) || raw.Tun.Enable != listener.GetTunConf().Enable) {
 			return errInvalidProfiles
 		}
-		if err := currentController.probes.interrupt(); err != nil {
+		if err := currentController.interruptDownloads(); err != nil {
 			return err
 		}
 		cfg, err := parseDecodedRuntime(raw)

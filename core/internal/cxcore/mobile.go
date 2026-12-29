@@ -179,7 +179,7 @@ func ReloadMobileConfig(name string) error {
 	}
 	active := ctrl.runtime.active
 	tun := listener.LastTunConf
-	if err := ctrl.probes.interrupt(); err != nil {
+	if err := ctrl.interruptDownloads(); err != nil {
 		return ErrMobileReloadRejected
 	}
 	cfg, err := parseMobileConfig(data, active.Controller.ExternalController, active.Controller.Secret, tun.FileDescriptor)

@@ -66,7 +66,7 @@ func (c *controller) command(w http.ResponseWriter, r *http.Request, body []byte
 			}
 			return c.runtime.patch(runtimePatch{Mode: &mode}, nil)
 		}
-		if err := c.probes.interrupt(); err != nil {
+		if err := c.interruptDownloads(); err != nil {
 			return err
 		}
 		cfg, err := parseRuntime([]byte(*cmd.Payload))

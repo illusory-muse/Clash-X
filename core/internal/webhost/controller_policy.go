@@ -28,6 +28,8 @@ func controllerAllowed(method, escapedPath string) bool {
 	case http.MethodPatch:
 		// The core checks If-Match against the shared catalog under its write lock.
 		return route == "configs"
+	case http.MethodPost:
+		return route == "cx/v1/providers/refresh"
 	case http.MethodPut:
 		group, ok := strings.CutPrefix(route, "proxies/")
 		return ok && validName(group)

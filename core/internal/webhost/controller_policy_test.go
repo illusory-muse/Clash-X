@@ -14,6 +14,7 @@ func TestConsoleControllerOperations(t *testing.T) {
 			"proxies/HK%2FUS/delay", "providers/proxies/Office%2FHome/Node%201%2F2/healthcheck",
 		},
 		"PATCH":  {"configs"},
+		"POST":   {"cx/v1/providers/refresh"},
 		"PUT":    {"proxies/A%2FB"},
 		"DELETE": {"connections", "connections/123"},
 	} {
@@ -46,6 +47,10 @@ func TestConsoleRejectsUnlistedControllerOperations(t *testing.T) {
 		{"GET", "/api/cx/v1/unknown", 403},
 		{"DELETE", "/api/connections/id/extra", 403},
 		{"PUT", "/api/providers/proxies/Office", 403},
+		{"GET", "/api/cx/v1/providers/refresh", 403},
+		{"PUT", "/api/cx/v1/providers/refresh", 403},
+		{"POST", "/api/cx/v1/providers/refresh/extra", 403},
+		{"POST", "/api/cx/v1/providers/refresh/", 403},
 		{"GET", "/api/proxies/name/extra/delay", 403},
 		{"PUT", "/api/proxies/%2E%2E%2Fconfigs", 403},
 		{"PUT", "/api/proxies/%2e", 403},

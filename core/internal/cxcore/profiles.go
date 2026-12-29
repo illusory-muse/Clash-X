@@ -133,7 +133,7 @@ func (s *WebProfiles) put(req profiles.Change) (int, string) {
 	switch {
 	case err == nil:
 		return http.StatusOK, next.Revision
-	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy):
+	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy), errors.Is(err, errRefreshBusy):
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, errProfilesTooLarge):
 		return http.StatusRequestEntityTooLarge, err.Error()

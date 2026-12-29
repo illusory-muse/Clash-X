@@ -39,6 +39,7 @@ type controller struct {
 	runtime           runtimeState
 	control           application.Control
 	probes            delayProbes
+	providerRefresh   providerRefreshManager
 	mobile            bool
 }
 
@@ -86,6 +87,10 @@ var currentController *controller
 // that outbound has actually returned.
 var retiredProbes <-chan struct{}
 
+// Downloads canceled by StopAll can still be in flight until their request
+// context unwinds. New engines must wait before touching resolver/dialer.
+var retiredProviderRefreshes []<-chan struct{}
+
 func canStartLocked() error {
 	if currentController != nil {
 		return errors.New("内核已在运行")
@@ -98,7 +103,28 @@ func canStartLocked() error {
 			return errDelayBusy
 		}
 	}
+	if retiredProviderRefreshesPendingLocked() {
+		return errRefreshBusy
+	}
 	return nil
+}
+
+func retiredProviderRefreshesPendingLocked() bool {
+	if len(retiredProviderRefreshes) == 0 {
+		return false
+	}
+	pending := false
+	kept := retiredProviderRefreshes[:0]
+	for _, ch := range retiredProviderRefreshes {
+		select {
+		case <-ch:
+		default:
+			pending = true
+			kept = append(kept, ch)
+		}
+	}
+	retiredProviderRefreshes = kept
+	return pending
 }
 
 // Start starts a core without persisting configuration changes.
@@ -215,6 +241,10 @@ func stopController() {
 		// dialer configuration like ParseRawConfig and ApplyConfig do.
 		retiredProbes = currentController.probes.drained
 		logrus.Warn("测速未在限定时间内退出，已阻止同进程内核重启直至测速结束")
+	}
+	if drained := currentController.providerRefresh.cancelForStop(); drained != nil {
+		retiredProviderRefreshes = append(retiredProviderRefreshes, drained)
+		logrus.Warn("提供者刷新未在停止时退出，已阻止同进程内核重启直至下载结束")
 	}
 	if currentController.stopNetworkEvents != nil {
 		currentController.stopNetworkEvents()

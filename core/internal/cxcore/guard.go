@@ -134,6 +134,26 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				return
 			}
 		}
+		if endpoint == "/cx/v1/providers/refresh" {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", http.MethodPost)
+				writeJSONError(w, r, http.StatusMethodNotAllowed, "仅支持 POST 请求")
+				return
+			}
+			if r.Body != nil {
+				if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 64<<10)); err != nil {
+					var tooLarge *http.MaxBytesError
+					if errors.As(err, &tooLarge) {
+						writeJSONError(w, r, http.StatusRequestEntityTooLarge, "配置请求过大")
+					} else {
+						writeJSONError(w, r, http.StatusBadRequest, "无法读取请求")
+					}
+					return
+				}
+			}
+			c.refreshProviders(w, r)
+			return
+		}
 		change := r.Method == http.MethodPatch || r.Method == http.MethodPut || r.Method == http.MethodPost
 		var body []byte
 		if change {
@@ -255,7 +275,7 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				}
 				raw = data
 			}
-			if err := c.probes.interrupt(); err != nil {
+			if err := c.interruptDownloads(); err != nil {
 				writeMutationError(w, r, err)
 				return
 			}
@@ -308,7 +328,7 @@ func writeMutationError(w http.ResponseWriter, r *http.Request, err error) {
 		writeJSONError(w, r, 500, errRestoreRuntime.Error())
 	case errors.Is(err, errPublish):
 		writeJSONError(w, r, 500, "无法保存配置，已恢复上次配置")
-	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy):
+	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy), errors.Is(err, errRefreshBusy):
 		writeJSONError(w, r, 409, err.Error())
 	case errors.Is(err, errListener):
 		writeJSONError(w, r, 409, "配置已恢复，"+err.Error())
