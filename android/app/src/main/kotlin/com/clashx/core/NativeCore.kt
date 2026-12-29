@@ -7,7 +7,7 @@ object NativeCore {
         System.loadLibrary("clashx_core")
     }
 
-    /** Actual mixed port after listener verification, or zero on failure. */
+    /** Actual mixed port after listener verification, -1 for config rejection, or zero. */
     external fun startAndGetPort(
         homeDir: String,
         configPath: String,

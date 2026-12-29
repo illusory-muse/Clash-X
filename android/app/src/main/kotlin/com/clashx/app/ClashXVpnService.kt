@@ -415,6 +415,7 @@ class ClashXVpnService : VpnService() {
         engine = binding
         val port = binding.start(file, tunnel, endpoint) { requireCurrent(epoch) }
         requireCurrent(epoch)
+        if (port == -1) throw Failure("内核启动失败，请检查配置和端口", "config_invalid")
         if (port !in 1..65535) throw Failure("内核启动失败，请检查配置和端口")
         endpoint = CoreEndpoint(endpoint.controller, endpoint.secret, port)
     }

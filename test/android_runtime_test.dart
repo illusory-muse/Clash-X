@@ -313,6 +313,27 @@ void main() {
   }
 
   test(
+    'native config rejection is classified as a configuration failure',
+    () async {
+      handle = (call) async {
+        expectSync(call.method, 'startCore');
+        throw PlatformException(code: 'config_invalid', message: '配置无效');
+      };
+      final bridge = AndroidVpnBridge('first', _controller);
+      await expectLater(
+        bridge.startCore('secret', AndroidRuntime('mode: rule', null)),
+        throwsA(
+          isA<CoreStartupRejected>().having(
+            (error) => error.kind,
+            'kind',
+            CoreFailureKind.config,
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
     'offline Android repairs only publish with the supervisor’s approval',
     () async {
       final core = open();

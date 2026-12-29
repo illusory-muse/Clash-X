@@ -524,20 +524,24 @@ void main() {
       c.activeProfileId = 'p';
       final start = c.reconnect();
       await tester.pump();
-      failed.starting!.completeError(CoreStartupRejected('invalid config'));
+      failed.starting!.completeError(
+        CoreStartupRejected('invalid config', kind: CoreFailureKind.config),
+      );
       await start;
       await tester.pump();
       expect(c.running, isFalse);
       expect(c.coreError, 'invalid config');
-      expect(c.canResetConfig, isTrue);
-      await c.resetConfig();
+      expect(c.coreFailureKind, CoreFailureKind.config);
+      expect(c.canCancelConfig, isTrue);
+      expect(c.canRetryStartup, isTrue);
+      await c.cancelConfig();
       await tester.pump();
       expect(c.running, isTrue);
       expect(c.showStartupScreen, isFalse);
       expect(c.activeProfileId, isEmpty);
       expect(c.activeProfileOrNull, isNull);
       expect(c.profiles.map((profile) => profile.id), ['p']);
-      expect(c.canResetConfig, isFalse);
+      expect(c.canCancelConfig, isFalse);
       expect(launcher.attempts, 2);
       expect(store.profileSnapshot, contains('"activeProfileId":""'));
       expect(store.profileSnapshot, contains('"name":"Bad"'));
@@ -545,14 +549,14 @@ void main() {
     },
   );
 
-  testWidgets('automatic retry keeps reset config hidden until core recovers', (
+  testWidgets('generic startup failure retries without changing the profile', (
     tester,
   ) async {
-    final first = _Session()..starting = Completer<void>();
-    final second = _Session();
+    final failed = _Session()..starting = Completer<void>();
+    final next = _Session();
     final c = AppController(
       target: CoreTarget.desktop,
-      launcher: _Launcher([first, second]),
+      launcher: _Launcher([failed, next]),
       storage: MemoryStore(),
       streams: _Streams(),
     );
@@ -569,17 +573,59 @@ void main() {
     c.activeProfileId = 'p';
     final start = c.reconnect();
     await tester.pump();
-    first.starting!.completeError(CoreException('offline'));
+    failed.starting!.completeError(CoreStartupRejected('missing core'));
     await start;
     await tester.pump();
-    expect(c.coreError, 'offline');
-    expect(c.canResetConfig, isFalse);
-    await tester.pump(const Duration(seconds: 1));
+    expect(c.coreFailureKind, CoreFailureKind.environment);
+    expect(c.canCancelConfig, isFalse);
+    expect(c.canRetryStartup, isTrue);
+    expect(c.startupErrorDescription, 'missing core');
+    await c.retryStartup();
     await tester.pump();
     expect(c.running, isTrue);
-    expect(c.canResetConfig, isFalse);
+    expect(c.activeProfileId, 'p');
+    expect(c.canRetryStartup, isFalse);
     await c.shutdown();
   });
+
+  testWidgets(
+    'automatic retry keeps startup recovery hidden until core recovers',
+    (tester) async {
+      final first = _Session()..starting = Completer<void>();
+      final second = _Session();
+      final c = AppController(
+        target: CoreTarget.desktop,
+        launcher: _Launcher([first, second]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+      );
+      addTearDown(c.dispose);
+      c.loaded = true;
+      c.profiles = [
+        Profile(
+          id: 'p',
+          name: 'Profile',
+          rawYaml: 'rules: ["MATCH,DIRECT"]',
+          updatedAt: DateTime(2026),
+        ),
+      ];
+      c.activeProfileId = 'p';
+      final start = c.reconnect();
+      await tester.pump();
+      first.starting!.completeError(CoreException('offline'));
+      await start;
+      await tester.pump();
+      expect(c.coreError, 'offline');
+      expect(c.canCancelConfig, isFalse);
+      expect(c.canRetryStartup, isFalse);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(c.running, isTrue);
+      expect(c.canCancelConfig, isFalse);
+      expect(c.canRetryStartup, isFalse);
+      await c.shutdown();
+    },
+  );
 
   for (final quit in [true, false]) {
     test(

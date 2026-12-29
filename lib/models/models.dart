@@ -350,9 +350,13 @@ class CoreStopped extends CoreException {
   CoreStopped(super.message);
 }
 
+enum CoreFailureKind { config, environment, publicationUncertain }
+
 /// Startup cannot succeed by retrying the same executable and configuration.
 class CoreStartupRejected extends CoreException {
-  CoreStartupRejected(super.message);
+  CoreStartupRejected(super.message, {this.kind = CoreFailureKind.environment});
+
+  final CoreFailureKind kind;
 }
 
 class InstalledApp {

@@ -55,6 +55,9 @@ func Java_com_clashx_core_NativeCore_startAndGetPort(env unsafe.Pointer, thiz un
 	defer stateMu.Unlock()
 	err := startCore(env, vpn, int(fd), goString(env, homeDirJ), goString(env, configPathJ), goString(env, controllerJ), goString(env, secretJ))
 	if err != nil {
+		if cxcore.StartupFailureKind(err) == cxcore.StartupFailureConfig {
+			return -1
+		}
 		return 0
 	}
 	return C.jint(runningMixedPort)

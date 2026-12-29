@@ -246,14 +246,7 @@ class _WebGate extends StatelessWidget {
   Widget build(BuildContext context) {
     final cx = context.cx;
     final c = controller;
-    if (!c.webNeedsLogin) {
-      return const Center(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.all(24),
-          child: StartupScreen(),
-        ),
-      );
-    }
+    if (!c.webNeedsLogin) return StartupScreen.forController(c);
     final body = Column(
       mainAxisSize: MainAxisSize.min,
       children: [

@@ -77,7 +77,11 @@ func parseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	raw.Tun.AutoDetectInterface = false
 	raw.Tun.Stack = constant.TunMixed
 	raw.Tun.DNSHijack = []string{"any:53"}
-	return parseWithListeners(raw)
+	cfg, err := parseWithListeners(raw)
+	if err != nil {
+		return nil, wrapConfigStartup(err)
+	}
+	return cfg, nil
 }
 
 func mobileSubscriptionPolicy() policy.Subscription {
@@ -97,7 +101,7 @@ func mobileSubscriptionPolicy() policy.Subscription {
 func SelectMobileMixedPort(cfg *config.Config) error {
 	g := cfg.General
 	if err := normalizeBind(g); err != nil {
-		return err
+		return wrapConfigStartup(err)
 	}
 	if g.MixedPort < 1 || g.MixedPort > 65535 {
 		g.MixedPort = 7890

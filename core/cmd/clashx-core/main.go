@@ -100,11 +100,16 @@ func setupLogFile(path string) *os.File {
 	return file
 }
 
-func failInit(format string, args ...any) {
+func failInitKind(kind, format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
+	fmt.Fprintf(os.Stderr, "INIT_ERROR_CODE: %s\n", kind)
 	fmt.Fprintf(os.Stderr, "INIT_ERROR: %s\n", message)
 	logrus.Errorf("INIT_ERROR: %s", message)
 	os.Exit(2)
+}
+
+func failInit(format string, args ...any) {
+	failInitKind(cxcore.StartupFailureEnvironment, format, args...)
 }
 
 func watchParent(pid int) {
@@ -134,26 +139,21 @@ func main() {
 	}
 	secret, err := readCredential(*secretFile)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "INIT_ERROR: 无法读取控制凭据")
-		os.Exit(2)
+		failInit("无法读取控制凭据")
 	}
 	absHome, err := filepath.Abs(*home)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "INIT_ERROR: invalid home directory: %v\n", err)
-		os.Exit(2)
+		failInit("invalid home directory: %v", err)
 	}
 	absConfig, err := filepath.Abs(*configPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "INIT_ERROR: invalid config path: %v\n", err)
-		os.Exit(2)
+		failInit("invalid config path: %v", err)
 	}
 	if err := os.MkdirAll(absHome, 0o700); err != nil {
-		fmt.Fprintf(os.Stderr, "INIT_ERROR: cannot create home directory: %v\n", err)
-		os.Exit(2)
+		failInit("cannot create home directory: %v", err)
 	}
 	if info, err := os.Lstat(absHome); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		fmt.Fprintln(os.Stderr, "INIT_ERROR: home directory must be a regular directory")
-		os.Exit(2)
+		failInit("home directory must be a regular directory")
 	}
 	raw, err := cxcore.ReadRuntimeFile(absConfig)
 	if err != nil {
@@ -180,7 +180,7 @@ func main() {
 	}
 
 	if err := cxcore.Start(raw, *controller, secret); err != nil {
-		failInit("%v", err)
+		failInitKind(cxcore.StartupFailureKind(err), "%v", err)
 	}
 
 	fmt.Printf("CLASHX_READY controller=%s mihomo=%s\n", *controller, constant.Version)

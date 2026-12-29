@@ -1,10 +1,13 @@
 import '../../models/models.dart';
 import '../../services/android_vpn.dart' show AndroidSessionSuperseded;
+import '../../services/key_value_store.dart' show ProfilePublicationUncertain;
 import '../../services/mihomo_api.dart';
 import '../../utils/format.dart';
 import 'core_session.dart';
 
 enum RecoveryAction { retry, waitForForeground, manual, login, superseded }
+
+typedef RecoveryDecision = ({RecoveryAction action, CoreFailureKind kind});
 
 /// A failed launch, a lost process and a failed control request are different
 /// events. The supervisor filters control failures before they get here.
@@ -54,20 +57,39 @@ class RecoveryPolicy {
     _reattach = false;
   }
 
-  RecoveryAction failure(
+  CoreFailureKind _kindOf(Object error) {
+    if (error is FormatException) return CoreFailureKind.config;
+    if (error is CoreStartupRejected) return error.kind;
+    if (error is ProfilePublicationUncertain) {
+      return CoreFailureKind.publicationUncertain;
+    }
+    return CoreFailureKind.environment;
+  }
+
+  RecoveryDecision failure(
     Object error, {
     required bool launch,
     required bool cleanupPending,
     DateTime? detected,
   }) {
-    if (cleanupPending) return RecoveryAction.manual;
+    final kind = _kindOf(error);
+    if (cleanupPending) {
+      return (action: RecoveryAction.manual, kind: kind);
+    }
     switch (target) {
       case CoreTarget.android:
-        if (error is AndroidSessionSuperseded) return RecoveryAction.superseded;
-        if (!_reattach) return RecoveryAction.manual;
-        return _foreground
-            ? RecoveryAction.retry
-            : RecoveryAction.waitForForeground;
+        if (error is AndroidSessionSuperseded) {
+          return (action: RecoveryAction.superseded, kind: kind);
+        }
+        if (!_reattach) {
+          return (action: RecoveryAction.manual, kind: kind);
+        }
+        return (
+          action: _foreground
+              ? RecoveryAction.retry
+              : RecoveryAction.waitForForeground,
+          kind: kind,
+        );
       case CoreTarget.desktop:
         if (launch) {
           _failedLaunches++;
@@ -83,16 +105,16 @@ class RecoveryPolicy {
             error is CoreStartupRejected ||
             _tooManyExits ||
             _failedLaunches >= 3) {
-          return RecoveryAction.manual;
+          return (action: RecoveryAction.manual, kind: kind);
         }
-        return RecoveryAction.retry;
+        return (action: RecoveryAction.retry, kind: kind);
       case CoreTarget.web:
         if (error is ApiException && error.statusCode == 401) expireLogin();
-        if (needsLogin) return RecoveryAction.login;
+        if (needsLogin) return (action: RecoveryAction.login, kind: kind);
         if (!_connected && error is ApiException && error.statusCode == 404) {
-          return RecoveryAction.manual;
+          return (action: RecoveryAction.manual, kind: kind);
         }
-        return RecoveryAction.retry;
+        return (action: RecoveryAction.retry, kind: kind);
     }
   }
 

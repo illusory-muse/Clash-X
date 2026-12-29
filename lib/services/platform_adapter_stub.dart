@@ -79,7 +79,9 @@ class PlatformAdapter {
     bool fast = false,
   }) async {}
 
-  static String? coreStartupError(String controller) => null;
+  static ({String? message, String? kind}) coreStartupFailure(
+    String controller,
+  ) => (message: null, kind: null);
 
   static int? coreExitCode(String controller) => null;
 

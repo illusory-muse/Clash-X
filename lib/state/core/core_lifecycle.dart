@@ -85,6 +85,7 @@ class CoreLifecycle {
   CoreStatus? _status;
   CorePhase _phase = CorePhase.idle;
   String? _error;
+  CoreFailureKind? _failureKind;
   bool _retryPending = false;
   CorePhase get phase => _phase;
   bool get closed => phase == CorePhase.closed;
@@ -113,6 +114,8 @@ class CoreLifecycle {
   String? get error =>
       _error ??
       (_reloadRequired ? ProfilePublicationUncertain().message : null);
+  CoreFailureKind? get failureKind =>
+      _reloadRequired ? CoreFailureKind.publicationUncertain : _failureKind;
   bool get retryPending => _retryPending;
   bool get needsLogin => _recovery.needsLogin;
   bool get webPaused => _recovery.webPaused;
@@ -277,6 +280,7 @@ class CoreLifecycle {
     if (running || _exiting || !operations.accepts(epoch)) return;
     _supervisor.cancel();
     _error = null;
+    _failureKind = null;
     if (webPaused) {
       _transition(CorePhase.waitingForRetry);
       return;
@@ -501,14 +505,15 @@ class CoreLifecycle {
 
   void _failed(Object error, {bool launch = false, DateTime? detected}) {
     _retryPending = false;
-    final action = _recovery.failure(
+    final decision = _recovery.failure(
       error,
       launch: launch,
       detected: detected,
       cleanupPending: _session != null || _reloadRequired,
     );
     _error = _recovery.describe(error);
-    switch (action) {
+    _failureKind = decision.kind;
+    switch (decision.action) {
       case RecoveryAction.superseded:
       case RecoveryAction.login:
         _cancelRecovery();
@@ -566,6 +571,7 @@ class CoreLifecycle {
       } catch (error) {
         if (_exiting) return;
         _error = errorText(error);
+        _failureKind = CoreFailureKind.environment;
         _onError(_error!);
         if (running && _session != null) {
           operations.requestStart();
@@ -584,8 +590,10 @@ class CoreLifecycle {
     try {
       await _closeSession();
       _error = null;
+      _failureKind = null;
     } catch (error) {
       _error = errorText(error);
+      _failureKind = CoreFailureKind.environment;
       if (!_exiting) _onError(_error!);
     } finally {
       if (!_exiting) {
@@ -967,6 +975,7 @@ class CoreLifecycle {
       await session?.close(fast: policy.fast).timeout(policy.coreTimeout);
     } catch (error) {
       _error = '内核退出未确认，请重试：${errorText(error)}';
+      _failureKind = CoreFailureKind.environment;
       _status = null;
       _transition(CorePhase.cleanupPending);
       rethrow;

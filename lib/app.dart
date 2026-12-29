@@ -322,13 +322,7 @@ class _AppHome extends StatelessWidget {
           if (c.showStartupScreen) {
             page = KeyedSubtree(
               key: const ValueKey('startup'),
-              child: _StartupWindowFrame(
-                child: StartupScreen(
-                  onResetConfig: c.canResetConfig
-                      ? () => unawaited(c.resetConfig())
-                      : null,
-                ),
-              ),
+              child: _StartupWindowFrame(child: StartupScreen.forController(c)),
             );
           } else {
             page = const KeyedSubtree(

@@ -282,19 +282,29 @@ class AppController extends ChangeNotifier {
   bool get running => _core.running;
   bool get connecting => _core.busy;
   String? get coreError => _core.error;
+  CoreFailureKind? get coreFailureKind => _core.failureKind;
 
   bool get showStartupScreen =>
       !loaded || (!isWeb && !running && !_switchPending);
 
-  bool get canResetConfig =>
+  bool get canCancelConfig =>
+      canRetryStartup &&
       !isWeb &&
       loaded &&
       activeProfileOrNull != null &&
-      coreError != null &&
-      !connecting &&
+      coreFailureKind == CoreFailureKind.config &&
       !cleanupPending &&
-      !reloadRequired &&
-      !_core.retryPending;
+      !reloadRequired;
+
+  bool get canRetryStartup {
+    if (_switchPending || connecting || _core.retryPending) return false;
+    if (!loaded) return initializationError != null;
+    if (isWeb) return !running && !webNeedsLogin && coreError != null;
+    return !running && coreError != null;
+  }
+
+  String? get startupErrorDescription =>
+      loaded ? coreError : initializationError;
 
   String? _webVersion;
   String get coreVersion => isWeb ? _webVersion ?? '' : _core.version;
@@ -543,15 +553,24 @@ class AppController extends ChangeNotifier {
 
   Future<void> reconnect() => _core.start();
 
-  Future<void> resetConfig() async {
-    if (!canResetConfig) return;
+  Future<void> cancelConfig() async {
+    if (!canCancelConfig) return;
     try {
       await _profiles.clearActive();
     } catch (error) {
-      logs.addSystem('重置配置失败：${errorText(error)}');
+      logs.addSystem('取消当前配置失败：${errorText(error)}');
       return;
     }
     if (_closed || isWeb || running) return;
+    await _core.start();
+  }
+
+  Future<void> retryStartup() async {
+    if (!canRetryStartup) return;
+    if (!loaded) {
+      await initialize();
+      return;
+    }
     await _core.start();
   }
 

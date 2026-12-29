@@ -436,13 +436,23 @@ class PlatformAdapter {
     }
   }
 
-  static String? coreStartupError(String controller) {
-    const prefix = 'INIT_ERROR:';
+  static ({String? message, String? kind}) coreStartupFailure(
+    String controller,
+  ) {
+    const messagePrefix = 'INIT_ERROR:';
+    const kindPrefix = 'INIT_ERROR_CODE:';
+    String? message;
+    String? kind;
     final lines = _procs[controller]?.output.reversed ?? const <String>[];
     for (final line in lines) {
-      if (line.startsWith(prefix)) return line.substring(prefix.length).trim();
+      if (message == null && line.startsWith(messagePrefix)) {
+        message = line.substring(messagePrefix.length).trim();
+      } else if (kind == null && line.startsWith(kindPrefix)) {
+        kind = line.substring(kindPrefix.length).trim();
+      }
+      if (message != null && kind != null) break;
     }
-    return null;
+    return (message: message, kind: kind);
   }
 
   static int? coreExitCode(String controller) => _procs[controller]?.exitCode;

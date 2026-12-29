@@ -189,6 +189,11 @@ extension CxContext on BuildContext {
   /// The keyboard changes the available height, not the window size.
   bool get compactWindow => MediaQuery.sizeOf(this).shortestSide < 600;
 
+  bool get isPhoneLayout =>
+      !kIsWeb &&
+      Theme.of(this).platform == TargetPlatform.android &&
+      compactWindow;
+
   CxColors get cx => Theme.of(this).extension<CxColors>() ?? CxColors.light;
 
   TextStyle text({
@@ -201,9 +206,9 @@ extension CxContext on BuildContext {
   }) {
     final theme = Theme.of(this);
     final fonts = _CxFonts.forPlatform(theme.platform);
-    final mobile =
-        !kIsWeb && theme.platform == TargetPlatform.android && compactWindow;
-    final fontSize = mobile ? (size * mobileFontScale).roundToDouble() : size;
+    final fontSize = isPhoneLayout
+        ? (size * mobileFontScale).roundToDouble()
+        : size;
     return TextStyle(
       fontFamily: mono ? fonts.mono : fonts.sans,
       fontFamilyFallback: mono ? fonts.monoFallback : fonts.fallback,

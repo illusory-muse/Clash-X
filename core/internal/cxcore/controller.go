@@ -155,7 +155,7 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 	}
 	cfg, err := parseRuntime(data)
 	if err != nil {
-		return fmt.Errorf("无法加载内核运行配置: %w", err)
+		return wrapConfigStartup(fmt.Errorf("无法加载内核运行配置: %w", err))
 	}
 	cfg.Controller.ExternalController = addr
 	cfg.Controller.Secret = secret
@@ -164,7 +164,7 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 
 func startCoreLocked(cfg *config.Config, mobile bool, networkHook func(), web *WebProfiles) error {
 	if err := normalizeBind(cfg.General); err != nil {
-		return err
+		return wrapConfigStartup(err)
 	}
 	if err := preflightListeners(nil, cfg); err != nil {
 		return err
@@ -179,9 +179,10 @@ func startCoreLocked(cfg *config.Config, mobile bool, networkHook func(), web *W
 		control: application.Control{SessionID: rand.Text()},
 		done:    make(chan struct{}),
 	}
-	err = ctrl.runtime.applyConfig(cfg, true)
-	// A Web host with no TUN device must still expose the console for repair.
-	if err == nil {
+	if err = ctrl.runtime.applyConfig(cfg, true); err != nil {
+		err = wrapConfigStartup(err)
+	} else {
+		// A Web host with no TUN device must still expose the console for repair.
 		err = checkListeners(cfg, web == nil)
 	}
 	if err != nil {
