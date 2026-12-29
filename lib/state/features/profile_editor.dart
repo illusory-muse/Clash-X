@@ -31,11 +31,16 @@ class ProfileEditor {
     required ProfileLibrary library,
     required this.onChanged,
     required this.onToast,
+    this.onSubscriptionUpdated,
   }) : _library = library;
 
   final ProfileLibrary _library;
   final VoidCallback onChanged;
   final ValueChanged<String> onToast;
+
+  /// Saving an unmodified subscription draft re-downloads it; the owner
+  /// uses this to force-refresh the config's providers afterwards.
+  final ValueChanged<Profile>? onSubscriptionUpdated;
   ProfileEditSession? _session;
 
   ProfileEditSession? get session => _session;
@@ -76,6 +81,12 @@ class ProfileEditor {
     try {
       if (source.isSubscription && !modified) {
         await _library.saveSubscription(source);
+        final current = _library.find(source.id);
+        if (current != null &&
+            (current.updatedAt != source.updatedAt ||
+                current.rawYaml != source.rawYaml)) {
+          onSubscriptionUpdated?.call(current);
+        }
       } else {
         await _library.save(
           profileId: draft.id,

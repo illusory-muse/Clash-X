@@ -24,6 +24,7 @@ import 'features/exit_ip_monitor.dart';
 import 'features/log_store.dart';
 import 'features/profile_library.dart';
 import 'features/profile_editor.dart';
+import 'features/provider_refresh.dart';
 import 'features/proxy_store.dart';
 import 'features/traffic_store.dart';
 import 'features/session_telemetry.dart';
@@ -103,6 +104,15 @@ class AppController extends ChangeNotifier {
       },
       onToast: showToast,
     );
+    _providerRefresh = ProviderRefreshCoordinator(
+      apiProvider: () => _visibleApi,
+      coreRunning: () =>
+          _core.phase == CorePhase.running && !webReadOnly,
+      profiles: () => profiles,
+      activeProfileId: () => activeProfileId,
+      onToast: showToast,
+      onRefreshed: () => fetchProxies(silent: true),
+    );
     if (isWeb) {
       _web = WebRuntime(
         core: _core,
@@ -138,6 +148,7 @@ class AppController extends ChangeNotifier {
   AppSettings get settings => _settings.value;
   set settings(AppSettings value) => _settings.value = value;
   late final ProfileLibrary _profiles;
+  late final ProviderRefreshCoordinator _providerRefresh;
 
   List<Profile> get profiles => _profiles.profiles;
   set profiles(List<Profile> value) => _profiles.profiles = value;
@@ -248,6 +259,8 @@ class AppController extends ChangeNotifier {
     library: _profiles,
     onChanged: _publish,
     onToast: showToast,
+    onSubscriptionUpdated: (profile) =>
+        _providerRefresh.markUpdated(profile),
   );
   ProfileEditSession? get editorSession => _editor.session;
   bool get editorHasChanges => _editor.modified;
@@ -564,6 +577,7 @@ class AppController extends ChangeNotifier {
       }
       logs.addSystem('已加载配置：${activeProfileOrNull?.name ?? '无配置文件'}');
       unawaited(_startTelemetry(api));
+      _providerRefresh.tryTrigger();
     }
     _publish();
   }
@@ -575,6 +589,7 @@ class AppController extends ChangeNotifier {
     lanIp = '—';
     _unifiedDelay = false;
     _retireSearchInput();
+    _providerRefresh.clear();
     if (profiles.isNotEmpty) _profiles.disconnect(clear: true);
     _proxyStore.search = '';
     _resetRuntimeState();
@@ -797,6 +812,7 @@ class AppController extends ChangeNotifier {
   void installWebProfiles(ProfileCatalog catalog) {
     _profiles.connect(catalog);
     _proxyStore.invalidateIfProfileChanged();
+    _providerRefresh.tryTrigger();
   }
 
   void _applyWebState(RuntimeSnapshot live) {
@@ -814,6 +830,7 @@ class AppController extends ChangeNotifier {
     _proxyStore.invalidate();
     unawaited(fetchProxies(silent: true));
     unawaited(_web.refreshSnapshot(silent: true));
+    _providerRefresh.tryTrigger();
     if (proxyMasterOn) _invalidateWebRoute();
   }
 
@@ -823,7 +840,10 @@ class AppController extends ChangeNotifier {
     return _web.commit(change, () => _runtimeYaml(active, active: true));
   }
 
-  Future<void> selectProfile(String id) => _profiles.select(id);
+  Future<void> selectProfile(String id) async {
+    await _profiles.select(id);
+    if (activeProfileId == id) _providerRefresh.tryTrigger();
+  }
 
   String _runtimeYaml(Profile? profile, {bool active = false}) {
     // Android pins the listener in Go. Its recovery file must contain the
@@ -862,6 +882,7 @@ class AppController extends ChangeNotifier {
     unawaited(fetchConfigs(silent: true));
     unawaited(fetchProxies(silent: true));
     _proxyRouteChanged();
+    _providerRefresh.tryTrigger();
   }
 
   Future<void> saveProfile({
@@ -883,8 +904,23 @@ class AppController extends ChangeNotifier {
   Future<void> addUrlProfile({required String name, required String url}) =>
       _profiles.addUrl(name: name, url: url);
 
-  Future<void> saveSubscription(Profile source, {String? name, String? url}) =>
-      _profiles.saveSubscription(source, name: name, url: url);
+  Future<void> saveSubscription(
+    Profile source, {
+    String? name,
+    String? url,
+  }) async {
+    final before = _profiles.find(source.id);
+    await _profiles.saveSubscription(source, name: name, url: url);
+    final current = _profiles.find(source.id);
+    if (current != null && _subscriptionChanged(before, current)) {
+      _providerRefresh.markUpdated(current);
+    }
+  }
+
+  static bool _subscriptionChanged(Profile? before, Profile after) =>
+      before == null ||
+      before.updatedAt != after.updatedAt ||
+      before.rawYaml != after.rawYaml;
 
   Future<void> addLocalProfile({
     required String name,
@@ -894,10 +930,27 @@ class AppController extends ChangeNotifier {
   Future<bool> updateProfile(String id) async {
     final profile = _profiles.find(id);
     if (profile == null || !canUpdateProfile(profile)) return false;
-    return _profiles.update(id);
+    final updated = await _profiles.update(id);
+    final current = _profiles.find(id);
+    if (updated &&
+        current != null &&
+        _subscriptionChanged(profile, current)) {
+      _providerRefresh.markUpdated(current);
+    }
+    return updated;
   }
 
-  Future<void> updateAllProfiles() => _profiles.updateAll();
+  Future<void> updateAllProfiles() async {
+    final before = {for (final profile in profiles) profile.id: profile};
+    await _profiles.updateAll();
+    for (final profile in profiles) {
+      if (profile.isSubscription &&
+          _subscriptionChanged(before[profile.id], profile)) {
+        _providerRefresh.markUpdated(profile, trigger: false);
+      }
+    }
+    _providerRefresh.tryTrigger();
+  }
 
   Future<void> deleteProfile(String id) async {
     final session = editorSession;
@@ -905,6 +958,7 @@ class AppController extends ChangeNotifier {
       showToast('请先保存或放弃正在编辑的配置');
       return;
     }
+    _providerRefresh.invalidate(id);
     await _profiles.delete(id);
     if (session?.id == id &&
         identical(editorSession, session) &&
@@ -982,6 +1036,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _providerRefresh.close();
     perApp.dispose();
     _stopSession();
     _core.dispose();
