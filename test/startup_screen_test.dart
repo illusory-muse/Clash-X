@@ -15,7 +15,19 @@ class _GateController extends AppController {
 
   bool coreRunning = false;
   bool autoLoad = true;
+  bool resetVisible = false;
   int initializes = 0;
+  int resets = 0;
+
+  @override
+  bool get canResetConfig => resetVisible;
+
+  @override
+  Future<void> resetConfig() async {
+    resets++;
+    resetVisible = false;
+    notifyListeners();
+  }
 
   @override
   bool get running => coreRunning;
@@ -52,8 +64,21 @@ void main() {
     expect(find.text('核心未启动'), findsNothing);
     expect(find.text('重新启动'), findsNothing);
     expect(find.text('内核未运行'), findsNothing);
+    expect(find.text('重置配置'), findsNothing);
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reset config action appears only when provided', (tester) async {
+    var resets = 0;
+    await tester.pumpWidget(
+      _host(StartupScreen(onResetConfig: () => resets++)),
+    );
+    await tester.pump();
+    expect(find.text('重置配置'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('startup-reset-config')));
+    await tester.pump();
+    expect(resets, 1);
   });
 
   testWidgets(
@@ -96,6 +121,22 @@ void main() {
       expect(find.textContaining('找不到内核程序'), findsNothing);
       await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('等待核心启动...'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'CxApp offers reset config when startup stops for manual recovery',
+    (tester) async {
+      final controller = _GateController()..resetVisible = true;
+      await tester.pumpWidget(CxApp(createController: () => controller));
+      await tester.pump();
+      expect(find.text('重置配置'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('startup-reset-config')));
+      await tester.pump();
+      expect(controller.resets, 1);
+      expect(find.text('重置配置'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),

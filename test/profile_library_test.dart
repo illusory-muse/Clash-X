@@ -224,6 +224,35 @@ void main() {
     expect(storage.writes, 0);
   });
 
+  test('a library with no active selection keeps all profiles', () async {
+    storage.profileSnapshot = _catalog([
+      _subscription('a'),
+      _subscription('b'),
+    ], active: '');
+    final read = native(storage)..load();
+    expect(read.loadError, isNull);
+    expect(read.activeProfileId, isEmpty);
+    expect(read.activeProfileOrNull, isNull);
+    expect(read.profiles.map((p) => p.id), ['a', 'b']);
+  });
+
+  test('clearing the active profile preserves every profile', () async {
+    await library.clearActive();
+    expect(library.activeProfileId, isEmpty);
+    expect(library.activeProfileOrNull, isNull);
+    expect(library.profiles.map((p) => p.id), ['a', 'b']);
+    expect(applied, [null]);
+    expect(storage.writes, 1);
+    expect(notifications, 1);
+    final reloaded = native(storage)..load();
+    expect(reloaded.activeProfileId, isEmpty);
+    expect(reloaded.activeProfileOrNull, isNull);
+    expect(reloaded.profiles.map((p) => p.id), ['a', 'b']);
+    await library.clearActive();
+    expect(storage.writes, 1);
+    expect(applied, [null]);
+  });
+
   test(
     'a pending write exposes neither next selection nor next list until durable',
     () async {
@@ -852,6 +881,39 @@ void main() {
       expect(browser.profileSnapshot, before);
     },
   );
+
+  test('clearing a shared-core selection keeps the catalog entries', () async {
+    ProfileChange? change;
+    Profile? appliedActive;
+    final web =
+        ProfileLibrary(
+          storage: storage,
+          onChanged: () => notifications++,
+          onToast: errors.add,
+          applyActiveProfile: (_, _) async => fail('local apply'),
+          commitRemote: (next, active) async {
+            change = next;
+            appliedActive = active;
+            return '${int.parse(next.revision) + 1}';
+          },
+        )..connect(
+          ProfileCatalog(
+            revision: '1',
+            activeProfileId: 'a',
+            profiles: [_subscription('a'), _subscription('b')],
+          ),
+        );
+    await web.clearActive();
+    expect(change?.activeProfileId, isEmpty);
+    expect(change?.apply, isTrue);
+    expect(appliedActive, isNull);
+    expect(web.activeProfileId, isEmpty);
+    expect(web.activeProfileOrNull, isNull);
+    expect(web.profiles.map((p) => p.id), ['a', 'b']);
+    expect(web.revision, '2');
+    expect(notifications, 1);
+    expect(errors, isEmpty);
+  });
 
   test(
     'shared core reapplies explicit updates, not metadata or inactive edits',

@@ -85,6 +85,7 @@ class CoreLifecycle {
   CoreStatus? _status;
   CorePhase _phase = CorePhase.idle;
   String? _error;
+  bool _retryPending = false;
   CorePhase get phase => _phase;
   bool get closed => phase == CorePhase.closed;
   bool get _exiting => phase == CorePhase.closing || closed;
@@ -112,6 +113,7 @@ class CoreLifecycle {
   String? get error =>
       _error ??
       (_reloadRequired ? ProfilePublicationUncertain().message : null);
+  bool get retryPending => _retryPending;
   bool get needsLogin => _recovery.needsLogin;
   bool get webPaused => _recovery.webPaused;
   bool get reconnecting => _recovery.hasWebSession && !running && !_exiting;
@@ -188,21 +190,28 @@ class CoreLifecycle {
   void _scheduleRecovery() {
     final epoch = operations.epoch;
     if (!operations.accepts(epoch) || !_recovery.canRetry) return;
+    _retryPending = true;
     _supervisor.retry(() => _retry(epoch));
   }
 
   void _retry(int epoch) {
     final generation = _supervisor.generation;
     unawaited(
-      operations.start(epoch, () async {
-        if (generation == _supervisor.generation && _recovery.canRetry) {
-          await _start();
-        }
-      }),
+      operations
+          .start(epoch, () async {
+            _retryPending = false;
+            if (generation == _supervisor.generation && _recovery.canRetry) {
+              await _start();
+            }
+          })
+          .whenComplete(() {
+            if (generation == _supervisor.generation) _retryPending = false;
+          }),
     );
   }
 
   void _cancelRecovery() {
+    _retryPending = false;
     operations.requestStop();
     _recovery.stop();
     _supervisor.cancel();
@@ -222,6 +231,7 @@ class CoreLifecycle {
     if (target == CoreTarget.web) {
       if (!foreground) {
         // Retire the in-flight probe and its failure count as well as the timer.
+        _retryPending = false;
         _supervisor.cancel();
       } else if (phase == CorePhase.waitingForRetry) {
         _retry(operations.epoch);
@@ -262,6 +272,7 @@ class CoreLifecycle {
 
   Future<void> _start({bool enableVpn = false}) async {
     final epoch = operations.epoch;
+    _retryPending = false;
     if (_exitCheck case final check?) await check.future;
     if (running || _exiting || !operations.accepts(epoch)) return;
     _supervisor.cancel();
@@ -403,6 +414,7 @@ class CoreLifecycle {
   }
 
   void _detachAndroid() {
+    _retryPending = false;
     _supervisor.cancel();
     _session!.detach();
     _session = null;
@@ -488,6 +500,7 @@ class CoreLifecycle {
   }
 
   void _failed(Object error, {bool launch = false, DateTime? detected}) {
+    _retryPending = false;
     final action = _recovery.failure(
       error,
       launch: launch,

@@ -4,9 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../../theme/cx_theme.dart';
 import 'app_logo.dart';
+import 'buttons.dart';
 
 class StartupScreen extends StatelessWidget {
-  const StartupScreen({super.key});
+  const StartupScreen({super.key, this.onResetConfig});
+
+  final VoidCallback? onResetConfig;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +54,16 @@ class StartupScreen extends StatelessWidget {
                   ),
                 ],
               ),
+              if (onResetConfig != null) ...[
+                const SizedBox(height: 20),
+                SoftButton(
+                  key: const ValueKey('startup-reset-config'),
+                  label: '重置配置',
+                  onTap: onResetConfig,
+                  height: 34,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                ),
+              ],
             ],
           ),
         ),

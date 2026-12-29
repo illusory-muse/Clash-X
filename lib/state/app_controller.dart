@@ -286,6 +286,16 @@ class AppController extends ChangeNotifier {
   bool get showStartupScreen =>
       !loaded || (!isWeb && !running && !_switchPending);
 
+  bool get canResetConfig =>
+      !isWeb &&
+      loaded &&
+      activeProfileOrNull != null &&
+      coreError != null &&
+      !connecting &&
+      !cleanupPending &&
+      !reloadRequired &&
+      !_core.retryPending;
+
   String? _webVersion;
   String get coreVersion => isWeb ? _webVersion ?? '' : _core.version;
   RuntimeSnapshot? _webSnapshot;
@@ -532,6 +542,18 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> reconnect() => _core.start();
+
+  Future<void> resetConfig() async {
+    if (!canResetConfig) return;
+    try {
+      await _profiles.clearActive();
+    } catch (error) {
+      logs.addSystem('重置配置失败：${errorText(error)}');
+      return;
+    }
+    if (_closed || isWeb || running) return;
+    await _core.start();
+  }
 
   void setForeground(bool foreground) {
     if (_closed || foreground == _visible) return;

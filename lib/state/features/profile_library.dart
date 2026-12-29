@@ -97,8 +97,7 @@ class ProfileLibrary {
         final result = Profile.recover(document['profiles']);
         profiles = List.unmodifiable(result.profiles);
         final id = document['activeProfileId'];
-        if (id is! String ||
-            (profiles.isEmpty ? id.isNotEmpty : find(id) == null)) {
+        if (id is! String || (id.isNotEmpty && find(id) == null)) {
           throw const FormatException();
         }
         activeProfileId = id;
@@ -220,7 +219,7 @@ class ProfileLibrary {
     }
 
     _checkWritable();
-    if (next.isEmpty ? nextId.isNotEmpty : active == null) {
+    if (nextId.isNotEmpty && active == null) {
       throw CoreException('当前配置不存在');
     }
     final staged = List<Profile>.unmodifiable(next);
@@ -284,6 +283,11 @@ class ProfileLibrary {
     } catch (e) {
       _onToast('切换配置失败：${errorText(e)}');
     }
+  });
+
+  Future<void> clearActive() => _enqueue(() async {
+    if (activeProfileId.isEmpty) return;
+    await _commit(profiles, '');
   });
 
   Future<void> save({

@@ -320,9 +320,15 @@ class _AppHome extends StatelessWidget {
           final dark = Theme.of(context).brightness == Brightness.dark;
           final Widget page;
           if (c.showStartupScreen) {
-            page = const KeyedSubtree(
-              key: ValueKey('startup'),
-              child: _StartupWindowFrame(child: StartupScreen()),
+            page = KeyedSubtree(
+              key: const ValueKey('startup'),
+              child: _StartupWindowFrame(
+                child: StartupScreen(
+                  onResetConfig: c.canResetConfig
+                      ? () => unawaited(c.resetConfig())
+                      : null,
+                ),
+              ),
             );
           } else {
             page = const KeyedSubtree(

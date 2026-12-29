@@ -10,6 +10,7 @@ class _ProfileStrip extends StatelessWidget {
     final cx = context.cx;
     final c = AppScope.of(context);
     final p = c.activeProfileOrNull;
+    final hasProfiles = c.profiles.isNotEmpty;
     const actionHeight = 28.0;
     final touchPadding = c.isAndroid && !isMobile
         ? (kMinInteractiveDimension - actionHeight) / 2
@@ -45,7 +46,9 @@ class _ProfileStrip extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(
-                p == null ? LucideIcons.filePlus2 : LucideIcons.fileCode2,
+                p == null && !hasProfiles
+                    ? LucideIcons.filePlus2
+                    : LucideIcons.fileCode2,
                 size: 16,
                 color: p == null ? cx.text3 : cx.accent,
               ),
@@ -61,7 +64,7 @@ class _ProfileStrip extends StatelessWidget {
                 spacing: 2,
                 children: [
                   Text(
-                    p?.name ?? '暂无配置',
+                    p?.name ?? (hasProfiles ? '未选择配置' : '暂无配置'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: context.text(
@@ -88,15 +91,21 @@ class _ProfileStrip extends StatelessWidget {
           const SizedBox(width: 12),
           if (p == null)
             PrimaryButton(
-              label: isMobile ? '添加' : '添加配置',
-              icon: isMobile ? null : LucideIcons.plus,
+              label: isMobile
+                  ? (hasProfiles ? '选择' : '添加')
+                  : (hasProfiles ? '选择配置' : '添加配置'),
+              icon: isMobile
+                  ? null
+                  : (hasProfiles ? LucideIcons.fileCode2 : LucideIcons.plus),
               height: actionHeight,
               touchPadding: touchPadding,
               padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 14),
               iconGap: 4,
               textWeight: FontWeight.w500,
               textHeight: 16 / 12,
-              onTap: () => showAddProfileModal(context, c),
+              onTap: hasProfiles
+                  ? () => c.setTab('profiles')
+                  : () => showAddProfileModal(context, c),
             )
           else if (p.isSubscription && isMobile)
             SoftIconButton(
