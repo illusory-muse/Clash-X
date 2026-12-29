@@ -259,6 +259,23 @@ class MihomoApi {
     }
   }
 
+  /// Force-refreshes the running config's HTTP proxy/rule providers through
+  /// the core's batch endpoint. The core bounds one download at 20s and the
+  /// whole batch at 100s, so the client deadline sits just past that; a
+  /// client timeout does not cancel an admitted batch on the core.
+  Future<ProviderRefreshResult> refreshProviders() async {
+    try {
+      final res = await _controlRequest(
+        '/cx/v1/providers/refresh',
+        method: 'POST',
+        seconds: 110,
+      );
+      return ProviderRefreshResult.fromJson(res.data);
+    } on DioException catch (e) {
+      _fail(e, '刷新 Provider 失败');
+    }
+  }
+
   Future<int?> getProviderDelay(
     String providerName,
     String proxyName, {
@@ -378,5 +395,82 @@ class MihomoApi {
       }
       throw ExitIpException('出口检测失败');
     }
+  }
+}
+
+/// One provider in a [ProviderRefreshResult]. [kind] is `proxy` or `rule`;
+/// a proxy provider and a rule provider may share a name.
+class ProviderRefreshEntry {
+  const ProviderRefreshEntry({required this.kind, required this.name});
+
+  final String kind;
+  final String name;
+}
+
+class ProviderRefreshFailure extends ProviderRefreshEntry {
+  const ProviderRefreshFailure({
+    required super.kind,
+    required super.name,
+    required this.reason,
+  });
+
+  /// One of `download`, `parse`, `write`, `unsupported`. The core never
+  /// returns raw error text, which could carry a provider URL or token.
+  final String reason;
+}
+
+/// Outcome of a forced provider refresh. `aborted` entries were not applied
+/// because the config changed or the core stopped mid-refresh; they are not
+/// failures and the caller keeps the refresh intent pending.
+class ProviderRefreshResult {
+  const ProviderRefreshResult({
+    this.updated = const [],
+    this.failed = const [],
+    this.aborted = const [],
+  });
+
+  final List<ProviderRefreshEntry> updated;
+  final List<ProviderRefreshFailure> failed;
+  final List<ProviderRefreshEntry> aborted;
+
+  static ProviderRefreshResult fromJson(Object? data) {
+    if (data is! Map) {
+      throw ApiException('Provider 刷新响应格式不正确');
+    }
+    List<T> entries<T>(
+      String key,
+      T Function(String kind, String name, Object? reason) build,
+    ) {
+      final raw = data[key];
+      if (raw is! List) {
+        throw ApiException('Provider 刷新响应格式不正确');
+      }
+      return [
+        for (final entry in raw)
+          if (entry case {'kind': String kind, 'name': String name})
+            build(kind, name, entry['reason'])
+          else
+            throw ApiException('Provider 刷新响应格式不正确'),
+      ];
+    }
+
+    return ProviderRefreshResult(
+      updated: entries(
+        'updated',
+        (kind, name, _) => ProviderRefreshEntry(kind: kind, name: name),
+      ),
+      failed: entries(
+        'failed',
+        (kind, name, reason) => ProviderRefreshFailure(
+          kind: kind,
+          name: name,
+          reason: reason is String ? reason : 'download',
+        ),
+      ),
+      aborted: entries(
+        'aborted',
+        (kind, name, _) => ProviderRefreshEntry(kind: kind, name: name),
+      ),
+    );
   }
 }
