@@ -4,8 +4,6 @@ import 'package:clashx/domain/runtime_yaml.dart';
 import 'package:clashx/utils/profile_yaml.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const _ipv6BlockRule = 'IP-CIDR6,::/0,REJECT,no-resolve';
-
 Profile _profile(String yaml, {String url = ''}) => Profile(
   id: 'test',
   name: 'Test',
@@ -59,10 +57,6 @@ rules: [MATCH]
     });
   }
 
-  test('runtime IPv6 block rule matches the policy contract', () {
-    expect(runtimeIPv6BlockRule, _ipv6BlockRule);
-  });
-
   test('keeps the original routing rules and applies runtime settings', () {
     final profile = _profile('''
 mode: rule
@@ -82,7 +76,7 @@ rules:
     );
     expect(yaml, contains('mode: global'));
     expect(yaml, contains('mixed-port: 7899'));
-    expect(tryParseYamlMap(yaml)!['rules'], [_ipv6BlockRule, 'MATCH,Proxy']);
+    expect(tryParseYamlMap(yaml)!['rules'], ['MATCH,Proxy']);
     expect(yaml, isNot(contains('file-descriptor')));
     expect(yaml, contains('MATCH,Proxy'));
   });
@@ -111,10 +105,8 @@ rules: ['MATCH,Main']
         );
         final runtime = tryParseYamlMap(rendered)!;
         for (final key in source.keys) {
-          if (key == 'rules') continue;
           expect(runtime[key], source[key], reason: key);
         }
-        expect(runtime['rules'], [_ipv6BlockRule, 'MATCH,Main']);
         expect(runtime, isNot(contains('log-level')));
         expect(runtime, isNot(contains('unified-delay')));
         expect(runtime['allow-lan'], isFalse);
@@ -154,7 +146,6 @@ rules: ['MATCH,TRUE']
       expect(config['dns'], {
         ...(source['dns'] as Map<String, dynamic>),
         'fake-ip-range': '198.18.0.1/16',
-        'ipv6': false,
       });
     },
   );
@@ -369,11 +360,11 @@ rules: ['MATCH,DIRECT']
       expect(tun['auto-detect-interface'], isFalse);
       expect(tun['dns-hijack'], ['198.18.0.2:53']);
       expect(tun['mtu'], 1400);
-      expect(tun['inet6-address'], ['fdfe:dcba:9876::1/126']);
+      expect(tun.containsKey('inet6-address'), isFalse);
       expect(tun.containsKey('file-descriptor'), isFalse);
       final dns = config['dns'] as Map<String, dynamic>;
       expect(dns['enable'], isFalse);
-      expect(dns['ipv6'], isFalse);
+      expect(dns['ipv6'], isTrue);
       expect(dns['enhanced-mode'], 'redir-host');
       expect(dns['nameserver'], ['1.1.1.1']);
       expect(dns['fake-ip-filter'], ['+.lan']);
@@ -382,10 +373,9 @@ rules: ['MATCH,DIRECT']
         {
           ...(tryParseYamlMap(source.rawYaml)!['dns'] as Map<String, dynamic>),
           'fake-ip-range': '198.18.0.1/16',
-          'ipv6': false,
         },
       );
-      expect(config['rules'], [_ipv6BlockRule, 'MATCH,DIRECT']);
+      expect(config['rules'], ['MATCH,DIRECT']);
       final partial = tryParseYamlMap(
         buildRuntimeConfig(
           profile: _profile('tun: {mtu: 1380}\nrules: []'),
@@ -402,26 +392,32 @@ rules: ['MATCH,DIRECT']
       expect(merged['dns-hijack'], ['any:53']);
       expect((partial['dns'] as Map)['enhanced-mode'], 'fake-ip');
       expect((partial['dns'] as Map)['fake-ip-range'], '198.18.0.1/16');
-      expect((partial['dns'] as Map)['ipv6'], isFalse);
-      expect(partial['rules'], [_ipv6BlockRule]);
+      expect(partial['dns'], isNot(contains('ipv6')));
+      expect(partial['rules'], []);
       expect(source.rawYaml, contains('file-descriptor: 42'));
     },
   );
 
-  test('TUN keeps its fixed dual-stack address across ipv6 policies', () {
+  test('TUN IPv6 address is fixed and follows the outer ipv6 policy', () {
     for (final ipv6 in [true, false]) {
-      final source = _profile(
+      for (final source in [
         'ipv6: $ipv6\ntun: {enable: true, inet6-address: [2001:db8::1/126]}\nrules: []',
-      );
-      final config = tryParseYamlMap(
-        buildRuntimeConfig(
-          profile: source,
-          routing: AppSettings(tunEnabled: true).routing,
-          isAndroid: false,
-        ),
-      )!;
-      final tun = config['tun'] as Map<String, dynamic>;
-      expect(tun['inet6-address'], ['fdfe:dcba:9876::1/126']);
+        'ipv6: $ipv6\ntun: {enable: true}\nrules: []',
+      ]) {
+        final config = tryParseYamlMap(
+          buildRuntimeConfig(
+            profile: _profile(source),
+            routing: AppSettings(tunEnabled: true).routing,
+            isAndroid: false,
+          ),
+        )!;
+        final tun = config['tun'] as Map<String, dynamic>;
+        if (ipv6) {
+          expect(tun['inet6-address'], ['fdfe:dcba:9876::1/126']);
+        } else {
+          expect(tun.containsKey('inet6-address'), isFalse);
+        }
+      }
     }
     final disabled = tryParseYamlMap(
       buildRuntimeConfig(
@@ -438,7 +434,7 @@ rules: ['MATCH,DIRECT']
     );
   });
 
-  test('ipv6 policy follows the outer flag and blocks IPv6 before rules', () {
+  test('ipv6 and dns.ipv6 stay independent in runtime config', () {
     Map<String, dynamic> render(String raw) => tryParseYamlMap(
       buildRuntimeConfig(
         profile: _profile(raw),
@@ -451,25 +447,16 @@ ipv6: false
 dns: {enable: true, ipv6: true, nameserver: [1.1.1.1]}
 rules: ['DOMAIN,a.example,Proxy', 'MATCH,DIRECT']
 ''');
-    expect(disabled['rules'], [
-      _ipv6BlockRule,
-      'DOMAIN,a.example,Proxy',
-      'MATCH,DIRECT',
-    ]);
-    expect((disabled['dns'] as Map)['ipv6'], isFalse);
+    expect(disabled['rules'], ['DOMAIN,a.example,Proxy', 'MATCH,DIRECT']);
+    expect((disabled['dns'] as Map)['ipv6'], isTrue);
     final enabled = render('''
 ipv6: true
 dns: {enable: true, ipv6: false, nameserver: [1.1.1.1]}
 rules: ['DOMAIN,a.example,Proxy', 'MATCH,DIRECT']
 ''');
     expect(enabled['rules'], ['DOMAIN,a.example,Proxy', 'MATCH,DIRECT']);
-    expect((enabled['dns'] as Map)['ipv6'], isTrue);
-    final existing = render('''
-ipv6: false
-rules: ['IP-CIDR6,::/0,REJECT,no-resolve', 'MATCH,DIRECT']
-''');
-    expect(existing['rules'], [_ipv6BlockRule, 'MATCH,DIRECT']);
-    expect(render('ipv6: false')['rules'], [_ipv6BlockRule]);
+    expect((enabled['dns'] as Map)['ipv6'], isFalse);
+    expect(render('ipv6: false').containsKey('rules'), isFalse);
   });
 
   test('runtime canonicalizes non-boolean ipv6 values before encoding', () {
@@ -488,11 +475,7 @@ rules: ['IP-CIDR6,::/0,REJECT,no-resolve', 'MATCH,DIRECT']
       final config = render(raw);
       expect(config['ipv6'], isA<bool>(), reason: raw);
       expect(config['ipv6'], expected, reason: raw);
-      expect(
-        config['rules'],
-        expected ? ['MATCH,DIRECT'] : [_ipv6BlockRule, 'MATCH,DIRECT'],
-        reason: raw,
-      );
+      expect(config['rules'], ['MATCH,DIRECT'], reason: raw);
     }
   });
 
@@ -733,7 +716,7 @@ rules: ['MATCH,DIRECT']
             expect(config['dns']['fake-ip-range'], '198.18.0.1/16');
             expect(config['proxy-providers']['remote'], isNot(contains('path')));
             expect(config['rule-providers']['custom']['path'], './custom.yaml');
-            expect(config['rules'], [_ipv6BlockRule, 'MATCH,DIRECT']);
+            expect(config['rules'], ['MATCH,DIRECT']);
             if (android) {
               expect(config['tun'], {'enable': false});
             } else {
@@ -857,7 +840,7 @@ rule-providers: {rules: {URL: null, TYPE: file, PATH: rules/safe.yaml}}
     final dns = map['dns'] as Map;
     expect(dns['enable'], isTrue);
     expect(dns['nameserver'], isNotEmpty);
-    expect(dns['ipv6'], isFalse);
+    expect(dns, isNot(contains('ipv6')));
     expect(dns['enhanced-mode'], 'fake-ip');
     expect(dns['fake-ip-range'], '198.18.0.1/16');
   });
@@ -881,7 +864,6 @@ rules:
     expected['enable'] = true;
     expected['enhanced-mode'] = 'fake-ip';
     expected['fake-ip-range'] = '198.18.0.1/16';
-    expected['ipv6'] = false;
     for (final url in ['', 'https://example.org/profile']) {
       final yaml = buildRuntimeConfig(
         profile: _profile(raw, url: url),

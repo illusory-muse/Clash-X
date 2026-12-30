@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -21,49 +20,20 @@ import (
 	"github.com/metacubex/mihomo/tunnel"
 )
 
-// hostSupportsIPv6 mirrors Mihomo's system IPv6 check so TUN interface
-// address handling matches ParseRawConfig.
-func hostSupportsIPv6() bool {
-	if skip, _ := strconv.ParseBool(os.Getenv("SKIP_SYSTEM_IPV6_CHECK")); skip {
-		return true
-	}
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return true
-	}
-	for _, addr := range addrs {
-		if prefix, err := netip.ParsePrefix(addr.String()); err == nil {
-			if ip := prefix.Addr().Unmap(); ip.Is6() && ip.IsGlobalUnicast() {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // Mihomo's top-level PatchTunnel ignores bind errors. After Mihomo validates
 // the proxy references, use its equivalent checked inbound for each forward.
 func parseWithListeners(raw *config.RawConfig) (*config.Config, error) {
+	// Mihomo derives the TUN IPv4 address from dns.fake-ip-range. Pin both
+	// tunnel addresses to the engine defaults so profiles cannot change the
+	// host interface; the outer ipv6 switch still controls IPv6.
 	defaults := config.DefaultRawConfig()
-	// Mihomo derives the TUN IPv4 address from dns.fake-ip-range. Pin the range
-	// to the engine default so profile switches and live TUN toggles keep a
-	// stable address.
 	raw.DNS.FakeIPRange = defaults.DNS.FakeIPRange
-	applyIPv6Policy(raw)
+	raw.Tun.Inet6Address = defaults.Tun.Inet6Address
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return nil, err
 	}
-	// Keep the TUN/VPN interface dual-stack regardless of the profile ipv6
-	// policy so live TUN toggles and profile switches keep the same interface.
-	// Mihomo's parseIPV6 already checked host support when it kept an address.
-	if cfg.General.Tun.FileDescriptor != 0 || len(cfg.General.Tun.Inet6Address) > 0 || hostSupportsIPv6() {
-		cfg.General.Tun.Inet6Address = defaults.Tun.Inet6Address
-	}
 	prepareSelectors(cfg.Proxies)
-	if !raw.IPv6 {
-		guardIPv6Proxies(cfg.Proxies)
-	}
 	for _, l := range cfg.Listeners {
 		if opt, ok := l.Config().(*custom.TunnelOption); ok {
 			if err := validateForward(opt.Network, opt.Target); err != nil {

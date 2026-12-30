@@ -199,6 +199,11 @@ class ClashXVpnService : VpnService() {
                 }
                 if (candidate.length() - prefix > MAX_YAML_BYTES) throw Failure("运行时配置过大")
             }
+            val plan = CoreRuntime.current.plan
+            if (mode == null && plan != null && runtimeIpv6Enabled(previous) != runtimeIpv6Enabled(next)) {
+                restartForConfig(call, epoch, plan, candidate, target)
+                return@stage
+            }
             val result = commitRuntime(
                 apply = {
                     when {
@@ -238,6 +243,71 @@ class ClashXVpnService : VpnService() {
                     }
                     throw Failure(if (mode != null) "切换模式失败" else "保存运行时配置失败：$detail")
                 }
+            }
+        }
+    }
+
+    /** VpnService addresses/routes/DNS are fixed at establish(); restart only
+     * when the new runtime changes the outer IPv6 interface policy. */
+    private fun restartForConfig(
+        call: MethodCall,
+        epoch: Long,
+        plan: VpnPlan,
+        candidate: File,
+        target: File,
+    ) {
+        val catalogPath = requireNotNull(call.argument<String>("catalogPath"))
+        val previousConfig = config
+        CoreRuntime.current = CoreRuntime(this, epoch = epoch)
+        val result = commitRuntime(
+            apply = {
+                startNative(plan, candidate, epoch)
+                RuntimeChange.APPLIED
+            },
+            publish = {
+                requireCurrent(epoch)
+                publication.publish(catalogPath, candidate, target)
+                config = target
+            },
+            recoverCatalog = { publication.recover() },
+            restoreEngine = {
+                startNative(plan, previousConfig, epoch)
+                requireCurrent(epoch)
+                CoreRuntime.current = CoreRuntime(this, endpoint, plan, epoch = epoch)
+            },
+        )
+        when (result) {
+            RuntimeResult.Published -> {
+                CoreRuntime.current = CoreRuntime(this, endpoint, plan, epoch = epoch)
+            }
+            is RuntimeResult.Restored -> {
+                val cause = result.cause
+                throw when (cause) {
+                    is Failure -> Failure(
+                        "切换 VPN IPv6 设置失败，配置未应用：${cause.message ?: "未知错误"}",
+                        cause.code,
+                    )
+                    is android.system.ErrnoException ->
+                        Failure("切换 VPN IPv6 设置失败，配置未应用：系统错误 ${cause.errno}")
+                    is IllegalArgumentException ->
+                        Failure("切换 VPN IPv6 设置失败，配置未应用：暂存文件无效")
+                    else -> Failure("切换 VPN IPv6 设置失败，配置未应用：请检查存储空间和权限")
+                }
+            }
+            RuntimeResult.Rejected ->
+                throw Failure("切换 VPN IPv6 设置失败，配置未应用")
+            RuntimeResult.Unconfirmed -> {
+                val reason = "切换 VPN IPv6 设置失败，且恢复原 VPN 失败"
+                if (!stopping && epoch == VpnPlan.epoch.get()) {
+                    try {
+                        fallback(reason, epoch)
+                    } catch (_: Exception) {
+                        // Surface the original failure below.
+                    }
+                } else {
+                    CoreRuntime.current = CoreRuntime(this, epoch = epoch)
+                }
+                throw Failure(reason)
             }
         }
     }
@@ -377,7 +447,7 @@ class ClashXVpnService : VpnService() {
         requireCurrent(epoch)
         stopNative()
         requireCurrent(epoch)
-        if (plan != null) tunnel = establishTunnel(plan)
+        if (plan != null) tunnel = establishTunnel(plan, runtimeIpv6Enabled(file))
         launchEngine(file, epoch)
         networkMonitor.start()
         if (plan != null) {
@@ -484,19 +554,20 @@ class ClashXVpnService : VpnService() {
         }, delay)
     }
 
-    private fun establishTunnel(plan: VpnPlan): ParcelFileDescriptor {
+    private fun establishTunnel(plan: VpnPlan, ipv6: Boolean): ParcelFileDescriptor {
         val builder = Builder()
             .setSession("Clash-X")
             .setMtu(9000)
-            // Must match the fixed dual-stack subnet used by mihomo/sing-tun.
+            // Must match the fixed fake-IP subnet used by mihomo/sing-tun.
             .addAddress("198.18.0.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("198.18.0.2")
-            // The VPN interface stays dual-stack; profile ipv6 only controls
-            // DNS and routing policy.
-            .addAddress("fdfe:dcba:9876::1", 126)
-            .addRoute("::", 0)
-            .addDnsServer("fdfe:dcba:9876::2")
+        if (ipv6) {
+            // The VPN interface follows the runtime's outer ipv6 switch.
+            builder.addAddress("fdfe:dcba:9876::1", 126)
+            builder.addRoute("::", 0)
+            builder.addDnsServer("fdfe:dcba:9876::2")
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
         builder.setBlocking(false)
         if (plan.mode == "whitelist") builder.addAllowedApplication(packageName)

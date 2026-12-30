@@ -6,7 +6,6 @@ import 'runtime_yaml.dart';
 
 const defaultMixedPort = 7890;
 const _runtimeFakeIPRange = '198.18.0.1/16';
-const runtimeIPv6BlockRule = 'IP-CIDR6,::/0,REJECT,no-resolve';
 const _runtimeKeyOrder = [
   // Basic runtime.
   'mixed-port',
@@ -165,24 +164,6 @@ void _normalizeGroupFallbacks(Object? groups) {
   }
 }
 
-// The outer ipv6 flag is the single policy switch. DNS IPv6 follows it and
-// IPv6 destinations are rejected before user rules when it is disabled.
-void _applyIPv6Policy(Map<String, dynamic> config) {
-  final ipv6 = config['ipv6'] == true;
-  config['ipv6'] = ipv6;
-  final dns = config['dns'];
-  if (dns is Map) dns['ipv6'] = ipv6;
-  if (ipv6) return;
-  final rules = config['rules'];
-  if (rules == null) {
-    config['rules'] = [runtimeIPv6BlockRule];
-    return;
-  }
-  if (rules is! List) return; // Leave malformed rules for native validation.
-  if (rules.isNotEmpty && rules.first == runtimeIPv6BlockRule) return;
-  rules.insert(0, runtimeIPv6BlockRule);
-}
-
 Map<String, dynamic> _orderRuntimeFields(Map<String, dynamic> config) {
   final ordered = <String, dynamic>{};
   for (final key in _runtimeKeyOrder) {
@@ -212,7 +193,8 @@ String buildRuntimeConfig({
   config['mode'] = routing.mode;
   config['mixed-port'] = mixedPort ?? defaultMixedPort;
   // Preserve the client's IPv4 default. Mihomo otherwise enables IPv6.
-  config.putIfAbsent('ipv6', () => false);
+  final ipv6 = config['ipv6'] == true;
+  config['ipv6'] = ipv6;
 
   if (isAndroid || routing.tunEnabled) {
     _prepareTunDns(config, android: isAndroid);
@@ -230,14 +212,13 @@ String buildRuntimeConfig({
       if (existingTun is Map<String, dynamic>) ...existingTun,
       'enable': routing.tunEnabled,
     }..remove('file-descriptor');
-    if (routing.tunEnabled) {
+    if (routing.tunEnabled && ipv6) {
       tun['inet6-address'] = ['fdfe:dcba:9876::1/126'];
     } else {
       tun.remove('inet6-address');
     }
     config['tun'] = tun;
   }
-  _applyIPv6Policy(config);
 
   return encodeRuntimeYaml(_orderRuntimeFields(config));
 }
