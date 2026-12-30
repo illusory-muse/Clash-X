@@ -77,9 +77,14 @@ func parseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 		return nil, wrapConfigStartup(err)
 	}
 	if fd != 0 {
-		// VpnService installs only the IPv4 address/route and owns the
-		// descriptor; sing-tun must not add IPv6 netlink rules in-app.
-		cfg.General.Tun.Inet6Address = nil
+		// VpnService pairs the fixed IPv6 interface address with the outer
+		// profile ipv6 setting. Keep the TUN address aligned even when the
+		// host IPv6 check differs from the VPN interface state.
+		if cfg.General.IPv6 {
+			cfg.General.Tun.Inet6Address = config.DefaultRawConfig().Tun.Inet6Address
+		} else {
+			cfg.General.Tun.Inet6Address = nil
+		}
 	}
 	return cfg, nil
 }

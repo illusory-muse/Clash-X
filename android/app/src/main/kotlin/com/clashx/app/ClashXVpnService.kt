@@ -377,7 +377,7 @@ class ClashXVpnService : VpnService() {
         requireCurrent(epoch)
         stopNative()
         requireCurrent(epoch)
-        if (plan != null) tunnel = establishTunnel(plan)
+        if (plan != null) tunnel = establishTunnel(plan, file)
         launchEngine(file, epoch)
         networkMonitor.start()
         if (plan != null) {
@@ -484,7 +484,26 @@ class ClashXVpnService : VpnService() {
         }, delay)
     }
 
-    private fun establishTunnel(plan: VpnPlan): ParcelFileDescriptor {
+    private fun runtimeIpv6Enabled(file: File): Boolean {
+        return try {
+            file.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: return false
+                    if (line.startsWith("ipv6:")) {
+                        return line.substringAfter(':').trim()
+                            .substringBefore('#').trim() == "true"
+                    }
+                }
+                @Suppress("UNREACHABLE_CODE")
+                false
+            }
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    private fun establishTunnel(plan: VpnPlan, file: File): ParcelFileDescriptor {
+        val ipv6 = runtimeIpv6Enabled(file)
         val builder = Builder()
             .setSession("Clash-X")
             .setMtu(9000)
@@ -492,6 +511,13 @@ class ClashXVpnService : VpnService() {
             .addAddress("198.18.0.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("198.18.0.2")
+        if (ipv6) {
+            // Must stay paired with mobile.go: fd-based TUN uses the same
+            // fixed IPv6 interface address when the profile enables ipv6.
+            builder.addAddress("fdfe:dcba:9876::1", 126)
+            builder.addRoute("::", 0)
+            builder.addDnsServer("fdfe:dcba:9876::2")
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
         builder.setBlocking(false)
         if (plan.mode == "whitelist") builder.addAllowedApplication(packageName)
