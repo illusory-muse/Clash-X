@@ -58,6 +58,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   bool sortLatency = false;
   // A notifier is allocated only for a node that becomes visible in this batch.
   final _pendingLatency = <String, ValueNotifier<ProxyEntry?>?>{};
+  final _groupProbes = <String, ({String selection, int delay})>{};
   final _pendingSelections = <String, ({int request, String node})>{};
   int _readEpoch = 0;
   int _selectionEpoch = 0;
@@ -113,6 +114,53 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
     );
   }
 
+  String _selectionKey(String name, Map<String, ProxyGroup> groupMap) {
+    final chain = <String>[];
+    final visited = <String>{};
+    var current = name;
+    while (current.isNotEmpty && visited.add(current)) {
+      chain.add(current);
+      final group = groupMap[current];
+      if (group == null || group.type == 'LoadBalance') break;
+      final next = group.now;
+      if (next.isEmpty || next == current) break;
+      current = next;
+    }
+    return chain.join('\u0000');
+  }
+
+  ProxyEntry _copyGroupEntry(ProxyEntry node, int? delay) => ProxyEntry(
+    name: node.name,
+    type: node.type,
+    now: node.now,
+    all: node.all,
+    delay: delay,
+    alive: delay == null ? node.alive : delay > 0,
+    providerName: node.providerName,
+  );
+
+  List<ProxyGroup> _applyCachedGroupProbes(List<ProxyGroup> source) {
+    final groupMap = {for (final g in source) g.name: g};
+    _groupProbes.removeWhere((name, probe) {
+      final group = groupMap[name];
+      return group == null || probe.selection != _selectionKey(name, groupMap);
+    });
+    return [
+      for (final group in source)
+        ProxyGroup(
+          name: group.name,
+          type: group.type,
+          now: group.now,
+          nodes: [
+            for (final node in group.nodes)
+              node.isGroup
+                  ? _copyGroupEntry(node, _groupProbes[node.name]?.delay)
+                  : node,
+          ],
+        ),
+    ];
+  }
+
   Future<void> fetch({bool silent = false}) async {
     final api = _apiProvider();
     if (api == null ||
@@ -140,17 +188,18 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
         results[1],
         _profile?.groupOrder ?? const [],
       );
+      final nextGroups = _applyCachedGroupProbes(parsed.groups);
       final count = parsed.leafNodeCount;
       final metadataChanged = !loaded || count != _leafNodeCount;
       final changed =
           !identical(_snapshotApi, api) ||
           _lastPollRevision != revision ||
-          !_sameGroups(parsed.groups);
+          !_sameGroups(nextGroups);
       _lastPollRevision = revision;
       _snapshotApi = api;
       _leafNodeCount = count;
       outboundTypes = parsed.outboundTypes;
-      groups = parsed.groups;
+      groups = nextGroups;
       activeGroup = currentGroup?.name ?? '';
       if (changed) notifyListeners();
       if (metadataChanged) _onChanged();
@@ -248,8 +297,9 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
         }
         await api.selectProxy(name, nodeName, revision: revision);
         if (epoch != _selectionEpoch) return;
-        groups = List.of(groups)
+        final updated = List.of(groups)
           ..[index] = groups[index].withSelection(nodeName);
+        groups = _applyCachedGroupProbes(updated);
         _onProxySelected?.call();
       } catch (e) {
         if (epoch != _selectionEpoch) return;
@@ -295,25 +345,61 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
     final groupMap = {for (final g in groups) g.name: g};
     final leafTargets = <String, ProxyEntry>{};
     final groupEntries = <String, ProxyEntry>{};
-    final visiting = <String>{};
-    void collect(ProxyEntry entry) {
-      if (!isLatencyTestable(entry)) return;
-      if (!entry.isGroup) {
-        leafTargets.putIfAbsent(entry.name, () => entry);
+    final neededGroups = <String>{};
+
+    void addLeaf(ProxyEntry leaf) {
+      if (!isLatencyTestable(leaf)) return;
+      leafTargets.putIfAbsent(leaf.name, () => leaf);
+    }
+
+    void needGroup(String name, ProxyEntry entry) {
+      if (!neededGroups.add(name)) return;
+      groupEntries.putIfAbsent(name, () => entry);
+      final nested = groupMap[name];
+      if (nested == null) return;
+      if (nested.type == 'LoadBalance') {
+        for (final child in nested.nodes) {
+          if (!isLatencyTestable(child)) continue;
+          if (child.isGroup) {
+            needGroup(child.name, child);
+          } else {
+            addLeaf(child);
+          }
+        }
         return;
       }
-      final nested = groupMap[entry.name];
-      if (nested == null) return;
-      groupEntries.putIfAbsent(entry.name, () => entry);
-      if (!visiting.add(entry.name)) return;
+      ProxyEntry? selected;
       for (final child in nested.nodes) {
-        collect(child);
+        if (child.name == nested.now) {
+          selected = child;
+          break;
+        }
       }
-      visiting.remove(entry.name);
+      if (selected != null && isLatencyTestable(selected)) {
+        if (selected.isGroup) {
+          needGroup(selected.name, selected);
+        } else {
+          addLeaf(selected);
+        }
+        return;
+      }
+      for (final child in nested.nodes) {
+        if (!isLatencyTestable(child)) continue;
+        if (child.isGroup) {
+          needGroup(child.name, child);
+        } else {
+          addLeaf(child);
+        }
+      }
     }
 
     for (final node in group.nodes) {
-      collect(node);
+      if (!isLatencyTestable(node)) continue;
+      if (node.isGroup) {
+        needGroup(node.name, node);
+      } else {
+        addLeaf(node);
+      }
     }
     if (leafTargets.isEmpty) {
       _onToast('当前分组没有可测速的节点');
@@ -337,6 +423,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
     }
     notifyListeners();
     var cursor = 0;
+    final leafDelays = <String, int>{};
 
     Future<void> worker() async {
       while (epoch == _readEpoch) {
@@ -354,6 +441,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
           delay = 0;
         }
         if (epoch != _readEpoch) return;
+        leafDelays[node.name] = delay;
         final result = node.withDelay(delay);
         for (final (nodes, index) in slots[node.name]!) {
           nodes[index] = result;
@@ -362,34 +450,63 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
       }
     }
 
+    final memo = <String, int?>{};
     int? groupDelay(String name, Set<String> stack) {
+      if (memo.containsKey(name)) return memo[name];
       final nested = groupMap[name];
       if (nested == null || !stack.add(name)) return null;
-      final resolved = <(String, int?)>[];
-      for (final child in nested.nodes) {
-        if (!isLatencyTestable(child)) continue;
-        final delay = child.isGroup
-            ? (groupEntries.containsKey(child.name)
-                  ? groupDelay(child.name, stack)
-                  : null)
-            : child.delay;
-        resolved.add((child.name, delay));
-      }
-      stack.remove(name);
-      int? best() {
-        final positive = [
-          for (final (_, delay) in resolved)
-            if (delay != null && delay > 0) delay,
-        ];
-        if (positive.isNotEmpty) return positive.reduce(min);
-        return resolved.any((item) => item.$2 == 0) ? 0 : null;
+      int? childDelay(ProxyEntry child) {
+        if (!isLatencyTestable(child)) return null;
+        if (!child.isGroup) return leafDelays[child.name] ?? child.delay;
+        return groupDelay(child.name, stack);
       }
 
-      if (nested.type == 'URLTest') return best();
-      for (final (childName, delay) in resolved) {
-        if (childName == nested.now && delay != null) return delay;
+      int? result;
+      if (nested.type == 'LoadBalance') {
+        final delays = <int>[];
+        for (final child in nested.nodes) {
+          final delay = childDelay(child);
+          if (delay != null) delays.add(delay);
+        }
+        final positive = [
+          for (final delay in delays)
+            if (delay > 0) delay,
+        ];
+        if (positive.isNotEmpty) {
+          result = (positive.reduce((a, b) => a + b) / positive.length)
+              .round();
+        } else if (delays.isNotEmpty) {
+          result = 0;
+        }
+      } else {
+        for (final child in nested.nodes) {
+          if (child.name == nested.now) {
+            result = childDelay(child);
+            break;
+          }
+        }
+        if (result == null) {
+          final positive = <int>[];
+          var failed = false;
+          for (final child in nested.nodes) {
+            final delay = childDelay(child);
+            if (delay == null) continue;
+            if (delay > 0) {
+              positive.add(delay);
+            } else {
+              failed = true;
+            }
+          }
+          if (positive.isNotEmpty) {
+            result = positive.reduce(min);
+          } else if (failed) {
+            result = 0;
+          }
+        }
       }
-      return best();
+      stack.remove(name);
+      memo[name] = result;
+      return result;
     }
 
     try {
@@ -405,6 +522,10 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
             nodes[index] = result;
           }
           _pendingLatency.remove(name)?.value = result;
+          _groupProbes[name] = (
+            selection: _selectionKey(name, groupMap),
+            delay: delay,
+          );
         }
       }
     } finally {
@@ -445,6 +566,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
 
   void invalidate({bool keepSnapshot = false}) {
     _retireRequests();
+    _groupProbes.clear();
     // A reconnect may display its last groups, but the new session has
     // to confirm its own members before any selection or delay request.
     _snapshotApi = null;

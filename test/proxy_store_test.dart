@@ -392,7 +392,7 @@ void main() {
     expect(api.selected, isEmpty);
   });
 
-  test('nested groups expand into leaf latency probes', () async {
+  test('nested groups probe their selected leaf', () async {
     api.snapshot['H'] = {
       'type': 'Selector',
       'all': ['B'],
@@ -412,7 +412,7 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  test('nested automatic groups show the fastest tested member', () async {
+  test('nested groups probe their selected member', () async {
     api.snapshot['C'] = {'type': 'Vmess'};
     api.snapshot['H'] = {
       'type': 'URLTest',
@@ -423,12 +423,50 @@ void main() {
     await store.fetch();
     final test = store.testLatency();
     expect(store.isLatencyPending('H'), isTrue);
-    expect(api.delayed.keys, unorderedEquals(['B', 'C']));
-    api.delayed['B']!.complete(50);
+    expect(api.delayed.keys, unorderedEquals(['C']));
     api.delayed['C']!.complete(20);
     await test;
     expect(store.currentGroup!.nodes.single.delay, 20);
     expect(errors, isEmpty);
+  });
+
+  test('nested load-balance groups average member latency', () async {
+    api.snapshot['C'] = {'type': 'Vmess'};
+    api.snapshot['H'] = {
+      'type': 'LoadBalance',
+      'all': ['B', 'C'],
+      'now': '',
+    };
+    api.snapshot['G']['all'] = ['H'];
+    await store.fetch();
+    final test = store.testLatency();
+    expect(api.delayed.keys, unorderedEquals(['B', 'C']));
+    api.delayed['B']!.complete(20);
+    api.delayed['C']!.complete(40);
+    await test;
+    expect(store.currentGroup!.nodes.single.delay, 30);
+    expect(errors, isEmpty);
+  });
+
+  test('group probe results survive polls until the selection changes', () async {
+    api.snapshot['H'] = {
+      'type': 'Selector',
+      'all': ['B'],
+      'now': 'B',
+    };
+    api.snapshot['G']['all'] = ['H', 'A'];
+    await store.fetch();
+    final test = store.testLatency();
+    api.delayed['B']!.complete(18);
+    api.delayed['A']!.complete(30);
+    await test;
+    expect(store.currentGroup!.nodes.first.delay, 18);
+    await store.fetch();
+    expect(store.currentGroup!.nodes.first.delay, 18);
+    api.snapshot['H']['now'] = 'A';
+    api.snapshot['H']['all'] = ['B', 'A'];
+    await store.fetch();
+    expect(store.currentGroup!.nodes.first.delay, isNull);
   });
 
   test(
