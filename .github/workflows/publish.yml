@@ -1,21 +1,27 @@
 name: Publish release
-run-name: Publish ${{ inputs.channel }} from run ${{ inputs.build_run }}
+run-name: Publish ${{ inputs.channel }} ${{ inputs.scope }} from run ${{ inputs.build_run }}
 
 on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Must match the candidate and draft (stable publishes a full release)
+        description: Must match the candidate and release (stable publishes a full release)
         required: true
         type: choice
         default: stable
         options: [prerelease, stable]
+      scope:
+        description: non-macos publishes first; macos completes the verified public release
+        required: true
+        type: choice
+        default: non-macos
+        options: [non-macos, macos]
       build_run:
-        description: Successful candidate run at the tagged commit
+        description: Successful candidate run for this scope at the tagged commit
         required: true
         type: string
       draft_id:
-        description: Draft containing signed APKs or their zstd deltas
+        description: Draft for non-macos; the existing public release ID for macos
         required: true
         type: string
       manifest_sha256:
@@ -41,6 +47,7 @@ jobs:
       DRAFT_ID: ${{ inputs.draft_id }}
       MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
       CHANNEL: ${{ inputs.channel }}
+      SCOPE: ${{ inputs.scope }}
       UNSIGNED: artifacts/artifact-${{ inputs.channel }}-${{ inputs.build_run }}-android
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -53,18 +60,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$CHANNEL" == prerelease || "$CHANNEL" == stable ]]
+          [[ "$SCOPE" == non-macos || "$SCOPE" == macos ]]
           [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$DRAFT_ID" =~ ^[1-9][0-9]*$ && "$MANIFEST_SHA256" =~ ^[a-f0-9]{64}$ ]]
           gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/release.json"
           tag=$(jq -er 'select((.id | tostring) == env.DRAFT_ID and .prerelease == (env.CHANNEL == "prerelease")) | .tag_name' "$RUNNER_TEMP/release.json")
           created=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           echo "PUBLISH_STARTED=$created" >> "$GITHUB_ENV"
-          if jq -e '.draft == true' "$RUNNER_TEMP/release.json" >/dev/null; then
-            echo 'RELEASE_STATE=draft' >> "$GITHUB_ENV"
+          if [[ "$SCOPE" == non-macos ]]; then
+            if jq -e '.draft == true' "$RUNNER_TEMP/release.json" >/dev/null; then
+              echo 'RELEASE_STATE=draft' >> "$GITHUB_ENV"
+            else
+              # Only reruns may resume. Check publication against the original run time below.
+              test "$GITHUB_RUN_ATTEMPT" -gt 1
+              jq -e --arg start "$created" '.draft == false and (.published_at | fromdateiso8601) > ($start | fromdateiso8601)' "$RUNNER_TEMP/release.json" >/dev/null
+              echo 'RELEASE_STATE=published' >> "$GITHUB_ENV"
+            fi
           else
-            # Only reruns may resume. Check publication against the original run time below.
-            test "$GITHUB_RUN_ATTEMPT" -gt 1
-            jq -e --arg start "$created" '.draft == false and (.published_at | fromdateiso8601) > ($start | fromdateiso8601)' "$RUNNER_TEMP/release.json" >/dev/null
-            echo 'RELEASE_STATE=published' >> "$GITHUB_ENV"
+            python3 -I scripts/release.py "$CHANNEL" macos-source "$DRAFT_ID" "$RUNNER_TEMP/release.json"
+            echo 'RELEASE_STATE=macos' >> "$GITHUB_ENV"
           fi
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           commit=$(git rev-parse "refs/tags/$tag^{commit}")
@@ -73,12 +86,20 @@ jobs:
           test "v${version%+*}" = "$tag"
           git diff --exit-code "$commit" "$GITHUB_SHA" -- pubspec.yaml scripts/verify_android.py scripts/release.py .github/workflows/build.yml
           git show "$commit:docs/releases/$tag.md" > "$RUNNER_TEMP/notes.md"
+          if [[ "$SCOPE" == non-macos ]]; then
+            printf '\n' >> "$RUNNER_TEMP/notes.md"
+            python3 -I scripts/release.py "$CHANNEL" pending-note >> "$RUNNER_TEMP/notes.md"
+            printf '\n<!-- clashx-publish-run: %s -->\n' "$GITHUB_RUN_ID" >> "$RUNNER_TEMP/notes.md"
+          else
+            marker=$(jq -r '.body // ""' "$RUNNER_TEMP/release.json" | grep -oE '<!-- clashx-publish-run: [1-9][0-9]* -->' | tail -n1)
+            test -n "$marker"
+            printf '\n%s\n' "$marker" >> "$RUNNER_TEMP/notes.md"
+          fi
           # A queued dispatch can also predate publication. Record which run actually published.
-          printf '\n<!-- clashx-publish-run: %s -->\n' "$GITHUB_RUN_ID" >> "$RUNNER_TEMP/notes.md"
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg commit "$commit" '
             .path == ".github/workflows/build.yml" and .head_sha == $commit and
             .head_repository.full_name == env.GH_REPO and .event == "workflow_dispatch" and
-            .display_title == ("Build " + env.CHANNEL + " candidate") and
+            .display_title == ("Build " + env.CHANNEL + " " + env.SCOPE + " candidate") and
             .status == "completed" and .conclusion == "success" and .run_attempt == 1'
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/${GH_REPO,,}" >> "$GITHUB_ENV"
@@ -91,6 +112,7 @@ jobs:
           github-token: ${{ github.token }}
           path: artifacts
       - name: Restore signed APKs without sending a private key to CI
+        if: env.SCOPE == 'non-macos'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,22 +132,47 @@ jobs:
             fi
           done
       - name: Verify local manifest, Android certificates and unchanged APK payloads
+        if: env.SCOPE == 'non-macos'
         shell: bash
         run: |
           python3 -I scripts/verify_android.py "$CHANNEL" "$UNSIGNED" signed
-          python3 -I scripts/release.py "$CHANNEL" manifest "$RUN_ID" artifacts signed dist
+          python3 -I scripts/release.py "$CHANNEL" manifest "$RUN_ID" artifacts signed dist --scope non-macos
           echo "$MANIFEST_SHA256  dist/SHA256SUMS.txt" | sha256sum --check
           if [[ "$RELEASE_STATE" == draft ]]; then
-            python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/release.json" dist
+            python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/release.json" dist --scope non-macos
           fi
           for archive in dist/*.zip; do unzip -tq "$archive"; done
           for archive in dist/*.tar.gz; do tar -tzf "$archive" > /dev/null; done
+      - name: Download the published non-macOS assets
+        if: env.SCOPE == 'macos'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir existing
+          jq -r '.assets[] | select(.state == "uploaded") | [.id, .name] | @tsv' "$RUNNER_TEMP/release.json" |
+            while IFS=$'\t' read -r id name; do
+              case "$name" in
+                ''|*/*|*..*) exit 1 ;;
+              esac
+              gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' > "existing/$name"
+            done
+      - name: Verify and assemble the complete manifest with macOS assets
+        if: env.SCOPE == 'macos'
+        shell: bash
+        run: |
+          python3 -I scripts/release.py "$CHANNEL" manifest-macos "$RUN_ID" artifacts existing dist
+          echo "$MANIFEST_SHA256  dist/SHA256SUMS.txt" | sha256sum --check
+          for archive in dist/*.zip; do unzip -tq "$archive"; done
+          for archive in dist/*.tar.gz; do tar -tzf "$archive" > /dev/null; done
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: env.SCOPE == 'non-macos'
         with:
           image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: arm64
           cache-image: false
       - name: Build and smoke-test both verified Web images
+        if: env.SCOPE == 'non-macos'
         shell: bash
         run: |
           trap 'docker rm -f clashx-image-smoke >/dev/null 2>&1 || true' EXIT
@@ -159,13 +206,13 @@ jobs:
             docker rm -f clashx-image-smoke
           done
       - name: Upload missing assets and publish only after verifying all GitHub digests
-        if: env.RELEASE_STATE == 'draft'
+        if: env.RELEASE_STATE == 'draft' && env.SCOPE == 'non-macos'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/before.json"
-          python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/before.json" dist
+          python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/before.json" dist --scope non-macos
           for file in dist/*; do
             name=$(basename "$file")
             digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
@@ -181,7 +228,7 @@ jobs:
             if [[ -n "$id" ]]; then gh api --method DELETE "repos/$GH_REPO/releases/assets/$id"; fi
           done
           gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/complete.json"
-          python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/complete.json" dist --complete
+          python3 -I scripts/release.py "$CHANNEL" draft "$RUNNER_TEMP/complete.json" dist --complete --scope non-macos
           test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$(git rev-parse HEAD)"
           case "$CHANNEL" in
             prerelease) flags=(--prerelease --latest=false) ;;
@@ -192,16 +239,47 @@ jobs:
             jq 'map(map({draft, tag_name}))' > "$RUNNER_TEMP/existing.json"
           python3 -I scripts/release.py "$CHANNEL" fresh "$RUNNER_TEMP/existing.json"
           gh release edit "$TAG" --draft=false "${flags[@]}" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Upload macOS assets, replace the manifest and update the release notes
+        if: env.SCOPE == 'macos'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GH_REPO/releases/$DRAFT_ID" > "$RUNNER_TEMP/before.json"
+          python3 -I scripts/release.py "$CHANNEL" macos-source "$DRAFT_ID" "$RUNNER_TEMP/before.json"
+          for file in dist/*; do
+            name=$(basename "$file")
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            existing=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest' "$RUNNER_TEMP/before.json")
+            if [[ -z "$existing" ]]; then
+              gh release upload "$TAG" "$file"
+            elif [[ "$existing" == "$digest" ]]; then
+              continue
+            elif [[ "$name" == "SHA256SUMS.txt" ]]; then
+              id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' "$RUNNER_TEMP/before.json")
+              gh api --method DELETE "repos/$GH_REPO/releases/assets/$id"
+              gh release upload "$TAG" "$file"
+            else
+              test "$existing" = "$digest"
+            fi
+          done
+          gh release edit "$TAG" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
+            jq --arg id "$DRAFT_ID" 'map(map(if (.id | tostring) == $id then . else {id, draft, tag_name, published_at} end))' > "$RUNNER_TEMP/releases.json"
+          python3 -I scripts/release.py "$CHANNEL" macos-published "$DRAFT_ID" "$RUNNER_TEMP/releases.json" dist
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$(git rev-parse HEAD)"
       - name: Verify the public release and reject stale image pushes
+        if: env.SCOPE == 'non-macos'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
             jq --arg id "$DRAFT_ID" 'map(map(if (.id | tostring) == $id then . else {id, draft, tag_name, published_at} end))' > "$RUNNER_TEMP/releases.json"
-          python3 -I scripts/release.py "$CHANNEL" published "$DRAFT_ID" "$GITHUB_RUN_ID" "$PUBLISH_STARTED" "$RUNNER_TEMP/releases.json" dist
+          python3 -I scripts/release.py "$CHANNEL" published "$DRAFT_ID" "$GITHUB_RUN_ID" "$PUBLISH_STARTED" "$RUNNER_TEMP/releases.json" dist --scope non-macos
           test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$(git rev-parse HEAD)"
       - name: Push the multi-platform Web image to GHCR (both channels update latest)
+        if: env.SCOPE == 'non-macos'
         shell: bash
         env:
           GHCR_TOKEN: ${{ github.token }}

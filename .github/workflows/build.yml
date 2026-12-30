@@ -1,21 +1,28 @@
 name: Build release candidate
-run-name: Build ${{ inputs.channel }} candidate
+run-name: Build ${{ inputs.channel }} ${{ inputs.scope }} candidate
 
 on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Release channel (both build all supported platforms)
+        description: Release channel
         required: true
         type: choice
         default: stable
         options: [stable, prerelease]
+      scope:
+        description: Build non-macos first, then macos after non-macos is verified
+        required: true
+        type: choice
+        default: non-macos
+        options: [non-macos, macos]
 
 permissions:
   contents: read
 
 env:
   RELEASE_CHANNEL: ${{ inputs.channel }}
+  RELEASE_SCOPE: ${{ inputs.scope }}
   FLUTTER_VERSION: 3.35.7
   GO_VERSION: '1.26.x'
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
@@ -37,7 +44,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
           echo "value=${version%+*}" >> "$GITHUB_OUTPUT"
           test -s "docs/releases/v${version%+*}.md"
-          matrix=$(python3 -I scripts/release.py "$RELEASE_CHANNEL" matrix)
+          matrix=$(python3 -I scripts/release.py "$RELEASE_CHANNEL" matrix "$RELEASE_SCOPE")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   build:
