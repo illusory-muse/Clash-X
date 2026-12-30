@@ -289,20 +289,17 @@ class ProfileUpdateSpinner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cx = context.cx;
-    return Tooltip(
-      message: '更新中...',
-      child: SizedBox(
-        width: 32,
-        height: 32,
-        child: Center(
-          child: SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              backgroundColor: cx.borderStrong,
-              valueColor: AlwaysStoppedAnimation(cx.accent),
-            ),
+    return SizedBox(
+      width: 32,
+      height: 32,
+      child: Center(
+        child: SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            backgroundColor: cx.borderStrong,
+            valueColor: AlwaysStoppedAnimation(cx.accent),
           ),
         ),
       ),
@@ -318,6 +315,7 @@ class ProfileCard extends StatelessWidget {
     required this.profile,
     required this.active,
     required this.updating,
+    this.switching = false,
     required this.onSelect,
     required this.onUpdate,
     required this.onEdit,
@@ -330,6 +328,7 @@ class ProfileCard extends StatelessWidget {
   final Profile profile;
   final bool active;
   final bool updating;
+  final bool switching;
   final VoidCallback? onSelect;
   final VoidCallback? onUpdate;
   final VoidCallback onEdit;
@@ -383,7 +382,7 @@ class ProfileCard extends StatelessWidget {
             ),
           ),
           SizedBox(width: 12 - extra),
-          if (updating)
+          if (updating || switching)
             Padding(
               padding: EdgeInsets.all(mobile || tablet ? _menuTouchPadding : 0),
               child: const ProfileUpdateSpinner(),

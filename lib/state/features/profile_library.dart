@@ -279,8 +279,11 @@ class ProfileLibrary {
     });
   }
 
+  bool selectsOnTap(String id) =>
+      find(id) != null && !(activeProfileId == id && !sharedCore);
+
   Future<void> select(String id) => _enqueue(() async {
-    if (find(id) == null || activeProfileId == id && !sharedCore) return;
+    if (!selectsOnTap(id)) return;
     try {
       await _commit(profiles, id, reapply: sharedCore);
     } catch (e) {

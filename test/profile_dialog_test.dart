@@ -15,6 +15,7 @@ import 'package:clashx/ui/shells/desktop_shell.dart';
 import 'package:clashx/ui/shells/mobile_shell.dart';
 import 'package:clashx/ui/shells/web_shell.dart';
 import 'package:clashx/ui/app_scope.dart';
+import 'package:clashx/ui/views/profiles/profile_cards.dart';
 import 'package:clashx/ui/views/profiles/profile_dialog.dart';
 import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
 import 'package:clashx/ui/widgets/common.dart'
@@ -966,8 +967,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(_profileMenu(other.id), findsNothing);
-      expect(find.byTooltip('更新中...'), findsOneWidget);
-      await tester.tap(find.byTooltip('更新中...'));
+      expect(find.byType(ProfileUpdateSpinner), findsOneWidget);
+      expect(find.byTooltip('更新中...'), findsNothing);
+      await tester.tap(find.byType(ProfileUpdateSpinner));
       await tester.pump(const Duration(milliseconds: 300));
       expect(c.activeProfileId, 'other');
       expect(c.reloads, 1);

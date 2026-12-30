@@ -58,7 +58,6 @@ void main() {
 
       await tester.pumpWidget(card(updating: true));
       expect(find.byTooltip('更多操作'), findsNothing);
-      expect(find.byTooltip('更新中...'), findsOneWidget);
       expect(find.byType(ProfileUpdateSpinner), findsOneWidget);
       final spinner = find.byType(CircularProgressIndicator);
       expect(tester.getSize(spinner), const Size(16, 16));
@@ -79,6 +78,40 @@ void main() {
       expect(find.byTooltip('更多操作'), findsOneWidget);
     });
   }
+
+  testWidgets('switching profile replaces the menu with a spinner', (
+    tester,
+  ) async {
+    final profile = _profile();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildCxTheme(dark: false),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 440,
+              child: ProfileCard(
+                mobile: false,
+                profile: profile,
+                active: false,
+                updating: false,
+                switching: true,
+                onSelect: null,
+                onUpdate: () {},
+                onEdit: () {},
+                onPreview: () {},
+                onDelete: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byTooltip('更多操作'), findsNothing);
+    expect(find.textContaining('切换'), findsNothing);
+    expect(find.byType(ProfileUpdateSpinner), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+  });
 
   testWidgets('desktop update-all icon spins while any profile is updating', (
     tester,

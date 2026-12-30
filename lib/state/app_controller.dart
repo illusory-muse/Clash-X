@@ -904,9 +904,24 @@ class AppController extends ChangeNotifier {
     return _web.commit(change, () => _runtimeYaml(active, active: true));
   }
 
+  String? _switchingProfileId;
+  String? get switchingProfileId => _switchingProfileId;
+
   Future<void> selectProfile(String id) async {
-    await _profiles.select(id);
-    if (activeProfileId == id) _providerRefresh.tryTrigger();
+    if (_switchingProfileId != null) return;
+    if (!_profiles.selectsOnTap(id)) {
+      if (activeProfileId == id) _providerRefresh.tryTrigger();
+      return;
+    }
+    _switchingProfileId = id;
+    _publish();
+    try {
+      await _profiles.select(id);
+      if (activeProfileId == id) _providerRefresh.tryTrigger();
+    } finally {
+      _switchingProfileId = null;
+      _publish();
+    }
   }
 
   String _runtimeYaml(Profile? profile, {bool active = false}) {
