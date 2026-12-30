@@ -39,6 +39,7 @@ type controller struct {
 	runtime           runtimeState
 	control           application.Control
 	probes            delayProbes
+	probeJobs         probeJobManager
 	providerRefresh   providerRefreshManager
 	mobile            bool
 }
@@ -240,6 +241,7 @@ func stopController() {
 	if currentController == nil {
 		return
 	}
+	currentController.probeJobs.cancelAll()
 	if err := currentController.probes.interrupt(); err != nil {
 		// Teardown only closes listeners. It does not swap DNS, proxy, or
 		// dialer configuration like ParseRawConfig and ApplyConfig do.
@@ -262,5 +264,6 @@ func stopController() {
 	// Serve can start after Close; wait for it to release its listener too.
 	<-currentController.done
 	currentController.runtime.stopDNS()
+	currentController.probeJobs.clear()
 	currentController = nil
 }

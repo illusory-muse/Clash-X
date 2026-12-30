@@ -215,6 +215,7 @@ func (m *providerRefreshManager) cancelForStop() <-chan struct{} {
 }
 
 func (c *controller) interruptDownloads() error {
+	c.probeJobs.cancelAll()
 	probeErr := c.probes.interrupt()
 	refreshErr := c.providerRefresh.interrupt()
 	if probeErr != nil {
