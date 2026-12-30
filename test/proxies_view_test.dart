@@ -112,17 +112,19 @@ void main() {
     expect(tester.widget<ActionFab>(find.byType(ActionFab)).onTap, isNull);
   });
 
-  testWidgets('automatic groups explain selection before a tap', (
+  testWidgets('non-selectable groups stay clean and toast on tap', (
     tester,
   ) async {
     await _mount(tester, mobile: true, groupType: 'URLTest');
-    expect(find.text('自动测速分组由内核管理，无法手动切换'), findsOneWidget);
+    expect(find.textContaining('由内核管理'), findsNothing);
     final target = find.byKey(const ValueKey('香港线路 1'));
-    expect(tester.widget<ProxyNodeCard>(target).onTap, isNull);
-    final semantics = find
-        .descendant(of: target, matching: find.byType(Semantics))
-        .first;
-    expect(tester.widget<Semantics>(semantics).properties.enabled, isFalse);
+    expect(tester.widget<ProxyNodeCard>(target).onTap, isNotNull);
+    await tester.tap(target);
+    await tester.pump();
+    final controller = AppScope.read(
+      tester.element(find.byType(ProxiesView)),
+    );
+    expect(controller.toastNotifier.value?.message, '自动测速分组由内核切换');
   });
 
   testWidgets('filtering and sorting do not notify the application shell', (

@@ -39,10 +39,9 @@ const Set<String> _untestableProxyTypes = {
 
 const Set<String> _untestableProxyNames = {'REJECT', 'REJECT-DROP', 'PASS'};
 
-/// DIRECT is testable through Mihomo's `/proxies/DIRECT/delay` endpoint;
-/// reject/pass/synthetic entries are not.
+/// DIRECT and nested groups are testable through Mihomo's
+/// `/proxies/{name}/delay` endpoint; reject/pass/synthetic entries are not.
 bool isLatencyTestable(ProxyEntry entry) =>
-    !entry.isGroup &&
     !_untestableProxyTypes.contains(entry.type) &&
     !_untestableProxyNames.contains(entry.name.toUpperCase());
 

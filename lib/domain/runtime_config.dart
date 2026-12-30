@@ -6,13 +6,41 @@ import 'runtime_yaml.dart';
 
 const defaultMixedPort = 7890;
 const _runtimeFakeIPRange = '198.18.0.1/16';
-const _leadingRuntimeKeys = {
+const _runtimeKeyOrder = [
+  // Basic runtime.
+  'mixed-port',
   'allow-lan',
   'mode',
-  'mixed-port',
+  'log-level',
   'ipv6',
+  'external-controller',
+  'secret',
+  'profile',
+  'unified-delay',
+  'find-process-mode',
+  'tcp-concurrent',
+  'global-ua',
+  'interface-name',
+  'routing-mark',
+  // Network enhancement.
+  'sniffer',
   'tun',
-};
+  'dns',
+  'ntp',
+  'hosts',
+  'geox-url',
+  'geo-auto-update',
+  'geo-update-interval',
+  'experimental',
+  // Proxy resources.
+  'proxy-providers',
+  'proxies',
+  'proxy-groups',
+  // Routing rules.
+  'rule-providers',
+  'sub-rules',
+  'rules',
+];
 
 void _prepareTunDns(Map<String, dynamic> config, {required bool android}) {
   final source = config['dns'];
@@ -136,15 +164,13 @@ void _normalizeGroupFallbacks(Object? groups) {
   }
 }
 
-Map<String, dynamic> _leadRuntimeFields(Map<String, dynamic> config) {
+Map<String, dynamic> _orderRuntimeFields(Map<String, dynamic> config) {
   final ordered = <String, dynamic>{};
-  for (final key in _leadingRuntimeKeys) {
+  for (final key in _runtimeKeyOrder) {
     if (config.containsKey(key)) ordered[key] = config[key];
   }
   for (final entry in config.entries) {
-    if (!_leadingRuntimeKeys.contains(entry.key)) {
-      ordered[entry.key] = entry.value;
-    }
+    if (!ordered.containsKey(entry.key)) ordered[entry.key] = entry.value;
   }
   return ordered;
 }
@@ -187,7 +213,7 @@ String buildRuntimeConfig({
     }..remove('file-descriptor');
   }
 
-  return encodeRuntimeYaml(_leadRuntimeFields(config));
+  return encodeRuntimeYaml(_orderRuntimeFields(config));
 }
 
 const maxProfileBytes = 4 << 20;

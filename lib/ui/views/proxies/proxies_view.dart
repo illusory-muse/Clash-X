@@ -111,6 +111,11 @@ class ProxiesView extends StatelessWidget {
     final unavailable = group == null || group.nodes.isEmpty
         ? null
         : c.proxyList.selectionUnavailable(group);
+    final banner = unavailable != null && group!.canSelect
+        ? unavailable
+        : null;
+    final selectable =
+        group != null && (unavailable == null || !group.canSelect);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -128,21 +133,21 @@ class ProxiesView extends StatelessWidget {
                     ),
               child: _toolbar(context, c, groups),
             ),
-            if (unavailable != null)
+            if (banner != null)
               Padding(
                 padding: EdgeInsets.fromLTRB(margin, 0, margin, 8),
                 child: Text(
-                  unavailable,
+                  banner,
                   style: context.text(size: 12, color: context.cx.text2),
                 ),
               ),
             Expanded(
               child: group == null
-                  ? _nodeList(c, group, margin, unavailable == null)
+                  ? _nodeList(c, group, margin, false)
                   : CxPageSwitcher(
                       pageKey: group.name,
                       order: order,
-                      child: _nodeList(c, group, margin, unavailable == null),
+                      child: _nodeList(c, group, margin, selectable),
                     ),
             ),
           ],

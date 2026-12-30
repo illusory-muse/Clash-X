@@ -90,7 +90,12 @@ func (s *runtimeState) replace(next *config.Config, publish func() error) error 
 	if err := preflightListeners(&previous, next); err != nil {
 		return fmt.Errorf("%w: %v", errListener, err)
 	}
-	return s.change(s.handoff).Commit(&previous, next, publish)
+	refresh := migrateProviderCaches(&previous, next)
+	if err := s.change(s.handoff).Commit(&previous, next, publish); err != nil {
+		return err
+	}
+	refreshMigratedProviders(refresh)
+	return nil
 }
 
 func (s *runtimeState) change(apply func(from, to *config.Config) error) application.RuntimeChange[*config.Config] {

@@ -427,10 +427,17 @@ rules: ['MATCH,DIRECT']
     expect((disabledTun['dns'] as Map)['fake-ip-range'], '198.18.0.1/16');
   });
 
-  test('runtime YAML shows client-managed fields first', () {
+  test('runtime YAML groups top-level keys by logical section', () {
     final profile = _profile('''
-dns: {enable: true, nameserver: [1.1.1.1]}
+custom: keep
 rules: ['MATCH,DIRECT']
+rule-providers: {r: {type: http, url: https://example.org/rules, behavior: domain}}
+proxy-groups: [{name: G, type: select, use: [p]}]
+proxies: [{name: n, type: socks5, server: 127.0.0.1, port: 1080}]
+proxy-providers: {p: {type: http, url: https://example.org/list}}
+dns: {enable: true, nameserver: [1.1.1.1]}
+sniffer: {enable: false}
+log-level: warning
 ''');
     final yaml = buildRuntimeConfig(
       profile: profile,
@@ -442,13 +449,20 @@ rules: ['MATCH,DIRECT']
         .map((match) => match.group(1))
         .toList();
     expect(keys, [
+      'mixed-port',
       'allow-lan',
       'mode',
-      'mixed-port',
+      'log-level',
       'ipv6',
+      'sniffer',
       'tun',
       'dns',
+      'proxy-providers',
+      'proxies',
+      'proxy-groups',
+      'rule-providers',
       'rules',
+      'custom',
     ]);
   });
 

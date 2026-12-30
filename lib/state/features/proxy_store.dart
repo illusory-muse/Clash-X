@@ -73,7 +73,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
 
   @override
   String? selectionUnavailable(ProxyGroup group) {
-    if (!group.canSelect) return '${group.displayType}分组由内核管理，无法手动切换';
+    if (!group.canSelect) return '${group.displayType}分组由内核切换';
     if (_apiProvider() == null) return '内核暂不可用，当前节点仅供查看';
     if (!ready) return '正在同步节点列表，暂时无法切换';
     return null;
@@ -212,7 +212,6 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   Future<void> selectNode(String nodeName, {String? revision}) async {
     final api = _apiProvider();
     final group = currentGroup;
-    if (api == null) return;
     if (group == null || !group.nodes.any((node) => node.name == nodeName)) {
       _onToast('节点列表已变化，请刷新后重试');
       return;
@@ -222,6 +221,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
       _onToast(reason);
       return;
     }
+    if (api == null) return;
     // A second click can choose the original node while the first request
     // is still pending. Show the latest intent, keep now server-confirmed.
     final name = group.name;

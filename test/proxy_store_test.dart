@@ -384,6 +384,33 @@ void main() {
     },
   );
 
+  test('non-selectable groups explain on tap', () async {
+    api.snapshot['G']['type'] = 'URLTest';
+    await store.fetch();
+    await store.selectNode('B');
+    expect(errors, ['自动测速分组由内核切换']);
+    expect(api.selected, isEmpty);
+  });
+
+  test('nested groups are latency-testable', () async {
+    api.snapshot['H'] = {
+      'type': 'Selector',
+      'all': ['B'],
+      'now': 'B',
+    };
+    api.snapshot['G']['all'] = ['H', 'A'];
+    await store.fetch();
+    final test = store.testLatency();
+    expect(store.isLatencyPending('H'), isTrue);
+    expect(store.isLatencyPending('A'), isTrue);
+    expect(store.isLatencyPending('B'), isFalse);
+    api.delayed['H']!.complete(18);
+    api.delayed['A']!.complete(30);
+    await test;
+    expect(store.currentGroup!.nodes.map((n) => n.delay), [18, 30]);
+    expect(errors, isEmpty);
+  });
+
   test(
     'ending a session cancels pending delays without touching the next one',
     () async {
