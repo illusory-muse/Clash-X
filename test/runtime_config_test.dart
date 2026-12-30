@@ -360,7 +360,7 @@ rules: ['MATCH,DIRECT']
       expect(tun['auto-detect-interface'], isFalse);
       expect(tun['dns-hijack'], ['198.18.0.2:53']);
       expect(tun['mtu'], 1400);
-      expect(tun['inet6-address'], ['fdfe:dcba:9876::1/126']);
+      expect(tun.containsKey('inet6-address'), isFalse);
       expect(tun.containsKey('file-descriptor'), isFalse);
       final dns = config['dns'] as Map<String, dynamic>;
       expect(dns['enable'], isFalse);
@@ -395,6 +395,27 @@ rules: ['MATCH,DIRECT']
       expect(source.rawYaml, contains('file-descriptor: 42'));
     },
   );
+
+  test('TUN IPv6 address is kept only for ipv6-enabled profiles', () {
+    for (final ipv6 in [true, false]) {
+      final source = _profile(
+        'ipv6: $ipv6\ntun: {enable: true, inet6-address: [2001:db8::1/126]}\nrules: []',
+      );
+      final config = tryParseYamlMap(
+        buildRuntimeConfig(
+          profile: source,
+          routing: AppSettings(tunEnabled: true).routing,
+          isAndroid: false,
+        ),
+      )!;
+      final tun = config['tun'] as Map<String, dynamic>;
+      if (ipv6) {
+        expect(tun['inet6-address'], ['fdfe:dcba:9876::1/126']);
+      } else {
+        expect(tun.containsKey('inet6-address'), isFalse);
+      }
+    }
+  });
 
   test('runtime stabilizes fake-ip-range across profiles and modes', () {
     const raw = '''

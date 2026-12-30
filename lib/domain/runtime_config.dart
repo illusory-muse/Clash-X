@@ -203,15 +203,20 @@ String buildRuntimeConfig({
     config['tun'] = {'enable': false};
   } else {
     final existingTun = config['tun'];
-    config['tun'] = <String, dynamic>{
+    final tun = <String, dynamic>{
       if (routing.tunEnabled) ...{
         'stack': 'mixed',
         'dns-hijack': ['any:53'],
-        'inet6-address': ['fdfe:dcba:9876::1/126'],
       },
       if (existingTun is Map<String, dynamic>) ...existingTun,
       'enable': routing.tunEnabled,
     }..remove('file-descriptor');
+    if (routing.tunEnabled && config['ipv6'] == true) {
+      tun['inet6-address'] = ['fdfe:dcba:9876::1/126'];
+    } else {
+      tun.remove('inet6-address');
+    }
+    config['tun'] = tun;
   }
 
   return encodeRuntimeYaml(_orderRuntimeFields(config));

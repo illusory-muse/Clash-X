@@ -80,14 +80,14 @@ func TestRuntimeStabilizesTunIPv6Address(t *testing.T) {
 		return cfg
 	}
 	enabled, disabled := parse(true), parse(false)
-	if !enabled.General.Tun.Equal(disabled.General.Tun) {
-		t.Fatal("TUN config differs by profile ipv6 setting")
-	}
 	if !enabled.General.IPv6 || disabled.General.IPv6 {
 		t.Fatal("profile ipv6 setting was not preserved")
 	}
-	if len(disabled.General.Tun.Inet6Address) == 0 {
-		t.Fatal("TUN IPv6 address missing when host supports IPv6")
+	if len(enabled.General.Tun.Inet6Address) == 0 {
+		t.Fatal("TUN IPv6 address missing for an ipv6-enabled profile")
+	}
+	if len(disabled.General.Tun.Inet6Address) != 0 {
+		t.Fatal("ipv6-disabled profile received a TUN IPv6 address")
 	}
 	custom := "ipv6: true\n" + strings.Replace(base,
 		"tun: {enable: true, stack: mixed, dns-hijack: ['any:53']}",

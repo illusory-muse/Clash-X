@@ -56,12 +56,12 @@ func parseWithListeners(raw *config.RawConfig) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.General.Tun.Enable && cfg.General.Tun.FileDescriptor == 0 && hostSupportsIPv6() {
-		// Keep the desktop/Web TUN IPv6 interface address stable across
-		// profiles, even when a profile sets ipv6: true or specifies its own
-		// inet6-address. Android VpnService owns its descriptor and routes;
-		// adding an interface IPv6 address makes sing-tun attempt netlink
-		// rules in the app process and fail to start the VPN.
+	if cfg.General.Tun.Enable && cfg.General.IPv6 && cfg.General.Tun.FileDescriptor == 0 && hostSupportsIPv6() {
+		// Only enable TUN IPv6 when the profile enables IPv6 and the host has
+		// a usable IPv6 address. Keep the interface address stable across
+		// IPv6-enabled profiles; switching between ipv6 true/false may rebuild
+		// TUN, which is acceptable. Android VpnService owns its descriptor and
+		// currently installs only IPv4 routes, so fd-based TUN stays IPv4-only.
 		cfg.General.Tun.Inet6Address = config.DefaultRawConfig().Tun.Inet6Address
 	}
 	prepareSelectors(cfg.Proxies)
