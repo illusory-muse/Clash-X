@@ -33,6 +33,32 @@ dns: {enable: true, enhanced-mode: fake-ip}
 	}
 }
 
+func TestRuntimeStabilizesFakeIPRange(t *testing.T) {
+	const dns = "dns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 28.0.0.1/8, nameserver: [223.5.5.5]}\nrules: ['MATCH,DIRECT']\n"
+	for _, tc := range []struct{ name, yaml string }{
+		{"tun enabled", "mode: rule\nmixed-port: 7890\ntun: {enable: true}\n" + dns},
+		{"tun disabled", "mode: rule\nmixed-port: 7890\ntun: {enable: false}\n" + dns},
+		{"dns disabled", "mode: rule\nmixed-port: 7890\ntun: {enable: false}\ndns: {enable: false, fake-ip-range: 28.0.0.1/8}\nrules: ['MATCH,DIRECT']\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := decodeRuntime([]byte(tc.yaml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := parseDecodedRuntime(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.DNS.FakeIPRange.String(); got != "198.18.0.1/16" {
+				t.Fatalf("fake-ip-range = %q, want 198.18.0.1/16", got)
+			}
+			if got := cfg.General.Tun.Inet4Address[0].String(); got != "198.18.0.1/30" {
+				t.Fatalf("TUN address = %q, want 198.18.0.1/30", got)
+			}
+		})
+	}
+}
+
 func TestStartupFileIdentityAndBounds(t *testing.T) {
 	home := t.TempDir()
 	name := filepath.Join(home, "profile.yaml")

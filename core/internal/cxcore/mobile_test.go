@@ -93,6 +93,20 @@ func TestMobileSnapshotSizeLimitExcludesHeader(t *testing.T) {
 	}
 }
 
+func TestMobileStabilizesTunFakeIPRange(t *testing.T) {
+	home := t.TempDir()
+	constant.SetHomeDir(home)
+	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
+	data := []byte(subscriptionSnapshot + "mode: rule\nmixed-port: 7890\ndns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 28.0.0.1/8, nameserver: [223.5.5.5]}\nrules: ['MATCH,DIRECT']\n")
+	cfg, err := ParseMobileConfig(data, "127.0.0.1:9090", "test", 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DNS.FakeIPRange.String() != "198.18.0.1/16" || cfg.General.Tun.Inet4Address[0].String() != "198.18.0.1/30" {
+		t.Fatalf("unexpected mobile fake-ip/TUN: %s %v", cfg.DNS.FakeIPRange, cfg.General.Tun.Inet4Address)
+	}
+}
+
 func TestMobileConfigUsesOnlyCurrentDescriptor(t *testing.T) {
 	home := t.TempDir()
 	constant.SetHomeDir(home)

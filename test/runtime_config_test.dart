@@ -143,7 +143,10 @@ rules: ['MATCH,TRUE']
       final source = tryParseYamlMap(raw)!;
       final config = tryParseYamlMap(yaml)!;
       expect(config['proxies'], source['proxies']);
-      expect(config['dns'], source['dns']);
+      expect(config['dns'], {
+        ...(source['dns'] as Map<String, dynamic>),
+        'fake-ip-range': '198.18.0.1/16',
+      });
     },
   );
 
@@ -364,7 +367,13 @@ rules: ['MATCH,DIRECT']
       expect(dns['enhanced-mode'], 'redir-host');
       expect(dns['nameserver'], ['1.1.1.1']);
       expect(dns['fake-ip-filter'], ['+.lan']);
-      expect(dns, tryParseYamlMap(source.rawYaml)!['dns']);
+      expect(
+        dns,
+        {
+          ...(tryParseYamlMap(source.rawYaml)!['dns'] as Map<String, dynamic>),
+          'fake-ip-range': '198.18.0.1/16',
+        },
+      );
       final partial = tryParseYamlMap(
         buildRuntimeConfig(
           profile: _profile('tun: {mtu: 1380}\nrules: []'),
@@ -380,11 +389,68 @@ rules: ['MATCH,DIRECT']
       expect(merged, isNot(contains('auto-detect-interface')));
       expect(merged['dns-hijack'], ['any:53']);
       expect((partial['dns'] as Map)['enhanced-mode'], 'fake-ip');
-      expect(partial['dns'], isNot(contains('fake-ip-range')));
+      expect((partial['dns'] as Map)['fake-ip-range'], '198.18.0.1/16');
       expect(partial['dns'], isNot(contains('ipv6')));
       expect(source.rawYaml, contains('file-descriptor: 42'));
     },
   );
+
+  test('runtime stabilizes fake-ip-range across profiles and modes', () {
+    const raw = '''
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 28.0.0.1/8
+  nameserver: [223.5.5.5]
+rules: ['MATCH,DIRECT']
+''';
+    final profile = _profile(raw);
+    Map<String, dynamic> render(Profile profile, {required bool tun}) =>
+        tryParseYamlMap(
+          buildRuntimeConfig(
+            profile: profile,
+            routing: AppSettings(tunEnabled: tun).routing,
+            isAndroid: false,
+          ),
+        )!;
+
+    for (final tun in [true, false]) {
+      expect(
+        (render(profile, tun: tun)['dns'] as Map)['fake-ip-range'],
+        '198.18.0.1/16',
+      );
+    }
+
+    final disabled = _profile(raw.replaceFirst('enable: true', 'enable: false'));
+    final disabledTun = render(disabled, tun: true);
+    expect((disabledTun['dns'] as Map)['enable'], isFalse);
+    expect((disabledTun['dns'] as Map)['fake-ip-range'], '198.18.0.1/16');
+  });
+
+  test('runtime YAML shows client-managed fields first', () {
+    final profile = _profile('''
+dns: {enable: true, nameserver: [1.1.1.1]}
+rules: ['MATCH,DIRECT']
+''');
+    final yaml = buildRuntimeConfig(
+      profile: profile,
+      routing: AppSettings(tunEnabled: true).routing,
+      isAndroid: false,
+    );
+    final keys = RegExp(r'^([A-Za-z0-9_-]+):', multiLine: true)
+        .allMatches(yaml)
+        .map((match) => match.group(1))
+        .toList();
+    expect(keys, [
+      'allow-lan',
+      'mode',
+      'mixed-port',
+      'ipv6',
+      'tun',
+      'dns',
+      'rules',
+    ]);
+  });
 
   test('validate and apply agree on unsupported YAML and binary integers', () {
     for (final source in [
@@ -549,6 +615,7 @@ rules: ['MATCH,DIRECT']
             expect(config['routing-mark'], 45);
             expect(config['dns'], isNot(contains('listen')));
             expect(config['dns']['nameserver'], ['192.0.2.1']);
+            expect(config['dns']['fake-ip-range'], '198.18.0.1/16');
             expect(config['proxy-providers']['remote'], isNot(contains('path')));
             expect(config['rule-providers']['custom']['path'], './custom.yaml');
             expect(config['rules'], ['MATCH,DIRECT']);

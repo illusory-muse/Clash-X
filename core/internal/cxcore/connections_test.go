@@ -332,3 +332,57 @@ func TestWebModePatchClosesConnectionsAfterPublish(t *testing.T) {
 	waitConnectionCount(t, ctrl, secret, 0)
 	expectConnectionClosed(t, conn)
 }
+
+func TestWebCommitClosesConnectionsOnlyWhenActiveSourceChanges(t *testing.T) {
+	p := startTCPEcho(t)
+	mixed, ctrl, secret := startTestCore(t, "mode: rule\nrules: [\"MATCH,DIRECT\"]")
+	conn := dialMixedTarget(t, mixed, p)
+	waitConnectionCount(t, ctrl, secret, 1)
+
+	urlA, urlB := "https://example.org/a", "https://example.org/b"
+	runtime := fmt.Sprintf("mode: rule\nmixed-port: %d\nallow-lan: false\nrules: [\"MATCH,DIRECT\"]\n", mixed)
+	s := WebProfiles{home: t.TempDir(), validURL: func(string) bool { return true }}
+	s.state = profiles.State{
+		Catalog: profiles.Catalog{
+			Revision: "r1",
+			ActiveID: "a",
+			Profiles: []profiles.Profile{
+				{ID: "a", Name: "a", URL: &urlA, RawYAML: "rules: [\"MATCH,DIRECT\"]\n", UpdatedAt: time.Now()},
+				{ID: "b", Name: "b", URL: &urlB, RawYAML: "rules: [\"MATCH,DIRECT\"]\n", UpdatedAt: time.Now()},
+			},
+		},
+		Runtime: runtime,
+	}
+	s.liveYAML = runtime
+
+	// Reapplying the current profile does not disconnect it.
+	next := s.state
+	next.Revision = "r2"
+	if err := s.commit(next, true); err != nil {
+		t.Fatal(err)
+	}
+	expectConnectionOpen(t, conn)
+
+	// Updating the active source disconnects.
+	next = s.state
+	next.Revision = "r3"
+	next.Profiles = append([]profiles.Profile(nil), s.state.Profiles...)
+	next.Profiles[0].RawYAML = "rules: [\"MATCH,DIRECT\"]\n# updated\n"
+	if err := s.commit(next, true); err != nil {
+		t.Fatal(err)
+	}
+	waitConnectionCount(t, ctrl, secret, 0)
+	expectConnectionClosed(t, conn)
+
+	// Switching to another profile disconnects.
+	conn = dialMixedTarget(t, mixed, p)
+	waitConnectionCount(t, ctrl, secret, 1)
+	next = s.state
+	next.Revision = "r4"
+	next.ActiveID = "b"
+	if err := s.commit(next, true); err != nil {
+		t.Fatal(err)
+	}
+	waitConnectionCount(t, ctrl, secret, 0)
+	expectConnectionClosed(t, conn)
+}

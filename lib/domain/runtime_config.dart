@@ -5,6 +5,14 @@ import '../utils/profile_yaml.dart';
 import 'runtime_yaml.dart';
 
 const defaultMixedPort = 7890;
+const _runtimeFakeIPRange = '198.18.0.1/16';
+const _leadingRuntimeKeys = {
+  'allow-lan',
+  'mode',
+  'mixed-port',
+  'ipv6',
+  'tun',
+};
 
 void _prepareTunDns(Map<String, dynamic> config, {required bool android}) {
   final source = config['dns'];
@@ -24,7 +32,8 @@ void _prepareTunDns(Map<String, dynamic> config, {required bool android}) {
       'https://dns.alidns.com/dns-query',
     ],
     if (source is Map<String, dynamic>) ...source,
-    if (android) ...{...fakeIp, 'fake-ip-range': '198.18.0.1/16'},
+    if (android) ...fakeIp,
+    'fake-ip-range': _runtimeFakeIPRange,
   };
 }
 
@@ -70,7 +79,12 @@ void _sanitizeRuntime(Map<String, dynamic> config) {
     config.remove(key);
   }
   final dns = config['dns'];
-  if (dns is Map) dns.remove('listen');
+  if (dns is Map) {
+    dns.remove('listen');
+    // Mihomo derives the TUN IPv4 address from dns.fake-ip-range. Pin it to
+    // one range so profile switches and live TUN toggles keep a stable address.
+    dns['fake-ip-range'] = _runtimeFakeIPRange;
+  }
   for (final section in const ['proxy-providers', 'rule-providers']) {
     final providers = config[section];
     if (providers is! Map) continue;
@@ -122,6 +136,19 @@ void _normalizeGroupFallbacks(Object? groups) {
   }
 }
 
+Map<String, dynamic> _leadRuntimeFields(Map<String, dynamic> config) {
+  final ordered = <String, dynamic>{};
+  for (final key in _leadingRuntimeKeys) {
+    if (config.containsKey(key)) ordered[key] = config[key];
+  }
+  for (final entry in config.entries) {
+    if (!_leadingRuntimeKeys.contains(entry.key)) {
+      ordered[entry.key] = entry.value;
+    }
+  }
+  return ordered;
+}
+
 /// Generates the YAML submitted to the core without mutating the source profile.
 String buildRuntimeConfig({
   required Profile? profile,
@@ -160,7 +187,7 @@ String buildRuntimeConfig({
     }..remove('file-descriptor');
   }
 
-  return encodeRuntimeYaml(config);
+  return encodeRuntimeYaml(_leadRuntimeFields(config));
 }
 
 const maxProfileBytes = 4 << 20;

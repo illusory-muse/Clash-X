@@ -20,9 +20,17 @@ import (
 	"github.com/metacubex/mihomo/tunnel"
 )
 
+// Mihomo derives the TUN IPv4 address from dns.fake-ip-range. Pin the range
+// to the engine default so profile switches and live TUN toggles keep a
+// stable address.
+func stabilizeFakeIPRange(raw *config.RawConfig) {
+	raw.DNS.FakeIPRange = config.DefaultRawConfig().DNS.FakeIPRange
+}
+
 // Mihomo's top-level PatchTunnel ignores bind errors. After Mihomo validates
 // the proxy references, use its equivalent checked inbound for each forward.
 func parseWithListeners(raw *config.RawConfig) (*config.Config, error) {
+	stabilizeFakeIPRange(raw)
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return nil, err

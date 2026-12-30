@@ -57,10 +57,35 @@ func (s *WebProfiles) stage(next profiles.State, apply bool, activate func(func(
 	return nil
 }
 
+func activeRuntimeChanged(old, next profiles.State) bool {
+	if old.ActiveID != next.ActiveID {
+		return true
+	}
+	if old.ActiveID == "" {
+		return false
+	}
+	find := func(state profiles.State) *profiles.Profile {
+		for i := range state.Profiles {
+			if state.Profiles[i].ID == state.ActiveID {
+				return &state.Profiles[i]
+			}
+		}
+		return nil
+	}
+	oldActive, nextActive := find(old), find(next)
+	if oldActive == nil || nextActive == nil {
+		return true
+	}
+	oldLocal := oldActive.URL == nil || *oldActive.URL == ""
+	nextLocal := nextActive.URL == nil || *nextActive.URL == ""
+	return oldActive.RawYAML != nextActive.RawYAML || oldLocal != nextLocal
+}
+
 func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 	if !apply {
 		return s.stage(next, false, nil)
 	}
+	changed := s.override != nil || activeRuntimeChanged(s.state, next)
 	return s.stage(next, true, func(publish func() error) error {
 		raw, err := decodeRuntime([]byte(next.Runtime))
 		if err != nil {
@@ -83,7 +108,9 @@ func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 		if err := currentController.runtime.replace(cfg, publish); err != nil {
 			return err
 		}
-		closeAllConnections()
+		if changed {
+			closeAllConnections()
+		}
 		return nil
 	})
 }
