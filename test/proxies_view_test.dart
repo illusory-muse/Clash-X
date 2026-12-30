@@ -7,6 +7,7 @@ import 'package:clashx/ui/views/proxies/proxies_view.dart';
 import 'package:clashx/ui/views/proxies/proxy_node_card.dart';
 import 'package:clashx/ui/widgets/action_fab.dart';
 import 'package:clashx/ui/widgets/common.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -154,6 +155,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('扩展分组 11').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop group strip scrolls with the mouse wheel', (tester) async {
+    await _mount(tester, mobile: false, extraGroups: 12);
+    final tabs = find.byType(PillTabs<String>);
+    final scrollable = find.descendant(
+      of: tabs,
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(pointer.hover(tester.getCenter(tabs)));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 120)));
+    await tester.pump();
+    expect(position.pixels, greaterThan(0));
+    final scrolled = position.pixels;
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, -60)));
+    await tester.pump();
+    expect(position.pixels, lessThan(scrolled));
   });
 
   testWidgets('filtering and sorting do not notify the application shell', (

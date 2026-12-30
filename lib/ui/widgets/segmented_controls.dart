@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../theme/cx_theme.dart';
@@ -197,16 +198,59 @@ class _TabStrip extends StatelessWidget {
           child: scrollable
               ? ClipRRect(
                   borderRadius: BorderRadius.circular(6),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: row,
-                  ),
+                  child: _HorizontalWheelScroll(child: row),
                 )
               : row,
         ),
       ],
     );
   }
+}
+
+class _HorizontalWheelScroll extends StatefulWidget {
+  const _HorizontalWheelScroll({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_HorizontalWheelScroll> createState() => _HorizontalWheelScrollState();
+}
+
+class _HorizontalWheelScrollState extends State<_HorizontalWheelScroll> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_controller.hasClients) return;
+    final position = _controller.position;
+    if (!position.hasContentDimensions) return;
+    final delta = _scrollDelta(event);
+    if (delta == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (resolved) {
+      final next = _scrollDelta(resolved as PointerScrollEvent);
+      if (next != 0) _controller.position.pointerScroll(next);
+    });
+  }
+
+  double _scrollDelta(PointerScrollEvent event) {
+    final delta = event.scrollDelta;
+    return delta.dx.abs() > delta.dy.abs() ? delta.dx : delta.dy;
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerSignal: _onPointerSignal,
+    child: SingleChildScrollView(
+      controller: _controller,
+      scrollDirection: Axis.horizontal,
+      child: widget.child,
+    ),
+  );
 }
 
 class _TabButton extends StatelessWidget {
