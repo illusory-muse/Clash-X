@@ -292,24 +292,45 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
       _onToast('当前没有可测试的分组');
       return;
     }
-    final byName = {
-      for (final node in group.nodes.where(isLatencyTestable)) node.name: node,
-    };
-    if (byName.isEmpty) {
+    final groupMap = {for (final g in groups) g.name: g};
+    final leafTargets = <String, ProxyEntry>{};
+    final groupEntries = <String, ProxyEntry>{};
+    final visiting = <String>{};
+    void collect(ProxyEntry entry) {
+      if (!isLatencyTestable(entry)) return;
+      if (!entry.isGroup) {
+        leafTargets.putIfAbsent(entry.name, () => entry);
+        return;
+      }
+      final nested = groupMap[entry.name];
+      if (nested == null) return;
+      groupEntries.putIfAbsent(entry.name, () => entry);
+      if (!visiting.add(entry.name)) return;
+      for (final child in nested.nodes) {
+        collect(child);
+      }
+      visiting.remove(entry.name);
+    }
+
+    for (final node in group.nodes) {
+      collect(node);
+    }
+    if (leafTargets.isEmpty) {
       _onToast('当前分组没有可测速的节点');
       return;
     }
-    final targets = byName.values.toList();
+    final targets = leafTargets.values.toList();
+    final pendingNames = {...leafTargets.keys, ...groupEntries.keys};
     final epoch = _readEpoch;
     _revision++;
-    for (final name in byName.keys) {
+    for (final name in pendingNames) {
       _pendingLatency[name] = null;
     }
     // Index once per batch. A node can occur in several groups, including GLOBAL.
     final slots = <String, List<(List<ProxyEntry>, int)>>{};
     for (final g in groups) {
       for (final (index, node) in g.nodes.indexed) {
-        if (byName.containsKey(node.name)) {
+        if (pendingNames.contains(node.name)) {
           (slots[node.name] ??= []).add((g.nodes, index));
         }
       }
@@ -341,9 +362,51 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
       }
     }
 
+    int? groupDelay(String name, Set<String> stack) {
+      final nested = groupMap[name];
+      if (nested == null || !stack.add(name)) return null;
+      final resolved = <(String, int?)>[];
+      for (final child in nested.nodes) {
+        if (!isLatencyTestable(child)) continue;
+        final delay = child.isGroup
+            ? (groupEntries.containsKey(child.name)
+                  ? groupDelay(child.name, stack)
+                  : null)
+            : child.delay;
+        resolved.add((child.name, delay));
+      }
+      stack.remove(name);
+      int? best() {
+        final positive = [
+          for (final (_, delay) in resolved)
+            if (delay != null && delay > 0) delay,
+        ];
+        if (positive.isNotEmpty) return positive.reduce(min);
+        return resolved.any((item) => item.$2 == 0) ? 0 : null;
+      }
+
+      if (nested.type == 'URLTest') return best();
+      for (final (childName, delay) in resolved) {
+        if (childName == nested.now && delay != null) return delay;
+      }
+      return best();
+    }
+
     try {
       final workers = List.generate(min(6, targets.length), (_) => worker());
       await Future.wait(workers);
+      if (epoch == _readEpoch) {
+        for (final MapEntry(key: name, value: entry) in groupEntries.entries) {
+          final delay = groupDelay(name, {});
+          if (delay == null) continue;
+          final result = entry.withDelay(delay);
+          for (final (nodes, index)
+              in slots[name] ?? const <(List<ProxyEntry>, int)>[]) {
+            nodes[index] = result;
+          }
+          _pendingLatency.remove(name)?.value = result;
+        }
+      }
     } finally {
       if (epoch == _readEpoch) {
         _pendingLatency.clear();

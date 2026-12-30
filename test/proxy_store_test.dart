@@ -392,7 +392,7 @@ void main() {
     expect(api.selected, isEmpty);
   });
 
-  test('nested groups are latency-testable', () async {
+  test('nested groups expand into leaf latency probes', () async {
     api.snapshot['H'] = {
       'type': 'Selector',
       'all': ['B'],
@@ -403,11 +403,31 @@ void main() {
     final test = store.testLatency();
     expect(store.isLatencyPending('H'), isTrue);
     expect(store.isLatencyPending('A'), isTrue);
-    expect(store.isLatencyPending('B'), isFalse);
-    api.delayed['H']!.complete(18);
+    expect(store.isLatencyPending('B'), isTrue);
+    expect(api.delayed.keys, unorderedEquals(['A', 'B']));
+    api.delayed['B']!.complete(18);
     api.delayed['A']!.complete(30);
     await test;
     expect(store.currentGroup!.nodes.map((n) => n.delay), [18, 30]);
+    expect(errors, isEmpty);
+  });
+
+  test('nested automatic groups show the fastest tested member', () async {
+    api.snapshot['C'] = {'type': 'Vmess'};
+    api.snapshot['H'] = {
+      'type': 'URLTest',
+      'all': ['B', 'C'],
+      'now': 'C',
+    };
+    api.snapshot['G']['all'] = ['H'];
+    await store.fetch();
+    final test = store.testLatency();
+    expect(store.isLatencyPending('H'), isTrue);
+    expect(api.delayed.keys, unorderedEquals(['B', 'C']));
+    api.delayed['B']!.complete(50);
+    api.delayed['C']!.complete(20);
+    await test;
+    expect(store.currentGroup!.nodes.single.delay, 20);
     expect(errors, isEmpty);
   });
 
