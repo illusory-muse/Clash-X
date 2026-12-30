@@ -2,6 +2,7 @@ package cxcore
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/metacubex/mihomo/config"
@@ -33,9 +34,23 @@ proxy-groups:
 	if !reflect.DeepEqual(raw.ProxyGroup, native.ProxyGroup) {
 		t.Errorf("runtime changed proxy groups: %v", raw.ProxyGroup)
 	}
-	for _, group := range []string{"null", "{empty-fallback: null, Empty-Fallback: DIRECT}", "{Empty-Fallback: REJECT, EMPTY-FALLBACK: DIRECT}"} {
-		if _, err := decodeRuntime([]byte("proxy-groups: [" + group + "]")); err == nil {
-			t.Errorf("accepted ambiguous or invalid group: %s", group)
+	raw, err = decodeRuntime([]byte("proxy-groups: [null]"))
+	if err != nil || len(raw.ProxyGroup) != 0 {
+		t.Errorf("null group was not ignored: %v, %v", raw.ProxyGroup, err)
+	}
+	for _, group := range []string{"{empty-fallback: null, Empty-Fallback: DIRECT}", "{Empty-Fallback: REJECT, EMPTY-FALLBACK: DIRECT}"} {
+		raw, err = decodeRuntime([]byte("proxy-groups: [" + group + "]"))
+		if err != nil || len(raw.ProxyGroup) != 1 {
+			t.Fatalf("ambiguous group was not normalized: %s: %v, %v", group, raw.ProxyGroup, err)
+		}
+		count := 0
+		for key := range raw.ProxyGroup[0] {
+			if strings.EqualFold(key, "empty-fallback") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("duplicate fallback survived in %s: %v", group, raw.ProxyGroup[0])
 		}
 	}
 }

@@ -40,8 +40,9 @@ class CoreLauncher {
         lease: native!.lease,
       );
     }
-    final configuredMixedPort = runtimeMixedPort(profile);
-    final preferred = configuredMixedPort ?? defaultMixedPort;
+    // mixed-port belongs to Clash-X, not the profile or subscription.
+    const configuredMixedPort = null;
+    const preferred = defaultMixedPort;
     // Android also starts without Flutter. The engine chooses the actual port
     // for every native start; its recovery YAML stores only the requested one.
     final mixedPort = android

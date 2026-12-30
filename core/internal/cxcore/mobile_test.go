@@ -23,7 +23,12 @@ func TestMobileSnapshotSource(t *testing.T) {
 	constant.SetHomeDir(home)
 	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
 	const base = "mode: rule\nmixed-port: 7890\nrules: ['MATCH,DIRECT']\n"
-	const privileged = "authentication: ['fixture:example']\ndns: {enable: true, listen: '127.0.0.1:1053'}\n"
+	const privileged = "allow-lan: true\nbind-address: 0.0.0.0\nport: 1080\nlisteners: [{name: test, type: mixed, port: 1080}]\n" +
+		"tunnels: ['tcp,127.0.0.1:8080,example.org:80,DIRECT']\niptables: {enable: true}\nntp: {enable: true, write-to-system: true}\n" +
+		"dns: {enable: true, listen: '127.0.0.1:1053'}\nauthentication: ['fixture:example']\ntls: {certificate: cert.pem}\n" +
+		"external-controller-pipe: test\nexternal-ui: custom\ngeo-auto-update: true\nrouting-mark: 4\n" +
+		"proxy-providers: {x: {Type: http, URL: 'https://example.org/list', Path: rules/other}}\n" +
+		"rule-providers: {x: {type: file, Path: profiles.json}}\n"
 	state := fmt.Sprintf(`{"version":2,"activeProfileId":"local","profiles":[{"id":"local","name":"local","url":"","rawYaml":%q,"updatedAt":"2026-01-01T00:00:00Z"}]}`, base+privileged)
 	if err := os.WriteFile(filepath.Join(directory, "profiles-v2.json"), []byte(state), 0600); err != nil {
 		t.Fatal(err)
@@ -35,29 +40,28 @@ func TestMobileSnapshotSource(t *testing.T) {
 		for _, invalid := range []string{
 			base, base + privileged, "# clashx-origin: local\n" + base, "\x00CX1 unknown\n" + base,
 			subscriptionSnapshot + localSnapshot + base, localSnapshot + subscriptionSnapshot + base,
-			subscriptionSnapshot + base + privileged,
 		} {
 			if _, err := parse(invalid); !errors.Is(err, errInvalidProfiles) {
-				t.Errorf("invalid origin or permissions (fd=%d): %q: %v", fd, invalid, err)
+				t.Errorf("invalid origin (fd=%d): %q: %v", fd, invalid, err)
 			}
 		}
-		local, err := parse(localSnapshot + base + privileged)
-		if err != nil || len(local.Users) != 1 || local.DNS.Listen != "127.0.0.1:1053" {
-			t.Fatalf("local auth/DNS (fd=%d): %v", fd, err)
-		}
-		if _, err := parse(subscriptionSnapshot + base); err != nil {
-			t.Fatalf("sanitized subscription (fd=%d): %v", fd, err)
-		}
-		for _, field := range []string{
-			"<<: {allow-lan: true}", "port: 1080", "listeners: [{name: test, type: mixed, port: 1080}]",
-			"tunnels: ['tcp,127.0.0.1:8080,example.org:80,DIRECT']", "ntp: {enable: true}",
-			"dns: {listen: '127.0.0.1:1053'}", "authentication: ['fixture:example']", "routing-mark: 4",
-			"external-controller-pipe: test", "tls: {certificate: cert.pem}", "geo-auto-update: true",
-			"proxy-providers: {x: {Type: http, URL: 'https://example.org/list', Path: rules/other}}",
-			"rule-providers: {x: {type: file, Path: profiles.json}}",
-		} {
-			if _, err := parse(subscriptionSnapshot + "# clashx-origin: local\n" + base + field); err == nil {
-				t.Errorf("subscription (fd=%d) accepted %s", fd, field)
+		for _, header := range []string{localSnapshot, subscriptionSnapshot} {
+			cfg, err := parse(header + base + privileged)
+			if err != nil {
+				t.Fatalf("sanitized snapshot (fd=%d, %q): %v", fd, header, err)
+			}
+			if cfg.General.AllowLan || cfg.General.BindAddress != "*" || cfg.General.Port != 0 || len(cfg.Listeners) != 0 ||
+				len(cfg.Tunnels) != 0 || cfg.DNS.Listen != "" || len(cfg.Users) != 0 ||
+				(cfg.IPTables != nil && cfg.IPTables.Enable) || (cfg.NTP != nil && cfg.NTP.Enable) ||
+				cfg.Controller.ExternalControllerPipe != "" || cfg.Controller.ExternalUI != "" || cfg.General.RoutingMark != 4 ||
+				!cfg.General.GeoAutoUpdate {
+				t.Fatalf("ignored fields survived (fd=%d, %q): %+v", fd, header, cfg.General)
+			}
+			if cfg.Providers["x"] == nil {
+				t.Fatalf("safe HTTP provider dropped (fd=%d, %q)", fd, header)
+			}
+			if cfg.RuleProviders["x"] != nil {
+				t.Fatalf("unsafe file provider survived (fd=%d, %q)", fd, header)
 			}
 		}
 	}
@@ -203,7 +207,6 @@ func TestMobileServiceReloadKeepsEndpointAndPreviousConfiguration(t *testing.T) 
 	}
 	for _, bad := range []string{
 		yaml, localSnapshot + "rules: [", localSnapshot + "mixed-port: 0\nproxy-providers: {a: {path: runtime.yaml}}",
-		initial + "authentication: ['fixture:example']",
 	} {
 		if err := replace(bad); !errors.Is(err, ErrMobileReloadRejected) {
 			t.Fatalf("expected confirmed rejection, got %v", err)
@@ -340,7 +343,7 @@ func TestMobileSelectionUsesEffectiveBindAddress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := SelectMobileMixedPort(cfg); err != nil || (cfg.General.MixedPort != port) != lan {
+		if err := SelectMobileMixedPort(cfg); err != nil || cfg.General.MixedPort != port {
 			t.Fatalf("allow-lan=%t chose %d for %d: %v", lan, cfg.General.MixedPort, port, err)
 		}
 	}
@@ -376,7 +379,7 @@ func TestMobileStartDefaultAndReservedPorts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := SelectMobileMixedPort(cfg); err != nil || (cfg.General.MixedPort == custom) != (host == "127.0.0.2") {
+		if err := SelectMobileMixedPort(cfg); err != nil || cfg.General.MixedPort != custom {
 			t.Fatalf("custom listener on %s:%d, selected %d: %v", host, custom, cfg.General.MixedPort, err)
 		}
 	}

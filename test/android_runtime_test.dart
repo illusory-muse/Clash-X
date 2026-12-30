@@ -23,6 +23,12 @@ class _Api extends MihomoApi {
   _Api() : super(baseUrl: 'http://$_controller', secret: 'test');
 
   Future<String> Function() version = () async => 'test';
+  int clears = 0;
+
+  @override
+  Future<void> clearConnections() async {
+    clears++;
+  }
 
   @override
   Future<String> getVersion() => version();
@@ -437,6 +443,7 @@ void main() {
       );
       await tester.pump();
       expect(calls, ['getVpnState', 'applyConfig']);
+      expect(api.clears, 1);
       expect(core.vpnActive, isTrue);
       core.dispose();
     },

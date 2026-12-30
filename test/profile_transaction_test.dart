@@ -17,6 +17,12 @@ class _Api extends MihomoApi {
 
   Future<void> Function()? beforeAcceptance;
   final writes = <String>[];
+  int clears = 0;
+
+  @override
+  Future<void> clearConnections() async {
+    clears++;
+  }
 
   @override
   Future<RuntimeSnapshot> getSnapshot() async => RuntimeSnapshot(
@@ -145,6 +151,7 @@ void main() {
     };
     await save();
     expect(api.writes, ['new']);
+    expect(api.clears, 1);
     expect(library.activeProfileOrNull?.name, 'new');
     expect(await target.readAsString(), storage.profileSnapshot);
     expect(await home.list().length, 1);
@@ -154,6 +161,7 @@ void main() {
     api.beforeAcceptance = () async => (await staged()).delete();
     await expectLater(save(), throwsA(isA<FileSystemException>()));
     expect(api.writes, ['new', 'old']);
+    expect(api.clears, 0);
     expect(library.activeProfileOrNull, isNull);
     expect(await home.list().isEmpty, isTrue);
   });
@@ -164,6 +172,7 @@ void main() {
       api.beforeAcceptance = () async => (await staged()).rename(target.path);
       await save();
       expect(api.writes, ['new']);
+      expect(api.clears, 1);
       expect(library.activeProfileOrNull?.name, 'new');
       expect(await target.readAsString(), storage.profileSnapshot);
     },
@@ -185,6 +194,7 @@ void main() {
         await expectLater(save(), throwsA(isA<CoreException>()));
         expect(library.load, throwsA(isA<CoreException>()));
         expect(api.writes, ['new']);
+        expect(api.clears, 0);
         expect(await target.readAsBytes(), third);
       },
     );

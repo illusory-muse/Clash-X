@@ -116,6 +116,13 @@ abstract class LocalCoreSession extends CoreSession {
     _routing = (mode: mode, tunEnabled: _routing?.tunEnabled ?? false);
   }
 
+  // Runtime changes are already committed; cleanup must not report a failure.
+  Future<void> clearConnectionsAfterChange() async {
+    try {
+      await api.clearConnections();
+    } catch (_) {}
+  }
+
   @protected
   Future<void> changeMode(String mode) => api.control.setMode(mode);
 }

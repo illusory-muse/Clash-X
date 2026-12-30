@@ -57,6 +57,14 @@ func normalizeBind(g *config.General) error {
 	return nil
 }
 
+func setTunnelMode(mode tunnel.TunnelMode) bool {
+	if tunnel.Mode() == mode {
+		return false
+	}
+	tunnel.SetMode(mode)
+	return true
+}
+
 // GetGeneral omits settings (e.g. custom routing and filtering options).
 // Preserve the parsed configuration, including providers, and overlay only
 // the values that can change independently on a live session.
@@ -174,8 +182,8 @@ func (s *runtimeState) patch(p runtimePatch, publish func() error) error {
 		if p.Tun != nil {
 			listener.ReCreateTun(value.Tun, tunnel.Tunnel)
 		}
-		if p.Mode != nil && tunnel.Mode() != value.Mode {
-			tunnel.SetMode(value.Mode)
+		if p.Mode != nil {
+			setTunnelMode(value.Mode)
 		}
 		return nil
 	}

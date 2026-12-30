@@ -41,11 +41,16 @@ func prepareSelectors(proxies map[string]C.Proxy) {
 }
 
 func (s *liveSelector) Set(name string) error {
-	next := *s.current.Load()
+	current := s.current.Load()
+	previous := current.Now()
+	next := *current
 	if err := next.Set(name); err != nil {
 		return err
 	}
 	s.current.Store(&next)
+	if previous != name {
+		closeGroupConnections(s.Name())
+	}
 	return nil
 }
 

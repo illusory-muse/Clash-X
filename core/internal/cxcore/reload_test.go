@@ -16,7 +16,7 @@ import (
 	"github.com/metacubex/mihomo/constant"
 )
 
-func startControlTestCore(t *testing.T, extra string, reserved ...int) (int, string, string) {
+func startTestCore(t *testing.T, body string, reserved ...int) (int, string, string) {
 	t.Helper()
 	home := t.TempDir()
 	constant.SetHomeDir(home)
@@ -25,12 +25,17 @@ func startControlTestCore(t *testing.T, extra string, reserved ...int) (int, str
 	mixedPort := freePort(t, reserved...)
 	ctrlPort := freePort(t, append(reserved, mixedPort)...)
 	ctrl := fmt.Sprintf("127.0.0.1:%d", ctrlPort)
-	data := []byte(fmt.Sprintf("mixed-port: %d\nallow-lan: false\n%s\nrules:\n  - MATCH,DIRECT\n", mixedPort, extra))
+	data := []byte(fmt.Sprintf("mixed-port: %d\nallow-lan: false\n%s\n", mixedPort, body))
 	if err := Start(data, ctrl, "test-secret"); err != nil {
 		t.Fatal(err)
 	}
 	waitVersion(t, ctrlPort, "test-secret")
 	return mixedPort, ctrl, "test-secret"
+}
+
+func startControlTestCore(t *testing.T, extra string, reserved ...int) (int, string, string) {
+	t.Helper()
+	return startTestCore(t, extra+"\nrules:\n  - MATCH,DIRECT", reserved...)
 }
 
 func controlRequest(t *testing.T, method, url, secret string, body []byte) (*http.Response, []byte) {

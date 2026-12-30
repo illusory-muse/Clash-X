@@ -873,6 +873,7 @@ class CoreLifecycle {
   Future<void> setMode(String mode) => _serialize(() async {
     final epoch = operations.epoch;
     final session = _local;
+    final previousMode = session?.routing?.mode ?? _settings.mode;
     if (session != null) {
       _beginRuntimeChange();
       try {
@@ -898,6 +899,9 @@ class CoreLifecycle {
       }
     }
     if (_exiting) return;
+    if (session != null && previousMode != mode) {
+      await session.clearConnectionsAfterChange();
+    }
     _settings.mode = mode;
     _onChanged();
     await _savePreference();

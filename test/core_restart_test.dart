@@ -145,7 +145,7 @@ $starterRawYaml
       reason: 'supervisor auto-restart',
     );
     expect(controller.coreError, isNull);
-    expect(controller.mixedPort, profilePort);
+    expect(controller.mixedPort, port);
     final prefs = await SharedPreferences.getInstance();
     for (var round = 1; round <= 2; round++) {
       await controller.stopLocal();
@@ -153,7 +153,7 @@ $starterRawYaml
       final busy = round == 1
           ? await RawDatagramSocket.bind(
               InternetAddress.loopbackIPv4,
-              profilePort,
+              port,
               reuseAddress: false,
             )
           : null;
@@ -164,7 +164,7 @@ $starterRawYaml
           reason: 'restart in round $round',
         );
         final live = controller.mixedPort;
-        expect(live, busy == null ? equals(profilePort) : isNot(profilePort));
+        expect(live, busy == null ? equals(port) : isNot(port));
         final tcp = await Socket.connect(InternetAddress.loopbackIPv4, live);
         try {
           tcp.add([5, 1, 0]);

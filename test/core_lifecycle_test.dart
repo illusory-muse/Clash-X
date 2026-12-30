@@ -106,6 +106,12 @@ class _Api extends MihomoApi {
 
   Future<String> Function() version = () async => 'vTest';
   int closes = 0;
+  int clears = 0;
+
+  @override
+  Future<void> clearConnections() async {
+    clears++;
+  }
 
   @override
   Future<String> getVersion() => version();
@@ -281,6 +287,27 @@ class _ProxyApi extends _Api {
       throw ApiException('配置已更新', statusCode: 409);
     }
     await pendingSelection?.future;
+  }
+}
+
+class _GroupConnectionApi extends _ProxyApi {
+  @override
+  Future<void> selectProxy(
+    String group,
+    String name, {
+    String? revision,
+  }) async {
+    await super.selectProxy(group, name, revision: revision);
+    final list = connections['connections'];
+    if (list is List) {
+      connections['connections'] = [
+        for (final entry in list)
+          if (entry is! Map ||
+              entry['chains'] is! List ||
+              !(entry['chains'] as List).contains(group))
+            entry,
+      ];
+    }
   }
 }
 
@@ -1253,15 +1280,12 @@ void main() {
     expect(c.systemProxyMayBeActive, isTrue);
     expect(c.proxyMasterOn, isFalse);
     expect(c.exitIpInfo, isNull);
-    await expectLater(
-      c.addLocalProfile(
-        name: 'LAN only',
-        content: 'allow-lan: true\nbind-address: 192.0.2.17\nrules: []',
-      ),
-      throwsA(isA<CoreException>()),
+    await c.addLocalProfile(
+      name: 'Local',
+      content: 'allow-lan: true\nbind-address: 192.0.2.17\nrules: []',
     );
-    expect(api.sequence, 0);
-    expect(c.profiles, isEmpty);
+    expect(api.sequence, 1);
+    expect(c.profiles.single.name, 'Local');
     final probes = api.exitChecks;
     await tester.pump(const Duration(seconds: 1));
     expect(api.exitChecks, probes);
@@ -1799,6 +1823,27 @@ void main() {
     await c.shutdown();
   });
 
+  testWidgets(
+    'mode changes close connections only after the runtime confirms them',
+    (tester) async {
+      final api = _Api();
+      final session = _Session(api: api);
+      final h = _Harness(CoreTarget.desktop, [session]);
+      await h.core.start();
+      await h.core.setMode('rule');
+      expect(api.clears, 0);
+      api.patch = (_) async =>
+          throw ApiException('rejected', statusCode: 400);
+      await h.core.setMode('global');
+      expect(api.clears, 0);
+      api.patch = (_) async {};
+      await h.core.setMode('direct');
+      expect(api.clears, 1);
+      expect(h.core.running, isTrue);
+      await h.core.shutdown();
+    },
+  );
+
   testWidgets('unrelated saves never persist an unconfirmed mode', (
     tester,
   ) async {
@@ -2135,7 +2180,7 @@ void main() {
   );
 
   testWidgets(
-    'active preview shows the fallback port while inactive profiles keep theirs',
+    'active preview shows the live port while inactive previews use the app default',
     (tester) async {
       final session = _Session(mixedPort: 40002, configuredMixedPort: 3456);
       final c = AppController(
@@ -2172,7 +2217,7 @@ void main() {
       c.previewProfile('other');
       expect(
         tryParseYamlMap(c.editorSession!.initialText)!['mixed-port'],
-        3457,
+        7890,
       );
       await c.shutdown();
     },
@@ -2195,6 +2240,82 @@ void main() {
     expect(c.unifiedDelay, isTrue);
     await c.shutdown();
     expect(c.unifiedDelay, isFalse);
+  });
+
+  testWidgets('node, mode and profile switches drop stale connections', (
+    tester,
+  ) async {
+    final first = Profile(
+      id: 'first',
+      name: 'First',
+      rawYaml: 'rules: []',
+      updatedAt: DateTime(2026),
+    );
+    final second = Profile(
+      id: 'second',
+      name: 'Second',
+      rawYaml: 'rules: []',
+      updatedAt: DateTime(2026),
+    );
+    final api = _GroupConnectionApi()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'first',
+        profiles: [first, second],
+      );
+    final c = _webController(api);
+    await c.connectWeb();
+    await tester.pump();
+    api.connections['connections'] = [
+      {
+        'id': 'group',
+        'chains': ['First', 'Group'],
+      },
+      {
+        'id': 'other',
+        'chains': ['Other', 'OtherGroup'],
+      },
+    ];
+    await c.fetchConnections();
+    expect(c.connections.count.value, 2);
+    await c.selectNode('Old');
+    await tester.pump();
+    expect(c.connections.visible.map((item) => item.id), ['other']);
+
+    api.connections['connections'] = [
+      {
+        'id': 'mode',
+        'chains': ['First', 'Group'],
+      },
+    ];
+    await c.fetchConnections();
+    api.patch = (data) async {
+      if (data['mode'] case final String mode) {
+        api.configs = () async => {'mode': mode};
+        api.connections['connections'] = [];
+      }
+    };
+    await c.setMode('global');
+    await tester.pump();
+    expect(c.routingMode, 'global');
+    expect(c.connections.visible, isEmpty);
+
+    api.connections['connections'] = [
+      {
+        'id': 'profile',
+        'chains': ['DIRECT'],
+      },
+    ];
+    await c.fetchConnections();
+    expect(c.connections.count.value, 1);
+    api.put = (_) async {
+      api.connections['connections'] = [];
+    };
+    await c.selectProfile('second');
+    await tester.pump();
+    expect(c.activeProfileId, 'second');
+    expect(c.connections.visible, isEmpty);
+    await c.shutdown();
   });
 
   testWidgets('Connections refreshes named outbounds on entry and while open', (
@@ -4647,12 +4768,14 @@ void main() {
         expect(tryParseYamlMap(finalYaml)!['rules'], ['MATCH,REJECT']);
         expect(tryParseYamlMap(finalYaml)!['mode'], 'global');
         expect(calls, ['setMode', 'applyConfig']);
+        expect(api.clears, 2);
         modeCommand = (_) async =>
             throw PlatformException(code: 'mode', message: 'rejected');
         await c.setMode('rule');
         expect(nativeYaml, finalYaml);
         expect(c.routingMode, 'global');
         expect(c.settings.mode, 'global');
+        expect(api.clears, 2);
 
         await c.shutdown();
       },

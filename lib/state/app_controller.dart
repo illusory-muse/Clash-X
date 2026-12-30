@@ -79,7 +79,7 @@ class AppController extends ChangeNotifier {
       activeProfile: () => activeProfileOrNull,
       onChanged: _publish,
       onToast: showToast,
-      onProxySelected: _proxyRouteChanged,
+      onProxySelected: _onProxySelected,
       onCatalogConflict: isWeb ? () => _web.selectionConflict() : null,
     );
     connections = ConnectionFeed(
@@ -119,6 +119,7 @@ class AppController extends ChangeNotifier {
         applyLive: _applyWebState,
         onUnavailable: _invalidateWebRoute,
         onProfileChanged: () {
+          _connectionsCleared();
           _proxyRouteChanged();
           return fetchProxies(silent: true);
         },
@@ -312,9 +313,7 @@ class AppController extends ChangeNotifier {
   ({bool? takeover, String mode})? _lastRoute;
   int get mixedPort => isWeb
       ? _webSnapshot?.mixedPort ?? defaultMixedPort
-      : _core.mixedPort ??
-            runtimeMixedPort(activeProfileOrNull) ??
-            defaultMixedPort;
+      : _core.mixedPort ?? defaultMixedPort;
   bool _unifiedDelay = false;
   bool get unifiedDelay => _unifiedDelay;
   String lanIp = '—';
@@ -781,7 +780,10 @@ class AppController extends ChangeNotifier {
   void _syncRouting() {
     final previous = _lastRoute;
     final modeChanged = previous?.mode != routingMode;
-    if (modeChanged) _proxyStore.syncActiveGroupForMode();
+    if (modeChanged) {
+      _proxyStore.syncActiveGroupForMode();
+      if (previous != null) _connectionsCleared();
+    }
     // Offline mode preferences also control the cached group list.
     if (!running) return;
     final takeover = proxyRestoreRequired ? null : proxyMasterOn;
@@ -798,6 +800,24 @@ class AppController extends ChangeNotifier {
 
   void _proxyRouteChanged() {
     if (proxyMasterOn) _scheduleExitCheck();
+  }
+
+  void _onProxySelected() {
+    _proxyRouteChanged();
+    connections.pause();
+    _refreshConnections();
+  }
+
+  void _refreshConnections() {
+    if (running && _visible && _api != null) {
+      unawaited(fetchConnections(silent: true));
+    }
+  }
+
+  void _connectionsCleared() {
+    if (_closed) return;
+    connections.reset();
+    _refreshConnections();
   }
 
   void _scheduleExitCheck([int delayMs = 450]) {
@@ -869,6 +889,7 @@ class AppController extends ChangeNotifier {
 
   void _refreshWebProfile() {
     if (_api == null || _closed) return;
+    _connectionsCleared();
     // Explicit reapplication must also refresh an unchanged profile.
     _proxyStore.invalidate();
     unawaited(fetchProxies(silent: true));
@@ -918,6 +939,7 @@ class AppController extends ChangeNotifier {
         },
       ),
     );
+    _connectionsCleared();
     _unifiedDelay = runtimeUnifiedDelay(activeProfileOrNull);
     if (_closed || !running || !_visible) return;
     // Refresh the two read models outside the write queue. Both discard

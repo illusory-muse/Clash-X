@@ -3,6 +3,7 @@ package cxcore
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	C "github.com/metacubex/mihomo/constant"
@@ -75,28 +76,58 @@ func TestStartupFileIdentityAndBounds(t *testing.T) {
 	}
 }
 
-func TestRuntimeRejectsUIInstallerAndReservedProviderCaches(t *testing.T) {
+func TestRuntimeIgnoresExternalUIAndSanitizesProviderPaths(t *testing.T) {
 	home := t.TempDir()
 	oldHome, oldConfig := C.Path.HomeDir(), C.Path.Config()
 	C.SetHomeDir(home)
 	C.SetConfig(filepath.Join(home, "custom.yaml"))
 	t.Cleanup(func() { C.SetHomeDir(oldHome); C.SetConfig(oldConfig) })
-	for _, data := range []string{"external-ui: ui", "external-ui-name: dashboard", "<<: {external-ui-name: dashboard}"} {
+	for _, data := range []string{
+		"external-ui: ui",
+		"external-ui-name: dashboard",
+		"<<: {external-ui-name: dashboard}",
+		"external-ui-url: https://ui.example/download",
+	} {
 		raw, err := decodeRuntime([]byte(data))
-		if err != nil || validateRuntime(raw, home) == nil {
-			t.Errorf("UI installer policy: %s, decode error %v", data, err)
+		if err != nil || validateRuntime(raw, home) != nil {
+			t.Errorf("external UI policy: %s, decode error %v", data, err)
+		}
+		if raw.ExternalUI != "" || raw.ExternalUIName != "" || raw.ExternalUIURL != "" {
+			t.Errorf("external UI fields survived: %s", data)
 		}
 	}
 	for _, path := range []string{"GeoSite.dat", "GeoIP.dat", "GEOIP.metadb", "Country.mmdb", "geoip.db", "ASN.mmdb", "BundleMRS.7z", "cache.db", "./custom.yaml", "profiles.json", ".control-test/credential", ".cx-test.tmp"} {
 		for _, key := range []string{"proxy-providers", "rule-providers"} {
-			raw, err := decodeRuntime([]byte(key + ": {a: {type: http, PATH: '" + path + "'}}"))
-			if err != nil || validateRuntime(raw, home) == nil {
-				t.Errorf("%s allowed %s or failed to decode: %v", key, path, err)
+			raw, err := decodeRuntime([]byte(key + ": {a: {type: http, url: 'https://provider.example/list', PATH: '" + path + "'}}"))
+			if err != nil || validateRuntime(raw, home) != nil {
+				t.Errorf("%s sanitized %s failed: %v", key, path, err)
+				continue
+			}
+			for field := range raw.ProxyProvider["a"] {
+				if strings.EqualFold(field, "path") {
+					t.Errorf("%s kept HTTP cache path %s", key, path)
+				}
+			}
+			for field := range raw.RuleProvider["a"] {
+				if strings.EqualFold(field, "path") {
+					t.Errorf("%s kept HTTP cache path %s", key, path)
+				}
+			}
+			fileRaw, err := decodeRuntime([]byte(key + ": {a: {type: file, path: '" + path + "'}}"))
+			if err != nil || validateRuntime(fileRaw, home) != nil {
+				t.Errorf("%s file provider %s failed: %v", key, path, err)
+				continue
+			}
+			if _, ok := fileRaw.ProxyProvider["a"]; ok {
+				t.Errorf("%s kept unsafe file provider %s", key, path)
+			}
+			if _, ok := fileRaw.RuleProvider["a"]; ok {
+				t.Errorf("%s kept unsafe file provider %s", key, path)
 			}
 		}
 	}
-	// A trusted local mirror, LAN config, and locally chosen HTTP cache are
-	// not subscription payloads. Exercise validation only, never apply them.
+	// A trusted local mirror and LAN config are not rejected by the native
+	// runtime; the Flutter builder forces allow-lan false for all profiles.
 	local, err := decodeRuntime([]byte("allow-lan: true\ngeox-url: {geoip: 'https://mirror.example/db'}\nrule-providers: {ok: {type: http, url: 'http://rules.lan/list', path: rules/local.yaml}}"))
 	if err != nil || validateRuntime(local, home) != nil {
 		t.Fatal("blocked explicit local settings")
@@ -116,57 +147,50 @@ func TestRuntimeRejectsUIInstallerAndReservedProviderCaches(t *testing.T) {
 	}
 }
 
-func TestWebRestartChecksSavedSubscriptionBeforeParsing(t *testing.T) {
-	url := "https://provider.example/sub"
+func TestWebRestartRejectsUnreadableSavedRuntime(t *testing.T) {
 	s := WebProfiles{home: t.TempDir()}
-	s.state.Profiles = []webProfile{{ID: "active", URL: &url}}
-	s.state.ActiveID = "active"
-	s.state.Runtime = "geox-url: {asn: 'https://geo.example/db'}\nmode: rule"
-	if err := s.Start(nil, "127.0.0.1:65536", "test"); err != errInvalidProfiles {
-		t.Fatalf("saved subscription reached controller startup: %v", err)
+	s.state.Runtime = "rules: ["
+	if err := s.Start(nil, "127.0.0.1:0", "test"); err == nil {
+		t.Fatal("unreadable saved runtime reached controller startup")
 	}
 }
 
-func TestWebSubscriptionRuntimeChecksBeforeConstruction(t *testing.T) {
-	s := WebProfiles{home: t.TempDir(), validURL: func(url string) bool { return url == "https://provider.example/list" }}
-	for _, tc := range []struct {
-		yaml  string
-		allow bool
-	}{
-		{"mode: rule", true},
-		{"tun: {enable: true}", true}, // explicitly enabled via PATCH
-		{"tun: {enable: false, stack: mixed, dns-hijack: ['any:53']}", true},
-		{"tun: {enable: true, stack: mixed, dns-hijack: ['any:53'], auto-route: true, auto-detect-interface: true}", true},
-		{"tun: {enable: false, auto-redirect: true}", false},
-		{"<<: {allow-lan: true}", false},
-		{"external-controller-pipe: test", false},
-		{"external-ui-url: 'https://ui.example/download'", false},
-		{"geox-url: {asn: 'https://geo.example/db'}", false},
-		{"geo-auto-update: true", false},
-		{"interface-name: test", false},
-		{"routing-mark: 3", false},
-		{"ntp: {enable: true}", false},
-		{"dns: {listen: '127.0.0.1:53'}", false},
-		{"proxy-providers: {a: {type: http, url: 'https://provider.example/list'}}", true},
-		{"proxy-providers: {a: {type: http, url: 'https://provider.example/list', Path: local.yaml}}", false},
-		{"rule-providers: {a: {type: http, url: 'http://localhost/list'}}", false},
-		{"rule-providers: {a: {type: file, path: ./rules/custom.yaml}}", true},
-		{"rule-providers: {a: {TYPE: file, Path: ./rules/custom.yaml}}", true},
-		{"proxy-providers: {a: {Type: http, URL: 'https://provider.example/list'}}", true},
-		{"proxy-providers: {a: {Type: http, URL: 'https://provider.example/list', Path: local.yaml}}", false},
-		{"proxy-providers: {a: {type: inline, payload: [{type: direct, name: sample}]}}", true},
-		{"rule-providers: {a: {type: inline, payload: ['example.org']}}", true},
-		{"rule-providers: {a: {URL: null, Type: inline, behavior: domain, payload: ['example.org']}}", true},
-		{"proxy-providers: {a: {type: file, url: null, path: ./rules/custom.yaml}}", true},
-		{"proxy-providers: {a: {type: file, url: null, URL: 'https://provider.example/list', path: ./rules/custom.yaml}}", false},
-		{"proxy-providers: {a: {type: http, url: null}}", false},
-		{"rule-providers: {a: {type: file, path: ./rules/custom.yaml, Path: profiles.json}}", false},
-		{"proxy-providers: {a: {type: inline, Type: http, url: 'https://provider.example/list'}}", false},
-		{"proxy-providers: {a: {type: http, url: 'https://provider.example/list', URL: 'http://localhost/list'}}", false},
-	} {
-		raw, err := decodeRuntime([]byte(tc.yaml))
-		if err != nil || s.validSubscriptionRuntime(raw) != tc.allow {
-			t.Errorf("%s: want allowed=%t, decode error %v", tc.yaml, tc.allow, err)
+func TestDecodeRuntimeSanitizesProvidersAndFallbacks(t *testing.T) {
+	raw, err := decodeRuntime([]byte(`
+geox-url: {asn: 'https://geo.example/db'}
+proxy-providers:
+  safe: {type: http, url: 'https://provider.example/list', Path: local.yaml}
+  unsafe: {type: file, path: profiles.json}
+proxy-groups:
+  - {name: G, type: select, empty-fallback: REJECT, Empty-Fallback: DIRECT}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.GeoXUrl.ASN != "https://geo.example/db" {
+		t.Fatal("kept Mihomo advanced field was dropped")
+	}
+	if _, ok := raw.ProxyProvider["safe"]; !ok {
+		t.Fatal("safe HTTP provider dropped")
+	}
+	for field := range raw.ProxyProvider["safe"] {
+		if strings.EqualFold(field, "path") {
+			t.Fatal("HTTP provider cache path survived")
 		}
+	}
+	if _, ok := raw.ProxyProvider["unsafe"]; ok {
+		t.Fatal("unsafe file provider survived")
+	}
+	if len(raw.ProxyGroup) != 1 || len(raw.ProxyGroup[0]) == 0 {
+		t.Fatalf("unexpected groups: %v", raw.ProxyGroup)
+	}
+	count := 0
+	for key := range raw.ProxyGroup[0] {
+		if strings.EqualFold(key, "empty-fallback") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("duplicate empty-fallback survived: %v", raw.ProxyGroup[0])
 	}
 }

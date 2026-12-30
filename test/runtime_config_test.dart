@@ -38,8 +38,8 @@ rules: [MATCH]
         );
       }
       expect(profile.rawYaml, raw);
-      expect(
-        () => buildRuntimeConfig(
+      final duplicate = tryParseYamlMap(
+        buildRuntimeConfig(
           profile: _profile(
             raw.replaceFirst(
               "empty-fallback: ' '",
@@ -50,8 +50,10 @@ rules: [MATCH]
           routing: AppSettings().routing,
           isAndroid: true,
         ),
-        throwsFormatException,
-      );
+      )!;
+      final normalized = (duplicate['proxy-groups'] as List)[1] as Map;
+      expect(normalized['empty-fallback'], 'REJECT');
+      expect(normalized.keys.where((k) => k.toString().toLowerCase() == 'empty-fallback'), hasLength(1));
     });
   }
 
@@ -211,7 +213,7 @@ rules: ['MATCH,DIRECT']
       expect(yaml, isNot(contains('external-controller')));
       expect(yaml, isNot(contains('file-descriptor')));
       final doc = tryParseYamlMap(yaml)!;
-      expect(doc['mixed-port'], 7999);
+      expect(doc['mixed-port'], 7890);
       expect(doc['tun'], {'enable': false});
       expect(doc['literal'], {'<<': 'value'});
       expect(doc['proxies'], [
@@ -228,25 +230,8 @@ rules: ['MATCH,DIRECT']
   );
 
   test(
-    'profile mixed-port leads unless the runtime explicitly assigns one',
+    'mixed-port is owned by Clash-X instead of the profile',
     () {
-      for (final invalid in [
-        'mixed-port: 0',
-        'mixed-port: -1',
-        'mixed-port: 70000',
-        "mixed-port: '3456'",
-        'mixed-port: 3456.5',
-        'mixed-port: .inf',
-        'mixed-port: [3456]',
-      ]) {
-        expect(
-          runtimeMixedPort(_profile('$invalid\nrules: []')),
-          isNull,
-          reason: invalid,
-        );
-      }
-      expect(runtimeMixedPort(null), isNull);
-      expect(runtimeMixedPort(_profile('rules: []')), isNull);
       final rest = tryParseYamlMap(
         buildRuntimeConfig(
           profile: null,
@@ -256,7 +241,7 @@ rules: ['MATCH,DIRECT']
       )!;
       expect(rest['mixed-port'], 7890);
       expect(rest, isNot(contains('unified-delay')));
-      expect(rest, isNot(contains('allow-lan')));
+      expect(rest['allow-lan'], isFalse);
       expect(rest['ipv6'], isFalse);
       expect(rest, isNot(contains('log-level')));
       expect(rest.containsKey('find-process-mode'), isFalse);
@@ -266,10 +251,10 @@ mixed-port: 3456
 port: 3456
 socks-port: 3456
 redir-port: 7890
+tproxy-port: 7890
 rules: ['MATCH,DIRECT']
 ''';
       final source = _profile(raw);
-      expect(runtimeMixedPort(source), 3456);
       final settings = AppSettings();
       Map<String, dynamic> runtime(int? override) => tryParseYamlMap(
         buildRuntimeConfig(
@@ -280,15 +265,15 @@ rules: ['MATCH,DIRECT']
         ),
       )!;
       final preferred = runtime(null);
-      expect(preferred['mixed-port'], 3456);
-      expect(preferred.containsKey('port'), isFalse);
-      expect(preferred.containsKey('socks-port'), isFalse);
-      expect(preferred['redir-port'], 7890);
+      expect(preferred['mixed-port'], 7890);
+      for (final field in ['port', 'socks-port', 'redir-port', 'tproxy-port']) {
+        expect(preferred.containsKey(field), isFalse, reason: field);
+      }
       final explicit = runtime(7777);
       expect(explicit['mixed-port'], 7777);
-      expect(explicit['port'], 3456);
-      expect(explicit['socks-port'], 3456);
-      expect(explicit['redir-port'], 7890);
+      for (final field in ['port', 'socks-port', 'redir-port', 'tproxy-port']) {
+        expect(explicit.containsKey(field), isFalse, reason: field);
+      }
       expect(settings.toJson(), isNot(contains('mixedPort')));
       expect(source.rawYaml, raw);
     },
@@ -314,7 +299,7 @@ rules: ['MATCH,DIRECT']
       expect(runtime['mode'], 'rule');
       expect(runtime['unified-delay'], value == 'true');
       expect(runtime['ipv6'], value == 'true');
-      expect(runtime['allow-lan'], value == 'true');
+      expect(runtime['allow-lan'], isFalse);
       expect(runtime['log-level'], 'warning');
       expect(runtime['find-process-mode'], 'strict');
     }
@@ -420,7 +405,7 @@ rules: ['MATCH,DIRECT']
     expect(tryParseYamlMap(encodeRuntimeYaml(config)), config);
   });
 
-  test('only listeners colliding with the managed port are removed', () {
+  test('extra inbound ports are ignored regardless of the managed port', () {
     final profile = _profile(
       'port: 7890\nsocks-port: 7891\nredir-port: 7890\ntproxy-port: 7890\nrules: []',
     );
@@ -432,14 +417,13 @@ rules: ['MATCH,DIRECT']
         mixedPort: port,
       ),
     )!;
-    final standard = runtime(7890);
-    expect(standard['mixed-port'], 7890);
-    expect(standard['socks-port'], 7891);
-    for (final field in ['port', 'redir-port', 'tproxy-port']) {
-      expect(standard.containsKey(field), isFalse);
-      expect(runtime(7891)[field], 7890);
+    for (final port in [7890, 7891]) {
+      final config = runtime(port);
+      expect(config['mixed-port'], port);
+      for (final field in ['port', 'socks-port', 'redir-port', 'tproxy-port']) {
+        expect(config.containsKey(field), isFalse, reason: '$port $field');
+      }
     }
-    expect(runtime(7891).containsKey('socks-port'), isFalse);
   });
 
   test(
@@ -450,6 +434,9 @@ external-controller: 127.0.0.1:9000
 external-controller-tls: 127.0.0.1:9001
 external-controller-unix: /tmp/example.sock
 external-controller-pipe: demo-pipe
+external-ui: custom
+external-ui-name: dashboard
+external-ui-url: https://example.invalid/ui
 secret: private-test
 tun: {file-descriptor: 12, enable: true}
 rules: ["MATCH,DIRECT"]
@@ -462,6 +449,7 @@ rules: ["MATCH,DIRECT"]
           isAndroid: android,
         );
         expect(yaml, isNot(contains('external-controller')));
+        expect(yaml, isNot(contains('external-ui')));
         expect(yaml, isNot(contains('private-test')));
         expect(yaml, isNot(contains('file-descriptor')));
       }
@@ -470,7 +458,7 @@ rules: ["MATCH,DIRECT"]
   );
 
   test(
-    'downloaded source keeps rules, providers and DNS but not inbound or privileged settings',
+    'local and URL profiles use the same sanitized runtime',
     () {
       const raw = '''
 <<: {allow-lan: true, bind-address: '0.0.0.0', socks-port: 2001}
@@ -482,6 +470,8 @@ ss-config: example
 vmess-config: example
 authentication: ['someone:example']
 skip-auth-prefixes: [0.0.0.0/0]
+lan-allowed-ips: [0.0.0.0/0]
+lan-disallowed-ips: [192.0.2.0/24]
 listeners: [{name: imported, type: http, port: 2004}]
 tunnels: ['tcp,0.0.0.0:2005,example.invalid:443,DIRECT']
 tuic-server: {enable: true, listen: ':2006'}
@@ -494,7 +484,10 @@ dns:
 external-ui: custom
 external-ui-url: https://example.invalid/ui
 external-controller: 0.0.0.0:2008
+external-controller-cors: {allow-origins: ['*']}
+external-controller-routing-mark: 7
 external-doh-server: /dns-query
+secret: hidden
 geox-url: {geoip: https://example.invalid/geoip.dat}
 geo-auto-update: true
 interface-name: untrusted
@@ -509,73 +502,68 @@ rules: ['MATCH,DIRECT']
       final remote = _profile(raw, url: 'https://example.invalid/');
       expect(validateProfileYaml(raw, subscription: true), isNull);
       expect(runtimeBindHost(remote), '127.0.0.1');
-      expect(runtimeBindHost(_profile(raw)), '0.0.0.0');
-      for (final android in [false, true]) {
-        for (final tun in [false, true]) {
-          final config = tryParseYamlMap(
-            buildRuntimeConfig(
-              profile: remote,
-              routing: AppSettings(tunEnabled: tun).routing,
-              isAndroid: android,
-            ),
-          )!;
-          expect(config['allow-lan'], isFalse);
-          expect(config['mixed-port'], 7899);
-          for (final key in [
-            'bind-address',
-            'port',
-            'socks-port',
-            'redir-port',
-            'tproxy-port',
-            'ss-config',
-            'vmess-config',
-            'authentication',
-            'skip-auth-prefixes',
-            'listeners',
-            'tunnels',
-            'tuic-server',
-            'iptables',
-            'ntp',
-            'external-ui',
-            'external-ui-url',
-            'external-controller',
-            'external-doh-server',
-            'geox-url',
-            'geo-auto-update',
-            'interface-name',
-            'routing-mark',
-            'tls',
-          ]) {
-            expect(config, isNot(contains(key)), reason: key);
+      expect(runtimeBindHost(_profile(raw)), '127.0.0.1');
+      for (final profile in [remote, _profile(raw)]) {
+        for (final android in [false, true]) {
+          for (final tun in [false, true]) {
+            final config = tryParseYamlMap(
+              buildRuntimeConfig(
+                profile: profile,
+                routing: AppSettings(tunEnabled: tun).routing,
+                isAndroid: android,
+              ),
+            )!;
+            expect(config['allow-lan'], isFalse);
+            expect(config['mixed-port'], 7890);
+            for (final key in [
+              'bind-address',
+              'port',
+              'socks-port',
+              'redir-port',
+              'tproxy-port',
+              'ss-config',
+              'vmess-config',
+              'authentication',
+              'skip-auth-prefixes',
+              'lan-allowed-ips',
+              'lan-disallowed-ips',
+              'listeners',
+              'tunnels',
+              'tuic-server',
+              'iptables',
+              'ntp',
+              'external-ui',
+              'external-ui-url',
+              'external-controller',
+              'external-controller-cors',
+              'external-controller-routing-mark',
+              'external-doh-server',
+              'secret',
+              'tls',
+            ]) {
+              expect(config, isNot(contains(key)), reason: key);
+            }
+            expect(config['geox-url'], contains('geoip'));
+            expect(config['geo-auto-update'], true);
+            expect(config['interface-name'], 'untrusted');
+            expect(config['routing-mark'], 45);
+            expect(config['dns'], isNot(contains('listen')));
+            expect(config['dns']['nameserver'], ['192.0.2.1']);
+            expect(config['proxy-providers']['remote'], isNot(contains('path')));
+            expect(config['rule-providers']['custom']['path'], './custom.yaml');
+            expect(config['rules'], ['MATCH,DIRECT']);
+            if (android) {
+              expect(config['tun'], {'enable': false});
+            } else {
+              expect(config['tun'], isNot(contains('file-descriptor')));
+              expect(config['tun']['enable'], tun);
+              expect(config['tun']['device'], 'remote');
+              expect(config['tun']['auto-route'], false);
+            }
           }
-          expect(config['dns'], isNot(contains('listen')));
-          expect(config['dns']['nameserver'], ['192.0.2.1']);
-          expect(config['tun'], isNot(contains('device')));
-          expect(config['tun'], isNot(contains('file-descriptor')));
-          expect(config['tun']['enable'], tun && !android);
-          expect(config['tun'], isNot(contains('auto-route')));
-          expect(config['proxy-providers']['remote'], isNot(contains('path')));
-          expect(config['rule-providers']['custom']['path'], './custom.yaml');
-          expect(config['rules'], ['MATCH,DIRECT']);
-          expect(remote.rawYaml, raw);
         }
       }
-      final local = tryParseYamlMap(
-        buildRuntimeConfig(
-          profile: _profile(raw),
-          routing: AppSettings().routing,
-          isAndroid: false,
-        ),
-      )!;
-      expect(local['allow-lan'], true);
-      expect(local['routing-mark'], 45);
-      expect(local['interface-name'], 'untrusted');
-      expect(local['geox-url'], contains('geoip'));
-      expect(local['geo-auto-update'], true);
-      expect(local['socks-port'], 2001);
-      expect(local['dns']['listen'], '0.0.0.0:2007');
-      expect(local['tun']['device'], 'remote');
-      expect(local['tun']['enable'], isFalse);
+      expect(remote.rawYaml, raw);
     },
   );
 
@@ -623,7 +611,11 @@ rule-providers: {rules: {URL: null, TYPE: file, PATH: rules/safe.yaml}}
       expect(validateProfileYaml(emptyPort, subscription: true), isNotNull);
       final duplicateUrl = yaml.replaceFirst('URL: null', 'URL: null, url: x');
       expect(validateProfileYaml(duplicateUrl, subscription: true), isNotNull);
-      expect(() => render(duplicateUrl), throwsFormatException);
+      final dropped = tryParseYamlMap(render(duplicateUrl))!;
+      expect(
+        (dropped['rule-providers'] as Map?)?.containsKey('rules'),
+        isNot(true),
+      );
       for (final field in [
         'type: file',
         'Url: https://example.net',
@@ -632,7 +624,12 @@ rule-providers: {rules: {URL: null, TYPE: file, PATH: rules/safe.yaml}}
       ]) {
         final duplicate = yaml.replaceFirst('Type: http', 'Type: http, $field');
         expect(validateProfileYaml(duplicate, subscription: true), isNotNull);
-        expect(() => render(duplicate), throwsFormatException);
+        final doc = tryParseYamlMap(render(duplicate))!;
+        expect(
+          (doc['proxy-providers'] as Map?)?.containsKey('server'),
+          isNot(true),
+          reason: field,
+        );
       }
     },
   );
@@ -740,40 +737,15 @@ rules:
     expect(yaml, contains('enable: false'));
   });
 
-  test('mixed-port probe follows the effective listener bind address', () {
-    expect(runtimeBindHost(null), '127.0.0.1');
-    expect(runtimeBindHost(_profile('rules: ["MATCH,DIRECT"]')), '127.0.0.1');
-    expect(
-      runtimeBindHost(
-        _profile('allow-lan: true\nbind-address: 192.168.1.10\nrules: []'),
-      ),
-      '192.168.1.10',
-    );
-    expect(runtimeBindHost(_profile('allow-lan: true\nrules: []')), '0.0.0.0');
-    expect(
-      runtimeBindHost(
-        _profile("allow-lan: true\nbind-address: '*'\nrules: []"),
-      ),
-      '0.0.0.0',
-    );
-    expect(
-      runtimeBindHost(
-        _profile('allow-lan: true\nbind-address: localhost\nrules: []'),
-      ),
-      '127.0.0.1',
-    );
-    expect(
-      runtimeBindHost(
-        _profile("allow-lan: false\nbind-address: '192.168.1.10'\nrules: []"),
-      ),
-      '127.0.0.1',
-    );
-    expect(
-      runtimeBindHost(
-        _profile("allow-lan: true\nbind-address: '::'\nrules: []"),
-      ),
-      '::',
-    );
+  test('mixed-port probe always uses the loopback listener', () {
+    for (final profile in [
+      null,
+      _profile('rules: ["MATCH,DIRECT"]'),
+      _profile('allow-lan: true\nbind-address: 192.168.1.10\nrules: []'),
+      _profile("allow-lan: true\nbind-address: '::'\nrules: []"),
+    ]) {
+      expect(runtimeBindHost(profile), '127.0.0.1');
+    }
   });
 
   test('settings round-trip independent proxy, resume and window state', () {

@@ -32,6 +32,7 @@ class ProfileTransaction {
     if (session is AndroidCoreSession) {
       final runtime = AndroidRuntime(next, active);
       await commit((stage) => session.publishProfile(runtime, stage.path));
+      await session.clearConnectionsAfterChange();
       return;
     }
     final old = previous();
@@ -53,5 +54,6 @@ class ProfileTransaction {
         rethrow;
       }
     });
+    await session.clearConnectionsAfterChange();
   }
 }

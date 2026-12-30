@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"path/filepath"
 	"strings"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -14,7 +13,6 @@ import (
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener"
 
-	"clashx/core/internal/policy"
 	"clashx/core/internal/storage"
 )
 
@@ -59,11 +57,8 @@ func parseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	if err != nil {
 		return nil, err
 	}
+	sanitizeRuntime(raw, constant.Path.HomeDir())
 	defaults := config.DefaultRawConfig()
-	if !local && (!validSubscriptionHost(raw, defaults) ||
-		!mobileSubscriptionPolicy().ValidRuntimeProviders(raw.ProxyProvider, raw.RuleProvider)) {
-		return nil, errInvalidProfiles
-	}
 	raw.Tun = defaults.Tun
 	if err := validateRuntime(raw, constant.Path.HomeDir()); err != nil {
 		return nil, err
@@ -82,17 +77,6 @@ func parseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 		return nil, wrapConfigStartup(err)
 	}
 	return cfg, nil
-}
-
-func mobileSubscriptionPolicy() policy.Subscription {
-	return policy.Subscription{
-		// validateRuntime also checks reserved names and symlinks.
-		AllowFile: filepath.IsLocal,
-		AllowURL: func(raw string) bool {
-			u, err := policy.ParseSubscriptionURL(raw)
-			return err == nil && !strings.HasSuffix(u.Host, ":")
-		},
-	}
 }
 
 // SelectMobileMixedPort runs only for a new engine, including VPN recovery.

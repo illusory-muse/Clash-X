@@ -39,11 +39,21 @@ func decodeRuntime(payload []byte) (*config.RawConfig, error) {
 	if doc.Decode(raw) != nil {
 		return nil, errInvalidProfiles
 	}
-	for _, group := range raw.ProxyGroup {
-		if !policy.ValidGroupFallback(group) {
-			return nil, errInvalidProfiles
-		}
-	}
+	defaults := config.DefaultRawConfig()
+	raw.ExternalController = ""
+	raw.ExternalControllerTLS = ""
+	raw.ExternalControllerUnix = ""
+	raw.ExternalControllerPipe = ""
+	raw.ExternalControllerRoutingMark = 0
+	raw.ExternalControllerCors = defaults.ExternalControllerCors
+	raw.ExternalUI = ""
+	raw.ExternalUIName = ""
+	raw.ExternalUIURL = ""
+	raw.ExternalDohServer = ""
+	raw.Secret = ""
+	sanitizeProviders(raw.ProxyProvider, C.Path.HomeDir())
+	sanitizeProviders(raw.RuleProvider, C.Path.HomeDir())
+	raw.ProxyGroup = sanitizeGroupFallbacks(raw.ProxyGroup)
 	return raw, nil
 }
 
@@ -63,9 +73,7 @@ func parseDecodedRuntime(raw *config.RawConfig) (*config.Config, error) {
 }
 
 func validateRuntime(raw *config.RawConfig, home string) error {
-	// Either a path or just a name enables Mihomo's synchronous UI installer.
-	// The URL alone is populated even in an untouched DefaultRawConfig.
-	if raw.IPTables.Enable || raw.Tun.FileDescriptor != 0 || raw.NTP.WriteToSystem || raw.ExternalUI != "" || raw.ExternalUIName != "" {
+	if raw.IPTables.Enable || raw.Tun.FileDescriptor != 0 || raw.NTP.WriteToSystem {
 		return errInvalidProfiles
 	}
 	for _, inbound := range raw.Listeners {

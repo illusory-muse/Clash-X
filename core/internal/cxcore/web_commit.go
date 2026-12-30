@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/metacubex/mihomo/listener"
+	"github.com/metacubex/mihomo/tunnel"
 	"go.yaml.in/yaml/v3"
 
 	"clashx/core/internal/profiles"
@@ -65,9 +66,11 @@ func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 		if err != nil {
 			return errInvalidProfiles
 		}
-		// Empty selection is also used when deleting the last profile. Neither
-		// that fallback nor a subscription can request new host privileges.
-		if !next.ActiveLocal() && (!s.validSubscriptionRuntime(raw) || raw.Tun.Enable != listener.GetTunConf().Enable) {
+		sanitizeRuntime(raw, s.home)
+		if currentController.runtime.active != nil {
+			raw.MixedPort = currentController.runtime.active.General.MixedPort
+		}
+		if raw.Tun.Enable != listener.GetTunConf().Enable {
 			return errInvalidProfiles
 		}
 		if err := currentController.interruptDownloads(); err != nil {
@@ -77,7 +80,11 @@ func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 		if err != nil {
 			return errInvalidProfiles
 		}
-		return currentController.runtime.replace(cfg, publish)
+		if err := currentController.runtime.replace(cfg, publish); err != nil {
+			return err
+		}
+		closeAllConnections()
+		return nil
 	})
 }
 
@@ -95,9 +102,13 @@ func (s *WebProfiles) patch(p runtimePatch, match string) (string, error) {
 	next := s.state
 	next.Revision = rand.Text()
 	state := &currentController.runtime
+	previousMode := tunnel.Mode()
 	if s.override != nil {
 		if err := state.patch(p, nil); err != nil {
 			return "", err
+		}
+		if p.Mode != nil && previousMode != *p.Mode {
+			closeAllConnections()
 		}
 		s.state.Revision = next.Revision
 		return next.Revision, nil
@@ -110,6 +121,9 @@ func (s *WebProfiles) patch(p runtimePatch, match string) (string, error) {
 	err = s.stage(next, true, func(publish func() error) error { return state.patch(p, publish) })
 	if err != nil {
 		return "", err
+	}
+	if p.Mode != nil && previousMode != *p.Mode {
+		closeAllConnections()
 	}
 	return next.Revision, nil
 }

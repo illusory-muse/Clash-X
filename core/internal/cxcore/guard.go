@@ -288,6 +288,7 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				writeMutationError(w, r, err)
 				return
 			}
+			closeAllConnections()
 		case http.MethodPatch:
 			var patch runtimePatch
 			if decodeObject(body, &patch) != nil || !patch.valid() {
@@ -301,9 +302,15 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 					return
 				}
 				w.Header().Set("ETag", `"`+revision+`"`)
-			} else if err := c.legacyChange(c.runtime.patch(patch, r.Context().Err)); err != nil {
-				writeMutationError(w, r, err)
-				return
+			} else {
+				beforeMode := tunnel.Mode()
+				if err := c.legacyChange(c.runtime.patch(patch, r.Context().Err)); err != nil {
+					writeMutationError(w, r, err)
+					return
+				}
+				if patch.Mode != nil && beforeMode != *patch.Mode {
+					closeAllConnections()
+				}
 			}
 		default:
 			writeJSONError(w, r, http.StatusMethodNotAllowed, "不支持的请求方法")

@@ -6,9 +6,6 @@ import 'runtime_yaml.dart';
 
 const defaultMixedPort = 7890;
 
-int? _validMixedPort(Object? value) =>
-    value is int && value > 0 && value <= 65535 ? value : null;
-
 void _prepareTunDns(Map<String, dynamic> config, {required bool android}) {
   final source = config['dns'];
   if (!android &&
@@ -32,27 +29,13 @@ void _prepareTunDns(Map<String, dynamic> config, {required bool android}) {
 }
 
 /// Address Mihomo will actually bind for the mixed listener.
-String runtimeBindHost(Profile? profile) {
-  if (profile == null || profile.isSubscription || !profile.allowLan) {
-    return '127.0.0.1';
-  }
-  final raw = profile.bindAddress;
-  if (raw == 'localhost') return '127.0.0.1';
-  if (raw == null || raw.trim().isEmpty || raw.trim() == '*') {
-    return '0.0.0.0';
-  }
-  return raw.trim();
-}
-
-/// The mixed listener explicitly requested by a profile, if it is bindable.
-int? runtimeMixedPort(Profile? profile) => _validMixedPort(profile?.mixedPort);
+String runtimeBindHost(Profile? profile) => '127.0.0.1';
 
 bool runtimeUnifiedDelay(Profile? profile) => profile?.unifiedDelay ?? false;
 
-// Only local YAML can opt into new inbound services or privileged changes.
-// Keep the original subscription intact for editing and sanitize the expanded
-// document, including inherited fields, on every application and preview.
-void _restrictSubscription(Map<String, dynamic> config) {
+// Profile/subscription YAML is user input. Keep proxy behavior intact, but
+// never let it expose listeners/control surfaces or change host privileges.
+void _sanitizeRuntime(Map<String, dynamic> config) {
   config['allow-lan'] = false;
   for (final key in const [
     'bind-address',
@@ -69,20 +52,20 @@ void _restrictSubscription(Map<String, dynamic> config) {
     'skip-auth-prefixes',
     'lan-allowed-ips',
     'lan-disallowed-ips',
-    'tun',
     'iptables',
     'ntp',
     'tls',
+    'external-controller',
+    'external-controller-tls',
+    'external-controller-unix',
+    'external-controller-pipe',
     'external-controller-cors',
     'external-controller-routing-mark',
     'external-ui',
     'external-ui-name',
     'external-ui-url',
     'external-doh-server',
-    'geox-url',
-    'geo-auto-update',
-    'interface-name',
-    'routing-mark',
+    'secret',
   ]) {
     config.remove(key);
   }
@@ -91,13 +74,19 @@ void _restrictSubscription(Map<String, dynamic> config) {
   for (final section in const ['proxy-providers', 'rule-providers']) {
     final providers = config[section];
     if (providers is! Map) continue;
-    for (final provider in providers.values.whereType<Map>()) {
-      _normalizeProviderFields(provider);
-      // Leave HTTP cache naming to the core, never the remote publisher.
+    for (final key in providers.keys.toList()) {
+      final provider = providers[key];
+      if (provider is! Map) continue;
+      try {
+        _normalizeProviderFields(provider);
+      } on FormatException {
+        providers.remove(key);
+        continue;
+      }
       if (provider['type'] != 'file') {
         provider.remove('path');
       } else if (!_safeProviderPath(provider['path'])) {
-        throw const FormatException('订阅中的文件提供程序路径无效，请检查后作为本地配置导入');
+        providers.remove(key);
       }
     }
   }
@@ -113,16 +102,22 @@ bool _safeProviderPath(Object? path) {
       parts.last.trim().toLowerCase() != 'runtime.yaml';
 }
 
-// Mihomo matches this key case-insensitively. Reject ambiguous routes
-// without rewriting the group's keys, members or fallback policy.
-void _checkGroupFallbacks(Object? groups) {
+// Mihomo matches this key case-insensitively. Keep one deterministic value
+// instead of rejecting the whole profile over an ambiguous duplicate.
+void _normalizeGroupFallbacks(Object? groups) {
   if (groups is! List) return;
   for (final group in groups.whereType<Map>()) {
-    var seen = false;
-    for (final key in group.keys) {
-      if (key.toString().toLowerCase() != 'empty-fallback') continue;
-      if (seen) throw const FormatException('代理组的 empty-fallback 字段重复');
-      seen = true;
+    final keys = group.keys
+        .where((key) => key.toString().toLowerCase() == 'empty-fallback')
+        .toList();
+    if (keys.length <= 1) continue;
+    keys.sort((a, b) => a.toString().compareTo(b.toString()));
+    var keep = keys.first;
+    for (final key in keys) {
+      if (key.toString() == 'empty-fallback') keep = key;
+    }
+    for (final key in keys) {
+      if (key != keep) group.remove(key);
     }
   }
 }
@@ -140,26 +135,10 @@ String buildRuntimeConfig({
         }
       : tryParseYamlMap(profile.rawYaml);
   if (config == null || config.isEmpty) throw const FormatException('配置文件内容为空');
-  if (profile?.isSubscription == true) _restrictSubscription(config);
-  _checkGroupFallbacks(config['proxy-groups']);
-  // The local controller address and credentials are assigned in memory.
-  for (final key in [
-    'external-controller',
-    'external-controller-tls',
-    'external-controller-unix',
-    'external-controller-pipe',
-    'secret',
-  ]) {
-    config.remove(key);
-  }
+  _sanitizeRuntime(config);
+  _normalizeGroupFallbacks(config['proxy-groups']);
   config['mode'] = routing.mode;
-  final port =
-      mixedPort ?? _validMixedPort(config['mixed-port']) ?? defaultMixedPort;
-  config['mixed-port'] = port;
-  // Mihomo opens the individual inbound listeners before the mixed listener.
-  for (final key in ['port', 'socks-port', 'redir-port', 'tproxy-port']) {
-    if (config[key] == port) config.remove(key);
-  }
+  config['mixed-port'] = mixedPort ?? defaultMixedPort;
   // Preserve the client's IPv4 default. Mihomo otherwise enables IPv6.
   config.putIfAbsent('ipv6', () => false);
 

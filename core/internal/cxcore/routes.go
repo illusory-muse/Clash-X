@@ -147,8 +147,9 @@ func handleMode(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, r, 400, "无效的模式")
 		return
 	}
-	if tunnel.Mode() != mode {
-		tunnel.SetMode(mode)
+	// Mobile hosts close connections only after their runtime file is published.
+	if setTunnelMode(mode) && (currentController == nil || !currentController.mobile) {
+		closeAllConnections()
 	}
 	// The controller guard holds coreMu until the command is published.
 	if currentController != nil && !currentController.mobile {

@@ -16,26 +16,37 @@ import (
 	"github.com/metacubex/mihomo/constant"
 )
 
-func socksGreeting(address string) error {
-	conn, err := net.DialTimeout("tcp", address, time.Second)
+func dialSocks5(address string, timeout time.Duration) (net.Conn, error) {
+	conn, err := net.DialTimeout("tcp", address, timeout)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
-		return err
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		_ = conn.Close()
+		return nil, err
 	}
 	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {
-		return err
+		_ = conn.Close()
+		return nil, err
 	}
 	var reply [2]byte
 	if _, err := io.ReadFull(conn, reply[:]); err != nil {
-		return err
+		_ = conn.Close()
+		return nil, err
 	}
 	if reply != [2]byte{5, 0} {
-		return fmt.Errorf("unexpected SOCKS greeting: %x", reply)
+		_ = conn.Close()
+		return nil, fmt.Errorf("unexpected SOCKS greeting: %x", reply)
 	}
-	return nil
+	return conn, nil
+}
+
+func socksGreeting(address string) error {
+	conn, err := dialSocks5(address, time.Second)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
 }
 
 func dialMixed(t *testing.T, port int) {

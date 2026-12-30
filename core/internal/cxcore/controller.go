@@ -141,19 +141,22 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 	if err := canStartLocked(); err != nil {
 		return err
 	}
+	var cfg *config.Config
+	var err error
 	if web != nil {
-		if web.state.ActiveID != "" && !web.state.ActiveLocal() {
-			raw, err := decodeRuntime([]byte(web.state.Runtime))
-			if err != nil || !web.validSubscriptionRuntime(raw) {
-				return errInvalidProfiles
-			}
-		}
 		if web.HasRuntime() {
 			data = []byte(web.state.Runtime)
 		}
 		web.liveYAML = string(data)
+		raw, decodeErr := decodeRuntime(data)
+		if decodeErr != nil {
+			return wrapConfigStartup(fmt.Errorf("无法加载内核运行配置: %w", decodeErr))
+		}
+		sanitizeRuntime(raw, web.home)
+		cfg, err = parseDecodedRuntime(raw)
+	} else {
+		cfg, err = parseRuntime(data)
 	}
-	cfg, err := parseRuntime(data)
 	if err != nil {
 		return wrapConfigStartup(fmt.Errorf("无法加载内核运行配置: %w", err))
 	}
