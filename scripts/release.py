@@ -36,7 +36,7 @@ def bundles():
         runner = 'ubuntu-22.04-arm' if arch == 'arm64' else 'ubuntu-22.04'
         yield {'target': target, 'runner': runner, 'arch': arch}, [f'{target}.tar.gz']
     for target, runner, arch in [('macos-x64', 'macos-15-intel', 'amd64'),
-                                 ('macos-arm64', 'macos-26', 'arm64')]:
+                                 ('macos-arm64', 'macos-15', 'arm64')]:
         yield {'target': target, 'runner': runner, 'arch': arch}, [f'{target}.zip', f'{target}.dmg']
 
 
