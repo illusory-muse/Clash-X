@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 
@@ -56,6 +57,37 @@ func TestRuntimeStabilizesFakeIPRange(t *testing.T) {
 				t.Fatalf("TUN address = %q, want 198.18.0.1/30", got)
 			}
 		})
+	}
+}
+
+func TestRuntimeStabilizesTunIPv6Address(t *testing.T) {
+	t.Setenv("SKIP_SYSTEM_IPV6_CHECK", "true")
+	const base = "mode: rule\nmixed-port: 7890\ntun: {enable: true, stack: mixed, dns-hijack: ['any:53']}\ndns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, nameserver: [223.5.5.5]}\nrules: ['MATCH,DIRECT']\n"
+	parse := func(ipv6 bool) *config.Config {
+		t.Helper()
+		prefix := "ipv6: false\n"
+		if ipv6 {
+			prefix = "ipv6: true\n"
+		}
+		raw, err := decodeRuntime([]byte(prefix + base))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := parseDecodedRuntime(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	enabled, disabled := parse(true), parse(false)
+	if !enabled.General.Tun.Equal(disabled.General.Tun) {
+		t.Fatal("TUN config differs by profile ipv6 setting")
+	}
+	if !enabled.General.IPv6 || disabled.General.IPv6 {
+		t.Fatal("profile ipv6 setting was not preserved")
+	}
+	if len(disabled.General.Tun.Inet6Address) == 0 {
+		t.Fatal("TUN IPv6 address missing when host supports IPv6")
 	}
 }
 

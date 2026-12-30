@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -27,6 +28,26 @@ func stabilizeFakeIPRange(raw *config.RawConfig) {
 	raw.DNS.FakeIPRange = config.DefaultRawConfig().DNS.FakeIPRange
 }
 
+// hostSupportsIPv6 mirrors Mihomo's system IPv6 check so TUN interface
+// address handling matches ParseRawConfig.
+func hostSupportsIPv6() bool {
+	if skip, _ := strconv.ParseBool(os.Getenv("SKIP_SYSTEM_IPV6_CHECK")); skip {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return true
+	}
+	for _, addr := range addrs {
+		if prefix, err := netip.ParsePrefix(addr.String()); err == nil {
+			if ip := prefix.Addr().Unmap(); ip.Is6() && ip.IsGlobalUnicast() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Mihomo's top-level PatchTunnel ignores bind errors. After Mihomo validates
 // the proxy references, use its equivalent checked inbound for each forward.
 func parseWithListeners(raw *config.RawConfig) (*config.Config, error) {
@@ -34,6 +55,12 @@ func parseWithListeners(raw *config.RawConfig) (*config.Config, error) {
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.General.Tun.Enable && !cfg.General.IPv6 && hostSupportsIPv6() {
+		// Keep the TUN IPv6 interface address stable across profiles. The
+		// profile's ipv6 setting still controls DNS/AAAA behavior through
+		// General.IPv6.
+		cfg.General.Tun.Inet6Address = config.DefaultRawConfig().Tun.Inet6Address
 	}
 	prepareSelectors(cfg.Proxies)
 	for _, l := range cfg.Listeners {
