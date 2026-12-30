@@ -288,20 +288,29 @@ class ProxiesView extends StatelessWidget {
     List<ProxyGroup> visible,
   ) {
     final cx = context.cx;
-    final groups = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.only(bottom: isMobile ? 2 : 0),
-      child: _GroupPills(
-        groups: visible,
-        activeGroup: c.activeGroup,
-        onSelect: c.selectGroup,
-        accent: isMobile,
-      ),
-    );
+    final groups = isMobile
+        ? SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(bottom: 2),
+            child: _GroupPills(
+              groups: visible,
+              activeGroup: c.activeGroup,
+              onSelect: c.selectGroup,
+              accent: true,
+            ),
+          )
+        : _GroupPills(
+            groups: visible,
+            activeGroup: c.activeGroup,
+            onSelect: c.selectGroup,
+            accent: false,
+          );
     if (!isMobile) {
       return Row(
         children: [
-          Expanded(child: groups),
+          Expanded(
+            child: Align(alignment: Alignment.centerLeft, child: groups),
+          ),
           const SizedBox(width: 8),
           DesktopSearchActions(
             value: c.proxySearch,
@@ -355,6 +364,7 @@ class _GroupPills extends StatelessWidget {
     }
     if (!accent) {
       return PillTabs<String>(
+        scrollable: true,
         value: activeGroup,
         onChanged: onSelect,
         items: [for (final g in groups) SegItem(value: g.name, label: g.name)],

@@ -141,15 +141,18 @@ class PillTabs<T> extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+    this.scrollable = false,
   });
 
   final List<SegItem<T>> items;
   final T value;
   final ValueChanged<T> onChanged;
   final EdgeInsetsGeometry padding;
+  final bool scrollable;
 
   @override
   Widget build(BuildContext context) => _TabStrip(
+    scrollable: scrollable,
     children: [
       for (final item in items)
         _TabButton(
@@ -164,30 +167,46 @@ class PillTabs<T> extends StatelessWidget {
 }
 
 class _TabStrip extends StatelessWidget {
-  const _TabStrip({required this.children, this.touchPadding = 0});
+  const _TabStrip({
+    required this.children,
+    this.touchPadding = 0,
+    this.scrollable = false,
+  });
   final List<Widget> children;
   final double touchPadding;
+  final bool scrollable;
 
   @override
-  Widget build(BuildContext context) => Stack(
-    children: [
-      Positioned.fill(
-        top: touchPadding,
-        bottom: touchPadding,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: context.cx.glassSubtle,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: context.cx.borderSoft),
+  Widget build(BuildContext context) {
+    final row = Row(mainAxisSize: MainAxisSize.min, children: children);
+    return Stack(
+      children: [
+        Positioned.fill(
+          top: touchPadding,
+          bottom: touchPadding,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: context.cx.glassSubtle,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: context.cx.borderSoft),
+            ),
           ),
         ),
-      ),
-      Padding(
-        padding: const EdgeInsets.all(4),
-        child: Row(mainAxisSize: MainAxisSize.min, children: children),
-      ),
-    ],
-  );
+        Padding(
+          padding: const EdgeInsets.all(4),
+          child: scrollable
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: row,
+                  ),
+                )
+              : row,
+        ),
+      ],
+    );
+  }
 }
 
 class _TabButton extends StatelessWidget {

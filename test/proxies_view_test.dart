@@ -16,6 +16,7 @@ Future<void> _mount(
   required bool mobile,
   bool webWithoutProfiles = false,
   String groupType = 'Selector',
+  int extraGroups = 0,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = mobile
@@ -58,6 +59,13 @@ Future<void> _mount(
           type: 'Selector',
           now: '$name 01',
           nodes: [ProxyEntry(name: '$name 01', type: 'Trojan')],
+        ),
+      for (var i = 0; i < extraGroups; i++)
+        ProxyGroup(
+          name: '扩展分组 $i',
+          type: 'Selector',
+          now: '扩展节点 $i',
+          nodes: [ProxyEntry(name: '扩展节点 $i', type: 'Trojan')],
         ),
     ];
   if (mobile) controller.toggleMobileSearch();
@@ -125,6 +133,27 @@ void main() {
       tester.element(find.byType(ProxiesView)),
     );
     expect(controller.toastNotifier.value?.message, '自动测速分组由内核切换');
+  });
+
+  testWidgets('desktop group strip keeps both rounded ends when groups overflow', (
+    tester,
+  ) async {
+    await _mount(tester, mobile: false, extraGroups: 12);
+    final tabs = find.byType(PillTabs<String>);
+    final rect = tester.getRect(tabs);
+    final search = tester.getRect(find.byType(TextField));
+    expect(rect.left, 20);
+    expect(rect.right, lessThanOrEqualTo(search.left - 8));
+    final scrollable = find.descendant(
+      of: tabs,
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('扩展分组 11').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('filtering and sorting do not notify the application shell', (
