@@ -21,13 +21,6 @@ import (
 	"github.com/metacubex/mihomo/tunnel"
 )
 
-// Mihomo derives the TUN IPv4 address from dns.fake-ip-range. Pin the range
-// to the engine default so profile switches and live TUN toggles keep a
-// stable address.
-func stabilizeFakeIPRange(raw *config.RawConfig) {
-	raw.DNS.FakeIPRange = config.DefaultRawConfig().DNS.FakeIPRange
-}
-
 // hostSupportsIPv6 mirrors Mihomo's system IPv6 check so TUN interface
 // address handling matches ParseRawConfig.
 func hostSupportsIPv6() bool {
@@ -51,20 +44,26 @@ func hostSupportsIPv6() bool {
 // Mihomo's top-level PatchTunnel ignores bind errors. After Mihomo validates
 // the proxy references, use its equivalent checked inbound for each forward.
 func parseWithListeners(raw *config.RawConfig) (*config.Config, error) {
-	stabilizeFakeIPRange(raw)
+	defaults := config.DefaultRawConfig()
+	// Mihomo derives the TUN IPv4 address from dns.fake-ip-range. Pin the range
+	// to the engine default so profile switches and live TUN toggles keep a
+	// stable address.
+	raw.DNS.FakeIPRange = defaults.DNS.FakeIPRange
+	applyIPv6Policy(raw)
 	cfg, err := config.ParseRawConfig(raw)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.General.Tun.Enable && cfg.General.IPv6 && cfg.General.Tun.FileDescriptor == 0 && hostSupportsIPv6() {
-		// Only enable TUN IPv6 when the profile enables IPv6 and the host has
-		// a usable IPv6 address. Keep the interface address stable across
-		// IPv6-enabled profiles; switching between ipv6 true/false may rebuild
-		// TUN, which is acceptable. Android VpnService owns its descriptor and
-		// currently installs only IPv4 routes, so fd-based TUN stays IPv4-only.
-		cfg.General.Tun.Inet6Address = config.DefaultRawConfig().Tun.Inet6Address
+	// Keep the TUN/VPN interface dual-stack regardless of the profile ipv6
+	// policy so live TUN toggles and profile switches keep the same interface.
+	// Mihomo's parseIPV6 already checked host support when it kept an address.
+	if cfg.General.Tun.FileDescriptor != 0 || len(cfg.General.Tun.Inet6Address) > 0 || hostSupportsIPv6() {
+		cfg.General.Tun.Inet6Address = defaults.Tun.Inet6Address
 	}
 	prepareSelectors(cfg.Proxies)
+	if !raw.IPv6 {
+		guardIPv6Proxies(cfg.Proxies)
+	}
 	for _, l := range cfg.Listeners {
 		if opt, ok := l.Config().(*custom.TunnelOption); ok {
 			if err := validateForward(opt.Network, opt.Target); err != nil {

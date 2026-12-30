@@ -76,16 +76,6 @@ func parseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	if err != nil {
 		return nil, wrapConfigStartup(err)
 	}
-	if fd != 0 {
-		// VpnService pairs the fixed IPv6 interface address with the outer
-		// profile ipv6 setting. Keep the TUN address aligned even when the
-		// host IPv6 check differs from the VPN interface state.
-		if cfg.General.IPv6 {
-			cfg.General.Tun.Inet6Address = config.DefaultRawConfig().Tun.Inet6Address
-		} else {
-			cfg.General.Tun.Inet6Address = nil
-		}
-	}
 	return cfg, nil
 }
 

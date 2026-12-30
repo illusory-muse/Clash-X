@@ -3,6 +3,7 @@ package cxcore
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,8 +87,8 @@ func TestRuntimeStabilizesTunIPv6Address(t *testing.T) {
 	if len(enabled.General.Tun.Inet6Address) == 0 {
 		t.Fatal("TUN IPv6 address missing for an ipv6-enabled profile")
 	}
-	if len(disabled.General.Tun.Inet6Address) != 0 {
-		t.Fatal("ipv6-disabled profile received a TUN IPv6 address")
+	if len(disabled.General.Tun.Inet6Address) == 0 || !enabled.General.Tun.Equal(disabled.General.Tun) {
+		t.Fatal("TUN interface changed with the ipv6 policy")
 	}
 	custom := "ipv6: true\n" + strings.Replace(base,
 		"tun: {enable: true, stack: mixed, dns-hijack: ['any:53']}",
@@ -102,6 +103,70 @@ func TestRuntimeStabilizesTunIPv6Address(t *testing.T) {
 	}
 	if !enabled.General.Tun.Equal(explicit.General.Tun) {
 		t.Fatal("explicit inet6-address changed the TUN interface address")
+	}
+	offRaw, err := decodeRuntime([]byte("ipv6: false\n" + strings.Replace(base, "tun: {enable: true,", "tun: {enable: false,", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err := parseDecodedRuntime(offRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(off.General.Tun.Inet6Address, disabled.General.Tun.Inet6Address) {
+		t.Fatalf("disabled TUN lost fixed IPv6 address: %v", off.General.Tun.Inet6Address)
+	}
+}
+
+func TestRuntimeNormalizesIPv6Policy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+		ipv6 bool
+		rule []string
+	}{
+		{
+			name: "disabled overrides DNS IPv6 and keeps an existing block rule once",
+			yaml: "ipv6: false\ndns: {enable: true, ipv6: true, nameserver: [223.5.5.5]}\nrules: ['IP-CIDR6,::/0,REJECT,no-resolve', 'MATCH,DIRECT']\n",
+			rule: []string{ipv6BlockRule, "MATCH,DIRECT"},
+		},
+		{
+			name: "enabled overrides DNS IPv6 without injecting a block rule",
+			yaml: "ipv6: true\ndns: {enable: true, ipv6: false, nameserver: [223.5.5.5]}\nrules: ['MATCH,DIRECT']\n",
+			ipv6: true,
+			rule: []string{"MATCH,DIRECT"},
+		},
+		{
+			name: "disabled without rules",
+			yaml: "ipv6: false\n",
+			rule: []string{ipv6BlockRule},
+		},
+		{
+			name: "disabled prepends the canonical rule before a case variant",
+			yaml: "ipv6: false\nrules: ['IP-CIDR6,::/0,REJECT,NO-RESOLVE', 'MATCH,DIRECT']\n",
+			rule: []string{ipv6BlockRule, "IP-CIDR6,::/0,REJECT,NO-RESOLVE", "MATCH,DIRECT"},
+		},
+		{
+			name: "missing ipv6 defaults to IPv4-only",
+			yaml: "mode: rule\ndns: {enable: true, ipv6: true, nameserver: [223.5.5.5]}\nrules: ['MATCH,DIRECT']\n",
+			rule: []string{ipv6BlockRule, "MATCH,DIRECT"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := decodeRuntime([]byte(tc.yaml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := parseDecodedRuntime(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if raw.DNS.IPv6 != tc.ipv6 || cfg.DNS.IPv6 != tc.ipv6 {
+				t.Fatalf("DNS IPv6 = raw %t cfg %t, want %t", raw.DNS.IPv6, cfg.DNS.IPv6, tc.ipv6)
+			}
+			if !slices.Equal(raw.Rule, tc.rule) {
+				t.Fatalf("rules = %v, want %v", raw.Rule, tc.rule)
+			}
+		})
 	}
 }
 

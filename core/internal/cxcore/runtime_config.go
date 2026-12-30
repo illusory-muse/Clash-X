@@ -36,6 +36,9 @@ func decodeRuntime(payload []byte) (*config.RawConfig, error) {
 		return nil, errInvalidProfiles
 	}
 	raw := config.DefaultRawConfig()
+	// Clash-X profiles default to IPv4-only; Mihomo's own default is IPv6 on.
+	// Normalize the Clash-X runtime boundary before the profile can override it.
+	raw.IPv6 = false
 	if doc.Decode(raw) != nil {
 		return nil, errInvalidProfiles
 	}

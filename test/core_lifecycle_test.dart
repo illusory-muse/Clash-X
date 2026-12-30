@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:clashx/client/control_client.dart';
 import 'package:clashx/client/runtime_snapshot.dart';
+import 'package:clashx/domain/runtime_config.dart';
 import 'package:clashx/models/models.dart';
 import 'package:clashx/models/profile_catalog.dart';
 import 'package:clashx/services/android_vpn.dart' show AndroidRuntime;
@@ -4836,7 +4837,10 @@ void main() {
         await Future.wait([mode, selection]);
         final finalYaml = nativeYaml;
         expect(c.activeProfileId, 'b');
-        expect(tryParseYamlMap(finalYaml)!['rules'], ['MATCH,REJECT']);
+        expect(tryParseYamlMap(finalYaml)!['rules'], [
+          runtimeIPv6BlockRule,
+          'MATCH,REJECT',
+        ]);
         expect(tryParseYamlMap(finalYaml)!['mode'], 'global');
         expect(calls, ['setMode', 'applyConfig']);
         expect(api.clears, 2);

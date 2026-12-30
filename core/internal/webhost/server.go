@@ -29,6 +29,7 @@ import (
 const defaultWebConfig = `mixed-port: 7890
 allow-lan: false
 mode: rule
+ipv6: false
 log-level: info
 dns:
   enable: true
