@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:clashx/client/control_client.dart';
 import 'package:clashx/client/runtime_snapshot.dart';
+import 'package:clashx/domain/runtime_config.dart';
 import 'package:clashx/models/models.dart';
 import 'package:clashx/models/profile_catalog.dart';
 import 'package:clashx/services/android_vpn.dart' show AndroidRuntime;
@@ -314,21 +315,91 @@ class _GroupConnectionApi extends _ProxyApi {
 class _DelayApi extends _Api {
   final slow = Completer<int?>();
   final fast = Completer<int?>();
+  bool _slowApplied = false;
+  bool _fastApplied = false;
+  bool canceled = false;
+  Completer<void> _changed = Completer<void>();
 
   @override
-  Future<int?> getDelay(
-    String proxyName, {
+  Future<ProbeJobSnapshot> startProbe(
+    String group, {
     String url = '',
     int timeout = 6000,
-  }) => slow.future;
+  }) {
+    slow.future.then((value) {
+      _slowValue = value;
+      _slowApplied = true;
+      _notify();
+    });
+    fast.future.then((value) {
+      _fastValue = value;
+      _fastApplied = true;
+      _notify();
+    });
+    return Future.value(_snapshot());
+  }
 
   @override
-  Future<int?> getProviderDelay(
-    String providerName,
-    String proxyName, {
-    String url = '',
-    int timeout = 6000,
-  }) => fast.future;
+  Future<ProbeJobSnapshot> getProbe(String id) async {
+    if (!canceled && !(_slowApplied && _fastApplied)) {
+      await _changed.future;
+    }
+    return _snapshot();
+  }
+
+  @override
+  Future<void> cancelProbe(String id) async {
+    canceled = true;
+    _notify();
+  }
+
+  void _notify() {
+    final current = _changed;
+    if (!current.isCompleted) current.complete();
+    _changed = Completer<void>();
+  }
+
+  ProbeJobSnapshot _snapshot() {
+    // Read resolved values through a synchronous cache populated in then().
+    final slowValue = _slowValue;
+    final fastValue = _fastValue;
+    return ProbeJobSnapshot(
+      id: 'job',
+      state: canceled
+          ? 'canceled'
+          : (_slowApplied && _fastApplied)
+          ? 'done'
+          : 'running',
+      leaves: [
+        ProbeLeafResult(
+          name: 'slow',
+          provider: '',
+          kind: 'leaf',
+          delay: _slowApplied && slowValue != null && slowValue > 0
+              ? slowValue
+              : 0,
+          outcome: !_slowApplied
+              ? 'pending'
+              : (slowValue != null && slowValue > 0 ? 'ok' : 'failed'),
+        ),
+        ProbeLeafResult(
+          name: 'fast',
+          provider: 'P',
+          kind: 'leaf',
+          delay: _fastApplied && fastValue != null && fastValue > 0
+              ? fastValue
+              : 0,
+          outcome: !_fastApplied
+              ? 'pending'
+              : (fastValue != null && fastValue > 0 ? 'ok' : 'failed'),
+        ),
+      ],
+      groups: const [],
+    );
+  }
+
+  int? _slowValue;
+  int? _fastValue;
 }
 
 class _Streams extends MihomoStreamClient {
@@ -2815,6 +2886,7 @@ void main() {
         expect(spinner('REJECT'), findsNothing);
         expect(find.byTooltip('测速中...'), findsOneWidget);
         api.slow.complete(null);
+        await tester.pump(const Duration(milliseconds: 100));
         await tester.pump();
         expect(find.text('超时'), findsOneWidget);
         expect(find.text('26 ms'), findsOneWidget);
@@ -4765,7 +4837,10 @@ void main() {
         await Future.wait([mode, selection]);
         final finalYaml = nativeYaml;
         expect(c.activeProfileId, 'b');
-        expect(tryParseYamlMap(finalYaml)!['rules'], ['MATCH,REJECT']);
+        expect(tryParseYamlMap(finalYaml)!['rules'], [
+          runtimeIPv6BlockRule,
+          'MATCH,REJECT',
+        ]);
         expect(tryParseYamlMap(finalYaml)!['mode'], 'global');
         expect(calls, ['setMode', 'applyConfig']);
         expect(api.clears, 2);

@@ -488,10 +488,15 @@ class ClashXVpnService : VpnService() {
         val builder = Builder()
             .setSession("Clash-X")
             .setMtu(9000)
-            // Must match the fixed fake-IP subnet used by mihomo/sing-tun.
+            // Must match the fixed dual-stack subnet used by mihomo/sing-tun.
             .addAddress("198.18.0.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("198.18.0.2")
+            // The VPN interface stays dual-stack; profile ipv6 only controls
+            // DNS and routing policy.
+            .addAddress("fdfe:dcba:9876::1", 126)
+            .addRoute("::", 0)
+            .addDnsServer("fdfe:dcba:9876::2")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
         builder.setBlocking(false)
         if (plan.mode == "whitelist") builder.addAllowedApplication(packageName)

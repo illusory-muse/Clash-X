@@ -107,25 +107,23 @@ func TestMobileStabilizesTunFakeIPRange(t *testing.T) {
 	}
 }
 
-func TestMobileConfigClearsTunIPv6AddressForVpnDescriptor(t *testing.T) {
-	t.Setenv("SKIP_SYSTEM_IPV6_CHECK", "true")
+func TestMobileConfigKeepsFixedDualStackTun(t *testing.T) {
 	home := t.TempDir()
 	constant.SetHomeDir(home)
 	constant.SetConfig(filepath.Join(home, "runtime.yaml"))
-	data := []byte(subscriptionSnapshot + "ipv6: true\nmode: rule\nmixed-port: 7890\ndns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, nameserver: [223.5.5.5]}\nrules: ['MATCH,DIRECT']\n")
-	for _, fd := range []int{0, 42} {
-		cfg, err := ParseMobileConfig(data, "127.0.0.1:9090", "test", fd)
+	base := "mode: rule\nmixed-port: 7890\ndns: {enable: true, enhanced-mode: fake-ip, fake-ip-range: 198.18.0.1/16, nameserver: [223.5.5.5]}\nrules: ['MATCH,DIRECT']\n"
+	fixed := config.DefaultRawConfig().Tun.Inet6Address
+	for _, ipv6 := range []bool{true, false} {
+		data := []byte(subscriptionSnapshot + "ipv6: " + fmt.Sprint(ipv6) + "\n" + base)
+		cfg, err := ParseMobileConfig(data, "127.0.0.1:9090", "test", 42)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fd != 0 && len(cfg.General.Tun.Inet6Address) != 0 {
-			t.Fatalf("Android VPN TUN kept IPv6 address for fd=%d: %v", fd, cfg.General.Tun.Inet6Address)
+		if cfg.General.IPv6 != ipv6 {
+			t.Fatalf("profile ipv6 setting was not preserved for ipv6=%t", ipv6)
 		}
-		if fd == 0 && len(cfg.General.Tun.Inet6Address) == 0 {
-			t.Fatal("local engine lost its TUN IPv6 address")
-		}
-		if !cfg.General.IPv6 {
-			t.Fatal("profile ipv6 setting was not preserved")
+		if !slices.Equal(cfg.General.Tun.Inet6Address, fixed) {
+			t.Fatalf("fd-based VPN TUN lost fixed IPv6 address: %v", cfg.General.Tun.Inet6Address)
 		}
 	}
 }

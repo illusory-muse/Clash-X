@@ -12,11 +12,12 @@ func TestConsoleControllerOperations(t *testing.T) {
 			"version", "configs", "proxies", "providers/proxies", "connections",
 			"traffic", "cx/info", "cx/v1/snapshot", "cx/exit-ip", "cx/network", "cx/traffic", "cx/logs",
 			"proxies/HK%2FUS/delay", "providers/proxies/Office%2FHome/Node%201%2F2/healthcheck",
+			"cx/v1/probes/p1",
 		},
 		"PATCH":  {"configs"},
-		"POST":   {"cx/v1/providers/refresh"},
+		"POST":   {"cx/v1/providers/refresh", "cx/v1/probes"},
 		"PUT":    {"proxies/A%2FB"},
-		"DELETE": {"connections", "connections/123"},
+		"DELETE": {"connections", "connections/123", "cx/v1/probes/p1"},
 	} {
 		for _, route := range routes {
 			if !controllerAllowed(method, "/api/"+route) {
@@ -59,6 +60,11 @@ func TestConsoleRejectsUnlistedControllerOperations(t *testing.T) {
 		{"GET", "/api/providers/proxies/Office//healthcheck", 403},
 		{"GET", "/api/storage", 403},
 		{"POST", "/api/future-engine-command", 403},
+		{"GET", "/api/cx/v1/probes", 403},
+		{"POST", "/api/cx/v1/probes/extra", 403},
+		{"PUT", "/api/cx/v1/probes/p1", 403},
+		{"DELETE", "/api/cx/v1/probes/", 403},
+		{"DELETE", "/api/cx/v1/probes/%2e%2e", 403},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, nil)
 		r.Header.Set("Authorization", "Bearer login")

@@ -134,6 +134,18 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				return
 			}
 		}
+		if endpoint == "/cx/v1/probes" {
+			c.startProbe(w, r)
+			return
+		}
+		if id, ok := strings.CutPrefix(endpoint, "/cx/v1/probes/"); ok {
+			if id == "" || strings.Contains(id, "/") {
+				writeJSONError(w, r, http.StatusNotFound, "测速任务不存在")
+				return
+			}
+			c.handleProbe(w, r, id)
+			return
+		}
 		if endpoint == "/cx/v1/providers/refresh" {
 			if r.Method != http.MethodPost {
 				w.Header().Set("Allow", http.MethodPost)

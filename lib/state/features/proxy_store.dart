@@ -1,4 +1,4 @@
-import 'dart:math';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
@@ -59,6 +59,8 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   // A notifier is allocated only for a node that becomes visible in this batch.
   final _pendingLatency = <String, ValueNotifier<ProxyEntry?>?>{};
   final _groupProbes = <String, ({String selection, int delay})>{};
+  String? _activeProbeId;
+  MihomoApi? _activeProbeApi;
   final _pendingSelections = <String, ({int request, String node})>{};
   int _readEpoch = 0;
   int _selectionEpoch = 0;
@@ -342,197 +344,108 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
       _onToast('当前没有可测试的分组');
       return;
     }
-    final groupMap = {for (final g in groups) g.name: g};
-    final leafTargets = <String, ProxyEntry>{};
-    final groupEntries = <String, ProxyEntry>{};
-    final neededGroups = <String>{};
-
-    void addLeaf(ProxyEntry leaf) {
-      if (!isLatencyTestable(leaf)) return;
-      leafTargets.putIfAbsent(leaf.name, () => leaf);
-    }
-
-    void needGroup(String name, ProxyEntry entry) {
-      if (!neededGroups.add(name)) return;
-      groupEntries.putIfAbsent(name, () => entry);
-      final nested = groupMap[name];
-      if (nested == null) return;
-      if (nested.type == 'LoadBalance') {
-        for (final child in nested.nodes) {
-          if (!isLatencyTestable(child)) continue;
-          if (child.isGroup) {
-            needGroup(child.name, child);
-          } else {
-            addLeaf(child);
-          }
-        }
-        return;
-      }
-      ProxyEntry? selected;
-      for (final child in nested.nodes) {
-        if (child.name == nested.now) {
-          selected = child;
-          break;
-        }
-      }
-      if (selected != null && isLatencyTestable(selected)) {
-        if (selected.isGroup) {
-          needGroup(selected.name, selected);
-        } else {
-          addLeaf(selected);
-        }
-        return;
-      }
-      for (final child in nested.nodes) {
-        if (!isLatencyTestable(child)) continue;
-        if (child.isGroup) {
-          needGroup(child.name, child);
-        } else {
-          addLeaf(child);
-        }
-      }
-    }
-
-    for (final node in group.nodes) {
-      if (!isLatencyTestable(node)) continue;
-      if (node.isGroup) {
-        needGroup(node.name, node);
-      } else {
-        addLeaf(node);
-      }
-    }
-    if (leafTargets.isEmpty) {
+    final pendingNames = {
+      for (final node in group.nodes)
+        if (isLatencyTestable(node)) node.name,
+    };
+    if (pendingNames.isEmpty) {
       _onToast('当前分组没有可测速的节点');
       return;
     }
-    final targets = leafTargets.values.toList();
-    final pendingNames = {...leafTargets.keys, ...groupEntries.keys};
+    final groupMap = {for (final g in groups) g.name: g};
+    final selectionKeys = {
+      for (final g in groups) g.name: _selectionKey(g.name, groupMap),
+    };
     final epoch = _readEpoch;
     _revision++;
     for (final name in pendingNames) {
       _pendingLatency[name] = null;
     }
-    // Index once per batch. A node can occur in several groups, including GLOBAL.
-    final slots = <String, List<(List<ProxyEntry>, int)>>{};
-    for (final g in groups) {
-      for (final (index, node) in g.nodes.indexed) {
-        if (pendingNames.contains(node.name)) {
-          (slots[node.name] ??= []).add((g.nodes, index));
-        }
-      }
-    }
     notifyListeners();
-    var cursor = 0;
-    final leafDelays = <String, int>{};
-
-    Future<void> worker() async {
-      while (epoch == _readEpoch) {
-        final idx = cursor++;
-        if (idx >= targets.length) break;
-        final node = targets[idx];
-        int delay = 0;
-        try {
-          delay =
-              (node.hasProvider
-                  ? await api.getProviderDelay(node.providerName, node.name)
-                  : await api.getDelay(node.name)) ??
-              0;
-        } catch (_) {
-          delay = 0;
-        }
-        if (epoch != _readEpoch) return;
-        leafDelays[node.name] = delay;
-        final result = node.withDelay(delay);
-        for (final (nodes, index) in slots[node.name]!) {
-          nodes[index] = result;
-        }
-        _pendingLatency.remove(node.name)?.value = result;
-      }
-    }
-
-    final memo = <String, int?>{};
-    int? groupDelay(String name, Set<String> stack) {
-      if (memo.containsKey(name)) return memo[name];
-      final nested = groupMap[name];
-      if (nested == null || !stack.add(name)) return null;
-      int? childDelay(ProxyEntry child) {
-        if (!isLatencyTestable(child)) return null;
-        if (!child.isGroup) return leafDelays[child.name] ?? child.delay;
-        return groupDelay(child.name, stack);
-      }
-
-      int? result;
-      if (nested.type == 'LoadBalance') {
-        final delays = <int>[];
-        for (final child in nested.nodes) {
-          final delay = childDelay(child);
-          if (delay != null) delays.add(delay);
-        }
-        final positive = [
-          for (final delay in delays)
-            if (delay > 0) delay,
-        ];
-        if (positive.isNotEmpty) {
-          result = (positive.reduce((a, b) => a + b) / positive.length)
-              .round();
-        } else if (delays.isNotEmpty) {
-          result = 0;
-        }
-      } else {
-        for (final child in nested.nodes) {
-          if (child.name == nested.now) {
-            result = childDelay(child);
-            break;
-          }
-        }
-        if (result == null) {
-          final positive = <int>[];
-          var failed = false;
-          for (final child in nested.nodes) {
-            final delay = childDelay(child);
-            if (delay == null) continue;
-            if (delay > 0) {
-              positive.add(delay);
-            } else {
-              failed = true;
-            }
-          }
-          if (positive.isNotEmpty) {
-            result = positive.reduce(min);
-          } else if (failed) {
-            result = 0;
-          }
-        }
-      }
-      stack.remove(name);
-      memo[name] = result;
-      return result;
-    }
-
     try {
-      final workers = List.generate(min(6, targets.length), (_) => worker());
-      await Future.wait(workers);
-      if (epoch == _readEpoch) {
-        for (final MapEntry(key: name, value: entry) in groupEntries.entries) {
-          final delay = groupDelay(name, {});
-          if (delay == null) continue;
-          final result = entry.withDelay(delay);
-          for (final (nodes, index)
-              in slots[name] ?? const <(List<ProxyEntry>, int)>[]) {
-            nodes[index] = result;
-          }
-          _pendingLatency.remove(name)?.value = result;
-          _groupProbes[name] = (
-            selection: _selectionKey(name, groupMap),
-            delay: delay,
-          );
+      var snapshot = await api.startProbe(group.name);
+      if (epoch != _readEpoch || !identical(api, _apiProvider())) {
+        unawaited(api.cancelProbe(snapshot.id));
+        return;
+      }
+      _activeProbeId = snapshot.id;
+      _activeProbeApi = api;
+      for (final leaf in snapshot.leaves) {
+        _pendingLatency.putIfAbsent(leaf.name, () => null);
+      }
+      for (final nested in snapshot.groups) {
+        _pendingLatency.putIfAbsent(nested.name, () => null);
+      }
+      _applyProbeSnapshot(snapshot, selectionKeys);
+      while (snapshot.running && epoch == _readEpoch) {
+        snapshot = await api.getProbe(snapshot.id);
+        if (epoch != _readEpoch) return;
+        _applyProbeSnapshot(snapshot, selectionKeys);
+        if (snapshot.running && epoch == _readEpoch) {
+          await Future<void>.delayed(const Duration(milliseconds: 80));
         }
       }
+    } catch (e) {
+      if (epoch == _readEpoch) _onToast(errorText(e));
     } finally {
+      if (identical(_activeProbeApi, api)) {
+        _activeProbeId = null;
+        _activeProbeApi = null;
+      }
       if (epoch == _readEpoch) {
         _pendingLatency.clear();
-        // Reorder a latency-sorted list only after the last worker finishes.
         notifyListeners();
+      }
+    }
+  }
+
+  void _applyProbeSnapshot(
+    ProbeJobSnapshot snapshot,
+    Map<String, String> selectionKeys,
+  ) {
+    ProxyEntry? updateNode(String name, ProxyEntry Function(ProxyEntry) change) {
+      ProxyEntry? updated;
+      for (final group in groups) {
+        for (var i = 0; i < group.nodes.length; i++) {
+          final node = group.nodes[i];
+          if (node.name != name) continue;
+          final next = change(node);
+          group.nodes[i] = next;
+          updated ??= next;
+        }
+      }
+      return updated;
+    }
+
+    for (final leaf in snapshot.leaves) {
+      final outcome = leaf.outcome;
+      if (outcome == 'pending') continue;
+      if (outcome == 'busy' || outcome == 'aborted') {
+        final current = updateNode(leaf.name, (node) => node);
+        if (current != null) {
+          _pendingLatency.remove(leaf.name)?.value = current;
+        }
+        continue;
+      }
+      final delay = outcome == 'ok' ? leaf.delay : 0;
+      final updated = updateNode(leaf.name, (node) => node.withDelay(delay));
+      if (updated != null) {
+        _pendingLatency.remove(leaf.name)?.value = updated;
+      }
+    }
+    for (final nested in snapshot.groups) {
+      final delay = nested.delay;
+      if (delay == null) continue;
+      final updated = updateNode(
+        nested.name,
+        (node) => node.withDelay(delay),
+      );
+      if (updated != null) {
+        final selection = selectionKeys[nested.name];
+        if (selection != null) {
+          _groupProbes[nested.name] = (selection: selection, delay: delay);
+        }
+        _pendingLatency.remove(nested.name)?.value = updated;
       }
     }
   }
@@ -540,6 +453,13 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   void _retireReads() {
     _readEpoch++;
     _fetching = false;
+    final probeId = _activeProbeId;
+    final probeApi = _activeProbeApi;
+    _activeProbeId = null;
+    _activeProbeApi = null;
+    if (probeId != null && probeApi != null) {
+      unawaited(probeApi.cancelProbe(probeId));
+    }
     _pendingLatency.clear();
   }
 

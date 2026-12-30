@@ -86,6 +86,13 @@ func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 		return s.stage(next, false, nil)
 	}
 	changed := s.override != nil || activeRuntimeChanged(s.state, next)
+	if !changed && next.Runtime == s.liveYAML &&
+		(currentController == nil || !currentController.runtime.uncertain) {
+		// Reapplying the same source needs no engine reload or probe drain.
+		return s.stage(next, true, func(publish func() error) error {
+			return publish()
+		})
+	}
 	return s.stage(next, true, func(publish func() error) error {
 		raw, err := decodeRuntime([]byte(next.Runtime))
 		if err != nil {

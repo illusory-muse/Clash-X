@@ -207,13 +207,16 @@ class ProfileLibrary {
         deleteId: deleteId,
         apply: needsApply,
       );
+      final runtimeChanged =
+          activeProfileId != nextId ||
+          previous?.runtimeContent != active?.runtimeContent;
       final saved = await remote(change, active);
       if (session != _generation || !advanceRevision(revision, saved)) {
         throw CoreException('服务或配置已更改，请确认当前配置');
       }
       profiles = List.unmodifiable(next);
       activeProfileId = nextId;
-      if (needsApply) onRemoteApplied?.call();
+      if (needsApply && runtimeChanged) onRemoteApplied?.call();
       _onChanged();
       return;
     }

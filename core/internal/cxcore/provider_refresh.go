@@ -215,6 +215,7 @@ func (m *providerRefreshManager) cancelForStop() <-chan struct{} {
 }
 
 func (c *controller) interruptDownloads() error {
+	c.probeJobs.cancelAll()
 	probeErr := c.probes.interrupt()
 	refreshErr := c.providerRefresh.interrupt()
 	if probeErr != nil {
@@ -252,8 +253,16 @@ func (c *controller) refreshProviders(w http.ResponseWriter, r *http.Request) {
 				}
 				return
 			}
+			sameKey := existing.key == snapshot.key
 			select {
 			case <-done:
+				if sameKey {
+					// The batch for this configuration was canceled (reload,
+					// stop, or uncertainty). Never retarget the caller onto the
+					// replacement configuration.
+					render.JSON(w, r, existing.result)
+					return
+				}
 				continue
 			case <-r.Context().Done():
 				return

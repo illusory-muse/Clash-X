@@ -12,7 +12,8 @@ import (
 // The data path does not acquire the controller lock. Read through the same
 // proxy that a nested rule or GLOBAL already references while the user selects.
 func TestLiveSelectorRouting(t *testing.T) {
-	_, addr, secret := startControlTestCore(t, `profile: {store-selected: false}
+	_, addr, secret := startControlTestCore(t, `ipv6: true
+profile: {store-selected: false}
 proxy-groups:
   - {name: Inner, type: select, proxies: [DIRECT, REJECT], default-selected: REJECT, disable-udp: true}
   - {name: Outer, type: select, proxies: [Inner, DIRECT]}`)

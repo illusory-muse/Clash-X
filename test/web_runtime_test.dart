@@ -149,6 +149,23 @@ void main() {
     },
   );
 
+  test('a catalog sync supersedes a snapshot-only read', () async {
+    await web.refreshSnapshot();
+    final snapshotRead = api.read = Completer<RuntimeSnapshot>();
+    final refresh = web.refreshSnapshot();
+    api.read = null;
+    final pendingPoll = api.poll = Completer<ProfileCatalog?>();
+    final sync = web.sync();
+    api.revision = '1';
+    api.poll = null;
+    pendingPoll.complete(_catalog('1'));
+    await sync;
+    snapshotRead.complete(_snapshot('0', 'rule'));
+    await refresh;
+    expect(profiles.revision, '1');
+    expect(web.snapshotUnavailable, isFalse);
+  });
+
   test('an older read cannot clear uncertainty after a lost write', () async {
     await web.refreshSnapshot();
     final old = api.read = Completer<RuntimeSnapshot>();

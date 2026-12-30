@@ -88,10 +88,11 @@ class WebRuntime {
     final revision = _profiles.revision;
     if (api == null || revision == null || !_canRead) return Future.value();
 
-    // A foreground refresh and its catalog poll share a read. An explicit
-    // refresh may replace an older standalone request (e.g. a network event).
+    // Only a catalog poll can satisfy another read. Standalone snapshot
+    // refreshes replace older standalone requests, and a catalog sync must
+    // supersede a snapshot-only read instead of sharing its result.
     final active = _reading;
-    if (active != null && (catalog || active.catalog)) return active.done;
+    if (active != null && active.catalog) return active.done;
     final read = _reading = _Read(catalog);
     return read.done = _observe(read, api, revision, silent);
   }
