@@ -253,8 +253,16 @@ func (c *controller) refreshProviders(w http.ResponseWriter, r *http.Request) {
 				}
 				return
 			}
+			sameKey := existing.key == snapshot.key
 			select {
 			case <-done:
+				if sameKey {
+					// The batch for this configuration was canceled (reload,
+					// stop, or uncertainty). Never retarget the caller onto the
+					// replacement configuration.
+					render.JSON(w, r, existing.result)
+					return
+				}
 				continue
 			case <-r.Context().Done():
 				return

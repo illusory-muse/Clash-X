@@ -360,6 +360,7 @@ rules: ['MATCH,DIRECT']
       expect(tun['auto-detect-interface'], isFalse);
       expect(tun['dns-hijack'], ['198.18.0.2:53']);
       expect(tun['mtu'], 1400);
+      expect(tun['inet6-address'], ['fdfe:dcba:9876::1/126']);
       expect(tun.containsKey('file-descriptor'), isFalse);
       final dns = config['dns'] as Map<String, dynamic>;
       expect(dns['enable'], isFalse);

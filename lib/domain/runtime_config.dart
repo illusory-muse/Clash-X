@@ -207,6 +207,7 @@ String buildRuntimeConfig({
       if (routing.tunEnabled) ...{
         'stack': 'mixed',
         'dns-hijack': ['any:53'],
+        'inet6-address': ['fdfe:dcba:9876::1/126'],
       },
       if (existingTun is Map<String, dynamic>) ...existingTun,
       'enable': routing.tunEnabled,

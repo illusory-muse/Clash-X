@@ -89,6 +89,20 @@ func TestRuntimeStabilizesTunIPv6Address(t *testing.T) {
 	if len(disabled.General.Tun.Inet6Address) == 0 {
 		t.Fatal("TUN IPv6 address missing when host supports IPv6")
 	}
+	custom := "ipv6: true\n" + strings.Replace(base,
+		"tun: {enable: true, stack: mixed, dns-hijack: ['any:53']}",
+		"tun: {enable: true, stack: mixed, dns-hijack: ['any:53'], inet6-address: [2001:db8::1/126]}", 1)
+	raw, err := decodeRuntime([]byte(custom))
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit, err := parseDecodedRuntime(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !enabled.General.Tun.Equal(explicit.General.Tun) {
+		t.Fatal("explicit inet6-address changed the TUN interface address")
+	}
 }
 
 func TestStartupFileIdentityAndBounds(t *testing.T) {

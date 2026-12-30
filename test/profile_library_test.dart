@@ -915,6 +915,36 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  test('unchanged Web reapply does not clear runtime projections', () async {
+    var remoteApplied = 0;
+    final source = _subscription('a');
+    final web =
+        ProfileLibrary(
+          storage: storage,
+          onChanged: () {},
+          onToast: errors.add,
+          fetch: (_) async => source.rawYaml,
+          applyActiveProfile: (_, _) async => fail('local apply'),
+          onRemoteApplied: () => remoteApplied++,
+          commitRemote: (change, active) async =>
+              '${int.parse(change.revision) + 1}',
+        )..connect(
+          ProfileCatalog(
+            revision: '1',
+            activeProfileId: 'a',
+            profiles: [source, _subscription('b')],
+          ),
+        );
+    await web.select('a');
+    await web.update('a');
+    expect(remoteApplied, 0);
+    await web.save(profileId: 'a', rawYaml: _reject);
+    expect(remoteApplied, 1);
+    await web.select('b');
+    expect(remoteApplied, 2);
+    expect(errors, isEmpty);
+  });
+
   test(
     'shared core reapplies explicit updates, not metadata or inactive edits',
     () async {
