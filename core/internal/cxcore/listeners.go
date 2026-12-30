@@ -56,10 +56,11 @@ func parseWithListeners(raw *config.RawConfig) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.General.Tun.Enable && !cfg.General.IPv6 && hostSupportsIPv6() {
-		// Keep the TUN IPv6 interface address stable across profiles. The
-		// profile's ipv6 setting still controls DNS/AAAA behavior through
-		// General.IPv6.
+	if cfg.General.Tun.Enable && cfg.General.Tun.FileDescriptor == 0 && !cfg.General.IPv6 && hostSupportsIPv6() {
+		// Keep the desktop/Web TUN IPv6 interface address stable across
+		// profiles. Android VpnService owns its descriptor and routes; adding
+		// an interface IPv6 address there makes sing-tun attempt netlink rules
+		// in the app process and fail to start the VPN.
 		cfg.General.Tun.Inet6Address = config.DefaultRawConfig().Tun.Inet6Address
 	}
 	prepareSelectors(cfg.Proxies)
