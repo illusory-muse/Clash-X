@@ -173,6 +173,7 @@ class _Api extends MihomoApi {
   final writes = <ProfileChange>[];
   String? liveRuntime;
   int diffs = 0;
+  ApiException? diffError;
 
   Completer<ProfileCatalog?>? pendingPoll;
   @override
@@ -191,6 +192,7 @@ class _Api extends MihomoApi {
     if (revision != catalog.revision) {
       throw ApiException('配置已更新', statusCode: 409);
     }
+    if (diffError case final error?) throw error;
     return profileId == catalog.activeProfileId && payload == liveRuntime;
   }
 
@@ -2446,6 +2448,34 @@ void main() {
       await c.shutdown();
     },
   );
+
+  testWidgets('Web active profile diff 401 returns to login without loading', (
+    tester,
+  ) async {
+    final profile = Profile(
+      id: 'server',
+      name: 'NAS',
+      rawYaml: 'rules: ["MATCH,DIRECT"]',
+      updatedAt: DateTime(2026),
+    );
+    final api = _Api()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'server',
+        profiles: [profile],
+      );
+    final c = _webController(api);
+    await c.initialize();
+    api.diffError = ApiException('expired', statusCode: 401);
+    final switches = <String?>[];
+    c.addListener(() => switches.add(c.switchingProfileId));
+    await c.selectProfile('server');
+    await tester.pump(const Duration(seconds: 20));
+    expect(c.webNeedsLogin, isTrue);
+    expect(switches.where((id) => id != null), isEmpty);
+    expect(api.writes, isEmpty);
+    await c.shutdown();
+  });
 
   testWidgets(
     'Web active profile shows loading and applies when live runtime differs',
