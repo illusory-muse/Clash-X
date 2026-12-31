@@ -43,9 +43,7 @@ class ProfilesView extends StatelessWidget {
       active: active,
       updating: c.updatingProfiles.contains(id),
       switching: switching,
-      onSelect: c.webReadOnly || switchingId != null
-          ? null
-          : () => c.selectProfile(id),
+      onSelect: c.canSelectProfile ? () => c.selectProfile(id) : null,
       onUpdate: c.canUpdateProfile(profile) ? () => c.updateProfile(id) : null,
       onEdit: () => showEditProfileModal(context, c, profile),
       onPreview: () => c.previewProfile(id),
@@ -102,7 +100,9 @@ class ProfilesView extends StatelessWidget {
                       label: '更新',
                       icon: LucideIcons.refreshCw,
                       spinning: c.updatingProfiles.isNotEmpty,
-                      onTap: c.webReadOnly ? null : c.updateAllProfiles,
+                      onTap: c.canUpdateAllProfiles
+                          ? c.updateAllProfiles
+                          : null,
                     ),
                     const SizedBox(width: 8),
                     PrimaryButton(

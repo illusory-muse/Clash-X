@@ -257,6 +257,8 @@ class AppController extends ChangeNotifier {
 
   late final _editor = ProfileEditor(
     library: _profiles,
+    canUpdateSubscription: () =>
+        switchingProfileId == null && !_checkingProfile,
     onChanged: _publish,
     onToast: showToast,
     onSubscriptionUpdated: (profile) => _providerRefresh.markUpdated(profile),
@@ -905,6 +907,7 @@ class AppController extends ChangeNotifier {
   }
 
   String? _switchingProfileId;
+  bool _checkingProfile = false;
   int _profileSelectToken = 0;
   String? get switchingProfileId => _switchingProfileId;
 
@@ -913,7 +916,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> selectProfile(String id) async {
-    if (_switchingProfileId != null) return;
+    if (!canSelectProfile) return;
     if (!_profiles.selectsOnTap(id)) {
       _refreshProvidersIfActive(id);
       return;
@@ -929,11 +932,28 @@ class AppController extends ChangeNotifier {
           yaml = null;
         }
         if (yaml != null) {
-          final same = await _web.runtimeMatches(profileId: id, yaml: yaml);
-          if (token != _profileSelectToken || webNeedsLogin) return;
-          if (same) {
-            _refreshProvidersIfActive(id);
-            return;
+          _checkingProfile = true;
+          _publish();
+          try {
+            final same = await _web.runtimeMatches(profileId: id, yaml: yaml);
+            _checkingProfile = false;
+            if (token != _profileSelectToken ||
+                webNeedsLogin ||
+                !canSelectProfile) {
+              _publish();
+              return;
+            }
+            if (same) {
+              _publish();
+              _refreshProvidersIfActive(id);
+              return;
+            }
+          } catch (_) {
+            if (_checkingProfile) {
+              _checkingProfile = false;
+              _publish();
+            }
+            rethrow;
           }
         }
       }
@@ -1014,6 +1034,9 @@ class AppController extends ChangeNotifier {
     String? name,
     String? url,
   }) async {
+    if (switchingProfileId != null || _checkingProfile) {
+      throw CoreException('正在切换配置，请稍后再更新');
+    }
     final before = _profiles.find(source.id);
     await _profiles.saveSubscription(source, name: name, url: url);
     final current = _profiles.find(source.id);
@@ -1044,6 +1067,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> updateAllProfiles() async {
+    if (!canUpdateAllProfiles) return;
     final before = {for (final profile in profiles) profile.id: profile};
     await _profiles.updateAll();
     for (final profile in profiles) {

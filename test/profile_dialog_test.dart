@@ -951,30 +951,29 @@ void main() {
     expect(c.reloads, 2);
   });
 
-  testWidgets(
-    'a busy update hides the menu and tapping its placeholder only selects',
-    (tester) async {
-      final other = Profile(
-        id: 'other',
-        name: 'Other',
-        rawYaml: _replacement,
-        url: _url,
-        updatedAt: DateTime(2026),
-      );
-      final c = await _mount(tester, CoreTarget.web, extraProfiles: [other]);
-      c.updatingProfiles.add(other.id);
-      c.toggleTheme();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(_profileMenu(other.id), findsNothing);
-      expect(find.byType(ProfileUpdateSpinner), findsOneWidget);
-      expect(find.byTooltip('更新中...'), findsNothing);
-      await tester.tap(find.byType(ProfileUpdateSpinner));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(c.activeProfileId, 'other');
-      expect(c.reloads, 1);
-    },
-  );
+  testWidgets('a busy update hides the menu and blocks profile switching', (
+    tester,
+  ) async {
+    final other = Profile(
+      id: 'other',
+      name: 'Other',
+      rawYaml: _replacement,
+      url: _url,
+      updatedAt: DateTime(2026),
+    );
+    final c = await _mount(tester, CoreTarget.web, extraProfiles: [other]);
+    c.updatingProfiles.add(other.id);
+    c.toggleTheme();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_profileMenu(other.id), findsNothing);
+    expect(find.byType(ProfileUpdateSpinner), findsOneWidget);
+    expect(find.byTooltip('更新中...'), findsNothing);
+    await tester.tap(find.byType(ProfileUpdateSpinner));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(c.activeProfileId, 'test');
+    expect(c.reloads, 0);
+  });
 
   testWidgets(
     'Ctrl/Cmd K and Escape target the topmost dialog, then the YAML editor',

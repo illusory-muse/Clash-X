@@ -174,6 +174,7 @@ class _Api extends MihomoApi {
   String? liveRuntime;
   int diffs = 0;
   ApiException? diffError;
+  Completer<bool>? pendingDiff;
 
   Completer<ProfileCatalog?>? pendingPoll;
   @override
@@ -193,6 +194,7 @@ class _Api extends MihomoApi {
       throw ApiException('配置已更新', statusCode: 409);
     }
     if (diffError case final error?) throw error;
+    if (pendingDiff case final pending?) return pending.future;
     return profileId == catalog.activeProfileId && payload == liveRuntime;
   }
 
@@ -498,6 +500,14 @@ class _Launcher implements CoreLauncher {
     return session;
   }
 }
+
+Profile _webProfile(String id, String name, String path) => Profile(
+  id: id,
+  name: name,
+  url: 'https://example.invalid/$path',
+  rawYaml: 'rules: ["MATCH,DIRECT"]',
+  updatedAt: DateTime(2026),
+);
 
 AppController _webController(
   _Api api, {
@@ -2515,6 +2525,134 @@ void main() {
       await c.shutdown();
     },
   );
+
+  testWidgets('updating a subscription blocks profile switching', (
+    tester,
+  ) async {
+    final server = _webProfile('server', 'NAS', 'sub');
+    final other = _webProfile('other', 'Other', 'other');
+    final pending = Completer<String>();
+    var fetched = 0;
+    final api = _Api()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'server',
+        profiles: [server, other],
+      );
+    final c = _webController(
+      api,
+      fetchSubscription: (_) {
+        fetched++;
+        return pending.future;
+      },
+    );
+    await c.initialize();
+    final updating = c.updateProfile('server');
+    expect(c.updatingProfiles, contains('server'));
+    expect(fetched, 1);
+
+    await c.selectProfile('other');
+    expect(c.activeProfileId, 'server');
+    expect(c.switchingProfileId, isNull);
+    expect(api.writes, isEmpty);
+
+    pending.complete('rules: ["MATCH,REJECT"]');
+    expect(await updating, isTrue);
+    expect(c.updatingProfiles, isEmpty);
+    expect(api.writes, hasLength(1));
+    await c.shutdown();
+  });
+
+  testWidgets('switching a profile blocks subscription updates', (
+    tester,
+  ) async {
+    final server = _webProfile('server', 'NAS', 'sub');
+    final other = _webProfile('other', 'Other', 'other');
+    final pending = Completer<void>();
+    var fetched = 0;
+    final api = _Api()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'server',
+        profiles: [server, other],
+      )
+      ..put = (_) => pending.future;
+    final c = _webController(
+      api,
+      fetchSubscription: (_) async {
+        fetched++;
+        return 'rules: ["MATCH,REJECT"]';
+      },
+    );
+    await c.initialize();
+
+    final switching = c.selectProfile('other');
+    for (var i = 0; i < 20 && c.switchingProfileId == null; i++) {
+      await tester.pump();
+    }
+    expect(c.switchingProfileId, 'other');
+    expect(await c.updateProfile('server'), isFalse);
+    await c.updateAllProfiles();
+    await expectLater(
+      c.saveSubscription(server),
+      throwsA(isA<CoreException>()),
+    );
+    c.openEditor('server');
+    final editor = c.editorSession!;
+    await c.saveEditor(editor);
+    expect(c.editorSession, isNotNull);
+    expect(fetched, 0);
+    expect(c.updatingProfiles, isEmpty);
+    c.closeEditor(discard: true);
+
+    pending.complete();
+    await switching;
+    expect(c.activeProfileId, 'other');
+    expect(c.switchingProfileId, isNull);
+    expect(api.writes, hasLength(1));
+    await c.shutdown();
+  });
+
+  testWidgets('Web active profile check blocks updates and still reapplies', (
+    tester,
+  ) async {
+    final server = _webProfile('server', 'NAS', 'sub');
+    final other = _webProfile('other', 'Other', 'other');
+    var fetched = 0;
+    final api = _Api()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'server',
+        profiles: [server, other],
+      )
+      ..liveRuntime = 'rules: ["MATCH,REJECT"]';
+    final c = _webController(
+      api,
+      fetchSubscription: (_) async {
+        fetched++;
+        return 'rules: ["MATCH,DIRECT"]';
+      },
+    );
+    await c.initialize();
+    final pendingDiff = Completer<bool>();
+    api.pendingDiff = pendingDiff;
+    final selecting = c.selectProfile('server');
+    for (var i = 0; i < 20 && api.diffs == 0; i++) {
+      await tester.pump();
+    }
+    expect(api.diffs, 1);
+    expect(await c.updateProfile('server'), isFalse);
+    await c.updateAllProfiles();
+    expect(fetched, 0);
+    expect(c.updatingProfiles, isEmpty);
+
+    pendingDiff.complete(false);
+    await selecting;
+    expect(c.activeProfileId, 'server');
+    expect(api.writes, hasLength(1));
+    expect(api.writes.single.apply, isTrue);
+    await c.shutdown();
+  });
 
   testWidgets('Connections refreshes named outbounds on entry and while open', (
     tester,

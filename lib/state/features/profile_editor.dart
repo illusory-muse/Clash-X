@@ -29,12 +29,15 @@ class ProfileEditSession {
 class ProfileEditor {
   ProfileEditor({
     required ProfileLibrary library,
+    required bool Function() canUpdateSubscription,
     required this.onChanged,
     required this.onToast,
     this.onSubscriptionUpdated,
-  }) : _library = library;
+  }) : _library = library,
+       _canUpdateSubscription = canUpdateSubscription;
 
   final ProfileLibrary _library;
+  final bool Function() _canUpdateSubscription;
   final VoidCallback onChanged;
   final ValueChanged<String> onToast;
 
@@ -80,6 +83,9 @@ class ProfileEditor {
     onChanged();
     try {
       if (source.isSubscription && !modified) {
+        if (!_canUpdateSubscription()) {
+          throw CoreException('正在切换配置，请稍后再更新');
+        }
         await _library.saveSubscription(source);
         final current = _library.find(source.id);
         if (current != null &&

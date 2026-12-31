@@ -23,10 +23,21 @@ extension ControlActions on AppController {
   // The monitor also consults _canProbeExit while its probe is running.
   bool get canCheckExit => _canProbeExit && !checkingExitIp;
 
+  bool get canSelectProfile =>
+      !webReadOnly &&
+      switchingProfileId == null &&
+      !_checkingProfile &&
+      updatingProfiles.isEmpty;
+
+  bool get canUpdateSubscriptions =>
+      !webReadOnly && switchingProfileId == null && !_checkingProfile;
+
   bool canUpdateProfile(Profile profile) =>
       profile.isSubscription &&
-      !webReadOnly &&
+      canUpdateSubscriptions &&
       !updatingProfiles.contains(profile.id);
+
+  bool get canUpdateAllProfiles => canUpdateSubscriptions;
 
   String get powerAction {
     if (isAndroid) return proxyMasterOn ? '断开 VPN' : '连接 VPN';
