@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"reflect"
 
 	"github.com/metacubex/mihomo/listener"
 	"github.com/metacubex/mihomo/tunnel"
@@ -57,6 +58,35 @@ func (s *WebProfiles) stage(next profiles.State, apply bool, activate func(func(
 	return nil
 }
 
+// Runtime YAML may be re-encoded by a live patch; compare semantics so formatting
+// alone never triggers an engine reload.
+func runtimeValue(payload string) (any, bool) {
+	doc, ok := singleRuntimeDocument([]byte(payload))
+	if !ok {
+		return nil, false
+	}
+	var value any
+	if doc.Decode(&value) != nil {
+		return nil, false
+	}
+	return value, true
+}
+
+func sameRuntimeYAML(a, b string) bool {
+	if a == b {
+		return true
+	}
+	left, ok := runtimeValue(a)
+	if !ok {
+		return false
+	}
+	right, ok := runtimeValue(b)
+	if !ok {
+		return false
+	}
+	return reflect.DeepEqual(left, right)
+}
+
 func activeRuntimeChanged(old, next profiles.State) bool {
 	if old.ActiveID != next.ActiveID {
 		return true
@@ -86,7 +116,7 @@ func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 		return s.stage(next, false, nil)
 	}
 	changed := s.override != nil || activeRuntimeChanged(s.state, next)
-	if !changed && next.Runtime == s.liveYAML &&
+	if !changed && sameRuntimeYAML(next.Runtime, s.liveYAML) &&
 		(currentController == nil || !currentController.runtime.uncertain) {
 		// Reapplying the same source needs no engine reload or probe drain.
 		return s.stage(next, true, func(publish func() error) error {

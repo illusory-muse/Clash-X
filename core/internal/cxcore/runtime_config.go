@@ -26,13 +26,21 @@ func ReadControllerTicket(name string) ([]byte, error) {
 	return storage.ReadStartup(name, 512, true)
 }
 
+func singleRuntimeDocument(payload []byte) (*yaml.Node, bool) {
+	var doc yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(payload))
+	if dec.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode || len(doc.Content[0].Content) == 0 || dec.Decode(new(yaml.Node)) != io.EOF {
+		return nil, false
+	}
+	return &doc, true
+}
+
 func decodeRuntime(payload []byte) (*config.RawConfig, error) {
 	if len(payload) > maxControllerBody {
 		return nil, errProfilesTooLarge
 	}
-	var doc yaml.Node
-	dec := yaml.NewDecoder(bytes.NewReader(payload))
-	if dec.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode || len(doc.Content[0].Content) == 0 || dec.Decode(new(yaml.Node)) != io.EOF {
+	doc, ok := singleRuntimeDocument(payload)
+	if !ok {
 		return nil, errInvalidProfiles
 	}
 	raw := config.DefaultRawConfig()

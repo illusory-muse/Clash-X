@@ -905,19 +905,44 @@ class AppController extends ChangeNotifier {
   }
 
   String? _switchingProfileId;
+  int _profileSelectToken = 0;
   String? get switchingProfileId => _switchingProfileId;
+
+  void _refreshProvidersIfActive(String id) {
+    if (activeProfileId == id) _providerRefresh.tryTrigger();
+  }
 
   Future<void> selectProfile(String id) async {
     if (_switchingProfileId != null) return;
     if (!_profiles.selectsOnTap(id)) {
-      if (activeProfileId == id) _providerRefresh.tryTrigger();
+      _refreshProvidersIfActive(id);
       return;
+    }
+    final token = ++_profileSelectToken;
+    if (isWeb && activeProfileId == id) {
+      final profile = activeProfileOrNull;
+      if (profile != null) {
+        String? yaml;
+        try {
+          yaml = _runtimeYaml(profile, active: true);
+        } catch (_) {
+          yaml = null;
+        }
+        if (yaml != null) {
+          final same = await _web.runtimeMatches(profileId: id, yaml: yaml);
+          if (token != _profileSelectToken || webNeedsLogin) return;
+          if (same) {
+            _refreshProvidersIfActive(id);
+            return;
+          }
+        }
+      }
     }
     _switchingProfileId = id;
     _publish();
     try {
       await _profiles.select(id);
-      if (activeProfileId == id) _providerRefresh.tryTrigger();
+      _refreshProvidersIfActive(id);
     } finally {
       _switchingProfileId = null;
       _publish();

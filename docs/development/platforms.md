@@ -49,4 +49,6 @@ Mihomo 的控制器入口异步启动，无法直接把绑定错误交还给调�
 
 服务拒绝通过控制台调用 `/api/restart`、`/api/upgrade`、`/api/cx/shutdown` 与 `/api/configs/geo`。Bearer 或 token 客户端可以不发送浏览器 Origin。
 
+Web 点击当前配置前会调用只读比较接口 `POST /api/cx/profiles/diff`，提交目标 profile ID 和客户端生成的最终 runtime YAML，由服务端与当前 `liveYAML` 比较；一致时直接 no-op，不显示 loading、不重载内核。真正提交仍由 `profiles.Change` 在 revision 锁内二检目标 ID、runtime 和内核状态。runtime 比较按 YAML 语义而非纯文本，避免 mode/TUN 实时 patch 重排格式导致误判。
+
 Web 的订阅拉取由后端 `POST /api/cx/subscription` 完成，沿用同样认证与同源校验，只接受 HTTP(S)，最多跟随 5 次重定向、读取 4 MB、30 秒超时；拨号前解析并固定公网 IP，拒绝回环、私网、链路本地（含云元数据）、共享地址和文档等保留网段，并禁用环境代理以免绕过目标校验。仅在系统结果全为 `198.18.0.0/15` 伪地址且不是本地名称时尝试公网 DoH。`/api/cx/profiles` 只向已认证的管理者提供配置库，禁止缓存。共享配置可能包含凭据，请保护好服务端数据目录。详见 [Web 部署](../guide/web.md)。

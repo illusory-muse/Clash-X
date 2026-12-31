@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"strings"
+
+	"clashx/core/internal/cxcore"
 )
 
 // Controller credentials are injected only after the API handler has
@@ -38,7 +40,10 @@ func newControllerProxy(opts options) http.Handler {
 	}
 }
 
-const profilesPath = "/api/cx/profiles"
+const (
+	profilesPath     = "/api/cx/profiles"
+	profilesDiffPath = cxcore.WebProfilesDiffPath
+)
 
 func checkBrowserRequest(r *http.Request, session webSession, cookieOnly bool) (webSession, bool) {
 	site := r.Header.Get("Sec-Fetch-Site")
@@ -95,7 +100,7 @@ func newAPIHandler(opts options, proxy http.Handler) http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		profiles := r.URL.Path == profilesPath
+		profiles := r.URL.Path == profilesPath || r.URL.Path == profilesDiffPath
 		private := profiles || r.URL.Path == "/api/cx/v1/snapshot"
 		if private {
 			w.Header().Set("Cache-Control", "no-store")

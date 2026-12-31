@@ -306,6 +306,29 @@ class MihomoApi {
     }
   }
 
+  Future<bool> runtimeDiff({
+    required String revision,
+    required String profileId,
+    required String payload,
+  }) async {
+    try {
+      final response = await _controlRequest(
+        '/cx/profiles/diff',
+        method: 'POST',
+        data: {
+          'revision': revision,
+          'activeProfileId': profileId,
+          'payload': payload,
+        },
+        seconds: 30,
+      );
+      if (response.data case {'same': bool same}) return same;
+      throw ApiException('服务器配置比较响应格式不正确');
+    } on DioException catch (e) {
+      _fail(e, '比较服务器配置失败');
+    }
+  }
+
   Future<String> putProfile(ProfileChange change, String? payload) async {
     try {
       final response = await _controlRequest(

@@ -35,6 +35,9 @@ class _Api extends MihomoApi {
   String mode = 'rule';
   int writes = 0;
   int reads = 0;
+  int diffs = 0;
+  bool diffResult = false;
+  ApiException? diffError;
   Completer<RuntimeSnapshot>? read;
   Completer<ProfileCatalog?>? poll;
   ApiException? writeError;
@@ -46,6 +49,18 @@ class _Api extends MihomoApi {
   Future<ProfileCatalog?> getProfiles({String? revision}) async {
     if (poll != null) return poll!.future;
     return revision == this.revision ? null : _catalog(this.revision);
+  }
+
+  @override
+  Future<bool> runtimeDiff({
+    required String revision,
+    required String profileId,
+    required String payload,
+  }) async {
+    diffs++;
+    if (diffError case final error?) throw error;
+    if (revision != this.revision) throw ApiException('stale', statusCode: 409);
+    return diffResult;
   }
 
   @override
@@ -269,4 +284,27 @@ void main() {
     expect(observed, ['rule', 'global']);
     expect(web.snapshotUnavailable, isFalse);
   });
+  test(
+    'runtimeMatches fails closed on API errors and stale revisions',
+    () async {
+      await web.refreshSnapshot();
+      api.diffResult = true;
+      expect(
+        await web.runtimeMatches(profileId: 'p', yaml: 'rules: []'),
+        isTrue,
+      );
+      expect(api.diffs, 1);
+      api.diffError = ApiException.timeout();
+      expect(
+        await web.runtimeMatches(profileId: 'p', yaml: 'rules: []'),
+        isFalse,
+      );
+      api.diffError = null;
+      api.diffResult = false;
+      expect(
+        await web.runtimeMatches(profileId: 'p', yaml: 'rules: []'),
+        isFalse,
+      );
+    },
+  );
 }

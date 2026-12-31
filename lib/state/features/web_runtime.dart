@@ -243,6 +243,31 @@ class WebRuntime {
     }
   }
 
+  Future<bool> runtimeMatches({
+    required String profileId,
+    required String yaml,
+  }) async {
+    final epoch = _epoch;
+    final api = _core.api;
+    final revision = _profiles.revision;
+    if (api == null || revision == null || !_attached(epoch) || !_canRead) {
+      return false;
+    }
+    try {
+      final same = await api.runtimeDiff(
+        revision: revision,
+        profileId: profileId,
+        payload: yaml,
+      );
+      return same && _attached(epoch) && _profiles.revision == revision;
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 && _attached(epoch)) {
+        _core.authenticationExpired();
+      }
+      return false;
+    }
+  }
+
   Future<String> commit(ProfileChange change, String Function() payload) async {
     final epoch = _epoch;
     final revision = await _edit(epoch, (api) async {

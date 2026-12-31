@@ -114,6 +114,10 @@ class _Api extends MihomoApi {
   }
 
   @override
+  Future<ProviderRefreshResult> refreshProviders() async =>
+      const ProviderRefreshResult();
+
+  @override
   Future<String> getVersion() => version();
 
   Future<Map<String, dynamic>> Function() configs = () async => {};
@@ -167,6 +171,8 @@ class _Api extends MihomoApi {
     profiles: [],
   );
   final writes = <ProfileChange>[];
+  String? liveRuntime;
+  int diffs = 0;
 
   Completer<ProfileCatalog?>? pendingPoll;
   @override
@@ -176,12 +182,28 @@ class _Api extends MihomoApi {
   }
 
   @override
+  Future<bool> runtimeDiff({
+    required String revision,
+    required String profileId,
+    required String payload,
+  }) async {
+    diffs++;
+    if (revision != catalog.revision) {
+      throw ApiException('配置已更新', statusCode: 409);
+    }
+    return profileId == catalog.activeProfileId && payload == liveRuntime;
+  }
+
+  @override
   Future<String> putProfile(ProfileChange change, String? payload) async {
     if (change.revision != catalog.revision) {
       throw ApiException('配置已更新', statusCode: 409);
     }
     writes.add(change);
-    if (payload != null) await put(payload);
+    if (payload != null) {
+      await put(payload);
+      liveRuntime = payload;
+    }
     final updated = change.profile;
     final profiles = [
       if (updated != null && !catalog.profiles.any((p) => p.id == updated.id))
@@ -479,6 +501,7 @@ AppController _webController(
   _Api api, {
   MemoryStore? storage,
   _Streams? streams,
+  Future<String> Function(String)? fetchSubscription,
 }) {
   api.host = RuntimeHost.web;
   final controller = AppController(
@@ -486,6 +509,7 @@ AppController _webController(
     launcher: _Launcher([WebCoreSession(api)]),
     storage: storage ?? MemoryStore(),
     streams: streams ?? _Streams(),
+    fetchSubscription: fetchSubscription,
   );
   addTearDown(controller.dispose);
   return controller;
@@ -1902,8 +1926,7 @@ void main() {
       await h.core.start();
       await h.core.setMode('rule');
       expect(api.clears, 0);
-      api.patch = (_) async =>
-          throw ApiException('rejected', statusCode: 400);
+      api.patch = (_) async => throw ApiException('rejected', statusCode: 400);
       await h.core.setMode('global');
       expect(api.clears, 0);
       api.patch = (_) async {};
@@ -2387,6 +2410,81 @@ void main() {
     expect(c.connections.visible, isEmpty);
     await c.shutdown();
   });
+
+  testWidgets(
+    'Web active profile reuses live runtime after subscription update without loading',
+    (tester) async {
+      const updatedYaml = 'rules: ["MATCH,REJECT"]';
+      final profile = Profile(
+        id: 'server',
+        name: 'NAS',
+        url: 'https://example.invalid/sub',
+        rawYaml: 'rules: ["MATCH,DIRECT"]',
+        updatedAt: DateTime(2026),
+      );
+      final api = _Api()
+        ..catalog = ProfileCatalog(
+          revision: '1',
+          activeProfileId: 'server',
+          profiles: [profile],
+        );
+      final c = _webController(
+        api,
+        fetchSubscription: (_) async => updatedYaml,
+      );
+      await c.initialize();
+      await c.saveSubscription(profile);
+      expect(api.writes, hasLength(1));
+      expect(api.writes.single.apply, isTrue);
+      final switches = <String?>[];
+      c.addListener(() => switches.add(c.switchingProfileId));
+      final writes = api.writes.length;
+      await c.selectProfile('server');
+      expect(api.diffs, 1);
+      expect(api.writes, hasLength(writes));
+      expect(switches.where((id) => id != null), isEmpty);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets(
+    'Web active profile shows loading and applies when live runtime differs',
+    (tester) async {
+      final profile = Profile(
+        id: 'server',
+        name: 'NAS',
+        rawYaml: 'rules: ["MATCH,DIRECT"]',
+        updatedAt: DateTime(2026),
+      );
+      final api = _Api()
+        ..catalog = ProfileCatalog(
+          revision: '1',
+          activeProfileId: 'server',
+          profiles: [profile],
+        )
+        ..liveRuntime = 'rules: ["MATCH,REJECT"]';
+      final c = _webController(api);
+      await c.initialize();
+      final switches = <String?>[];
+      c.addListener(() => switches.add(c.switchingProfileId));
+      final pending = Completer<void>();
+      api.put = (_) => pending.future;
+      final selecting = c.selectProfile('server');
+      for (var i = 0; i < 20 && c.switchingProfileId == null; i++) {
+        await tester.pump();
+      }
+      try {
+        expect(c.switchingProfileId, 'server');
+        expect(switches, contains('server'));
+      } finally {
+        if (!pending.isCompleted) pending.complete();
+      }
+      await selecting;
+      expect(c.switchingProfileId, isNull);
+      expect(api.writes.single.apply, isTrue);
+      await c.shutdown();
+    },
+  );
 
   testWidgets('Connections refreshes named outbounds on entry and while open', (
     tester,
