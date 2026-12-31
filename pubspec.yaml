@@ -1,7 +1,7 @@
 name: clashx
 description: "Clash-X — a cross-platform Mihomo proxy client."
 publish_to: 'none'
-version: 0.8.12+2072
+version: 0.8.13+2073
 
 environment:
   sdk: ^3.9.2
