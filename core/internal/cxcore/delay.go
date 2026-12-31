@@ -23,7 +23,7 @@ const maxDelayProbes = 12
 
 const delayDrainTimeout = 250 * time.Millisecond
 
-var errDelayBusy = errors.New("上次测速尚未结束，配置未更改，请稍后重试")
+var errDelayBusy = errors.New("测速尚未结束")
 
 type delayProbes struct {
 	mu      sync.Mutex

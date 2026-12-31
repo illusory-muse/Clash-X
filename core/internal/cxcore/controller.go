@@ -151,7 +151,7 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 		web.liveYAML = string(data)
 		raw, decodeErr := decodeRuntime(data)
 		if decodeErr != nil {
-			return wrapConfigStartup(fmt.Errorf("无法加载内核运行配置: %w", decodeErr))
+			return wrapConfigStartup(fmt.Errorf("无法加载运行配置：%w", decodeErr))
 		}
 		sanitizeRuntime(raw, web.home)
 		cfg, err = parseDecodedRuntime(raw)
@@ -159,7 +159,7 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 		cfg, err = parseRuntime(data)
 	}
 	if err != nil {
-		return wrapConfigStartup(fmt.Errorf("无法加载内核运行配置: %w", err))
+		return wrapConfigStartup(fmt.Errorf("无法加载运行配置：%w", err))
 	}
 	cfg.Controller.ExternalController = addr
 	cfg.Controller.Secret = secret
@@ -176,7 +176,7 @@ func startCoreLocked(cfg *config.Config, mobile bool, networkHook func(), web *W
 	c := cfg.Controller
 	ln, err := net.Listen("tcp", c.ExternalController)
 	if err != nil {
-		return fmt.Errorf("控制端口监听失败: %w", err)
+		return fmt.Errorf("控制端口监听失败：%w", err)
 	}
 	ctrl := &controller{
 		web: web, mobile: mobile, runtime: runtimeState{active: cfg},

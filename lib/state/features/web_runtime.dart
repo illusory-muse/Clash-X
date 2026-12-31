@@ -50,7 +50,7 @@ class WebRuntime {
     if (snapshotUnavailable) return;
     _state = _Snapshot.unavailable;
     onUnavailable();
-    if (report) diagnostic('服务器配置同步暂时不可用，将自动重试');
+    if (report) diagnostic('服务器配置同步暂不可用');
   }
 
   void _accept(RuntimeSnapshot snapshot) {

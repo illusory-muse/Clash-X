@@ -196,10 +196,10 @@ func TestSubscriptionFetchErrorsAndLimits(t *testing.T) {
 		status    int
 		message   string
 	}{
-		{server.URL, "/missing", http.StatusBadGateway, "订阅拉取失败：服务器返回 HTTP 404"},
-		{server.URL, "/large", http.StatusRequestEntityTooLarge, "订阅内容过大（最大 4 MB）"},
-		{slowServer.URL, "/slow", http.StatusGatewayTimeout, "订阅拉取超时，请检查网络或链接"},
-		{server.URL, "/redirect-missing", http.StatusBadGateway, "订阅拉取失败：服务器返回 HTTP 404"},
+		{server.URL, "/missing", http.StatusBadGateway, "订阅拉取失败：HTTP 404"},
+		{server.URL, "/large", http.StatusRequestEntityTooLarge, "订阅内容超过 4 MB"},
+		{slowServer.URL, "/slow", http.StatusGatewayTimeout, "订阅拉取超时"},
+		{server.URL, "/redirect-missing", http.StatusBadGateway, "订阅拉取失败：HTTP 404"},
 		{server.URL, "/loop", http.StatusBadRequest, "订阅地址重定向次数过多或跳转地址无效"},
 	} {
 		raw, _ := json.Marshal(map[string]string{"url": upstream.URL + test.path})

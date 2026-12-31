@@ -78,7 +78,7 @@ class AndroidVpnBridge {
       }
       if (error.code == 'config_invalid') {
         throw CoreStartupRejected(
-          error.message ?? '内核启动失败，请检查配置和端口',
+          error.message ?? '内核启动失败',
           kind: CoreFailureKind.config,
         );
       }

@@ -1082,7 +1082,7 @@ class AppController extends ChangeNotifier {
   Future<void> deleteProfile(String id) async {
     final session = editorSession;
     if (session?.id == id && hasProtectedDraft) {
-      showToast('请先保存或放弃当前编辑');
+      showToast('存在未保存的编辑');
       return;
     }
     _providerRefresh.invalidate(id);

@@ -139,13 +139,13 @@ func (s *WebProfiles) put(req profiles.Change) (int, string) {
 	case errors.Is(err, errProfilesTooLarge):
 		return http.StatusRequestEntityTooLarge, err.Error()
 	case errors.Is(err, errInvalidProfiles), errors.Is(err, errListener):
-		return http.StatusBadRequest, "配置无效或代理端口不可用，请检查配置和端口"
+		return http.StatusBadRequest, "配置无效或代理端口不可用"
 	case errors.Is(err, errMissingRuntime):
 		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, errRestoreRuntime):
 		return http.StatusInternalServerError, errRestoreRuntime.Error()
 	default:
-		return http.StatusInternalServerError, "配置库保存失败，请检查数据目录权限和空间"
+		return http.StatusInternalServerError, "配置库保存失败"
 	}
 }
 

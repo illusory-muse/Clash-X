@@ -8,7 +8,7 @@ import (
 
 var (
 	ErrPublish = errors.New("无法保存配置")
-	ErrRestore = errors.New("无法确认当前运行配置，请重启服务")
+	ErrRestore = errors.New("无法确认当前运行配置")
 )
 
 // RuntimeChange runs under the host's exclusive runtime lock. Apply may fail

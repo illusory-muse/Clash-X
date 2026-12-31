@@ -207,7 +207,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
     // The editor can still accept input while the window size is flushing.
     if (_controller.hasProtectedDraft) {
       await showDesktopWindow();
-      _controller.showToast('请先保存或关闭配置编辑器');
+      _controller.showToast('存在未保存的编辑');
       return false;
     }
     // No more edits can be saved once desktop proxy/core teardown starts.

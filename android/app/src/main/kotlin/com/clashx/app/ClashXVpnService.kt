@@ -67,7 +67,7 @@ class ClashXVpnService : VpnService() {
                     if (plan != null) restore(plan, epoch)
                 }
             } catch (error: Exception) {
-                warn((error as? Failure)?.message ?: "恢复 VPN 失败，请重新连接")
+                warn((error as? Failure)?.message ?: "恢复 VPN 失败")
             } catch (_: LinkageError) {
                 warn("加载原生内核失败")
             } finally {
@@ -101,16 +101,16 @@ class ClashXVpnService : VpnService() {
         requireCurrent(epoch)
         if (prepare(this) != null) {
             turnOff(disable(this), stop = false)
-            throw Failure("VPN 授权已撤销，请手动开启")
+            throw Failure("VPN 授权已撤销")
         }
         publication.recover()
         val saved = File(home, plan.file)
-        if (!saved.isFile) throw Failure("无法读取已保存的 VPN 配置，请手动开启")
+        if (!saved.isFile) throw Failure("无法读取已保存的 VPN 配置")
         if (CoreRuntime.current.endpoint == null) {
             endpoint = CoreEndpoint.forRecovery()
             config = saved
         } else if (config != saved) {
-            throw Failure("本地配置与 VPN 恢复配置不同，请手动开启")
+            throw Failure("本地配置与 VPN 恢复配置不同")
         }
         // A process restart during recovery is another attempt. A normal
         // Always-on launch with no interrupted recovery costs no retries.
@@ -195,7 +195,7 @@ class ClashXVpnService : VpnService() {
                 val prefix = when {
                     previous.startsWith(LOCAL) -> LOCAL.length
                     previous.startsWith(SUBSCRIPTION) -> SUBSCRIPTION.length
-                    else -> throw Failure("运行时配置缺少来源标记，请重新连接")
+                    else -> throw Failure("运行时配置缺少来源标记")
                 }
                 if (candidate.length() - prefix > MAX_YAML_BYTES) throw Failure("运行时配置过大")
             }
@@ -239,7 +239,7 @@ class ClashXVpnService : VpnService() {
                     val detail = when (val cause = result.cause) {
                         is android.system.ErrnoException -> "系统错误 ${cause.errno}"
                         is IllegalArgumentException -> "暂存文件无效"
-                        else -> "请检查存储空间和权限"
+                        else -> "存储空间或权限错误"
                     }
                     throw Failure(if (mode != null) "切换模式失败" else "保存运行时配置失败：$detail")
                 }
@@ -284,20 +284,20 @@ class ClashXVpnService : VpnService() {
                 val cause = result.cause
                 throw when (cause) {
                     is Failure -> Failure(
-                        "切换 VPN IPv6 设置失败，配置未应用：${cause.message ?: "未知错误"}",
+                        "切换 VPN IPv6 设置失败：${cause.message ?: "未知错误"}",
                         cause.code,
                     )
                     is android.system.ErrnoException ->
-                        Failure("切换 VPN IPv6 设置失败，配置未应用：系统错误 ${cause.errno}")
+                        Failure("切换 VPN IPv6 设置失败：系统错误 ${cause.errno}")
                     is IllegalArgumentException ->
-                        Failure("切换 VPN IPv6 设置失败，配置未应用：暂存文件无效")
-                    else -> Failure("切换 VPN IPv6 设置失败，配置未应用：请检查存储空间和权限")
+                        Failure("切换 VPN IPv6 设置失败：暂存文件无效")
+                    else -> Failure("切换 VPN IPv6 设置失败：存储空间或权限错误")
                 }
             }
             RuntimeResult.Rejected ->
-                throw Failure("切换 VPN IPv6 设置失败，配置未应用")
+                throw Failure("切换 VPN IPv6 设置失败")
             RuntimeResult.Unconfirmed -> {
-                val reason = "切换 VPN IPv6 设置失败，且恢复原 VPN 失败"
+                val reason = "VPN IPv6 设置切换失败，恢复原 VPN 失败"
                 if (!stopping && epoch == VpnPlan.epoch.get()) {
                     try {
                         fallback(reason, epoch)
@@ -321,7 +321,7 @@ class ClashXVpnService : VpnService() {
         if (previous != null && previous.mode == mode && previous.packages == packages) return
         if (prepare(this) != null) {
             turnOff(disable(this), stop = false)
-            throw Failure("VPN 授权已撤销，请手动开启")
+            throw Failure("VPN 授权已撤销")
         }
         transition(plan, epoch, persist = true)
     }
@@ -355,7 +355,7 @@ class ClashXVpnService : VpnService() {
                     stopNative()
                     throw Failure("内核或 VPN 授权状态已更改")
                 }
-                reason += "；VPN 未开启，请手动重试"
+                reason += "；VPN 未开启"
                 fallback(reason, epoch)
             }
             throw Failure(reason)
@@ -470,7 +470,7 @@ class ClashXVpnService : VpnService() {
                 if (stopping || engine !== binding || binding.lost || state.service !== this ||
                     state.plan !== plan || !state.started) return@execute
                 if (plan.clearRetries(this, state.epoch) == VpnPlan.Update.FAILED && state.started) {
-                    warn("无法保存内核稳定运行状态，请检查存储空间")
+                    warn("无法保存内核运行状态")
                 }
             }
         }, VpnRecovery.STABLE_MS)
@@ -485,8 +485,8 @@ class ClashXVpnService : VpnService() {
         engine = binding
         val port = binding.start(file, tunnel, endpoint) { requireCurrent(epoch) }
         requireCurrent(epoch)
-        if (port == -1) throw Failure("内核启动失败，请检查配置和端口", "config_invalid")
-        if (port !in 1..65535) throw Failure("内核启动失败，请检查配置和端口")
+        if (port == -1) throw Failure("内核启动失败", "config_invalid")
+        if (port !in 1..65535) throw Failure("内核启动失败")
         endpoint = CoreEndpoint(endpoint.controller, endpoint.secret, port)
     }
 
@@ -521,7 +521,7 @@ class ClashXVpnService : VpnService() {
         return when (val result = plan.reserveRetry(this, epoch)) {
             is VpnRetry.Reserved -> result.delay
             VpnRetry.Paused -> throw Failure(RECOVERY_PAUSED)
-            VpnRetry.StorageFailure -> throw Failure("无法保存内核恢复状态，已暂停重试，请检查存储空间")
+            VpnRetry.StorageFailure -> throw Failure("无法保存内核恢复状态")
             VpnRetry.Superseded -> throw Failure("内核或 VPN 授权状态已更改")
         }
     }
@@ -621,8 +621,8 @@ class ClashXVpnService : VpnService() {
         private const val LOCAL = "\u0000CX1 local\n"
         private const val SUBSCRIPTION = "\u0000CX1 subscription\n"
         private const val MAX_YAML_BYTES = 16L shl 20 // cxcore.maxControllerBody, excluding the ASCII header
-        private const val ROLLBACK_FAILED = "旧配置恢复失败，请重新连接内核"
-        private const val RECOVERY_PAUSED = "内核恢复失败，请手动重试"
+        private const val ROLLBACK_FAILED = "旧配置恢复失败"
+        private const val RECOVERY_PAUSED = "内核恢复失败"
         private class Lease(val client: Long, val id: String = UUID.randomUUID().toString())
         @Volatile private var owner: Lease? = null
         @Volatile private var latestClient = 0L
@@ -646,7 +646,7 @@ class ClashXVpnService : VpnService() {
 
         private fun VpnPlan.Disabled.getChecked() {
             if (!runCatching { saved.get() }.getOrDefault(false)) {
-                throw Failure("无法保存 VPN 关闭状态，请重试")
+                throw Failure("无法保存 VPN 关闭状态")
             }
         }
 
@@ -678,8 +678,8 @@ class ClashXVpnService : VpnService() {
                         result.success(true)
                     } else if (method == "repairCatalog") {
                         if (client != latestClient) superseded()
-                        if (CoreRuntime.current.service != null) throw Failure("内核已启动或正在恢复，请重新连接后修改配置")
-                        if (VpnPlan.load(context) != null) throw Failure("已保存 VPN 恢复设置，请先重新连接或关闭 VPN 再修改配置")
+                        if (CoreRuntime.current.service != null) throw Failure("内核已启动或正在恢复")
+                        if (VpnPlan.load(context) != null) throw Failure("已保存 VPN 恢复设置")
                         if (client != latestClient) superseded()
                         ProfilePublication(context).repair(requireNotNull(call.argument<String>("catalogPath")))
                         result.success(true)
@@ -700,7 +700,7 @@ class ClashXVpnService : VpnService() {
                 } catch (error: Failure) {
                     result.error(error.code, error.message, null)
                 } catch (_: Exception) {
-                    result.error("core_command_failed", "内核操作失败，请检查配置和存储空间", null)
+                    result.error("core_command_failed", "内核操作失败", null)
                 } catch (_: LinkageError) {
                     result.error("core_command_failed", "加载原生内核失败", null)
                 }
@@ -732,7 +732,7 @@ class ClashXVpnService : VpnService() {
                     } catch (error: Exception) {
                         if (CoreRuntime.current.service == null) {
                             CoreRuntime.current = CoreRuntime(error = (error as? Failure)?.message
-                                ?: "自动恢复 VPN 失败，请手动开启")
+                                ?: "自动恢复 VPN 失败")
                         }
                     } finally {
                         service?.settle()
@@ -754,7 +754,7 @@ class ClashXVpnService : VpnService() {
                 throw Failure("内核会话已更换", "core_stopped")
             }
             if (method == "startCore") {
-                if (state.service != null) throw Failure("内核已经启动，请重新连接", "core_stopped")
+                if (state.service != null) throw Failure("内核已启动", "core_stopped")
                 val epoch = VpnPlan.epoch.get()
                 val service = CoreCommandResult.start(context, false)
                 try {

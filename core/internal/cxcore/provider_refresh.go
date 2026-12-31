@@ -28,7 +28,7 @@ const (
 	providerRefreshLockTries   = 5
 )
 
-var errRefreshBusy = errors.New("上次提供者刷新尚未结束，配置未更改，请稍后重试")
+var errRefreshBusy = errors.New("Provider 刷新尚未结束")
 
 const (
 	providerKindProxy = "proxy"

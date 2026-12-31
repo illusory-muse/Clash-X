@@ -25,16 +25,16 @@ class ProfileFilePicker {
     if (result == null || result.files.isEmpty) return null;
     final file = result.files.single;
     if (file.size > maxBytes) {
-      throw const FormatException('配置文件过大（最大 2 MB）');
+      throw const FormatException('配置文件超过 2 MB');
     }
     final bytes = await _readBytes(file);
     if (bytes.length > maxBytes) {
-      throw const FormatException('配置文件过大（最大 2 MB）');
+      throw const FormatException('配置文件超过 2 MB');
     }
     try {
       return PickedProfileFile(name: file.name, content: utf8.decode(bytes));
     } on FormatException {
-      throw const FormatException('请选择 UTF-8 编码的配置文件');
+      throw const FormatException('配置文件不是 UTF-8 编码');
     }
   }
 
@@ -54,7 +54,7 @@ class ProfileFilePicker {
     await for (final chunk in stream) {
       total += chunk.length;
       if (total > maxBytes) {
-        throw const FormatException('配置文件过大（最大 2 MB）');
+        throw const FormatException('配置文件超过 2 MB');
       }
       builder.add(chunk);
     }

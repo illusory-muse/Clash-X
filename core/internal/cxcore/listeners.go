@@ -134,7 +134,7 @@ func (s *runtimeState) applyConfig(cfg *config.Config, refreshInbound bool) erro
 		}
 	}
 	if err := s.applyDNS(cfg.DNS); err != nil {
-		return fmt.Errorf("%w: DNS 无法监听: %v", errListener, err)
+		return fmt.Errorf("%w：DNS 无法监听：%v", errListener, err)
 	}
 	return nil
 }
@@ -299,7 +299,7 @@ func preflightListeners(previous, next *config.Config) error {
 			}
 		}
 		if err := probeSockets(address, tcp, udp); err != nil {
-			return fmt.Errorf("%s 端口 %d 无法监听: %w", name, port, err)
+			return fmt.Errorf("%s 端口 %d 无法监听：%w", name, port, err)
 		}
 		return nil
 	}
@@ -319,7 +319,7 @@ func preflightListeners(previous, next *config.Config) error {
 func checkListeners(cfg *config.Config, requireTun bool) error {
 	g := cfg.General
 	if requireTun && g.Tun.Enable != listener.GetTunConf().Enable {
-		return errors.New("TUN 状态未生效，请检查虚拟网卡及权限")
+		return errors.New("TUN 状态未生效")
 	}
 	ports := listener.GetPorts()
 	actual := [...]int{ports.MixedPort, ports.Port, ports.SocksPort, ports.RedirPort, ports.TProxyPort}

@@ -279,7 +279,7 @@ class MihomoApi {
       final match = tag == null
           ? null
           : RegExp(r'^"([A-Za-z0-9_-]{1,128})"$').firstMatch(tag);
-      if (match == null) throw ApiException('服务未确认设置版本，请刷新后重试');
+      if (match == null) throw ApiException('服务未确认设置版本');
       return match[1]!;
     } on DioException catch (error) {
       _fail(error, '服务器设置未保存');
@@ -342,7 +342,7 @@ class MihomoApi {
       } when revision.isNotEmpty) {
         return revision;
       }
-      throw ApiException('服务器未确认配置版本，请刷新后重试');
+      throw ApiException('服务器未确认配置版本');
     } on DioException catch (error) {
       _fail(error, '保存服务器配置失败');
     }

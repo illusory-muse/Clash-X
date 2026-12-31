@@ -317,7 +317,7 @@ class ProfileLibrary {
     }
     final nextName = name?.trim() ?? old.name;
     if (name != null && nextName.isEmpty) {
-      throw const FormatException('请输入配置名称');
+      throw const FormatException('配置名称不能为空');
     }
     if (url != null && !old.isSubscription) {
       throw const FormatException('本地配置不支持订阅地址');
@@ -458,7 +458,7 @@ class ProfileLibrary {
     }
     final nextName = name?.trim();
     if (nextName != null && nextName.isEmpty) {
-      throw const FormatException('请输入配置名称');
+      throw const FormatException('配置名称不能为空');
     }
     if (!updatingProfiles.add(id)) throw CoreException('订阅正在更新');
     final session = _session;
