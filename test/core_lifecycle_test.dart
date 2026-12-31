@@ -1051,7 +1051,7 @@ void main() {
         await h.core.start();
         expect(h.core.running, isTrue);
         expect(h.core.mixedPort, fallback);
-        expect(h.errors, ['配置中的端口 3456 不可用，已自动改用 $fallback']);
+        expect(h.errors, ['端口 3456 不可用，已改用 $fallback']);
         await h.core.shutdown();
       },
     );
@@ -1064,7 +1064,7 @@ void main() {
     final h = _Harness(CoreTarget.desktop, [session]);
     await h.core.start();
     expect(h.core.mixedPort, 40002);
-    expect(h.errors, ['本地端口 7890 已被占用，已自动改用 40002']);
+    expect(h.errors, ['端口 7890 被占用，已改用 40002']);
     await h.core.shutdown();
   });
 
@@ -3778,7 +3778,7 @@ void main() {
     expect(c.connecting, isTrue);
     expect(c.running, isFalse);
     expect(c.webNeedsLogin, isFalse);
-    expect(c.coreError, '连接 Clash-X 服务超时，请确认服务仍在运行且未被本机代理拦截');
+    expect(c.coreError, '连接 Clash-X 服务超时');
     expect(c.coreError, isNot(contains('TimeoutException')));
     await c.shutdown();
   });
@@ -4570,7 +4570,7 @@ void main() {
         readingVpn!.complete();
         await tester.pumpAndSettle();
         expect(c.proxyMasterOn, isFalse);
-        expect(c.toastNotifier.value?.message, contains('VPN 未成功开启'));
+        expect(c.toastNotifier.value?.message, contains('VPN 开启失败'));
         expect(find.text('当前未连接'), findsOneWidget);
         await c.shutdown();
       },
@@ -4984,7 +4984,7 @@ void main() {
       expect(c.settings.perApp.selected, {'notes'});
       expect(perAppMode, 'all');
       expect(apps.dirty, isTrue);
-      expect(c.toastNotifier.value?.message, contains('VPN 仍在使用旧规则'));
+      expect(c.toastNotifier.value?.message, contains('规则已保存，VPN 未应用'));
       c.setTab('control');
       c.setTab('perapp');
       await tester.pump();
@@ -4996,7 +4996,7 @@ void main() {
       expect(perAppMode, 'whitelist');
       expect(packages, ['notes']);
       expect(calls.where((m) => m == 'refreshRules'), hasLength(2));
-      expect(c.toastNotifier.value?.message, '已保存分应用代理');
+      expect(c.toastNotifier.value?.message, '分应用代理已保存');
       await c.shutdown();
     });
 

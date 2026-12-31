@@ -590,7 +590,7 @@ void main() {
         await _enter(tester, fields.last, 'bad address');
         expect(_enabled(tester), isTrue);
         await _tap(tester, '保存');
-        expect(find.textContaining('有效的 HTTP'), findsOneWidget);
+        expect(find.textContaining('订阅地址无效'), findsOneWidget);
         expect(c.downloads.urls, isEmpty);
         expect(c.activeProfile.name, '示例配置');
         expect(_enabled(tester), isTrue);
@@ -1458,7 +1458,7 @@ void main() {
       await _enter(tester, fields.last, 'not-a-url');
       expect(_enabled(tester, '导入'), isTrue);
       await _tap(tester, '导入');
-      expect(find.textContaining('有效的 HTTP'), findsOneWidget);
+      expect(find.textContaining('订阅地址无效'), findsOneWidget);
       expect(_enabled(tester, '导入'), isTrue);
       await _tap(tester, '本地文件');
       expect(_enabled(tester, '导入'), isFalse);

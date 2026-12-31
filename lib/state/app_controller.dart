@@ -448,7 +448,7 @@ class AppController extends ChangeNotifier {
       _profiles.load();
       _proxyStore.invalidate();
     } catch (_) {
-      throw CoreException('无法重新读取配置库，请检查存储空间和访问权限后重试');
+      throw CoreException('无法重新读取配置库');
     }
   }
 
@@ -481,7 +481,7 @@ class AppController extends ChangeNotifier {
       if (_closed) return;
       initializationError = error is CoreException
           ? error.message
-          : '无法读取本地数据，请检查存储空间和访问权限后重试';
+          : '无法读取本地数据';
       _publish();
       return;
     } finally {
@@ -828,7 +828,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> checkExitIp({bool silent = false}) async {
     if (proxyRestoreRequired) {
-      if (!silent) showToast('请先还原系统代理，再检查出口');
+      if (!silent) showToast('系统代理待还原');
       return;
     }
     if (!silent && !canCheckExit) return;
@@ -1035,7 +1035,7 @@ class AppController extends ChangeNotifier {
     String? url,
   }) async {
     if (switchingProfileId != null || _checkingProfile) {
-      throw CoreException('正在切换配置，请稍后再更新');
+      throw CoreException('正在切换配置');
     }
     final before = _profiles.find(source.id);
     await _profiles.saveSubscription(source, name: name, url: url);
@@ -1082,7 +1082,7 @@ class AppController extends ChangeNotifier {
   Future<void> deleteProfile(String id) async {
     final session = editorSession;
     if (session?.id == id && hasProtectedDraft) {
-      showToast('请先保存或放弃正在编辑的配置');
+      showToast('请先保存或放弃当前编辑');
       return;
     }
     _providerRefresh.invalidate(id);

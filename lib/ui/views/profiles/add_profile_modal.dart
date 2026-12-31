@@ -41,11 +41,11 @@ class _AddProfileDialogState extends ProfileFormState<_AddProfileDialog> {
     final name = _name.text.trim();
     if (_mode == 'url') {
       final url = _url.text.trim();
-      if (url.isEmpty) throw const FormatException('请输入订阅URL');
+      if (url.isEmpty) throw const FormatException('订阅地址不能为空');
       return c.addUrlProfile(name: name, url: url);
     }
     final picked = file;
-    if (picked == null) throw const FormatException('请选择本地配置文件');
+    if (picked == null) throw const FormatException('未选择本地配置文件');
     return c.addLocalProfile(name: name, content: picked.content);
   }
 

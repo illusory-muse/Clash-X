@@ -77,8 +77,8 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   @override
   String? selectionUnavailable(ProxyGroup group) {
     if (!group.canSelect) return '${group.displayType}分组由内核切换';
-    if (_apiProvider() == null) return '内核暂不可用，当前节点仅供查看';
-    if (!ready) return '正在同步节点列表，暂时无法切换';
+    if (_apiProvider() == null) return '内核不可用，当前仅可查看';
+    if (!ready) return '节点列表同步中';
     return null;
   }
 
@@ -264,7 +264,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
     final api = _apiProvider();
     final group = currentGroup;
     if (group == null || !group.nodes.any((node) => node.name == nodeName)) {
-      _onToast('节点列表已变化，请刷新后重试');
+      _onToast('节点列表已变化');
       return;
     }
     final reason = selectionUnavailable(group);
@@ -336,12 +336,12 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
     final api = _apiProvider();
     final group = currentGroup;
     if (api == null) {
-      _onToast('请先启动内核');
+      _onToast('内核未启动');
       return;
     }
     if (testingLatency) return;
     if (group == null || !identical(api, _snapshotApi)) {
-      _onToast('当前没有可测试的分组');
+      _onToast('没有可测试的分组');
       return;
     }
     final pendingNames = {
@@ -349,7 +349,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
         if (isLatencyTestable(node)) node.name,
     };
     if (pendingNames.isEmpty) {
-      _onToast('当前分组没有可测速的节点');
+      _onToast('没有可测速的节点');
       return;
     }
     final groupMap = {for (final g in groups) g.name: g};

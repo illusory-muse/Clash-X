@@ -129,7 +129,7 @@ void main() {
     final original = storage.profileSnapshot;
     final damaged = native(storage);
     expect(damaged.load, throwsA(isA<CoreException>()));
-    expect(damaged.loadError, contains('备份'));
+    expect(damaged.loadError, contains('写入已暂停'));
     expect(damaged.profiles.single.id, 'a');
     expect(damaged.activeProfileOrNull?.rawYaml, _direct);
     fetch = (_) async => fail('should not download into a damaged library');
@@ -220,7 +220,7 @@ void main() {
     expect(library.profiles, hasLength(2));
     expect(library.activeProfileOrNull, isNull);
     await library.select('a');
-    expect(errors.single, contains('暂停写入'));
+    expect(errors.single, contains('写入已暂停'));
     expect(storage.writes, 0);
   });
 
@@ -1137,7 +1137,7 @@ void main() {
     expect(await update, isFalse);
     library.load();
     expect(library.activeProfileOrNull!.rawYaml, _reject);
-    expect(errors.single, contains('下载期间已编辑'));
+    expect(errors.single, contains('下载期间原始配置已更改'));
   });
 
   for (final all in [false, true]) {

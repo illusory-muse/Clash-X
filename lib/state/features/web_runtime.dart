@@ -170,7 +170,7 @@ class WebRuntime {
     try {
       return await _core.editWebRuntime((api) async {
         if (!_attached(epoch)) throw CoreStopped('服务已断开');
-        if (snapshotUnavailable) throw CoreStopped('运行状态尚未同步，请稍后重试');
+        if (snapshotUnavailable) throw CoreStopped('运行状态尚未同步');
         retired = _reading;
         _reading = null;
         try {
@@ -277,7 +277,7 @@ class WebRuntime {
       _accept(live);
       return api.putProfile(change, payload());
     }, fromProfileCommit: true);
-    if (!_attached(epoch)) throw CoreException('服务已重连，请确认当前配置');
+    if (!_attached(epoch)) throw CoreException('服务已重连');
     return revision;
   }
 }

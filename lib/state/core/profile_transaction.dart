@@ -48,7 +48,7 @@ class ProfileTransaction {
           try {
             await session.api.control.replace(old, expected: applied);
           } catch (_) {
-            throw RuntimeUncertain('配置未保存，且内核还原失败。请检查磁盘和内核状态');
+            throw RuntimeUncertain('配置未保存，内核还原失败');
           }
         }
         rethrow;

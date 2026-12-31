@@ -231,7 +231,7 @@ bool exceedsUtf8Limit(String value, int limit) =>
     value.length > limit ~/ 3 && utf8.encode(value).length > limit;
 
 String? validateProfileYaml(String source, {bool subscription = false}) {
-  if (exceedsUtf8Limit(source, maxProfileBytes)) return '配置内容过大（最大 4 MB）';
+  if (exceedsUtf8Limit(source, maxProfileBytes)) return '配置内容超过 4 MB';
   try {
     final root = tryParseYamlMap(source);
     if (root == null || root.isEmpty) return '配置内容不能为空';
@@ -321,7 +321,7 @@ bool _validRule(Object? rule) {
 String? _subscriptionError(Map<String, dynamic> root) {
   const envelope = {'error', 'errors', 'message', 'code', 'status', 'success'};
   if (root.keys.any((key) => envelope.contains(key.toLowerCase()))) {
-    return '订阅服务返回了状态或错误信息，请检查链接和有效期';
+    return '订阅链接无效或已过期';
   }
   var usable = false;
   for (final key in const ['proxies', 'proxy-groups', 'rules']) {
@@ -344,5 +344,5 @@ String? _subscriptionError(Map<String, dynamic> root) {
     }
     if (providers.isNotEmpty) usable = true;
   }
-  return usable ? null : '订阅中没有节点、代理组、提供程序或规则';
+  return usable ? null : '订阅中没有可用配置';
 }

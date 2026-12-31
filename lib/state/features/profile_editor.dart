@@ -58,7 +58,7 @@ class ProfileEditor {
 
   bool open(ProfileEditSession next) {
     if (protected) {
-      onToast('编辑器有未保存的修改，请先保存或返回');
+      onToast('编辑器有未保存的修改');
       return false;
     }
     _session = next;
@@ -84,7 +84,7 @@ class ProfileEditor {
     try {
       if (source.isSubscription && !modified) {
         if (!_canUpdateSubscription()) {
-          throw CoreException('正在切换配置，请稍后再更新');
+          throw CoreException('正在切换配置');
         }
         await _library.saveSubscription(source);
         final current = _library.find(source.id);

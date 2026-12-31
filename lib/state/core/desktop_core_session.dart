@@ -79,7 +79,7 @@ class DesktopCoreSession extends LocalCoreSession {
     } catch (_) {
       // Elevated macOS cores have no Process.exitCode callback.
       if (!closed && await PlatformAdapter.coreExited(_controller)) {
-        throw CoreStopped('内核进程已退出，正在自动重启…');
+        throw CoreStopped('内核已退出，正在重启…');
       }
       rethrow;
     }
@@ -104,7 +104,7 @@ class DesktopCoreSession extends LocalCoreSession {
     throw CoreException(
       PlatformAdapter.coreStartupFailure(_controller).message ??
           (elevated
-              ? '内核启动超时（若弹出管理员授权窗口，请完成授权后重试）'
+              ? '内核启动超时'
               : '内核启动超时：${lastError ?? '无响应'}'),
     );
   }
@@ -133,10 +133,10 @@ class DesktopCoreSession extends LocalCoreSession {
       }
       await Future<void>.delayed(const Duration(milliseconds: 180));
     }
-    final detail = lastError == null ? '' : '（${errorText(lastError)}）';
+    final detail = lastError == null ? '' : '：${errorText(lastError)}';
     if (!mixedReady) throw CoreException('代理端口 $mixedPort 未就绪$detail');
-    if (!elevated) throw CoreException('普通模式下检测到意外的 TUN 接管');
-    throw CoreException('TUN 启动失败：内核未能启用虚拟网卡$detail');
+    if (!elevated) throw CoreException('检测到意外的 TUN 接管');
+    throw CoreException('TUN 启动失败$detail');
   }
 
   @override

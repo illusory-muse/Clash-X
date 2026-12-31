@@ -120,14 +120,14 @@ class RecoveryPolicy {
 
   String describe(Object error) {
     if (target == CoreTarget.desktop && _tooManyExits) {
-      return '内核连续异常退出，已暂停自动重启，请检查日志后重试';
+      return '内核连续异常退出，已暂停自动重启';
     }
-    if (needsLogin) return '需要登录：请打开启动日志中的登录链接';
+    if (needsLogin) return '登录已过期';
     if (target == CoreTarget.web && error is ApiException) {
       if (error.statusCode == 404) {
-        return '未找到 Clash-X Web 后端，请启动 clashx-web 服务';
+        return '未找到 Clash-X Web 后端';
       }
-      if (error.isTimeout) return '连接 Clash-X 服务超时，请确认服务仍在运行且未被本机代理拦截';
+      if (error.isTimeout) return '连接 Clash-X 服务超时';
     }
     return errorText(error);
   }

@@ -3,7 +3,7 @@ import '../client/control_client.dart';
 /// The disk no longer proves which catalog is authoritative. Do not start
 /// another engine from the in-memory copy until the store is reloaded.
 class ProfilePublicationUncertain extends RuntimeUncertain {
-  ProfilePublicationUncertain() : super('配置库发布结果无法确认，请重新加载后再启动内核');
+  ProfilePublicationUncertain() : super('配置库发布结果无法确认');
 }
 
 /// Desktop publishes under the writer lock after engine verification.

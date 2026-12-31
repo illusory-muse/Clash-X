@@ -149,12 +149,12 @@ class ProviderRefreshCoordinator {
       } else {
         fulfilled = true;
         // Never surface raw error text: it could carry a provider URL.
-        _onToast('订阅已更新，但 Provider 刷新失败（已保留旧内容）');
+        _onToast('Provider 刷新失败');
       }
     } catch (_) {
       fulfilled = true;
       if (!_closed) {
-        _onToast('订阅已更新，但 Provider 刷新失败（已保留旧内容）');
+        _onToast('Provider 刷新失败');
       }
     } finally {
       _inFlight = false;
@@ -179,8 +179,8 @@ class ProviderRefreshCoordinator {
   static String _failureToast(List<ProviderRefreshFailure> failed) {
     final names = failed.take(3).map((f) => f.name).join('、');
     final suffix = failed.length > 3 ? ' 等' : '';
-    return '订阅已更新，但 ${failed.length} 个 Provider 刷新失败：'
-        '$names$suffix（已保留旧内容）';
+    return '${failed.length} 个 Provider 刷新失败：'
+        '$names$suffix';
   }
 }
 

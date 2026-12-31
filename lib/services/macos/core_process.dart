@@ -60,7 +60,7 @@ class MacCoreProcess {
     } on io.ProcessException catch (error) {
       throw CoreException('无法查询提权内核状态：${error.message}');
     } on TimeoutException {
-      throw CoreException('查询提权内核状态超时，请重试');
+      throw CoreException('查询提权内核状态超时');
     }
     final rows = result.stdout.toString().trim().split('\n');
     var foundSelf = false;
@@ -74,7 +74,7 @@ class MacCoreProcess {
     if (result.exitCode != 0 ||
         !foundSelf ||
         result.stderr.toString().trim().isNotEmpty) {
-      throw CoreException('无法确认提权内核是否已退出，请重试');
+      throw CoreException('无法确认提权内核是否已退出');
     }
     return true;
   }
@@ -85,7 +85,7 @@ class MacCoreProcess {
     final elapsed = Stopwatch()..start();
     while (!await exited) {
       if (elapsed.elapsed >= timeout) {
-        throw CoreException('提权内核仍在退出，暂未启动新内核，请稍后重试');
+        throw CoreException('提权内核仍在退出');
       }
       await Future<void>.delayed(const Duration(milliseconds: 120));
     }

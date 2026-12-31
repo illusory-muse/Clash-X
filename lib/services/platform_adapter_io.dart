@@ -229,7 +229,7 @@ class PlatformAdapter {
   }) async {
     final binary = await findCoreBinary();
     if (binary == null) {
-      throw CoreException('找不到内核程序 clashx-core，请先构建内核或重新安装 Clash-X');
+      throw CoreException('找不到内核程序 clashx-core');
     }
     await Directory(homeDir).create(recursive: true);
     final temp = await File(configPath).parent.createTemp('.control-');
@@ -404,7 +404,7 @@ class PlatformAdapter {
         if (status != null &&
             status != HttpStatus.noContent &&
             !await mac.exited) {
-          throw CoreException('提权内核未接受退出请求（HTTP $status），请重试');
+          throw CoreException('提权内核未接受退出请求（HTTP $status）');
         }
         await mac.waitForExit();
       } else if (windows != null) {
@@ -412,7 +412,7 @@ class PlatformAdapter {
         final timeout = Duration(milliseconds: fast ? 500 : 2000);
         while (identical(_procs[controller], entry) && !windows.exited) {
           if (elapsed.elapsed >= timeout) {
-            throw CoreException('等待提权内核退出超时，请稍后重试');
+            throw CoreException('等待提权内核退出超时');
           }
           await Future<void>.delayed(const Duration(milliseconds: 50));
         }
@@ -541,7 +541,7 @@ class PlatformAdapter {
       return;
     }
     if (!Platform.isWindows && !Platform.isMacOS && !Platform.isLinux) {
-      throw CoreException('当前平台不支持设置系统代理');
+      throw CoreException('当前平台不支持系统代理');
     }
     await _proxy.set(enable: enable, host: host, port: port, fast: fast);
   }

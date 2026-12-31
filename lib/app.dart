@@ -181,7 +181,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
     try {
       await windowManager.minimize();
     } catch (error) {
-      _controller.showToast('无法最小化窗口：$error');
+      _controller.showToast('最小化窗口失败：$error');
     }
   }
 
@@ -207,7 +207,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
     // The editor can still accept input while the window size is flushing.
     if (_controller.hasProtectedDraft) {
       await showDesktopWindow();
-      _controller.showToast('请先完成保存或关闭配置编辑器');
+      _controller.showToast('请先保存或关闭配置编辑器');
       return false;
     }
     // No more edits can be saved once desktop proxy/core teardown starts.
@@ -219,7 +219,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
     } catch (error) {
       if (mounted) setState(() => _inputLocked = false);
       await showDesktopWindow();
-      _controller.showToast('退出已取消，请重试：$error');
+      _controller.showToast('退出失败：$error');
       return false;
     }
     try {

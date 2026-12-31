@@ -153,7 +153,7 @@ void main() {
       coordinator.markUpdated(profiles[0]);
       await settle();
       expect(toasts, [
-        '订阅已更新，但 5 个 Provider 刷新失败：p1、p2、p3 等（已保留旧内容）',
+        '5 个 Provider 刷新失败：p1、p2、p3 等',
       ]);
       expect(coordinator.hasPending, isFalse);
     });
@@ -186,7 +186,7 @@ void main() {
       );
       coordinator.markUpdated(profiles[0]);
       await settle();
-      expect(toasts, ['订阅已更新，但 Provider 刷新失败（已保留旧内容）']);
+      expect(toasts, ['Provider 刷新失败']);
       expect(coordinator.hasPending, isFalse);
     });
 

@@ -71,7 +71,7 @@ class PerAppProxy extends ChangeNotifier {
         const Duration(seconds: 15),
       );
     } on Exception {
-      if (!_disposed) onToast('无法读取应用列表，重新打开分应用代理可重试');
+      if (!_disposed) onToast('无法读取应用列表');
     } finally {
       _loading = false;
       if (!_disposed) notifyListeners();
@@ -129,7 +129,7 @@ class PerAppProxy extends ChangeNotifier {
   Future<void> save() async {
     if (_disposed || _saving) return;
     if (!dirty) {
-      onToast('当前设置已保存');
+      onToast('已保存');
       return;
     }
     _saving = true;
@@ -145,9 +145,9 @@ class PerAppProxy extends ChangeNotifier {
       final applied = await apply();
       if (_disposed) return;
       if (applied) {
-        onToast('已保存分应用代理');
+        onToast('分应用代理已保存');
       } else if (needsApply()) {
-        onToast('规则已保存，VPN 仍在使用旧规则，请再次点「保存」重试');
+        onToast('规则已保存，VPN 未应用');
       }
     } catch (error) {
       if (!_disposed) onToast('保存分应用代理失败：${errorText(error)}');

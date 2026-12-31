@@ -176,7 +176,7 @@ class CoreLifecycle {
     try {
       await _desktop.recoverPrevious();
     } catch (error) {
-      throw CoreException('上次系统代理尚未还原，请检查系统设置后重试：${errorText(error)}');
+      throw CoreException('上次系统代理尚未还原：${errorText(error)}');
     }
   }
 
@@ -363,7 +363,7 @@ class CoreLifecycle {
       if (!operations.accepts(epoch) || _exiting) return;
       await _savePreference();
       if (!_exiting && operations.accepts(epoch)) {
-        _onError('${errorText(error)}，已以普通模式启动（未启用 TUN）');
+        _onError('TUN 启动失败，已以普通模式启动：${errorText(error)}');
       }
     }
   }
@@ -398,8 +398,8 @@ class CoreLifecycle {
         if (port != (configured ?? defaultMixedPort)) {
           _onError(
             configured == null
-                ? '本地端口 $defaultMixedPort 已被占用，已自动改用 $port'
-                : '配置中的端口 $configured 不可用，已自动改用 $port',
+                ? '端口 $defaultMixedPort 被占用，已改用 $port'
+                : '端口 $configured 不可用，已改用 $port',
           );
         }
       }
@@ -545,7 +545,7 @@ class CoreLifecycle {
       try {
         await _desktop.suspendForRecovery();
       } catch (error) {
-        throw CoreException('系统代理尚未还原，已暂停内核切换：${errorText(error)}');
+        throw CoreException('系统代理尚未还原：${errorText(error)}');
       }
       if (_exiting) return;
     }
@@ -604,7 +604,7 @@ class CoreLifecycle {
     }
   }
 
-  static const _unreachableProxy = '当前配置未监听 127.0.0.1，请先调整绑定地址或关闭系统代理';
+  static const _unreachableProxy = '当前配置未监听 127.0.0.1';
 
   bool _allowsSystemProxy(Profile? profile) =>
       const {'127.0.0.1', '0.0.0.0'}.contains(runtimeBindHost(profile));
@@ -628,7 +628,7 @@ class CoreLifecycle {
         }
       case CoreTarget.desktop:
         if (proxyRestoreRequired) {
-          _onError('请先还原系统代理');
+          _onError('系统代理待还原');
           return;
         }
         if (enable &&
@@ -653,15 +653,15 @@ class CoreLifecycle {
 
   Future<void> setSystemProxy(bool enabled) => _serialize(() async {
     if (target != CoreTarget.desktop) {
-      _onError('当前环境不支持设置系统代理');
+      _onError('当前环境不支持系统代理');
       return;
     }
     if (enabled && proxyRestoreRequired) {
-      _onError('请先还原系统代理');
+      _onError('系统代理待还原');
       return;
     }
     if (enabled && !running) {
-      _onError('核心未启动，请先启动核心');
+      _onError('内核未启动');
       return;
     }
     if (enabled && !_allowsSystemProxy(_profile())) {
@@ -939,7 +939,7 @@ class CoreLifecycle {
     // A desktop profile commit can still require a PUT to restore the last
     // snapshot. Veto quit rather than cutting it off or waiting on a hung disk.
     if (_profileChange != null) {
-      return Future.error(CoreException('正在应用或还原配置，请稍后再退出'));
+      return Future.error(CoreException('正在应用或还原配置'));
     }
     final future = _shutdownNow(fast);
     _shutdown = future;
@@ -978,7 +978,7 @@ class CoreLifecycle {
     try {
       await session?.close(fast: policy.fast).timeout(policy.coreTimeout);
     } catch (error) {
-      _error = '内核退出未确认，请重试：${errorText(error)}';
+      _error = '内核退出未确认：${errorText(error)}';
       _failureKind = CoreFailureKind.environment;
       _status = null;
       _transition(CorePhase.cleanupPending);

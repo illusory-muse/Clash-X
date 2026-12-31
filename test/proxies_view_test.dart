@@ -112,7 +112,7 @@ void main() {
     tester,
   ) async {
     await _mount(tester, mobile: false);
-    expect(find.text('内核暂不可用，当前节点仅供查看'), findsOneWidget);
+    expect(find.text('内核不可用，当前仅可查看'), findsOneWidget);
     for (final card in tester.widgetList<ProxyNodeCard>(
       find.byType(ProxyNodeCard),
     )) {

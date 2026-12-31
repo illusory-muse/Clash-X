@@ -125,7 +125,7 @@ class AndroidCoreSession extends LocalCoreSession {
       const Duration(seconds: 25),
       onTimeout: () {
         expired = true;
-        throw CoreException('等待 Android 内核就绪超时');
+        throw CoreException('内核启动超时');
       },
     );
   }
@@ -135,7 +135,7 @@ class AndroidCoreSession extends LocalCoreSession {
   Future<CoreStatus> switchVpn(bool enable) async {
     final epoch = _epoch;
     if (enable && !await _bridge.prepareVpn(epoch)) {
-      throw CoreException('需要授予 VPN 权限才能开启');
+      throw CoreException('需要 VPN 权限');
     }
     if (closed) throw CoreStopped('内核服务已停止');
     final rules = settings.perApp;
@@ -150,7 +150,7 @@ class AndroidCoreSession extends LocalCoreSession {
     if (closed) return CoreStatus(_version, vpnActive: enable);
     final status = await waitForRecovery();
     if (status.vpnActive != enable) {
-      throw CoreException(enable ? 'VPN 未成功开启' : 'VPN 未成功关闭');
+      throw CoreException(enable ? 'VPN 开启失败' : 'VPN 关闭失败');
     }
     return status;
   }
