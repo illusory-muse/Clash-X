@@ -10,10 +10,8 @@ import (
 	"github.com/metacubex/sing/common/control"
 )
 
-// startPlatformNetworkEvents reuses Mihomo's sing-tun route/link watchers
-// (netlink, winipcfg or the macOS route socket). The default-interface monitor
-// filters unrelated route churn and reports address/flag changes on the
-// selected egress interface; the initial snapshot is ignored.
+// Reuses sing-tun route/link watchers; ignores the initial snapshot and
+// reports address/flag changes on the selected egress interface.
 func startPlatformNetworkEvents(notify func(string)) (func(), error) {
 	raw, err := tun.NewNetworkUpdateMonitor(log.SingLogger)
 	if err != nil {

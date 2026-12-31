@@ -16,10 +16,8 @@ type providerCacheMigration struct {
 	created []string
 }
 
-// A provider URL change moves Mihomo's default cache file to a new URL hash.
-// Copy the previous cache first so ApplyConfig can start from it instead of
-// blocking on a synchronous download; the returned providers are refreshed
-// from their new URL after the configuration is accepted.
+// A URL change moves Mihomo's cache path; copy the prior cache before
+// ApplyConfig so startup does not block on download, then refresh after apply.
 func migrateProviderCaches(previous, next *config.Config) providerCacheMigration {
 	var migration providerCacheMigration
 	add := func(previousProvider, nextProvider P.Provider, ok bool) {

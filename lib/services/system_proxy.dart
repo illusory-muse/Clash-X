@@ -53,9 +53,8 @@ abstract interface class ProxyStorage {
   Future<void> save(String? contents);
 }
 
-/// Stage in a private directory on the same volume and replace atomically.
-/// The Windows backend additionally protects the contents with user DPAPI;
-/// Unix backends never serialize authentication data or PAC URLs.
+/// Stages in a private same-volume directory and replaces atomically; Windows
+/// contents use user DPAPI, Unix never serializes auth data or PAC URLs.
 class FileProxyStorage implements ProxyStorage {
   FileProxyStorage(this.directory, {this.protect, this.unprotect});
 
@@ -98,9 +97,8 @@ class FileProxyStorage implements ProxyStorage {
   }
 }
 
-/// The original is never replaced by a second enable (including port changes).
-/// `from` is non-null ONLY while a multi-setting write may be incomplete. Zero
-/// means the original settings, otherwise it is the previous loopback port.
+/// The original is never replaced by a second enable. `from` is set only while
+/// a multi-setting write may be incomplete: 0 for original, else prior port.
 class _Lease {
   _Lease(this.original, this.port, {this.from});
 

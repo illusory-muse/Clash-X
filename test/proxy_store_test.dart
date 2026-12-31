@@ -216,8 +216,6 @@ class _Api extends MihomoApi {
         leaves.add(
           ProbeLeafResult(
             name: name,
-            provider: '',
-            kind: 'leaf',
             delay: 0,
             outcome: 'pending',
           ),
@@ -229,8 +227,6 @@ class _Api extends MihomoApi {
       leaves.add(
         ProbeLeafResult(
           name: name,
-          provider: '',
-          kind: 'leaf',
           delay: ok ? value : 0,
           outcome: ok ? 'ok' : 'failed',
         ),

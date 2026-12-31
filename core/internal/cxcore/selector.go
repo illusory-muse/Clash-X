@@ -10,10 +10,8 @@ import (
 	P "github.com/metacubex/mihomo/constant/provider"
 )
 
-// The controller can serialize user commands, but Mihomo routes new connections
-// independently. Give each call an immutable choice without holding a lock
-// across DNS, TCP or UDP I/O. In v1.19.36 Selector contains a *GroupBase and
-// scalar options. Copies share the providers and their synchronized caches.
+// Immutable per-call selector snapshot avoids holding a lock across I/O;
+// copies share providers and their synchronized caches.
 type liveSelector struct {
 	*outboundgroup.GroupBase
 	current atomic.Pointer[outboundgroup.Selector]

@@ -36,10 +36,8 @@ var (
 	errSubscriptionInvalidRedirect  = errors.New("invalid subscription redirect")
 )
 
-// subscriptionService fetches a user-supplied subscription URL from the Web
-// host itself so the browser is not blocked by the subscription server's CORS
-// policy. Its transport pins each DNS lookup to a public address to prevent
-// SSRF into loopback, private, link-local or documentation ranges.
+// Fetches user subscription URLs server-side to avoid browser CORS; its
+// transport pins DNS to public addresses to prevent SSRF.
 type subscriptionService struct {
 	client *http.Client
 	lookup *subscriptionLookup
@@ -156,9 +154,8 @@ func parseSubscriptionURL(raw string) (*url.URL, error) {
 	return policy.ParseSubscriptionURL(raw)
 }
 
-// Static ingress check only. Never resolve an inactive provider or make a
-// network request while holding the profile lock. Mihomo owns provider dials;
-// unlike subscriptionService, it does not pin DNS answers or redirect targets.
+// Static ingress check; never resolves or locks, and does not pin provider
+// dials like subscriptionService.
 func validStoredSubscriptionURL(raw string) bool {
 	u, err := parseSubscriptionURL(raw)
 	if err != nil || strings.HasSuffix(u.Host, ":") {

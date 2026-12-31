@@ -24,7 +24,6 @@ class CxColors extends ThemeExtension<CxColors> {
     required this.chartDown,
     required this.chartUp,
     required this.good,
-    required this.goodGlow,
     required this.warn,
     required this.bad,
     required this.codeBg,
@@ -50,7 +49,6 @@ class CxColors extends ThemeExtension<CxColors> {
   final Color chartDown;
   final Color chartUp;
   final Color good;
-  final Color goodGlow;
   final Color warn;
   final Color bad;
   final Color codeBg;
@@ -86,7 +84,6 @@ class CxColors extends ThemeExtension<CxColors> {
     chartDown: Color(0xFF007AFF),
     chartUp: Color(0xFF34C759),
     good: Color(0xFF10B981),
-    goodGlow: Color.fromRGBO(16, 185, 129, 0.30),
     warn: Color(0xFFF59E0B),
     bad: Color(0xFFEF4444),
     codeBg: Color(0xFF11141C),
@@ -113,7 +110,6 @@ class CxColors extends ThemeExtension<CxColors> {
     chartDown: Color(0xFF0A84FF),
     chartUp: Color(0xFF30D158),
     good: Color(0xFF34D399),
-    goodGlow: Color.fromRGBO(52, 211, 153, 0.36),
     warn: Color(0xFFFBBF24),
     bad: Color(0xFFF87171),
     codeBg: Color(0xFF0A0C10),

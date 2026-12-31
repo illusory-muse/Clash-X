@@ -22,9 +22,8 @@ import (
 	"clashx/core/internal/netrefresh"
 )
 
-// Mihomo v1.19.36 exports only asynchronous ReCreateServer. Reuse its
-// authenticated REST/WS handler, but own the lifetime of the loopback listener.
-// Keep this signature in sync with hub/route/server.go on dependency upgrades.
+// Mihomo v1.19.36 exports only async ReCreateServer; reuse its router and own
+// the listener lifetime. Keep this signature synced on dependency upgrades.
 //
 //go:linkname controllerRouter github.com/metacubex/mihomo/hub/route.router
 func controllerRouter(debug bool, secret, dohServer string, cors route.Cors) *chi.Mux

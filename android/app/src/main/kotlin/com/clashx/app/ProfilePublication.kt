@@ -4,9 +4,8 @@ import android.content.Context
 import android.system.Os
 import java.io.File
 
-/** The catalog rename is the commit point. Only the VPN worker touches the
- * pending file and recovery copies. If it dies before that rename, restore the
- * previous runtime before either Always-on or a new UI reads the selection. */
+/** Catalog rename is the commit point. Only the VPN worker touches pending and
+ * recovery files; restore before Always-on or a new UI reads the selection. */
 internal class ProfilePublication(context: Context) {
     private val directory = File(context.filesDir, "ClashX")
     private val home = File(directory, "core")

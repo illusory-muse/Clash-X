@@ -46,11 +46,8 @@ func writeRootIfMissing(root *os.Root, name string, data []byte) error {
 	return storage.WriteAtomic(root, name, bytes.NewReader(data), 0o644)
 }
 
-// EnsureGeodata seeds the Mihomo home directory with the bundled rule
-// databases. Without this, the first start (and every elevated TUN start with
-// a fresh home) blocks on downloading GeoSite.dat/geoip.metadb from GitHub.
-// Access is confined to the target directory so elevated helpers never follow
-// links onto files outside it.
+// Seeds bundled GeoSite.dat/geoip.metadb so fresh and elevated TUN starts do
+// not block on downloads; access stays confined to homeDir.
 func EnsureGeodata(homeDir string) error {
 	if homeDir == "" {
 		return nil
@@ -66,9 +63,7 @@ func EnsureGeodata(homeDir string) error {
 	return writeRootIfMissing(root, "geoip.metadb", embeddedGeoIP)
 }
 
-// SeedHome copies existing cache / provider / geodata files from source into
-// target when they are missing. It is used by elevated helper processes so TUN
-// mode does not re-download providers or rule databases into a fresh home.
+// Copies missing cache/provider/geodata files for elevated TUN helpers.
 func SeedHome(target, source string) error {
 	absTarget, err := filepath.Abs(target)
 	if err != nil {

@@ -3,18 +3,9 @@ import 'dart:async';
 import '../../models/models.dart';
 import '../../services/mihomo_api.dart';
 
-/// A subscription update also force-refreshes the HTTP proxy/rule providers
-/// the updated config defines, instead of waiting for each provider's own
-/// interval. Only the running config's providers can refresh, so an update
-/// to another profile (or while the core is down) is remembered as pending
-/// for this session and fired once that profile is active and applied.
-///
-/// A pending intent is bound to the profile fingerprint it was created from
-/// (update time plus YAML). Editing, deleting or re-updating the profile
-/// replaces or drops the intent, so a stale refresh never fires against a
-/// config the user has since changed. Pending intents are session-only by
-/// design: they do not survive an app restart, and in Web mode they live in
-/// the tab that performed the update.
+/// Force-refreshes providers after a subscription update. Pending intents are
+/// bound to the profile fingerprint and session (or Web tab); stale intents
+/// never fire against a changed profile.
 class ProviderRefreshCoordinator {
   ProviderRefreshCoordinator({
     required MihomoApi? Function() apiProvider,
@@ -51,11 +42,8 @@ class ProviderRefreshCoordinator {
   static ({DateTime updatedAt, String yaml}) _fingerprint(Profile profile) =>
       (updatedAt: profile.updatedAt, yaml: profile.rawYaml);
 
-  /// Records that [profile] was just updated successfully. Fires immediately
-  /// when it is the active profile and the core is running; otherwise the
-  /// intent stays pending. Pass `trigger: false` when recording a batch
-  /// (update-all) and call [tryTrigger] once afterwards, so the active
-  /// config refreshes at most once per batch.
+  /// Records a successful update; triggers now only for the active profile.
+  /// Pass [trigger] false in a batch and call [tryTrigger] once afterwards.
   void markUpdated(Profile profile, {bool trigger = true}) {
     if (_closed || !profile.isSubscription) return;
     _pending[profile.id] = _fingerprint(profile);
@@ -119,9 +107,7 @@ class ProviderRefreshCoordinator {
       fulfilled = result.aborted.isEmpty;
       if (_closed) return;
       if (result.aborted.isNotEmpty) {
-        // The config changed or the core stopped mid-refresh: the intent
-        // was not fulfilled, so keep it pending for the next time this
-        // profile is active and applied. Not a failure, no toast.
+        // Aborted mid-refresh: keep the intent pending silently.
         final current = _find(profile.id);
         if (current != null && _fingerprint(current) == intent) {
           _pending[profile.id] = intent;
@@ -163,10 +149,8 @@ class ProviderRefreshCoordinator {
         // already covers that intent.
         _pending.remove(profile.id);
       }
-      // A switch during the refresh may have made another profile with a
-      // pending intent active, or the same profile may have been updated
-      // again with a newer fingerprint; fire either now. An aborted or
-      // 503 intent for the same profile waits for its retry/trigger.
+      // Trigger again for a switched active profile or newer fingerprint;
+      // aborted/503 intents wait for retry or the next trigger.
       if (!_closed &&
           (_activeProfileId() != profile.id ||
               (_pending[profile.id] != null &&
@@ -185,11 +169,8 @@ class ProviderRefreshCoordinator {
 }
 
 extension _AbortRetry on ProviderRefreshCoordinator {
-  /// An abort while the same profile stays active usually means a config
-  /// mutation held the write lock during the apply phase. Retry a bounded
-  /// number of times after a short delay instead of leaving the intent
-  /// pending with no future trigger event; a switch away makes the retry
-  /// a no-op and the intent simply stays pending.
+  /// Retries a bounded number of times while the same profile stays active;
+  /// switching away leaves the intent pending without retrying.
   void _scheduleAbortRetry(String profileId) {
     if (_activeProfileId() != profileId || _abortRetries >= 3) return;
     _abortRetries++;

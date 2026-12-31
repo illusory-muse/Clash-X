@@ -315,9 +315,8 @@ bool _validRule(Object? rule) {
       rule.substring(second + 1).trim().isNotEmpty;
 }
 
-// Validate the document *before* replacing even an inactive subscription.
-// This is an ingress check, not a second implementation of Mihomo's parser:
-// provider fetching and full protocol/target resolution belong to the core.
+// Validate before replacing even an inactive subscription; full parsing and
+// provider resolution belong to the core.
 String? _subscriptionError(Map<String, dynamic> root) {
   const envelope = {'error', 'errors', 'message', 'code', 'status', 'success'};
   if (root.keys.any((key) => envelope.contains(key.toLowerCase()))) {

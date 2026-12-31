@@ -434,10 +434,6 @@ class AppController extends ChangeNotifier {
     toastNotifier.value = ToastData(message, _toastSeq);
   }
 
-  // ---------------------------------------------------------------------------
-  // Initialization & persistence
-  // ---------------------------------------------------------------------------
-
   String? initializationError;
   bool _initializing = false;
 
@@ -732,10 +728,6 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Streams & timers
-  // ---------------------------------------------------------------------------
-
   void _stopSession() {
     _infoRevision++;
     _api = null;
@@ -835,10 +827,6 @@ class AppController extends ChangeNotifier {
     await _exitMonitor.check(silent: silent);
   }
 
-  // ---------------------------------------------------------------------------
-  // Proxies
-  // ---------------------------------------------------------------------------
-
   Future<void> fetchProxies({bool silent = false}) =>
       _proxyStore.fetch(silent: silent);
 
@@ -858,20 +846,12 @@ class AppController extends ChangeNotifier {
 
   Future<void> testLatency() => _proxyStore.testLatency();
 
-  // ---------------------------------------------------------------------------
-  // Connections
-  // ---------------------------------------------------------------------------
-
   Future<void> fetchConnections({bool silent = false}) =>
       connections.fetch(silent: silent);
 
   Future<void> closeConnection(ConnectionItem item) => connections.close(item);
 
   Future<void> clearConnections() => connections.clear();
-
-  // ---------------------------------------------------------------------------
-  // Profiles
-  // ---------------------------------------------------------------------------
 
   @protected
   void installWebProfiles(ProfileCatalog catalog) {
@@ -1122,10 +1102,6 @@ class AppController extends ChangeNotifier {
 
   void closeEditor({bool discard = false}) => _editor.close(discard: discard);
   Future<void> saveEditor(ProfileEditSession session) => _editor.save(session);
-
-  // ---------------------------------------------------------------------------
-  // UI helpers
-  // ---------------------------------------------------------------------------
 
   bool _needsProxyMetadata(String tab) =>
       tab == 'proxies' || tab == 'control' || tab == 'connections';

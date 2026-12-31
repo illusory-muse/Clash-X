@@ -652,10 +652,8 @@ class ClashXVpnService : VpnService() {
 
         private fun superseded(): Nothing = throw Failure("Android 内核已由其他界面接管", "session_superseded")
 
-        /** Fence the old UI before its next OFF can touch durable intent. The
-         * queue completes already admitted work (including OFF) before returning
-         * an endpoint to a new UI. Never hold this lock while calling Android,
-         * running Go, waiting for disk, or replying to a client. */
+        /** Fence the old UI and finish admitted work before a new UI proceeds.
+         * Never hold this lock across Android, Go, disk, or client replies. */
         @Synchronized
         internal fun dispatch(context: Context, client: Long, call: MethodCall, result: MethodChannel.Result) {
             val method = call.method

@@ -398,8 +398,6 @@ class _DelayApi extends _Api {
       leaves: [
         ProbeLeafResult(
           name: 'slow',
-          provider: '',
-          kind: 'leaf',
           delay: _slowApplied && slowValue != null && slowValue > 0
               ? slowValue
               : 0,
@@ -409,8 +407,6 @@ class _DelayApi extends _Api {
         ),
         ProbeLeafResult(
           name: 'fast',
-          provider: 'P',
-          kind: 'leaf',
           delay: _fastApplied && fastValue != null && fastValue > 0
               ? fastValue
               : 0,

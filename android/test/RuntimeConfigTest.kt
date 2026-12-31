@@ -1,8 +1,6 @@
 package com.clashx.app
 
-// Run from android/ without Flutter, an emulator or an Android SDK:
-// kotlinc app/src/main/kotlin/com/clashx/app/RuntimeConfig.kt test/RuntimeConfigTest.kt -include-runtime -d /tmp/clashx-config-test.jar
-// java -jar /tmp/clashx-config-test.jar
+// Run with scripts/test_android_runtime.sh.
 import java.io.File
 
 fun main() {

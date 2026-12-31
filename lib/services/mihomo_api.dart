@@ -13,8 +13,6 @@ export '../client/api_exception.dart';
 class ProbeLeafResult {
   ProbeLeafResult({
     required this.name,
-    required this.provider,
-    required this.kind,
     required this.delay,
     required this.outcome,
   });
@@ -30,16 +28,12 @@ class ProbeLeafResult {
     }
     return ProbeLeafResult(
       name: name,
-      provider: ref['provider']?.toString() ?? '',
-      kind: ref['kind']?.toString() ?? 'leaf',
       delay: delay.toInt(),
       outcome: outcome,
     );
   }
 
   final String name;
-  final String provider;
-  final String kind;
   final int delay;
   final String outcome;
 }
@@ -200,9 +194,8 @@ class MihomoApi {
 
   late final control = ControlClient(read: getSnapshot, send: sendCommand);
 
-  // Dio's receive timeout restarts on incoming data. Bound the whole exchange
-  // too, so a partial response cannot hold the client's only writer forever.
-  // Cancelling HTTP does not undo a server-side commit. Callers reconcile it.
+  // Bound the whole exchange: Dio's receive timeout restarts on incoming data.
+  // Cancelling HTTP does not undo a server-side commit; callers reconcile it.
   Future<Response<dynamic>> _controlRequest(
     String path, {
     String method = 'GET',
@@ -374,10 +367,8 @@ class MihomoApi {
     }
   }
 
-  /// Force-refreshes the running config's HTTP proxy/rule providers through
-  /// the core's batch endpoint. The core bounds one download at 20s and the
-  /// whole batch at 100s, so the client deadline sits just past that; a
-  /// client timeout does not cancel an admitted batch on the core.
+  /// Force-refreshes running proxy/rule providers through the core batch
+  /// endpoint; the client deadline exceeds the core's 100s batch limit.
   Future<ProviderRefreshResult> refreshProviders() async {
     try {
       final res = await _controlRequest(
@@ -440,18 +431,6 @@ class MihomoApi {
     }
   }
 
-  Future<int?> getProviderDelay(
-    String providerName,
-    String proxyName, {
-    String url = 'https://www.gstatic.com/generate_204',
-    int timeout = 6000,
-  }) => _probeDelay(
-    '/providers/proxies/${Uri.encodeComponent(providerName)}/${Uri.encodeComponent(proxyName)}/healthcheck',
-    url,
-    timeout,
-    graceMs: 2000,
-  );
-
   Future<void> selectProxy(
     String group,
     String name, {
@@ -467,40 +446,6 @@ class MihomoApi {
       );
     } on DioException catch (e) {
       _fail(e, '切换节点失败');
-    }
-  }
-
-  Future<int?> getDelay(
-    String proxyName, {
-    String url = 'https://www.gstatic.com/generate_204',
-    int timeout = 6000,
-  }) => _probeDelay(
-    '/proxies/${Uri.encodeComponent(proxyName)}/delay',
-    url,
-    timeout,
-    graceMs: 1500,
-  );
-
-  Future<int?> _probeDelay(
-    String path,
-    String url,
-    int timeout, {
-    required int graceMs,
-  }) async {
-    try {
-      final res = await _dio.get(
-        path,
-        queryParameters: {'url': url, 'timeout': '$timeout', 'expected': '204'},
-        options: Options(
-          receiveTimeout: Duration(milliseconds: timeout + graceMs),
-        ),
-      );
-      return switch (res.data) {
-        {'delay': num delay} => delay.toInt(),
-        _ => null,
-      };
-    } on DioException {
-      return null;
     }
   }
 

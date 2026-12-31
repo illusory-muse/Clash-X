@@ -111,9 +111,8 @@ func (s *runtimeState) handoff(from, to *config.Config) error {
 		}
 		listener.PatchInboundListeners(keep, tunnel.Tunnel, true)
 	}
-	// ApplyConfig always refreshes proxies, rules, TUN and custom listeners.
-	// Its force flag also republishes the process-wide access lists read by
-	// active handshakes. Leave those alone during a rules-only reload.
+	// ApplyConfig refreshes rules/listeners; force republishes access lists,
+	// which rules-only reloads must leave intact.
 	refreshInbound := !reflect.DeepEqual(from.General.Inbound, to.General.Inbound)
 	return s.applyConfig(to, refreshInbound)
 }

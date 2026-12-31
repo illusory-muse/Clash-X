@@ -48,9 +48,8 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     if (!_preview) _text.addListener(_onTextChanged);
   }
 
-  // ReEditor notifies the supplied controller synchronously from its build
-  // while binding it. Coalesce listener updates out of the build phase and
-  // ignore selection-only notifications.
+  // ReEditor notifies synchronously during build; coalesce updates out of
+  // build and ignore selection-only notifications.
   void _onTextChanged() {
     final text = _text.text;
     if (text == _lastText) return;

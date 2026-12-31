@@ -137,7 +137,7 @@ class ReleaseChecks(unittest.TestCase):
     def test_macos_stage_combines_non_macos_release_and_candidate(self):
         for channel in release.ABIS:
             with self.subTest(channel=channel):
-                target, non_dist = self.non_macos_candidate(channel)
+                _, non_dist = self.non_macos_candidate(channel)
                 artifacts = self.macos_artifacts(channel)
                 dist = self.root / f'{channel}-final'
                 release.manifest_macos(channel, '124', artifacts, non_dist, dist)

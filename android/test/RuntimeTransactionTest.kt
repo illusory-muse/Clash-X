@@ -1,8 +1,6 @@
 package com.clashx.app
 
-// Run from android/ without Flutter, an emulator or an Android SDK:
-// kotlinc app/src/main/kotlin/com/clashx/app/RuntimeTransaction.kt test/RuntimeTransactionTest.kt -include-runtime -d /tmp/clashx-runtime-test.jar
-// java -jar /tmp/clashx-runtime-test.jar
+// Run with scripts/test_android_runtime.sh.
 fun main() {
     check(RuntimeChange.fromReloadCode(null) == RuntimeChange.APPLIED)
     check(RuntimeChange.fromReloadCode("rejected") == RuntimeChange.REJECTED)

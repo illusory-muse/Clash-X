@@ -12,9 +12,8 @@ bool isEditorHostCurrent(BuildContext context, AppController controller) {
   return scope == null || scope.notifier == controller;
 }
 
-/// Keep the requested navigation tied to the draft that was on screen. A
-/// dialog covers the host route immediately, including between successive
-/// back/keyboard events before the next frame.
+/// Keeps navigation tied to the draft on screen; dialogs cover the host route
+/// immediately, including between consecutive back/key events.
 Future<void> dismissProfileEditor(
   BuildContext context,
   AppController controller,

@@ -79,9 +79,8 @@ func parseMobileConfig(data []byte, controller, secret string, fd int) (*config.
 	return cfg, nil
 }
 
-// SelectMobileMixedPort runs only for a new engine, including VPN recovery.
-// The reusable YAML always contains the request, never this choice. Apply still
-// checks all listeners before and after Mihomo takes ownership of the sockets.
+// Runs only for a new engine, including VPN recovery; saved YAML keeps the
+// requested port, not this selection.
 func SelectMobileMixedPort(cfg *config.Config) error {
 	g := cfg.General
 	if err := normalizeBind(g); err != nil {

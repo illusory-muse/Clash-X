@@ -230,9 +230,7 @@ class _CxAppState extends State<CxApp> with WindowListener {
           .setPreventClose(false)
           .timeout(const Duration(milliseconds: 120));
     } catch (_) {}
-    // Never await cleanup before exit: releasing the Windows single-instance
-    // file lock can block indefinitely and keep the process alive. The OS
-    // releases the lock/handle when the process exits.
+    // Avoid awaiting cleanup before exit: Windows lock release can block.
     unawaited(DesktopSingleInstance.dispose());
     return true;
   }

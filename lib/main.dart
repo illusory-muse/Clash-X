@@ -85,9 +85,8 @@ Future<void> main() async {
     final ready = Completer<void>();
     await windowManager.waitUntilReadyToShow(options, () async {
       try {
-        // On Windows, TitleBarStyle.hidden keeps the native 8px resize border;
-        // calling setAsFrameless() would remove WM_NCCALCSIZE's border adjustment
-        // and make edge-dragging resize stop working.
+        // Windows keeps its native resize border with TitleBarStyle.hidden;
+        // setAsFrameless() would break edge-drag resizing.
         if (defaultTargetPlatform != TargetPlatform.windows) {
           await windowManager.setAsFrameless();
         }

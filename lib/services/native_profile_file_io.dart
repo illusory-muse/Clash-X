@@ -10,9 +10,8 @@ import 'native_profile_file_stage.dart';
 import 'platform_adapter.dart';
 import 'private_file_io.dart';
 
-/// Unlike preferences (which may truncate on write and cache failed changes),
-/// this snapshot is published by a single flushed, same-volume rename. It lives
-/// outside the core's home, so provider caches cannot overwrite the library.
+/// Published by one flushed same-volume rename, outside core home so provider
+/// caches cannot overwrite the library.
 class NativeProfileFile {
   NativeProfileFile._(this._file, this._maxBytes, this.current);
 

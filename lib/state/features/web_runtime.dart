@@ -88,9 +88,8 @@ class WebRuntime {
     final revision = _profiles.revision;
     if (api == null || revision == null || !_canRead) return Future.value();
 
-    // Only a catalog poll can satisfy another read. Standalone snapshot
-    // refreshes replace older standalone requests, and a catalog sync must
-    // supersede a snapshot-only read instead of sharing its result.
+    // Only a catalog poll satisfies another read; snapshot refreshes replace
+    // older standalone requests.
     final active = _reading;
     if (active != null && active.catalog) return active.done;
     final read = _reading = _Read(catalog);

@@ -48,10 +48,8 @@ func detachVPN(env unsafe.Pointer) {
 	vpnState.dns.update("", dns.UpdateSystemDNS)
 }
 
-// resolvePackageName supplies Android UID/package metadata under the CMFA
-// build tag. mihomo's CMFA mode skips the native process lookup and delegates
-// to process.DefaultPackageNameResolver; without this hook PROCESS-NAME rules
-// and process names in the connections view would stay empty.
+// Supplies Android UID/package metadata in CMFA mode; without it
+// PROCESS-NAME rules and connection process names stay empty.
 func resolvePackageName(metadata *constant.Metadata) (string, error) {
 	vpnState.mu.RLock()
 	defer vpnState.mu.RUnlock()

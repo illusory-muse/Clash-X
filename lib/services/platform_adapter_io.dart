@@ -127,9 +127,7 @@ class PlatformAdapter {
           scored.add(MapEntry(score, ip));
         }
       }
-    } catch (_) {
-      // Fall through to the empty result.
-    }
+    } catch (_) {}
     scored.sort((a, b) => a.key.compareTo(b.key));
     final seen = <String>{};
     final out = <String>[];
