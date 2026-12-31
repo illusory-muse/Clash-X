@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -17,9 +16,9 @@ class SubscriptionFetchException implements Exception {
 
 class SubscriptionFetcher {
   static const maxUrlBytes = 8 << 10;
-  static const _tooLarge = '订阅内容过大（最大 4 MB）';
-  static const _timeout = '订阅拉取超时，请检查网络或链接';
-  static const _invalidUrl = '请输入有效的 HTTP 或 HTTPS 订阅地址';
+  static const _tooLarge = '订阅内容超过 4 MB';
+  static const _timeout = '订阅拉取超时';
+  static const _invalidUrl = '订阅地址无效';
   static final RegExp _invalidCharacters = RegExp(r'[\s\x00-\x1f\x7f\\]');
 
   static final Dio _directDio = Dio(
@@ -107,7 +106,7 @@ class SubscriptionFetcher {
   }
 
   static String _networkError(bool hosted) =>
-      hosted ? '无法连接 Clash-X 服务，请检查后端是否运行' : '订阅拉取失败，请检查网络或订阅地址';
+      hosted ? '无法连接 Clash-X 服务' : '订阅拉取失败';
 
   static Future<String> _download(
     Dio dio,
@@ -179,10 +178,10 @@ class SubscriptionFetcher {
     bool hosted,
     String? message,
   ) {
-    if (hosted && status == 401) message ??= '登录已过期，请重新打开启动日志中的登录链接';
+    if (hosted && status == 401) message ??= '登录已过期';
     if (hosted && status == 403) message ??= '已拒绝跨站请求';
     return SubscriptionFetchException(
-      message ?? '订阅拉取失败：服务器返回 HTTP $status',
+      message ?? '订阅拉取失败：HTTP $status',
       statusCode: status,
     );
   }
@@ -198,12 +197,12 @@ class SubscriptionFetcher {
         final cleaned = body.replaceAll(RegExp(r'\s+'), '');
         body = utf8.decode(base64.decode(cleaned)).trim();
       } on FormatException {
-        throw SubscriptionFetchException('订阅内容不是有效的 Clash 配置');
+        throw SubscriptionFetchException('订阅内容无效');
       }
     }
     final error = validateProfileYaml(body, subscription: true);
     if (error != null) {
-      throw SubscriptionFetchException('订阅内容不是有效的 Clash 配置：$error');
+      throw SubscriptionFetchException('订阅内容无效：$error');
     }
     return body;
   }

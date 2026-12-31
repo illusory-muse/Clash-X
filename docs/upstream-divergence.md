@@ -1,7 +1,7 @@
 # 上游差异清单（concord 换核）
 
-基底：myflv/Clash-X `main` 7cb25cb（v0.8.1）。姿态：follow upstream
-closely，仅把内核 Go Mihomo 换成 concord Rust（固定 7305c41，
+基底：myflv/Clash-X `main` fbfa591（v0.8.16）。姿态：follow upstream
+closely，仅把内核 Go Mihomo 换成 concord Rust（固定 7372071，
 v0.1.1+3 之后的主线，无新 release）。上游 UI/布局/行为/版本号
 原样；不带旧 fork 的 sanitizer/覆写/内存卡等增量。唯一用户批准
 的增量是 Android 快捷设置磁贴（见下）。
@@ -47,10 +47,11 @@ host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之�
    concord 7305c41 起内置于核心，无插件、无 protoc，见
    `scripts/build_concord.sh`）；Android 多带 `libconcord.so`，
    `NativeCore.kt` 先加载 `concord` 再加载 `clashx_core`。
-   Tailscale Go 库：concord 构建要求 Go 1.27.3，上游 CI 的
-   Go 1.26.x 不满足，当前各端均警告跳过（tailscale 节点会被
-   concord 搁置+warning）；升 CI Go 版本可带上，未做以免偏离
-   上游工具链。
+   Tailscale 自 concord 7372071 起为 Rust 节点内置于核心
+   （`mesh.tailscale`，默认关闭，需 profile 里 enable+auth-key
+   或 mesh.login；fork 无登录 UI），不再需要 Go 1.27.3。
+   代价是体积：arm64 `libconcord.so` 涨过 46MB（上游预算
+   提到 55MB），桌面二进制同理。
 2. **Go 依赖**：`core/go.mod` 删除 Mihomo 及其全部传递依赖；
    host 只剩 ws/yaml/logrus/x-net/x-sys。`go_notices.py` 与
    race 报告检查随 Mihomo 删除。
@@ -58,25 +59,29 @@ host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之�
    沿用旧分支固定签名，CI 在 Secrets 存在时直接签名（打印证书指纹），
    保证覆盖安装。publish.yml 的本地签名流程与此不兼容，未适配
    （发布走 CI artifact 时需另行处理）。
-4. **构建矩阵**：上游 v0.8 起两渠道都打全平台（Linux/Web
-   双架构、macOS 双架构、Android 仅 arm64）。本 fork 的矩阵
-   （`scripts/release.py`）：Linux amd64/arm64 与上游一致；
-   Web 拆成 web-amd64/web-arm64 两个原生 runner job（concord
-   不交叉编译，上游单 job 双归档）；macOS 两 job 暂缓不跑
-   （CI 容量，用户决定），代码已适配 concord。
+4. **构建矩阵**：上游 v0.8.16 起 scope 输入默认 `non-macos`
+   （可选 `macos`）。本 fork 的矩阵（`scripts/release.py`）：
+   Linux amd64/arm64 与上游一致；Web 拆成 web-amd64/web-arm64
+   两个原生 runner job（concord 不交叉编译，上游单 job 双
+   归档）；macOS 两 job 在 scope=macos 时才出，push concord
+   只编 non-macos（CI 容量，用户决定），代码已适配 concord。
 5. **桌面网络事件**：上游用 sing-tun 路由监听；host 改为轮询
    接口地址变化发 `/cx/network` 事件，concord 子进程自理网络
    变化。Android 仍由 ConnectivityManager 经 JNI 通知，
    host 转 `network.update`（含 systemDns）。
-6. **引擎行为差异**（concord 本身，非 host）：不支持的节点搁置
-   + warning 而非整份失败；`tun.stack` 等接受但无效果；
-   external-controller-tls/unix/pipe、external-doh-server 不打开；
-   GEOIP 只读 mmdb。详见 concord `docs/compatibility.md`。
+6. **引擎行为差异**（concord 本身，非 host）：跑不了的节点留
+   在组里标 `unavailable` 并给原因（流量进去直接失败，不再
+   悄悄走 DIRECT）；mihomo 加载期拒绝的 node/listener/tun 值
+   （未知 `tun.stack` 等）整份 profile 拒绝，host 错误上浮；
+   reload 改 listener 设置会切断旧连接；`tun.stack` 等接受但
+   无效果；external-controller-tls/unix/pipe、
+   external-doh-server 不打开；GEOIP 只读 mmdb。详见 concord
+   `docs/compatibility.md`。
 7. **CI 触发**：push `concord` 分支自动构建 prerelease 候选
    （上游仅手动 dispatch，且 dispatch 要求 workflow 在默认分支，
    本 fork 默认分支保持上游 main）。
 8. **版本字符串**：`/version` 与 `/cx/info` 返回 concord 版本
-   （`v0.1.1+7305c41`）；应用版本为上游 0.8.1。
+   （`v0.1.1+7372071`）；应用版本为上游 0.8.16。
 9. **Android 快捷设置磁贴**（用户批准的 fork 增量，2026-12-25
    加回）：`ClashXTileService` 在 `:vpn` 进程读 `CoreRuntime`
    快照，副标题已连接/未连接；点按关闭走与 UI 开关相同的
@@ -91,3 +96,27 @@ host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之�
 进程被杀恢复、Windows TUN 提权、macOS 打包与 CI、Docker
 双架构镜像与 TUN 真流量、Web 前端浏览器实机、真实订阅
 连通性。
+
+10. **上游 v0.8.2–v0.8.16 新功能的 concord 等价实现**（host 层，
+    响应形状与上游一致）：组测速 `/cx/v1/probes`（计划来自
+    concord `GET /proxies`，叶子走 `GET /proxies/{name}/delay`）；
+    provider 刷新 `/cx/v1/providers/refresh`（只刷 HTTP provider，
+    走 concord `PUT /providers/proxies|rules/{name}`）；切换
+    配置/模式/组选择后关旧连接（concord `DELETE /connections`
+    与按 chains 过滤逐个关）。上游 Mihomo provider cache
+    migration 不带（concord 自理缓存）。
+11. **订阅特权字段**：Dart/Web 客户端已按上游 sanitize 剥离
+    （allow-lan 强制 false、mixed-port 由 Clash-X 接管、
+    fake-ip-range/TUN 地址固定）；host 对订阅 runtime 保留
+    拒绝校验（geox-url、额外入站、provider 私网 URL 等），
+    Web commit 对 controller/UI/secret 等 host 字段按上游
+    语义忽略而非拒绝，mixed-port/TUN enable/allow-lan 保留
+    live 值。用户不可见差异。
+12. **ipv6 边界**：profile 缺 `ipv6` 时 host 下发注入
+    `ipv6: false`（Dart 本已显式写）；concord 默认 IPv6 开，
+    与上游 Mihomo 原生语义（v0.8.11 撤包装后）对齐靠客户端
+    显式字段。
+13. **concord 子进程随 host 死亡**（Linux `Pdeathsig`）：内嵌
+    内核随 host 进程消失，子进程 concord 若不绑定，host 被杀
+    后孤儿会占住 mixed 端口，supervisor 重启落到别的端口。
+    Windows/macOS 无等价机制，靠 host 正常停止路径杀子进程。

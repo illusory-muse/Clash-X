@@ -100,13 +100,21 @@ func ReadControllerTicket(name string) ([]byte, error) {
 	return storage.ReadStartup(name, 512, true)
 }
 
+func singleRuntimeDocument(payload []byte) (*yaml.Node, bool) {
+	var doc yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(payload))
+	if dec.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode || len(doc.Content[0].Content) == 0 || dec.Decode(new(yaml.Node)) != io.EOF {
+		return nil, false
+	}
+	return &doc, true
+}
+
 func decodeRuntime(payload []byte) (*RuntimeConfig, error) {
 	if len(payload) > maxControllerBody {
 		return nil, errProfilesTooLarge
 	}
-	var doc yaml.Node
-	dec := yaml.NewDecoder(bytes.NewReader(payload))
-	if dec.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode || len(doc.Content[0].Content) == 0 || dec.Decode(new(yaml.Node)) != io.EOF {
+	doc, ok := singleRuntimeDocument(payload)
+	if !ok {
 		return nil, errInvalidProfiles
 	}
 	cfg := &RuntimeConfig{Payload: payload, Mode: "rule"}
@@ -126,11 +134,7 @@ func decodeRuntime(payload []byte) (*RuntimeConfig, error) {
 			cfg.TunKeys = append(cfg.TunKeys, strings.ToLower(tun.Content[i].Value))
 		}
 	}
-	for _, group := range cfg.ProxyGroups {
-		if !policy.ValidGroupFallback(group) {
-			return nil, errInvalidProfiles
-		}
-	}
+	cfg.ProxyGroups = sanitizeGroupFallbacks(cfg.ProxyGroups)
 	return cfg, nil
 }
 
@@ -245,6 +249,11 @@ func enginePayload(payload []byte, home, controller, secret string) ([]byte, err
 		return nil, errInvalidProfiles
 	}
 	root := doc.Content[0]
+	if yamlField(root, "ipv6") == nil {
+		// Clash-X profiles default to IPv4-only; concord's own default
+		// is IPv6 on. Normalize at the runtime boundary.
+		setYAMLField(&doc, root, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
+	}
 	setYAMLField(&doc, root, "external-controller", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: controller})
 	setYAMLField(&doc, root, "secret", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: secret})
 	for _, key := range []string{"external-controller-tls", "external-controller-unix", "external-controller-pipe"} {

@@ -28,7 +28,7 @@ type Command struct {
 
 var (
 	ErrCommand  = errors.New("无效的运行命令")
-	ErrStale    = errors.New("内核会话或运行版本已变化，请刷新后重试")
+	ErrStale    = errors.New("内核会话或运行版本已变化")
 	operationID = regexp.MustCompile(`^[a-zA-Z0-9_-]{16,64}$`)
 )
 

@@ -143,6 +143,38 @@ rules:
                            f"?url=http://127.0.0.1:{target}/&timeout=3000&expected=200")
         assert status == 200 and "delay" in body, (status, body)
         assert req("PATCH", "/configs", {"mode": "rule"})[0] == 204
+
+        # Probe job (upstream /cx/v1/probes) on concord REST.
+        status, body = req("POST", "/cx/v1/probes",
+                           {"group": "PROXY", "url": f"http://127.0.0.1:{target}/",
+                            "timeout": 3000, "expected": "200"})
+        assert status == 200, (status, body)
+        job = json.loads(body)
+        deadline = time.time() + 15
+        while job["state"] == "running" and time.time() < deadline:
+            time.sleep(0.2)
+            job = json.loads(req("GET", f"/cx/v1/probes/{job['id']}")[1])
+        assert job["state"] == "done", job
+        assert any(leaf["ref"]["name"] == "direct-node"
+                   and leaf["outcome"] == "ok" for leaf in job["leaves"]), job
+
+        # Provider refresh with no HTTP providers is an empty success.
+        status, body = req("POST", "/cx/v1/providers/refresh", {})
+        assert status == 200 and json.loads(body)["updated"] == [], (status, body)
+
+        # Unavailable node stays in its group (concord 7372071) and a
+        # profile concord refuses leaves the running config in place.
+        bad = cfg.replace("type: direct", "type: no-such-type")
+        status, snap = command({"payload": bad}, "smoke-command-0004")
+        if status == 200:
+            body = req("GET", "/proxies")[1]
+            assert "unavailable" in body, body[:400]
+            status, snap = command({"payload": cfg}, "smoke-command-0005")
+            assert status == 200, snap
+        status, snap = command(
+            {"payload": cfg + "tun: {enable: false, stack: bogus}\n"},
+            "smoke-command-0006")
+        assert status == 400, (status, snap)
         assert req("POST", "/cx/shutdown")[0] == 204
         assert proc.wait(timeout=10) == 0
         print("host smoke OK")

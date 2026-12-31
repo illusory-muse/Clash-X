@@ -47,10 +47,7 @@ class ExitIpMonitor {
   }) async {
     if (checking || _disposed) return;
     final api = _apiProvider();
-    if (!_canProbe() || api == null) {
-      if (!silent) _onToast('内核未运行');
-      return;
-    }
+    if (!_canProbe() || api == null) return;
     // An immediate check also satisfies a pending refresh on this route.
     _timer?.cancel();
     _timer = null;

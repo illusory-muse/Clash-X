@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:re_editor/re_editor.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../models/models.dart';
 import '../../../state/app_controller.dart';
 import '../../../theme/cx_theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/yaml_editor.dart';
 import 'profile_editor_dismissal.dart';
 
 class ProfileEditorView extends StatefulWidget {
@@ -32,50 +36,39 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
   late final _session = widget.session;
   bool get _preview => _session.readOnly;
   bool get _saving => _session.saving;
-  late final _text = TextEditingController(text: _session.text);
-  late final _focus = FocusNode(
-    onKeyEvent: widget.controller.isAndroid ? _handleEnter : null,
-  );
+  late final _text = CodeLineEditingController.fromText(_session.text);
+  late final _focus = FocusNode();
+  late String _lastText = _session.text;
+  final _changed = ValueNotifier<int>(0);
+  bool _notifyScheduled = false;
 
   @override
   void initState() {
     super.initState();
-    if (!_preview) _text.addListener(() => _session.textChanged(_text.text));
+    if (!_preview) _text.addListener(_onTextChanged);
   }
 
-  KeyEventResult _handleEnter(FocusNode node, KeyEvent event) {
-    if (event is KeyUpEvent ||
-        (event.logicalKey != LogicalKeyboardKey.enter &&
-            event.logicalKey != LogicalKeyboardKey.numpadEnter) ||
-        !_text.value.composing.isCollapsed) {
-      return KeyEventResult.ignored;
-    }
-    _insertNewline();
-    return KeyEventResult.handled;
-  }
-
-  void _insertNewline() {
-    if (_preview || _saving || !_focus.hasPrimaryFocus) return;
-    final value = _text.value;
-    final selection = value.selection;
-    Actions.invoke(
-      _focus.context!,
-      ReplaceTextIntent(
-        value.copyWith(
-          selection: TextSelection.collapsed(offset: selection.end),
-          composing: TextRange.empty,
-        ),
-        '\n',
-        selection,
-        SelectionChangedCause.keyboard,
-      ),
-    );
+  // ReEditor notifies synchronously during build; coalesce updates out of
+  // build and ignore selection-only notifications.
+  void _onTextChanged() {
+    final text = _text.text;
+    if (text == _lastText) return;
+    _lastText = text;
+    _session.textChanged(text);
+    if (_notifyScheduled) return;
+    _notifyScheduled = true;
+    scheduleMicrotask(() {
+      _notifyScheduled = false;
+      if (mounted) _changed.value++;
+    });
   }
 
   @override
   void dispose() {
+    _text.removeListener(_onTextChanged);
     _focus.dispose();
     _text.dispose();
+    _changed.dispose();
     super.dispose();
   }
 
@@ -95,39 +88,30 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
     final c = widget.controller;
     final title = '${_preview ? '预览' : '编辑'} · ${widget.profile.name}';
 
-    final editorCard = GlassCard(
-      padding: const EdgeInsets.all(12),
-      child: Container(
-        decoration: BoxDecoration(
-          color: cx.codeBg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+    final editor = Container(
+      key: const ValueKey('profile-editor-surface'),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: cx.codeBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: cx.isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : const Color(0x1F0F172A),
         ),
-        child: TextField(
-          controller: _text,
-          focusNode: _focus,
-          onEditingComplete: c.isAndroid ? _insertNewline : null,
-          readOnly: _preview || _saving,
-          keyboardType: TextInputType.multiline,
-          textInputAction: TextInputAction.newline,
-          autocorrect: false,
-          enableIMEPersonalizedLearning: false,
-          maxLines: null,
-          expands: true,
-          textAlignVertical: TextAlignVertical.top,
-          cursorColor: cx.accent2,
-          style: context.text(
-            size: 12,
-            color: cx.codeFg,
-            mono: true,
-            height: 1.65,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x400F172A),
+            blurRadius: 24,
+            spreadRadius: -14,
+            offset: Offset(0, 8),
           ),
-          decoration: const InputDecoration(
-            border: InputBorder.none,
-            contentPadding: EdgeInsets.all(14),
-            isCollapsed: false,
-          ),
-        ),
+        ],
+      ),
+      child: YamlEditor(
+        controller: _text,
+        focusNode: _focus,
+        readOnly: _preview || _saving,
       ),
     );
 
@@ -146,7 +130,7 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
           action: _preview
               ? null
               : ListenableBuilder(
-                  listenable: _text,
+                  listenable: _changed,
                   builder: (context, _) => PrimaryButton(
                     label: _saving ? '保存中...' : '保存',
                     icon: _saving || mobile ? null : LucideIcons.check,
@@ -158,7 +142,7 @@ class _ProfileEditorViewState extends State<ProfileEditorView> {
                   ),
                 ),
         ),
-        Expanded(child: editorCard),
+        Expanded(child: editor),
       ],
     );
     // Android keeps one editor and one system Back handler across resizes.

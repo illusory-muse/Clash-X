@@ -265,6 +265,94 @@ func TestProfileLibraryLifecycle(t *testing.T) {
 	}
 }
 
+func TestProfileDiffAccess(t *testing.T) {
+	store, _, _, err := webStartup(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHandler(options{Files: fstest.MapFS{}, LoginSecret: "login", Profiles: store})
+	for _, tc := range []struct {
+		method, path, origin, site string
+		cookie                     bool
+		want                       int
+	}{
+		{"POST", profilesDiffPath, "", "", false, 401},
+		{"POST", profilesDiffPath, "https://other.example", "", true, 403},
+		{"POST", profilesDiffPath, "", "", true, 403},
+		{"GET", profilesDiffPath, "https://host.example", "", true, 405},
+		{"POST", profilesDiffPath, "https://host.example", "", true, 400},
+		{"PUT", profilesDiffPath, "https://host.example", "", true, 405},
+	} {
+		r := httptest.NewRequest(tc.method, "https://host.example"+tc.path, strings.NewReader(`{}`))
+		if tc.cookie {
+			r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionValue("login")})
+		}
+		r.Header.Set("Origin", tc.origin)
+		r.Header.Set("Sec-Fetch-Site", tc.site)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want || w.Header().Get("Cache-Control") != "no-store" || !json.Valid(w.Body.Bytes()) || w.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%+v: status %d, headers %v body %s", tc, w.Code, w.Header(), w.Body.String())
+		}
+	}
+}
+
+func TestProfileRuntimeDiff(t *testing.T) {
+	h := startProfiles(t, t.TempDir(), "")
+	a := newProfile("p_a")
+	a["rawYaml"] = "rules: [\"MATCH,DIRECT\"]\n"
+	first := profileAPI(t, h, "PUT", profilesPath, profileJSON{
+		"revision": "0", "activeProfileId": "p_a", "profile": a, "payload": activeYAML,
+	}, 200)
+	rev := first["revision"].(string)
+	diff := func(revision, active, payload string, status int) profileJSON {
+		t.Helper()
+		request := profileJSON{"revision": revision, "activeProfileId": active}
+		if payload != "" {
+			request["payload"] = payload
+		}
+		return profileAPI(t, h, "POST", profilesPath+"/diff", request, status)
+	}
+	if got := diff(rev, "p_a", activeYAML, 200); got["same"] != true {
+		t.Fatalf("identical runtime not matched: %v", got)
+	}
+	equivalent := "rules: ['MATCH,DIRECT']\nmode: rule\ntun:\n  enable: false\nmixed-port: 0\n"
+	if got := diff(rev, "p_a", equivalent, 200); got["same"] != true {
+		t.Fatalf("formatting-only runtime difference not matched: %v", got)
+	}
+	if got := diff(rev, "p_a", directYAML, 200); got["same"] != false {
+		t.Fatalf("different runtime matched: %v", got)
+	}
+	if got := diff(rev, "p_b", activeYAML, 200); got["same"] != false {
+		t.Fatalf("different active profile matched: %v", got)
+	}
+	multiDocument := activeYAML + "---\nrules: []\n"
+	if got := diff(rev, "p_a", multiDocument, 200); got["same"] != false {
+		t.Fatalf("multi-document payload matched live runtime: %v", got)
+	}
+	if got := diff(rev, "p_a", "", 400); got["message"] == nil {
+		t.Fatalf("missing payload accepted: %v", got)
+	}
+	profileAPI(t, h, "PUT", profilesPath, profileJSON{
+		"revision": rev, "activeProfileId": "p_a", "payload": multiDocument,
+	}, 400)
+	old := rev
+	r := httptest.NewRequest("PATCH", "/api/configs", strings.NewReader(`{"mode":"global"}`))
+	r.Header.Set("Authorization", "Bearer login")
+	r.Header.Set("If-Match", `"`+rev+`"`)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatalf("mode patch failed: %d %s", w.Code, w.Body.String())
+	}
+	rev = profileAPI(t, h, "GET", profilesPath, nil, 200)["revision"].(string)
+	patched := strings.Replace(activeYAML, "mode: rule", "mode: global", 1)
+	if got := diff(rev, "p_a", patched, 200); got["same"] != true {
+		t.Fatalf("live-patched runtime not matched: %v", got)
+	}
+	diff(old, "p_a", patched, 409)
+}
+
 func TestWebPatchKeepsAliasValuesAcrossRestart(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
@@ -399,9 +487,14 @@ func TestProfileRuntimePolicyAndStartupOverride(t *testing.T) {
 		return profileAPI(t, h, "PUT", profilesPath, req, status)
 	}
 	rev := put("0", "a", p, activeYAML, 200)["revision"].(string)
-	for _, id := range []string{"", "a"} {
-		put(rev, id, nil, directYAML+"allow-lan: true\n", 400)
-		put(rev, id, nil, directYAML+"external-controller: '127.0.0.1:1'\n", 400)
+	for _, payload := range []string{
+		directYAML + "allow-lan: true\n",
+		directYAML + "external-controller: '127.0.0.1:1'\n",
+	} {
+		rev = put(rev, "a", nil, payload, 200)["revision"].(string)
+		if c := profileAPI(t, h, "GET", "/api/configs", nil, 200); c["allow-lan"] != false {
+			t.Fatalf("ignored listener/controller field changed configs: %v", c)
+		}
 	}
 	for _, source := range []string{
 		"rules: [\"MATCH,DIRECT\"]\nproxy-providers: {test: {type: http, url: 'http://127.0.0.1/list'}}",
@@ -417,10 +510,9 @@ func TestProfileRuntimePolicyAndStartupOverride(t *testing.T) {
 		put(rev, "a", bad, "", 400)
 	}
 	profileAPI(t, h, "GET", profilesPath+"?revision="+rev, nil, 204)
-	// A local file may explicitly select LAN policy. An override session must
-	// not silently attach a subscription URL to that saved local runtime.
+	// A local file may not attach a subscription URL to its saved runtime.
 	p["url"] = ""
-	put(rev, "a", p, directYAML+"allow-lan: true\nbind-address: 127.0.0.1\n", 200)
+	rev = put(rev, "a", p, directYAML+"allow-lan: true\nbind-address: 127.0.0.1\n", 200)["revision"].(string)
 	cxcore.StopAll()
 	h = startProfiles(t, home, initial)
 	rev = profileAPI(t, h, "GET", profilesPath, nil, 200)["revision"].(string)
@@ -428,8 +520,8 @@ func TestProfileRuntimePolicyAndStartupOverride(t *testing.T) {
 	put(rev, "", p, "", 400)
 	cxcore.StopAll()
 	h = startProfiles(t, home, "")
-	if c := profileAPI(t, h, "GET", "/api/configs", nil, 200); c["allow-lan"] != true {
-		t.Fatal("saved local runtime changed during the override")
+	if c := profileAPI(t, h, "GET", "/api/configs", nil, 200); c["allow-lan"] != false {
+		t.Fatal("saved runtime ignored allow-lan=false policy")
 	}
 }
 
@@ -464,7 +556,7 @@ func TestWebPatchPreservesInheritedTunWithoutEnablingIt(t *testing.T) {
 	}
 }
 
-func TestProfileApplyRollsBackModeAndListener(t *testing.T) {
+func TestProfileApplyIgnoresListenerMoves(t *testing.T) {
 	home := t.TempDir()
 	probe, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -482,18 +574,13 @@ func TestProfileApplyRollsBackModeAndListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := startProfiles(t, home, "")
-	// A same-port address move fails only after ApplyConfig has replaced the mode.
 	target := strings.Replace(initial, "mode: direct", "mode: rule\nallow-lan: true\nbind-address: 127.0.0.2", 1)
 	local := newProfile("a")
 	local["url"] = ""
-	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "a", "profile": local, "payload": target}, 400)
+	profileAPI(t, h, "PUT", profilesPath, profileJSON{"revision": "0", "activeProfileId": "a", "profile": local, "payload": target}, 200)
 	got := profileAPI(t, h, "GET", "/api/configs", nil, 200)
-	if got["mode"] != "direct" || got["mixed-port"] != float64(port) || got["allow-lan"] != false {
-		t.Fatal("partial runtime after apply failure")
-	}
-	profileAPI(t, h, "GET", profilesPath+"?revision=0", nil, 204)
-	if _, err := os.Stat(filepath.Join(home, cxcore.ProfilesFile)); !os.IsNotExist(err) {
-		t.Fatal("persisted failed runtime")
+	if got["mode"] != "rule" || got["mixed-port"] != float64(port) || got["allow-lan"] != false {
+		t.Fatalf("ignored listener fields changed runtime: %v", got)
 	}
 }
 
@@ -531,18 +618,11 @@ func TestProfileMutationErrorsAndConcurrentSessions(t *testing.T) {
 	changed["rawYaml"] = "rules: [\"MATCH,REJECT\"]"
 	badURL := newProfile("other")
 	badURL["url"] = "file:///private-token"
-	busy, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer busy.Close()
 	for _, req := range []profileJSON{
 		{"profile": changed}, {"profile": badURL}, {"profile": newProfile("../other")},
 		{"activeProfileId": "", "deleteId": id}, {"activeProfileId": "missing", "payload": directYAML},
 		{"deleteId": "missing"}, {"profile": changed, "deleteId": id, "payload": activeYAML},
 		{"payload": "rules: [private-token"}, {"payload": "rules: [\"MATCH,private-token\"]"},
-		{"payload": "proxy-providers: {bad: {type: file, path: profiles.json}}"},
-		{"payload": fmt.Sprintf("mixed-port: %d\nmode: direct", busy.LocalAddr().(*net.UDPAddr).Port)},
 		{"path": "private-token"},
 	} {
 		req["revision"] = rev

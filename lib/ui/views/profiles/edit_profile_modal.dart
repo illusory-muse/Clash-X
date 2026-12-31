@@ -45,7 +45,7 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
   void _openEditor() {
     final c = widget.controller;
     if (c.hasProtectedDraft) {
-      setState(() => error = '编辑器有未保存的修改，请先保存或返回后再替换');
+      setState(() => error = '编辑器有未保存的修改');
       return;
     }
     Navigator.of(context).pop();
@@ -64,7 +64,7 @@ class _EditProfileDialogState extends ProfileFormState<_EditProfileDialog> {
     final replacesEditor =
         (refresh || draft != null) && c.editingProfileId == profile.id;
     if (replacesEditor && c.hasProtectedDraft) {
-      setState(() => error = '编辑器有未保存的修改，请先保存或返回后再替换');
+      setState(() => error = '编辑器有未保存的修改');
       return Future.value();
     }
     final editor = c.editorSession;

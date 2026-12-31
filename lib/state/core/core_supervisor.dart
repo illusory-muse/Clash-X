@@ -48,7 +48,7 @@ class CoreSupervisor {
           _probe = null;
           onLost(error);
         } else if (failures == 2) {
-          diagnostic?.call('内核控制接口暂时无响应，保留现有代理并继续检测');
+          diagnostic?.call('内核控制接口无响应，保留现有代理');
         }
         return;
       } finally {

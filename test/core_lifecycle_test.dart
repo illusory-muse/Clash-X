@@ -42,6 +42,7 @@ import 'package:flutter/material.dart'
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:re_editor/re_editor.dart';
 
 import 'support/memory_store.dart';
 
@@ -105,6 +106,16 @@ class _Api extends MihomoApi {
 
   Future<String> Function() version = () async => 'vTest';
   int closes = 0;
+  int clears = 0;
+
+  @override
+  Future<void> clearConnections() async {
+    clears++;
+  }
+
+  @override
+  Future<ProviderRefreshResult> refreshProviders() async =>
+      const ProviderRefreshResult();
 
   @override
   Future<String> getVersion() => version();
@@ -160,6 +171,10 @@ class _Api extends MihomoApi {
     profiles: [],
   );
   final writes = <ProfileChange>[];
+  String? liveRuntime;
+  int diffs = 0;
+  ApiException? diffError;
+  Completer<bool>? pendingDiff;
 
   Completer<ProfileCatalog?>? pendingPoll;
   @override
@@ -169,12 +184,30 @@ class _Api extends MihomoApi {
   }
 
   @override
+  Future<bool> runtimeDiff({
+    required String revision,
+    required String profileId,
+    required String payload,
+  }) async {
+    diffs++;
+    if (revision != catalog.revision) {
+      throw ApiException('配置已更新', statusCode: 409);
+    }
+    if (diffError case final error?) throw error;
+    if (pendingDiff case final pending?) return pending.future;
+    return profileId == catalog.activeProfileId && payload == liveRuntime;
+  }
+
+  @override
   Future<String> putProfile(ProfileChange change, String? payload) async {
     if (change.revision != catalog.revision) {
       throw ApiException('配置已更新', statusCode: 409);
     }
     writes.add(change);
-    if (payload != null) await put(payload);
+    if (payload != null) {
+      await put(payload);
+      liveRuntime = payload;
+    }
     final updated = change.profile;
     final profiles = [
       if (updated != null && !catalog.profiles.any((p) => p.id == updated.id))
@@ -283,24 +316,111 @@ class _ProxyApi extends _Api {
   }
 }
 
+class _GroupConnectionApi extends _ProxyApi {
+  @override
+  Future<void> selectProxy(
+    String group,
+    String name, {
+    String? revision,
+  }) async {
+    await super.selectProxy(group, name, revision: revision);
+    final list = connections['connections'];
+    if (list is List) {
+      connections['connections'] = [
+        for (final entry in list)
+          if (entry is! Map ||
+              entry['chains'] is! List ||
+              !(entry['chains'] as List).contains(group))
+            entry,
+      ];
+    }
+  }
+}
+
 class _DelayApi extends _Api {
   final slow = Completer<int?>();
   final fast = Completer<int?>();
+  bool _slowApplied = false;
+  bool _fastApplied = false;
+  bool canceled = false;
+  Completer<void> _changed = Completer<void>();
 
   @override
-  Future<int?> getDelay(
-    String proxyName, {
+  Future<ProbeJobSnapshot> startProbe(
+    String group, {
     String url = '',
     int timeout = 6000,
-  }) => slow.future;
+  }) {
+    slow.future.then((value) {
+      _slowValue = value;
+      _slowApplied = true;
+      _notify();
+    });
+    fast.future.then((value) {
+      _fastValue = value;
+      _fastApplied = true;
+      _notify();
+    });
+    return Future.value(_snapshot());
+  }
 
   @override
-  Future<int?> getProviderDelay(
-    String providerName,
-    String proxyName, {
-    String url = '',
-    int timeout = 6000,
-  }) => fast.future;
+  Future<ProbeJobSnapshot> getProbe(String id) async {
+    if (!canceled && !(_slowApplied && _fastApplied)) {
+      await _changed.future;
+    }
+    return _snapshot();
+  }
+
+  @override
+  Future<void> cancelProbe(String id) async {
+    canceled = true;
+    _notify();
+  }
+
+  void _notify() {
+    final current = _changed;
+    if (!current.isCompleted) current.complete();
+    _changed = Completer<void>();
+  }
+
+  ProbeJobSnapshot _snapshot() {
+    // Read resolved values through a synchronous cache populated in then().
+    final slowValue = _slowValue;
+    final fastValue = _fastValue;
+    return ProbeJobSnapshot(
+      id: 'job',
+      state: canceled
+          ? 'canceled'
+          : (_slowApplied && _fastApplied)
+          ? 'done'
+          : 'running',
+      leaves: [
+        ProbeLeafResult(
+          name: 'slow',
+          delay: _slowApplied && slowValue != null && slowValue > 0
+              ? slowValue
+              : 0,
+          outcome: !_slowApplied
+              ? 'pending'
+              : (slowValue != null && slowValue > 0 ? 'ok' : 'failed'),
+        ),
+        ProbeLeafResult(
+          name: 'fast',
+          delay: _fastApplied && fastValue != null && fastValue > 0
+              ? fastValue
+              : 0,
+          outcome: !_fastApplied
+              ? 'pending'
+              : (fastValue != null && fastValue > 0 ? 'ok' : 'failed'),
+        ),
+      ],
+      groups: const [],
+    );
+  }
+
+  int? _slowValue;
+  int? _fastValue;
 }
 
 class _Streams extends MihomoStreamClient {
@@ -377,10 +497,19 @@ class _Launcher implements CoreLauncher {
   }
 }
 
+Profile _webProfile(String id, String name, String path) => Profile(
+  id: id,
+  name: name,
+  url: 'https://example.invalid/$path',
+  rawYaml: 'rules: ["MATCH,DIRECT"]',
+  updatedAt: DateTime(2026),
+);
+
 AppController _webController(
   _Api api, {
   MemoryStore? storage,
   _Streams? streams,
+  Future<String> Function(String)? fetchSubscription,
 }) {
   api.host = RuntimeHost.web;
   final controller = AppController(
@@ -388,6 +517,7 @@ AppController _webController(
     launcher: _Launcher([WebCoreSession(api)]),
     storage: storage ?? MemoryStore(),
     streams: streams ?? _Streams(),
+    fetchSubscription: fetchSubscription,
   );
   addTearDown(controller.dispose);
   return controller;
@@ -454,6 +584,178 @@ class _Harness {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('startup gate tracks core readiness, loss, retry and stop', (
+    tester,
+  ) async {
+    final first = _Session();
+    final second = _Session();
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([first, second]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    expect(c.showStartupScreen, isTrue);
+
+    c.loaded = true;
+    await c.startLocal();
+    expect(c.running, isTrue);
+    expect(c.showStartupScreen, isFalse);
+
+    first.exit();
+    await tester.pump();
+    await tester.pump();
+    expect(c.running, isFalse);
+    expect(c.showStartupScreen, isTrue);
+    expect(c.coreError, contains('意外退出'));
+
+    second.starting = Completer<void>();
+    final retry = c.reconnect();
+    await tester.pump();
+    expect(c.showStartupScreen, isTrue);
+    second.starting!.complete();
+    await retry;
+    await tester.pump();
+    expect(c.running, isTrue);
+    expect(c.showStartupScreen, isFalse);
+
+    await c.stopLocal();
+    await tester.pump();
+    expect(c.showStartupScreen, isTrue);
+    expect(c.coreError, isNull);
+    await c.shutdown();
+  });
+
+  testWidgets(
+    'reset config clears only the active selection and restarts the core',
+    (tester) async {
+      final failed = _Session()..starting = Completer<void>();
+      final next = _Session();
+      final store = MemoryStore();
+      final launcher = _Launcher([failed, next]);
+      final c = AppController(
+        target: CoreTarget.desktop,
+        launcher: launcher,
+        storage: store,
+        streams: _Streams(),
+      );
+      addTearDown(c.dispose);
+      c.loaded = true;
+      c.profiles = [
+        Profile(
+          id: 'p',
+          name: 'Bad',
+          rawYaml: 'rules: ["MATCH,DIRECT"]',
+          updatedAt: DateTime(2026),
+        ),
+      ];
+      c.activeProfileId = 'p';
+      final start = c.reconnect();
+      await tester.pump();
+      failed.starting!.completeError(
+        CoreStartupRejected('invalid config', kind: CoreFailureKind.config),
+      );
+      await start;
+      await tester.pump();
+      expect(c.running, isFalse);
+      expect(c.coreError, 'invalid config');
+      expect(c.coreFailureKind, CoreFailureKind.config);
+      expect(c.canCancelConfig, isTrue);
+      expect(c.canRetryStartup, isTrue);
+      await c.cancelConfig();
+      await tester.pump();
+      expect(c.running, isTrue);
+      expect(c.showStartupScreen, isFalse);
+      expect(c.activeProfileId, isEmpty);
+      expect(c.activeProfileOrNull, isNull);
+      expect(c.profiles.map((profile) => profile.id), ['p']);
+      expect(c.canCancelConfig, isFalse);
+      expect(launcher.attempts, 2);
+      expect(store.profileSnapshot, contains('"activeProfileId":""'));
+      expect(store.profileSnapshot, contains('"name":"Bad"'));
+      await c.shutdown();
+    },
+  );
+
+  testWidgets('generic startup failure retries without changing the profile', (
+    tester,
+  ) async {
+    final failed = _Session()..starting = Completer<void>();
+    final next = _Session();
+    final c = AppController(
+      target: CoreTarget.desktop,
+      launcher: _Launcher([failed, next]),
+      storage: MemoryStore(),
+      streams: _Streams(),
+    );
+    addTearDown(c.dispose);
+    c.loaded = true;
+    c.profiles = [
+      Profile(
+        id: 'p',
+        name: 'Profile',
+        rawYaml: 'rules: ["MATCH,DIRECT"]',
+        updatedAt: DateTime(2026),
+      ),
+    ];
+    c.activeProfileId = 'p';
+    final start = c.reconnect();
+    await tester.pump();
+    failed.starting!.completeError(CoreStartupRejected('missing core'));
+    await start;
+    await tester.pump();
+    expect(c.coreFailureKind, CoreFailureKind.environment);
+    expect(c.canCancelConfig, isFalse);
+    expect(c.canRetryStartup, isTrue);
+    expect(c.startupErrorDescription, 'missing core');
+    await c.retryStartup();
+    await tester.pump();
+    expect(c.running, isTrue);
+    expect(c.activeProfileId, 'p');
+    expect(c.canRetryStartup, isFalse);
+    await c.shutdown();
+  });
+
+  testWidgets(
+    'automatic retry keeps startup recovery hidden until core recovers',
+    (tester) async {
+      final first = _Session()..starting = Completer<void>();
+      final second = _Session();
+      final c = AppController(
+        target: CoreTarget.desktop,
+        launcher: _Launcher([first, second]),
+        storage: MemoryStore(),
+        streams: _Streams(),
+      );
+      addTearDown(c.dispose);
+      c.loaded = true;
+      c.profiles = [
+        Profile(
+          id: 'p',
+          name: 'Profile',
+          rawYaml: 'rules: ["MATCH,DIRECT"]',
+          updatedAt: DateTime(2026),
+        ),
+      ];
+      c.activeProfileId = 'p';
+      final start = c.reconnect();
+      await tester.pump();
+      first.starting!.completeError(CoreException('offline'));
+      await start;
+      await tester.pump();
+      expect(c.coreError, 'offline');
+      expect(c.canCancelConfig, isFalse);
+      expect(c.canRetryStartup, isFalse);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(c.running, isTrue);
+      expect(c.canCancelConfig, isFalse);
+      expect(c.canRetryStartup, isFalse);
+      await c.shutdown();
+    },
+  );
 
   for (final quit in [true, false]) {
     test(
@@ -745,7 +1047,7 @@ void main() {
         await h.core.start();
         expect(h.core.running, isTrue);
         expect(h.core.mixedPort, fallback);
-        expect(h.errors, ['配置中的端口 3456 不可用，已自动改用 $fallback']);
+        expect(h.errors, ['端口 3456 不可用，已改用 $fallback']);
         await h.core.shutdown();
       },
     );
@@ -758,7 +1060,7 @@ void main() {
     final h = _Harness(CoreTarget.desktop, [session]);
     await h.core.start();
     expect(h.core.mixedPort, 40002);
-    expect(h.errors, ['本地端口 7890 已被占用，已自动改用 40002']);
+    expect(h.errors, ['端口 7890 被占用，已改用 40002']);
     await h.core.shutdown();
   });
 
@@ -974,7 +1276,7 @@ void main() {
       expect(first.stops, 1);
       expect(c.activeProfileOrNull, isNull);
       expect(c.reloadRequired, isTrue);
-      expect(c.recoveryNotice?.action, '重新加载');
+      expect(c.showStartupScreen, isTrue);
       expect(launcher.attempts, 1);
       await c.reconnect();
       await tester.pump(const Duration(minutes: 2));
@@ -982,7 +1284,7 @@ void main() {
       expect(launcher.attempts, 1);
       expect(c.running, isFalse);
       store.unavailable = false;
-      await c.recoveryNotice!.retry();
+      await c.reconnect();
       expect(store.loads, 2);
       expect(c.activeProfileOrNull?.name, 'New');
       expect(launcher.attempts, 2);
@@ -1080,15 +1382,12 @@ void main() {
     expect(c.systemProxyMayBeActive, isTrue);
     expect(c.proxyMasterOn, isFalse);
     expect(c.exitIpInfo, isNull);
-    await expectLater(
-      c.addLocalProfile(
-        name: 'LAN only',
-        content: 'allow-lan: true\nbind-address: 192.0.2.17\nrules: []',
-      ),
-      throwsA(isA<CoreException>()),
+    await c.addLocalProfile(
+      name: 'Local',
+      content: 'allow-lan: true\nbind-address: 192.0.2.17\nrules: []',
     );
-    expect(api.sequence, 0);
-    expect(c.profiles, isEmpty);
+    expect(api.sequence, 1);
+    expect(c.profiles.single.name, 'Local');
     final probes = api.exitChecks;
     await tester.pump(const Duration(seconds: 1));
     expect(api.exitChecks, probes);
@@ -1626,6 +1925,26 @@ void main() {
     await c.shutdown();
   });
 
+  testWidgets(
+    'mode changes close connections only after the runtime confirms them',
+    (tester) async {
+      final api = _Api();
+      final session = _Session(api: api);
+      final h = _Harness(CoreTarget.desktop, [session]);
+      await h.core.start();
+      await h.core.setMode('rule');
+      expect(api.clears, 0);
+      api.patch = (_) async => throw ApiException('rejected', statusCode: 400);
+      await h.core.setMode('global');
+      expect(api.clears, 0);
+      api.patch = (_) async {};
+      await h.core.setMode('direct');
+      expect(api.clears, 1);
+      expect(h.core.running, isTrue);
+      await h.core.shutdown();
+    },
+  );
+
   testWidgets('unrelated saves never persist an unconfirmed mode', (
     tester,
   ) async {
@@ -1962,7 +2281,7 @@ void main() {
   );
 
   testWidgets(
-    'active preview shows the fallback port while inactive profiles keep theirs',
+    'active preview shows the live port while inactive previews use the app default',
     (tester) async {
       final session = _Session(mixedPort: 40002, configuredMixedPort: 3456);
       final c = AppController(
@@ -1999,7 +2318,7 @@ void main() {
       c.previewProfile('other');
       expect(
         tryParseYamlMap(c.editorSession!.initialText)!['mixed-port'],
-        3457,
+        7890,
       );
       await c.shutdown();
     },
@@ -2022,6 +2341,313 @@ void main() {
     expect(c.unifiedDelay, isTrue);
     await c.shutdown();
     expect(c.unifiedDelay, isFalse);
+  });
+
+  testWidgets('node, mode and profile switches drop stale connections', (
+    tester,
+  ) async {
+    final first = Profile(
+      id: 'first',
+      name: 'First',
+      rawYaml: 'rules: []',
+      updatedAt: DateTime(2026),
+    );
+    final second = Profile(
+      id: 'second',
+      name: 'Second',
+      rawYaml: 'rules: []',
+      updatedAt: DateTime(2026),
+    );
+    final api = _GroupConnectionApi()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'first',
+        profiles: [first, second],
+      );
+    final c = _webController(api);
+    await c.connectWeb();
+    await tester.pump();
+    api.connections['connections'] = [
+      {
+        'id': 'group',
+        'chains': ['First', 'Group'],
+      },
+      {
+        'id': 'other',
+        'chains': ['Other', 'OtherGroup'],
+      },
+    ];
+    await c.fetchConnections();
+    expect(c.connections.count.value, 2);
+    await c.selectNode('Old');
+    await tester.pump();
+    expect(c.connections.visible.map((item) => item.id), ['other']);
+
+    api.connections['connections'] = [
+      {
+        'id': 'mode',
+        'chains': ['First', 'Group'],
+      },
+    ];
+    await c.fetchConnections();
+    api.patch = (data) async {
+      if (data['mode'] case final String mode) {
+        api.configs = () async => {'mode': mode};
+        api.connections['connections'] = [];
+      }
+    };
+    await c.setMode('global');
+    await tester.pump();
+    expect(c.routingMode, 'global');
+    expect(c.connections.visible, isEmpty);
+
+    api.connections['connections'] = [
+      {
+        'id': 'profile',
+        'chains': ['DIRECT'],
+      },
+    ];
+    await c.fetchConnections();
+    expect(c.connections.count.value, 1);
+    api.put = (_) async {
+      api.connections['connections'] = [];
+    };
+    await c.selectProfile('second');
+    await tester.pump();
+    expect(c.activeProfileId, 'second');
+    expect(c.connections.visible, isEmpty);
+    await c.shutdown();
+  });
+
+  testWidgets(
+    'Web active profile reuses live runtime after subscription update without loading',
+    (tester) async {
+      const updatedYaml = 'rules: ["MATCH,REJECT"]';
+      final profile = Profile(
+        id: 'server',
+        name: 'NAS',
+        url: 'https://example.invalid/sub',
+        rawYaml: 'rules: ["MATCH,DIRECT"]',
+        updatedAt: DateTime(2026),
+      );
+      final api = _Api()
+        ..catalog = ProfileCatalog(
+          revision: '1',
+          activeProfileId: 'server',
+          profiles: [profile],
+        );
+      final c = _webController(
+        api,
+        fetchSubscription: (_) async => updatedYaml,
+      );
+      await c.initialize();
+      await c.saveSubscription(profile);
+      expect(api.writes, hasLength(1));
+      expect(api.writes.single.apply, isTrue);
+      final switches = <String?>[];
+      c.addListener(() => switches.add(c.switchingProfileId));
+      final writes = api.writes.length;
+      await c.selectProfile('server');
+      expect(api.diffs, 1);
+      expect(api.writes, hasLength(writes));
+      expect(switches.where((id) => id != null), isEmpty);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets('Web active profile diff 401 returns to login without loading', (
+    tester,
+  ) async {
+    final profile = Profile(
+      id: 'server',
+      name: 'NAS',
+      rawYaml: 'rules: ["MATCH,DIRECT"]',
+      updatedAt: DateTime(2026),
+    );
+    final api = _Api()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'server',
+        profiles: [profile],
+      );
+    final c = _webController(api);
+    await c.initialize();
+    api.diffError = ApiException('expired', statusCode: 401);
+    final switches = <String?>[];
+    c.addListener(() => switches.add(c.switchingProfileId));
+    await c.selectProfile('server');
+    await tester.pump(const Duration(seconds: 20));
+    expect(c.webNeedsLogin, isTrue);
+    expect(switches.where((id) => id != null), isEmpty);
+    expect(api.writes, isEmpty);
+    await c.shutdown();
+  });
+
+  testWidgets(
+    'Web active profile shows loading and applies when live runtime differs',
+    (tester) async {
+      final profile = Profile(
+        id: 'server',
+        name: 'NAS',
+        rawYaml: 'rules: ["MATCH,DIRECT"]',
+        updatedAt: DateTime(2026),
+      );
+      final api = _Api()
+        ..catalog = ProfileCatalog(
+          revision: '1',
+          activeProfileId: 'server',
+          profiles: [profile],
+        )
+        ..liveRuntime = 'rules: ["MATCH,REJECT"]';
+      final c = _webController(api);
+      await c.initialize();
+      final switches = <String?>[];
+      c.addListener(() => switches.add(c.switchingProfileId));
+      final pending = Completer<void>();
+      api.put = (_) => pending.future;
+      final selecting = c.selectProfile('server');
+      for (var i = 0; i < 20 && c.switchingProfileId == null; i++) {
+        await tester.pump();
+      }
+      try {
+        expect(c.switchingProfileId, 'server');
+        expect(switches, contains('server'));
+      } finally {
+        if (!pending.isCompleted) pending.complete();
+      }
+      await selecting;
+      expect(c.switchingProfileId, isNull);
+      expect(api.writes.single.apply, isTrue);
+      await c.shutdown();
+    },
+  );
+
+  testWidgets('updating a subscription blocks profile switching', (
+    tester,
+  ) async {
+    final server = _webProfile('server', 'NAS', 'sub');
+    final other = _webProfile('other', 'Other', 'other');
+    final pending = Completer<String>();
+    var fetched = 0;
+    final api = _Api()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'server',
+        profiles: [server, other],
+      );
+    final c = _webController(
+      api,
+      fetchSubscription: (_) {
+        fetched++;
+        return pending.future;
+      },
+    );
+    await c.initialize();
+    final updating = c.updateProfile('server');
+    expect(c.updatingProfiles, contains('server'));
+    expect(fetched, 1);
+
+    await c.selectProfile('other');
+    expect(c.activeProfileId, 'server');
+    expect(c.switchingProfileId, isNull);
+    expect(api.writes, isEmpty);
+
+    pending.complete('rules: ["MATCH,REJECT"]');
+    expect(await updating, isTrue);
+    expect(c.updatingProfiles, isEmpty);
+    expect(api.writes, hasLength(1));
+    await c.shutdown();
+  });
+
+  testWidgets('switching a profile blocks subscription updates', (
+    tester,
+  ) async {
+    final server = _webProfile('server', 'NAS', 'sub');
+    final other = _webProfile('other', 'Other', 'other');
+    final pending = Completer<void>();
+    var fetched = 0;
+    final api = _Api()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'server',
+        profiles: [server, other],
+      )
+      ..put = (_) => pending.future;
+    final c = _webController(
+      api,
+      fetchSubscription: (_) async {
+        fetched++;
+        return 'rules: ["MATCH,REJECT"]';
+      },
+    );
+    await c.initialize();
+
+    final switching = c.selectProfile('other');
+    for (var i = 0; i < 20 && c.switchingProfileId == null; i++) {
+      await tester.pump();
+    }
+    expect(c.switchingProfileId, 'other');
+    expect(await c.updateProfile('server'), isFalse);
+    await c.updateAllProfiles();
+    await expectLater(
+      c.saveSubscription(server),
+      throwsA(isA<CoreException>()),
+    );
+    c.openEditor('server');
+    final editor = c.editorSession!;
+    await c.saveEditor(editor);
+    expect(c.editorSession, isNotNull);
+    expect(fetched, 0);
+    expect(c.updatingProfiles, isEmpty);
+    c.closeEditor(discard: true);
+
+    pending.complete();
+    await switching;
+    expect(c.activeProfileId, 'other');
+    expect(c.switchingProfileId, isNull);
+    expect(api.writes, hasLength(1));
+    await c.shutdown();
+  });
+
+  testWidgets('Web active profile check blocks updates and still reapplies', (
+    tester,
+  ) async {
+    final server = _webProfile('server', 'NAS', 'sub');
+    final other = _webProfile('other', 'Other', 'other');
+    var fetched = 0;
+    final api = _Api()
+      ..catalog = ProfileCatalog(
+        revision: '1',
+        activeProfileId: 'server',
+        profiles: [server, other],
+      )
+      ..liveRuntime = 'rules: ["MATCH,REJECT"]';
+    final c = _webController(
+      api,
+      fetchSubscription: (_) async {
+        fetched++;
+        return 'rules: ["MATCH,DIRECT"]';
+      },
+    );
+    await c.initialize();
+    final pendingDiff = Completer<bool>();
+    api.pendingDiff = pendingDiff;
+    final selecting = c.selectProfile('server');
+    for (var i = 0; i < 20 && api.diffs == 0; i++) {
+      await tester.pump();
+    }
+    expect(api.diffs, 1);
+    expect(await c.updateProfile('server'), isFalse);
+    await c.updateAllProfiles();
+    expect(fetched, 0);
+    expect(c.updatingProfiles, isEmpty);
+
+    pendingDiff.complete(false);
+    await selecting;
+    expect(c.activeProfileId, 'server');
+    expect(api.writes, hasLength(1));
+    expect(api.writes.single.apply, isTrue);
+    await c.shutdown();
   });
 
   testWidgets('Connections refreshes named outbounds on entry and while open', (
@@ -2429,11 +3055,17 @@ void main() {
     await _mountWeb(tester, c);
     await tester.pumpAndSettle();
     const draft = 'rules: ["MATCH,DIRECT"]\n# draft';
-    final field = find.byType(TextField);
-    await tester.enterText(field, draft);
-    final editor = tester.widget<TextField>(field).controller!;
-    const selection = TextSelection(baseOffset: 2, extentOffset: 7);
+    final field = find.byType(CodeEditor);
+    final editor = tester.widget<CodeEditor>(field).controller!;
+    editor.text = draft;
+    const selection = CodeLineSelection(
+      baseIndex: 0,
+      baseOffset: 2,
+      extentIndex: 0,
+      extentOffset: 7,
+    );
     editor.selection = selection;
+    await tester.pump();
     final save = find.widgetWithText(PrimaryButton, '保存');
     expect(c.editorHasChanges, isTrue);
     old.version = () async => throw ApiException('backend offline');
@@ -2443,7 +3075,7 @@ void main() {
     expect(c.running, isFalse);
     expect(c.webReconnecting, isTrue);
     expect(c.activeTab, 'profiles');
-    expect(tester.widget<TextField>(field).controller, same(editor));
+    expect(tester.widget<CodeEditor>(field).controller, same(editor));
     expect(editor.selection, selection);
     expect(tester.widget<PrimaryButton>(save).enabled, isFalse);
     await tester.tap(save);
@@ -2453,7 +3085,7 @@ void main() {
     await tester.pump();
     expect(c.running, isTrue);
     expect(c.editorSession!.text, draft);
-    expect(tester.widget<TextField>(field).controller, same(editor));
+    expect(tester.widget<CodeEditor>(field).controller, same(editor));
     expect(editor.selection, selection);
     expect(tester.widget<PrimaryButton>(save).enabled, isTrue);
     expect(next.writes, isEmpty);
@@ -2515,6 +3147,7 @@ void main() {
         expect(spinner('REJECT'), findsNothing);
         expect(find.byTooltip('测速中...'), findsOneWidget);
         api.slow.complete(null);
+        await tester.pump(const Duration(milliseconds: 100));
         await tester.pump();
         expect(find.text('超时'), findsOneWidget);
         expect(find.text('26 ms'), findsOneWidget);
@@ -3141,7 +3774,7 @@ void main() {
     expect(c.connecting, isTrue);
     expect(c.running, isFalse);
     expect(c.webNeedsLogin, isFalse);
-    expect(c.coreError, '连接 Clash-X 服务超时，请确认服务仍在运行且未被本机代理拦截');
+    expect(c.coreError, '连接 Clash-X 服务超时');
     expect(c.coreError, isNot(contains('TimeoutException')));
     await c.shutdown();
   });
@@ -3421,7 +4054,7 @@ void main() {
     await tester.pump(const Duration(minutes: 2));
     expect(c.connecting, isFalse);
     expect(c.webReconnecting, isFalse);
-    expect(find.text('重新检测'), findsOneWidget);
+    expect(find.text('等待核心启动...'), findsOneWidget);
     expect(find.text('日志'), findsNothing);
     await c.shutdown();
     await tester.pumpWidget(const SizedBox.shrink());
@@ -3933,7 +4566,7 @@ void main() {
         readingVpn!.complete();
         await tester.pumpAndSettle();
         expect(c.proxyMasterOn, isFalse);
-        expect(c.toastNotifier.value?.message, contains('VPN 未成功开启'));
+        expect(c.toastNotifier.value?.message, contains('VPN 开启失败'));
         expect(find.text('当前未连接'), findsOneWidget);
         await c.shutdown();
       },
@@ -4178,8 +4811,7 @@ void main() {
         expect(calls, isNot(contains('stopVpn')));
         expect(c.settings.proxyEnabled, isTrue);
         expect(c.coreError, 'controller failed');
-        expect(c.recoveryNotice?.title, 'VPN 状态待确认');
-        expect(c.powerAction, '重新连接并开启 VPN');
+        expect(c.showStartupScreen, isTrue);
         expect(started, isTrue);
         expect(c.proxyMasterOn, isFalse);
         await c.togglePower();
@@ -4348,7 +4980,7 @@ void main() {
       expect(c.settings.perApp.selected, {'notes'});
       expect(perAppMode, 'all');
       expect(apps.dirty, isTrue);
-      expect(c.toastNotifier.value?.message, contains('VPN 仍在使用旧规则'));
+      expect(c.toastNotifier.value?.message, contains('规则已保存，VPN 未应用'));
       c.setTab('control');
       c.setTab('perapp');
       await tester.pump();
@@ -4360,7 +4992,7 @@ void main() {
       expect(perAppMode, 'whitelist');
       expect(packages, ['notes']);
       expect(calls.where((m) => m == 'refreshRules'), hasLength(2));
-      expect(c.toastNotifier.value?.message, '已保存分应用代理');
+      expect(c.toastNotifier.value?.message, '分应用代理已保存');
       await c.shutdown();
     });
 
@@ -4469,12 +5101,14 @@ void main() {
         expect(tryParseYamlMap(finalYaml)!['rules'], ['MATCH,REJECT']);
         expect(tryParseYamlMap(finalYaml)!['mode'], 'global');
         expect(calls, ['setMode', 'applyConfig']);
+        expect(api.clears, 2);
         modeCommand = (_) async =>
             throw PlatformException(code: 'mode', message: 'rejected');
         await c.setMode('rule');
         expect(nativeYaml, finalYaml);
         expect(c.routingMode, 'global');
         expect(c.settings.mode, 'global');
+        expect(api.clears, 2);
 
         await c.shutdown();
       },

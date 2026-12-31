@@ -127,9 +127,7 @@ class PlatformAdapter {
           scored.add(MapEntry(score, ip));
         }
       }
-    } catch (_) {
-      // Fall through to the empty result.
-    }
+    } catch (_) {}
     scored.sort((a, b) => a.key.compareTo(b.key));
     final seen = <String>{};
     final out = <String>[];
@@ -176,9 +174,13 @@ class PlatformAdapter {
         await _probePort(preferred, udp: udp, host: host) != null) {
       return preferred;
     }
-    for (var i = 0; i < 8; i++) {
+    for (var attempt = 0; attempt < 64; attempt++) {
       final port = await _probePort(0, udp: udp, host: host);
       if (port != null && port != excluding) return port;
+      // Windows can transiently reject the matching UDP bind.
+      if (attempt >= 7) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
     }
     throw const SocketException('无法分配本地端口');
   }
@@ -225,7 +227,7 @@ class PlatformAdapter {
   }) async {
     final binary = await findCoreBinary();
     if (binary == null) {
-      throw CoreException('找不到内核程序 clashx-core，请先构建内核或重新安装 Clash-X');
+      throw CoreException('找不到内核程序 clashx-core');
     }
     await Directory(homeDir).create(recursive: true);
     final temp = await File(configPath).parent.createTemp('.control-');
@@ -400,7 +402,7 @@ class PlatformAdapter {
         if (status != null &&
             status != HttpStatus.noContent &&
             !await mac.exited) {
-          throw CoreException('提权内核未接受退出请求（HTTP $status），请重试');
+          throw CoreException('提权内核未接受退出请求（HTTP $status）');
         }
         await mac.waitForExit();
       } else if (windows != null) {
@@ -408,7 +410,7 @@ class PlatformAdapter {
         final timeout = Duration(milliseconds: fast ? 500 : 2000);
         while (identical(_procs[controller], entry) && !windows.exited) {
           if (elapsed.elapsed >= timeout) {
-            throw CoreException('等待提权内核退出超时，请稍后重试');
+            throw CoreException('等待提权内核退出超时');
           }
           await Future<void>.delayed(const Duration(milliseconds: 50));
         }
@@ -436,13 +438,23 @@ class PlatformAdapter {
     }
   }
 
-  static String? coreStartupError(String controller) {
-    const prefix = 'INIT_ERROR:';
+  static ({String? message, String? kind}) coreStartupFailure(
+    String controller,
+  ) {
+    const messagePrefix = 'INIT_ERROR:';
+    const kindPrefix = 'INIT_ERROR_CODE:';
+    String? message;
+    String? kind;
     final lines = _procs[controller]?.output.reversed ?? const <String>[];
     for (final line in lines) {
-      if (line.startsWith(prefix)) return line.substring(prefix.length).trim();
+      if (message == null && line.startsWith(messagePrefix)) {
+        message = line.substring(messagePrefix.length).trim();
+      } else if (kind == null && line.startsWith(kindPrefix)) {
+        kind = line.substring(kindPrefix.length).trim();
+      }
+      if (message != null && kind != null) break;
     }
-    return null;
+    return (message: message, kind: kind);
   }
 
   static int? coreExitCode(String controller) => _procs[controller]?.exitCode;
@@ -527,7 +539,7 @@ class PlatformAdapter {
       return;
     }
     if (!Platform.isWindows && !Platform.isMacOS && !Platform.isLinux) {
-      throw CoreException('当前平台不支持设置系统代理');
+      throw CoreException('当前平台不支持系统代理');
     }
     await _proxy.set(enable: enable, host: host, port: port, fast: fast);
   }

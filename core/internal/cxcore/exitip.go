@@ -80,7 +80,7 @@ func exitProxyDialAddress(s *exitProxySnapshot) (network, address string, httpMo
 	case s.httpPort > 0:
 		network, port, httpMode = "tcp", s.httpPort, true
 	default:
-		return "", "", false, nil, fmt.Errorf("内核未开启本地代理端口，无法探测出口")
+		return "", "", false, nil, fmt.Errorf("本地代理端口未开启")
 	}
 	host := strings.Trim(s.bindAddress, "[]")
 	if !s.allowLan || host == "" || host == "localhost" {
@@ -266,7 +266,7 @@ func detectExitIP(ctx context.Context, direct bool) (*exitIPResponse, error) {
 	if lastErr == nil {
 		lastErr = fmt.Errorf("所有出口探测服务均不可用")
 	}
-	return nil, fmt.Errorf("出口探测失败: %s", lastErr.Error())
+	return nil, fmt.Errorf("出口探测失败：%s", lastErr.Error())
 }
 
 func formatRegion(countryCode, country string) string {

@@ -76,6 +76,12 @@ class AndroidVpnBridge {
       if (error.code == 'core_stopped') {
         throw CoreStopped(error.message ?? '内核服务已停止');
       }
+      if (error.code == 'config_invalid') {
+        throw CoreStartupRejected(
+          error.message ?? '内核启动失败',
+          kind: CoreFailureKind.config,
+        );
+      }
       throw CoreException(error.message ?? error.code);
     }
   }

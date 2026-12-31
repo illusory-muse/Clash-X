@@ -1,5 +1,5 @@
 name: Build release candidate
-run-name: Build ${{ inputs.channel }} candidate
+run-name: Build ${{ inputs.channel }} ${{ inputs.scope }} candidate
 
 on:
   # Fork divergence: pushing the concord branch builds a prerelease
@@ -10,23 +10,30 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: Release channel (both build all supported platforms)
+        description: Release channel
         required: true
         type: choice
         default: stable
         options: [stable, prerelease]
+      scope:
+        description: Build non-macos first, then macos after non-macos is verified
+        required: true
+        type: choice
+        default: non-macos
+        options: [non-macos, macos]
 
 permissions:
   contents: read
 
 env:
   RELEASE_CHANNEL: ${{ inputs.channel || 'prerelease' }}
+  RELEASE_SCOPE: ${{ inputs.scope || 'non-macos' }}
   FLUTTER_VERSION: 3.35.7
   GO_VERSION: '1.26.x'
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
   # Fork divergence: concord (Rust) replaces the Mihomo core; pinned
   # revision, bump deliberately. See docs/upstream-divergence.md.
-  CONCORD_REV: 7305c410cbba7d09e75aef7f9e74c8cf85f375c3
+  CONCORD_REV: 73720715e96b91bf20183d8a05aa7bb1cf4edda8
 
 jobs:
   prepare:
@@ -45,7 +52,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
           echo "value=${version%+*}" >> "$GITHUB_OUTPUT"
           test -s "docs/releases/v${version%+*}.md"
-          matrix=$(python3 -I scripts/release.py "$RELEASE_CHANNEL" matrix)
+          matrix=$(python3 -I scripts/release.py "$RELEASE_CHANNEL" matrix "$RELEASE_SCOPE")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   build:

@@ -27,6 +27,8 @@ type controller struct {
 	runtime           runtimeState
 	control           application.Control
 	probes            delayProbes
+	probeJobs         probeJobManager
+	providerRefresh   providerRefreshManager
 	mobile            bool
 	tunActive         bool
 	home              string
@@ -44,11 +46,48 @@ var hostConfigPath string
 // SetConfigPath records the startup config file path.
 func SetConfigPath(path string) { hostConfigPath = path }
 
+// Downloads canceled by StopAll can still be in flight until their request
+// context unwinds. New engines must wait before touching resolver/dialer.
+var retiredProviderRefreshes []<-chan struct{}
+
+// Probes canceled by stop can still be in flight inside concord until
+// their request unwinds; a new engine must wait for them.
+var retiredProbes <-chan struct{}
+
 func canStartLocked() error {
 	if currentController != nil {
 		return errors.New("内核已在运行")
 	}
+	if retiredProbes != nil {
+		select {
+		case <-retiredProbes:
+			retiredProbes = nil
+		default:
+			return errDelayBusy
+		}
+	}
+	if retiredProviderRefreshesPendingLocked() {
+		return errRefreshBusy
+	}
 	return nil
+}
+
+func retiredProviderRefreshesPendingLocked() bool {
+	if len(retiredProviderRefreshes) == 0 {
+		return false
+	}
+	pending := false
+	kept := retiredProviderRefreshes[:0]
+	for _, ch := range retiredProviderRefreshes {
+		select {
+		case <-ch:
+		default:
+			pending = true
+			kept = append(kept, ch)
+		}
+	}
+	retiredProviderRefreshes = kept
+	return pending
 }
 
 // Start starts a core without persisting configuration changes.
@@ -66,12 +105,6 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 		return err
 	}
 	if web != nil {
-		if web.state.ActiveID != "" && !web.state.ActiveLocal() {
-			raw, err := decodeRuntime([]byte(web.state.Runtime))
-			if err != nil || !web.validSubscriptionRuntime(raw) {
-				return errInvalidProfiles
-			}
-		}
 		if web.HasRuntime() {
 			data = []byte(web.state.Runtime)
 		}
@@ -79,7 +112,16 @@ func startRuntime(data []byte, addr, secret string, web *WebProfiles) error {
 	}
 	cfg, err := parseRuntime(data, hostHome)
 	if err != nil {
-		return fmt.Errorf("无法加载内核运行配置: %w", err)
+		return wrapConfigStartup(fmt.Errorf("无法加载运行配置：%w", err))
+	}
+	if web != nil {
+		// allow-lan is forced off by Clash-X, including saved runtimes.
+		cfg.AllowLan = false
+		cfg.BindAddress = ""
+		if web.HasRuntime() && web.state.ActiveID != "" &&
+			!web.state.ActiveLocal() && !web.validSubscriptionRuntime(cfg) {
+			return errInvalidProfiles
+		}
 	}
 	return startCoreLocked(cfg, addr, secret, false, nil, web, nil)
 }
@@ -95,7 +137,7 @@ func startCoreLocked(cfg *RuntimeConfig, addr, secret string, mobile bool, netwo
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return fmt.Errorf("控制端口监听失败: %w", err)
+		return fmt.Errorf("控制端口监听失败：%w", err)
 	}
 	internalAddr, err := freeLoopbackAddr()
 	if err != nil {
@@ -116,6 +158,7 @@ func startCoreLocked(cfg *RuntimeConfig, addr, secret string, mobile bool, netwo
 		done:    make(chan struct{}),
 	}
 	if err := eng.Start(cfg); err != nil {
+		err = wrapConfigStartup(err)
 		_ = ln.Close()
 		return err
 	}
@@ -176,7 +219,15 @@ func stopController() bool {
 	}
 	ctrl := currentController
 	currentController = nil
-	_ = ctrl.probes.interrupt()
+	ctrl.probeJobs.cancelAll()
+	if err := ctrl.probes.interrupt(); err != nil {
+		retiredProbes = ctrl.probes.drained
+		logrus.Warn("测速未在限定时间内退出，已阻止同进程内核重启直至测速结束")
+	}
+	if drained := ctrl.providerRefresh.cancelForStop(); drained != nil {
+		retiredProviderRefreshes = append(retiredProviderRefreshes, drained)
+		logrus.Warn("提供者刷新未在停止时退出，已阻止同进程内核重启直至下载结束")
+	}
 	if ctrl.stopNetworkEvents != nil {
 		ctrl.stopNetworkEvents()
 		ctrl.stopNetworkEvents = nil
@@ -187,6 +238,7 @@ func stopController() bool {
 		logrus.Warnf("关闭控制服务失败: %v", err)
 	}
 	<-ctrl.done
+	ctrl.probeJobs.clear()
 	return ctrl.runtime.engine.Stop()
 }
 
@@ -215,3 +267,11 @@ func SetHome(home string) {
 
 // Home returns the engine home directory.
 func Home() string { return hostHome }
+
+// interruptDownloads cancels probe jobs, in-flight delay probes, and
+// provider refresh before a configuration mutation or stop.
+func (c *controller) interruptDownloads() error {
+	c.probeJobs.cancelAll()
+	c.providerRefresh.interrupt()
+	return c.probes.interrupt()
+}

@@ -38,7 +38,7 @@ class ProfileLibrary {
        _onToast = onToast,
        _fetch = fetch;
 
-  static const _damaged = '本地配置库损坏或无法读取，已暂停写入。请备份并修复原始数据后重新加载';
+  static const _damaged = '本地配置库损坏或无法读取，写入已暂停';
   String? _loadError;
   String? get loadError => _loadError;
   String? _stored;
@@ -46,7 +46,7 @@ class ProfileLibrary {
   bool _writesPaused = false;
 
   void pauseWrites() {
-    if (_committing) throw CoreException('正在保存配置，请稍后再退出');
+    if (_committing) throw CoreException('正在保存配置');
     _writesPaused = true;
     _session++;
     updatingProfiles.clear();
@@ -81,7 +81,7 @@ class ProfileLibrary {
 
   void load() {
     if (sharedCore) return;
-    if (_committing) throw CoreException('正在保存配置，请稍后重试');
+    if (_committing) throw CoreException('正在保存配置');
     _session++;
     updatingProfiles.clear();
     profiles = const [];
@@ -97,8 +97,7 @@ class ProfileLibrary {
         final result = Profile.recover(document['profiles']);
         profiles = List.unmodifiable(result.profiles);
         final id = document['activeProfileId'];
-        if (id is! String ||
-            (profiles.isEmpty ? id.isNotEmpty : find(id) == null)) {
+        if (id is! String || (id.isNotEmpty && find(id) == null)) {
           throw const FormatException();
         }
         activeProfileId = id;
@@ -116,7 +115,7 @@ class ProfileLibrary {
 
   void _checkWritable() {
     if (sharedCore) {
-      if (_revision == null) throw CoreException('服务未连接，请在恢复后重试');
+      if (_revision == null) throw CoreException('服务未连接');
       return;
     }
     if (_writesPaused) throw CoreException('应用正在退出，配置未保存');
@@ -124,7 +123,7 @@ class ProfileLibrary {
     try {
       // Never let an uninitialized or stale controller replace an existing library.
       if (_storage.profileSnapshot == _stored) return;
-      _loadError = '本地配置库已更改，请重新加载后重试';
+      _loadError = '本地配置库已更改';
     } catch (_) {
       _loadError = _damaged;
     }
@@ -208,19 +207,22 @@ class ProfileLibrary {
         deleteId: deleteId,
         apply: needsApply,
       );
+      final runtimeChanged =
+          activeProfileId != nextId ||
+          previous?.runtimeContent != active?.runtimeContent;
       final saved = await remote(change, active);
       if (session != _generation || !advanceRevision(revision, saved)) {
-        throw CoreException('服务或配置已更改，请确认当前配置');
+        throw CoreException('服务或配置已更改');
       }
       profiles = List.unmodifiable(next);
       activeProfileId = nextId;
-      if (needsApply) onRemoteApplied?.call();
+      if (needsApply && runtimeChanged) onRemoteApplied?.call();
       _onChanged();
       return;
     }
 
     _checkWritable();
-    if (next.isEmpty ? nextId.isNotEmpty : active == null) {
+    if (nextId.isNotEmpty && active == null) {
       throw CoreException('当前配置不存在');
     }
     final staged = List<Profile>.unmodifiable(next);
@@ -230,7 +232,7 @@ class ProfileLibrary {
       'profiles': staged,
     });
     if (exceedsUtf8Limit(snapshot, KeyValueStore.maxLibraryBytes)) {
-      throw CoreException('本地配置库过大（最大 64 MB）');
+      throw CoreException('本地配置库超过 64 MB');
     }
 
     var canCommit = true;
@@ -270,20 +272,28 @@ class ProfileLibrary {
     final session = _generation;
     return _changes.run(() async {
       if (_generation != session) {
-        if (report) throw CoreException('运行状态已变化，配置未保存，请重试');
+        if (report) throw CoreException('运行状态已变化，配置未保存');
         return;
       }
       await action();
     });
   }
 
+  bool selectsOnTap(String id) =>
+      find(id) != null && !(activeProfileId == id && !sharedCore);
+
   Future<void> select(String id) => _enqueue(() async {
-    if (find(id) == null || activeProfileId == id && !sharedCore) return;
+    if (!selectsOnTap(id)) return;
     try {
       await _commit(profiles, id, reapply: sharedCore);
     } catch (e) {
       _onToast('切换配置失败：${errorText(e)}');
     }
+  });
+
+  Future<void> clearActive() => _enqueue(() async {
+    if (activeProfileId.isEmpty) return;
+    await _commit(profiles, '');
   });
 
   Future<void> save({
@@ -298,16 +308,16 @@ class ProfileLibrary {
     final old = find(profileId);
     if (old == null) throw CoreException('配置不存在');
     if (expectedRawYaml != null && old.rawYaml != expectedRawYaml) {
-      throw CoreException('原始配置已更新，请重新打开编辑器后再保存');
+      throw CoreException('原始配置已更新');
     }
     if (expectedMetadata != null &&
         (name != null && old.name != expectedMetadata.name ||
             url != null && old.url != expectedMetadata.url)) {
-      throw CoreException('配置信息已更新，请重新打开后再保存');
+      throw CoreException('配置信息已更新');
     }
     final nextName = name?.trim() ?? old.name;
     if (name != null && nextName.isEmpty) {
-      throw const FormatException('请输入配置名称');
+      throw const FormatException('配置名称不能为空');
     }
     if (url != null && !old.isSubscription) {
       throw const FormatException('本地配置不支持订阅地址');
@@ -382,7 +392,7 @@ class ProfileLibrary {
   Future<void> addUrl({required String name, required String url}) async {
     final session = _generation;
     final raw = await _download(url);
-    if (session != _generation) throw CoreException('运行状态已变化，请重新添加订阅');
+    if (session != _generation) throw CoreException('运行状态已变化');
     final trimmed = url.trim();
     final host = Uri.parse(trimmed).host;
     final customName = name.trim();
@@ -415,7 +425,7 @@ class ProfileLibrary {
     final profile = find(id);
     if (profile == null || updatingProfiles.contains(id)) return false;
     if (!profile.isSubscription) {
-      _onToast('「${profile.name}」是本地配置，无法在线更新');
+      _onToast('「${profile.name}」不支持在线更新');
       return false;
     }
     final session = _generation;
@@ -444,18 +454,18 @@ class ProfileLibrary {
         current.url != source.url ||
         current.rawYaml != source.rawYaml ||
         name != null && current.name != source.name) {
-      throw CoreException('配置已更改，请重新打开后再保存');
+      throw CoreException('配置已更改');
     }
     final nextName = name?.trim();
     if (nextName != null && nextName.isEmpty) {
-      throw const FormatException('请输入配置名称');
+      throw const FormatException('配置名称不能为空');
     }
-    if (!updatingProfiles.add(id)) throw CoreException('订阅正在更新，请稍后重试');
+    if (!updatingProfiles.add(id)) throw CoreException('订阅正在更新');
     final session = _session;
     _onChanged();
     try {
       if (!await _refresh(source, name: nextName, url: url)) {
-        throw CoreException('运行状态或配置已变化，请重新打开后再保存');
+        throw CoreException('运行状态或配置已变化');
       }
     } finally {
       if (session == _session) {
@@ -474,13 +484,13 @@ class ProfileLibrary {
       final current = find(source.id);
       if (current == null) return false;
       if (current.url != source.url) {
-        throw CoreException('下载期间已更改订阅地址，请重新更新');
+        throw CoreException('下载期间订阅地址已更改');
       }
       if (current.rawYaml != source.rawYaml) {
-        throw CoreException('下载期间已编辑原始配置，请重新更新');
+        throw CoreException('下载期间原始配置已更改');
       }
       if (name != null && current.name != source.name) {
-        throw CoreException('下载期间已更改配置名称，请重新打开后再保存');
+        throw CoreException('下载期间配置名称已更改');
       }
       await _replace(
         current,

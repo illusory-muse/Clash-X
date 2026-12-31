@@ -54,22 +54,13 @@ class _VpnCard extends StatelessWidget {
     final c = AppScope.of(context);
     final enabled = c.canTogglePower;
     final on = c.proxyMasterOn;
-    final unconfirmed = c.vpnUnconfirmed;
-    final recovering = c.cleanupPending || c.reloadRequired;
     final String status;
     final Widget indicator;
-    if (c.masterBusy && !recovering) {
+    if (c.masterBusy) {
       status = '处理中…';
       indicator = const SizedBox.square(
         dimension: 18,
         child: CircularProgressIndicator(strokeWidth: 2),
-      );
-    } else if (!enabled || unconfirmed) {
-      status = enabled ? '状态待确认' : '等待恢复';
-      indicator = Icon(
-        LucideIcons.triangleAlert,
-        size: 18,
-        color: context.cx.bad,
       );
     } else {
       status = on ? '当前已连接' : '当前未连接';
@@ -77,14 +68,14 @@ class _VpnCard extends StatelessWidget {
       indicator = MacSwitch(value: on, onChanged: null);
     }
     return Semantics(
-      toggled: enabled && !unconfirmed ? on : null,
-      button: !enabled || unconfirmed,
+      toggled: enabled ? on : null,
+      button: !enabled,
       enabled: enabled,
       child: Tooltip(
         message: enabled ? c.powerAction : status,
         excludeFromSemantics: true,
         child: _ControlCard(
-          icon: unconfirmed ? LucideIcons.refreshCw : LucideIcons.power,
+          icon: LucideIcons.power,
           title: enabled ? c.powerAction : 'VPN',
           detail: status,
           active: on,

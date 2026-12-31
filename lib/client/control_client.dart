@@ -6,7 +6,7 @@ import 'runtime_snapshot.dart';
 
 /// The caller must retire this session before accepting further writes.
 class RuntimeUncertain extends ApiException {
-  RuntimeUncertain([super.message = '无法确认运行配置，需从已保存的配置恢复内核']);
+  RuntimeUncertain([super.message = '无法确认运行配置']);
 }
 
 class ControlClient {
@@ -92,7 +92,7 @@ class ControlClient {
       case CommandOutcome.applied:
         return next;
       case CommandOutcome.rejected:
-        throw ApiException('内核未接受变更，已保留原配置');
+        throw ApiException('内核未接受变更');
       case CommandOutcome.unknown:
         throw RuntimeUncertain();
     }

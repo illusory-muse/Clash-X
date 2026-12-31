@@ -29,13 +29,21 @@ class ProfileEditSession {
 class ProfileEditor {
   ProfileEditor({
     required ProfileLibrary library,
+    required bool Function() canUpdateSubscription,
     required this.onChanged,
     required this.onToast,
-  }) : _library = library;
+    this.onSubscriptionUpdated,
+  }) : _library = library,
+       _canUpdateSubscription = canUpdateSubscription;
 
   final ProfileLibrary _library;
+  final bool Function() _canUpdateSubscription;
   final VoidCallback onChanged;
   final ValueChanged<String> onToast;
+
+  /// Saving an unmodified subscription draft re-downloads it; the owner
+  /// uses this to force-refresh the config's providers afterwards.
+  final ValueChanged<Profile>? onSubscriptionUpdated;
   ProfileEditSession? _session;
 
   ProfileEditSession? get session => _session;
@@ -50,7 +58,7 @@ class ProfileEditor {
 
   bool open(ProfileEditSession next) {
     if (protected) {
-      onToast('编辑器有未保存的修改，请先保存或返回');
+      onToast('编辑器有未保存的修改');
       return false;
     }
     _session = next;
@@ -75,7 +83,16 @@ class ProfileEditor {
     onChanged();
     try {
       if (source.isSubscription && !modified) {
+        if (!_canUpdateSubscription()) {
+          throw CoreException('正在切换配置');
+        }
         await _library.saveSubscription(source);
+        final current = _library.find(source.id);
+        if (current != null &&
+            (current.updatedAt != source.updatedAt ||
+                current.rawYaml != source.rawYaml)) {
+          onSubscriptionUpdated?.call(current);
+        }
       } else {
         await _library.save(
           profileId: draft.id,

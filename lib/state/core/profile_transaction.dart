@@ -32,6 +32,7 @@ class ProfileTransaction {
     if (session is AndroidCoreSession) {
       final runtime = AndroidRuntime(next, active);
       await commit((stage) => session.publishProfile(runtime, stage.path));
+      await session.clearConnectionsAfterChange();
       return;
     }
     final old = previous();
@@ -47,11 +48,12 @@ class ProfileTransaction {
           try {
             await session.api.control.replace(old, expected: applied);
           } catch (_) {
-            throw RuntimeUncertain('配置未保存，且内核还原失败。请检查磁盘和内核状态');
+            throw RuntimeUncertain('配置未保存，内核还原失败');
           }
         }
         rethrow;
       }
     });
+    await session.clearConnectionsAfterChange();
   }
 }

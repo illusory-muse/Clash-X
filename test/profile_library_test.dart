@@ -129,7 +129,7 @@ void main() {
     final original = storage.profileSnapshot;
     final damaged = native(storage);
     expect(damaged.load, throwsA(isA<CoreException>()));
-    expect(damaged.loadError, contains('备份'));
+    expect(damaged.loadError, contains('写入已暂停'));
     expect(damaged.profiles.single.id, 'a');
     expect(damaged.activeProfileOrNull?.rawYaml, _direct);
     fetch = (_) async => fail('should not download into a damaged library');
@@ -220,8 +220,37 @@ void main() {
     expect(library.profiles, hasLength(2));
     expect(library.activeProfileOrNull, isNull);
     await library.select('a');
-    expect(errors.single, contains('暂停写入'));
+    expect(errors.single, contains('写入已暂停'));
     expect(storage.writes, 0);
+  });
+
+  test('a library with no active selection keeps all profiles', () async {
+    storage.profileSnapshot = _catalog([
+      _subscription('a'),
+      _subscription('b'),
+    ], active: '');
+    final read = native(storage)..load();
+    expect(read.loadError, isNull);
+    expect(read.activeProfileId, isEmpty);
+    expect(read.activeProfileOrNull, isNull);
+    expect(read.profiles.map((p) => p.id), ['a', 'b']);
+  });
+
+  test('clearing the active profile preserves every profile', () async {
+    await library.clearActive();
+    expect(library.activeProfileId, isEmpty);
+    expect(library.activeProfileOrNull, isNull);
+    expect(library.profiles.map((p) => p.id), ['a', 'b']);
+    expect(applied, [null]);
+    expect(storage.writes, 1);
+    expect(notifications, 1);
+    final reloaded = native(storage)..load();
+    expect(reloaded.activeProfileId, isEmpty);
+    expect(reloaded.activeProfileOrNull, isNull);
+    expect(reloaded.profiles.map((p) => p.id), ['a', 'b']);
+    await library.clearActive();
+    expect(storage.writes, 1);
+    expect(applied, [null]);
   });
 
   test(
@@ -853,6 +882,69 @@ void main() {
     },
   );
 
+  test('clearing a shared-core selection keeps the catalog entries', () async {
+    ProfileChange? change;
+    Profile? appliedActive;
+    final web =
+        ProfileLibrary(
+          storage: storage,
+          onChanged: () => notifications++,
+          onToast: errors.add,
+          applyActiveProfile: (_, _) async => fail('local apply'),
+          commitRemote: (next, active) async {
+            change = next;
+            appliedActive = active;
+            return '${int.parse(next.revision) + 1}';
+          },
+        )..connect(
+          ProfileCatalog(
+            revision: '1',
+            activeProfileId: 'a',
+            profiles: [_subscription('a'), _subscription('b')],
+          ),
+        );
+    await web.clearActive();
+    expect(change?.activeProfileId, isEmpty);
+    expect(change?.apply, isTrue);
+    expect(appliedActive, isNull);
+    expect(web.activeProfileId, isEmpty);
+    expect(web.activeProfileOrNull, isNull);
+    expect(web.profiles.map((p) => p.id), ['a', 'b']);
+    expect(web.revision, '2');
+    expect(notifications, 1);
+    expect(errors, isEmpty);
+  });
+
+  test('unchanged Web reapply does not clear runtime projections', () async {
+    var remoteApplied = 0;
+    final source = _subscription('a');
+    final web =
+        ProfileLibrary(
+          storage: storage,
+          onChanged: () {},
+          onToast: errors.add,
+          fetch: (_) async => source.rawYaml,
+          applyActiveProfile: (_, _) async => fail('local apply'),
+          onRemoteApplied: () => remoteApplied++,
+          commitRemote: (change, active) async =>
+              '${int.parse(change.revision) + 1}',
+        )..connect(
+          ProfileCatalog(
+            revision: '1',
+            activeProfileId: 'a',
+            profiles: [source, _subscription('b')],
+          ),
+        );
+    await web.select('a');
+    await web.update('a');
+    expect(remoteApplied, 0);
+    await web.save(profileId: 'a', rawYaml: _reject);
+    expect(remoteApplied, 1);
+    await web.select('b');
+    expect(remoteApplied, 2);
+    expect(errors, isEmpty);
+  });
+
   test(
     'shared core reapplies explicit updates, not metadata or inactive edits',
     () async {
@@ -1045,7 +1137,7 @@ void main() {
     expect(await update, isFalse);
     library.load();
     expect(library.activeProfileOrNull!.rawYaml, _reject);
-    expect(errors.single, contains('下载期间已编辑'));
+    expect(errors.single, contains('下载期间原始配置已更改'));
   });
 
   for (final all in [false, true]) {

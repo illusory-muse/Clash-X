@@ -181,7 +181,7 @@ func ReloadMobileConfig(name string) error {
 		return ErrMobileReloadRejected
 	}
 	active := ctrl.runtime.active
-	if err := ctrl.probes.interrupt(); err != nil {
+	if err := ctrl.interruptDownloads(); err != nil {
 		return ErrMobileReloadRejected
 	}
 	mobile, err := parseMobileConfig(data, "", "", 0)

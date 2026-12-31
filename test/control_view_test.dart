@@ -262,6 +262,33 @@ void main() {
     );
   }
 
+  for (final mobile in [true, false]) {
+    testWidgets(
+      '${mobile ? 'mobile' : 'desktop'} home keeps preserved profiles selectable',
+      (tester) async {
+        final c = _TrafficController()
+          ..loaded = true
+          ..profiles = [
+            Profile(
+              id: 'p',
+              name: 'Preserved',
+              rawYaml: 'rules: ["MATCH,DIRECT"]',
+              updatedAt: DateTime.now(),
+            ),
+          ];
+        addTearDown(c.dispose);
+        await _pumpHome(tester, mobile: mobile, controller: c);
+        expect(find.text('未选择配置'), findsOneWidget);
+        expect(find.text('Preserved'), findsNothing);
+        await tester.tap(find.text(mobile ? '选择' : '选择配置'));
+        await tester.pump();
+        expect(c.activeTab, 'profiles');
+        expect(tester.takeException(), isNull);
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
+  }
+
   for (final shell in ['windows', 'linux', 'web', 'android']) {
     testWidgets(
       '$shell uses the new type scale and replaces speed values immediately',

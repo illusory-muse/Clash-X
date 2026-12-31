@@ -15,16 +15,19 @@ import 'package:clashx/ui/shells/desktop_shell.dart';
 import 'package:clashx/ui/shells/mobile_shell.dart';
 import 'package:clashx/ui/shells/web_shell.dart';
 import 'package:clashx/ui/app_scope.dart';
+import 'package:clashx/ui/views/profiles/profile_cards.dart';
 import 'package:clashx/ui/views/profiles/profile_dialog.dart';
 import 'package:clashx/ui/views/profiles/profile_editor_view.dart';
 import 'package:clashx/ui/widgets/common.dart'
     show PrimaryButton, showGlassDialog;
+import 'package:clashx/ui/widgets/glass_card.dart';
 import 'package:clashx/ui/widgets/page_transitions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:re_editor/re_editor.dart';
 
 import 'support/memory_store.dart';
 
@@ -237,6 +240,17 @@ Future<void> _enter(WidgetTester tester, Finder field, String text) async {
   await tester.pump();
 }
 
+CodeEditor _yamlWidget(WidgetTester tester) =>
+    tester.widget<CodeEditor>(find.byType(CodeEditor));
+
+CodeLineEditingController _yaml(WidgetTester tester) =>
+    _yamlWidget(tester).controller!;
+
+Future<void> _enterYaml(WidgetTester tester, String text) async {
+  _yaml(tester).text = text;
+  await tester.pump();
+}
+
 void main() {
   for (final add in [true, false]) {
     testWidgets('Android ${add ? 'add' : 'edit'} uses a regular URL keyboard', (
@@ -269,70 +283,54 @@ void main() {
     });
   }
 
-  testWidgets('Android YAML requests a normal multiline keyboard', (
+  testWidgets('Android YAML editor attaches a newline text input', (
     tester,
   ) async {
     final c = await _mount(tester, CoreTarget.android);
     c.openEditor('test');
     await tester.pumpAndSettle();
-    await tester.showKeyboard(find.byType(TextField));
+    await tester.tap(find.byType(CodeEditor));
+    await tester.pump();
     final ime = tester.testTextInput;
     final args = ime.setClientArgs!;
-    expect(args['inputType']['name'], 'TextInputType.multiline');
     expect(args['inputAction'], 'TextInputAction.newline');
-    expect(args['enableSuggestions'], isTrue);
     expect(args['autocorrect'], isFalse);
-    expect(args['enableIMEPersonalizedLearning'], isFalse);
+    expect(args['enableDeltaModel'], isTrue);
+    expect(ime.isVisible, isTrue);
 
-    final text = tester.widget<TextField>(find.byType(TextField)).controller!;
-    ime.updateEditingValue(
-      TextEditingValue(
-        text: '$_raw\n',
-        selection: TextSelection.collapsed(offset: _raw.length + 1),
-      ),
+    final text = _yaml(tester);
+    text.selection = const CodeLineSelection.collapsed(
+      index: 0,
+      offset: _raw.length,
     );
     await ime.receiveAction(TextInputAction.newline);
     await tester.pump();
     expect(text.text, '$_raw\n');
     expect(c.editorSession!.modified, isTrue);
     expect(c.reloads, 0);
+    // Flush re_editor's uncancellable Android cursor-blink timer.
+    await tester.pump(const Duration(milliseconds: 120));
   });
 
-  testWidgets(
-    'Android YAML handles Enter and IME completion without submitting',
-    (tester) async {
-      final c = await _mount(tester, CoreTarget.android);
-      c.openEditor('test');
-      await tester.pumpAndSettle();
-      final field = find.byType(TextField);
-      await tester.showKeyboard(field);
-      final text = tester.widget<TextField>(field).controller!;
-      const composing = TextEditingValue(
-        text: _raw,
-        selection: TextSelection.collapsed(offset: 5),
-        composing: TextRange(start: 0, end: 5),
-      );
-      tester.testTextInput.updateEditingValue(composing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      expect(text.value, composing);
-      expect(c.editorSession!.modified, isFalse);
-      text.value = const TextEditingValue(
-        text: _raw,
-        selection: TextSelection(baseOffset: 7, extentOffset: 6),
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(text.text, 'rules:\n["MATCH,DIRECT"]');
-      expect(text.selection, const TextSelection.collapsed(offset: 7));
-      expect(c.editorSession!.modified, isTrue);
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pump();
-      expect(text.text, 'rules:\n\n["MATCH,DIRECT"]');
-      expect(text.selection, const TextSelection.collapsed(offset: 8));
-      expect(tester.testTextInput.isVisible, isTrue);
-      expect(c.reloads, 0);
-    },
-  );
+  testWidgets('Android YAML handles Enter without submitting', (tester) async {
+    final c = await _mount(tester, CoreTarget.android);
+    c.openEditor('test');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(CodeEditor));
+    await tester.pump();
+    final text = _yaml(tester);
+    text.selection = const CodeLineSelection.collapsed(index: 0, offset: 7);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(text.text, 'rules: \n["MATCH,DIRECT"]');
+    expect(c.editorSession!.modified, isTrue);
+    await tester.testTextInput.receiveAction(TextInputAction.newline);
+    await tester.pump();
+    expect(text.text, 'rules: \n\n["MATCH,DIRECT"]');
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(c.reloads, 0);
+    await tester.pump(const Duration(milliseconds: 120));
+  });
 
   testWidgets(
     'configuration text menu stays Chinese with an English system locale',
@@ -419,13 +417,15 @@ void main() {
         await _tap(tester, '预览');
         expect(find.text('预览 · 离线配置'), findsOneWidget);
         expect(find.text('保存'), findsNothing);
-        final field = tester.widget<TextField>(find.byType(TextField));
+        final field = _yamlWidget(tester);
         expect(field.readOnly, isTrue);
         final text = field.controller!.text;
         if (target == CoreTarget.android) {
-          await tester.tap(find.byType(TextField));
+          await tester.tap(find.byType(CodeEditor));
+          await tester.pump();
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-          expect(field.controller!.text, text);
+          await tester.pump();
+          expect(_yaml(tester).text, text);
         }
         expect(
           text,
@@ -590,7 +590,7 @@ void main() {
         await _enter(tester, fields.last, 'bad address');
         expect(_enabled(tester), isTrue);
         await _tap(tester, '保存');
-        expect(find.textContaining('有效的 HTTP'), findsOneWidget);
+        expect(find.textContaining('订阅地址无效'), findsOneWidget);
         expect(c.downloads.urls, isEmpty);
         expect(c.activeProfile.name, '示例配置');
         expect(_enabled(tester), isTrue);
@@ -676,7 +676,8 @@ void main() {
       await _menu(tester);
       expect(find.text(_url), findsOneWidget);
       c.disconnect();
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.text(_url), findsNothing);
       expect(find.byType(ProfileDialog), findsNothing);
       expect(find.byTooltip('打开命令面板'), findsNothing);
@@ -739,7 +740,7 @@ void main() {
       expect(find.byType(ProfileEditorView), findsOneWidget);
       expect(find.byType(CxSlideOverlay), findsNothing);
       expect(c.activeProfile.rawYaml, _raw);
-      await _enter(tester, find.byType(TextField), _replacement);
+      await _enterYaml(tester, _replacement);
       await _tap(tester, '保存');
       expect(dialog, findsNothing);
       expect(c.downloads.urls, isEmpty);
@@ -760,9 +761,9 @@ void main() {
         await _tap(tester, '上传');
         await _tapDialog(tester, openEditor ? '编辑' : '保存');
         if (openEditor) {
-          expect(find.text(_raw), findsOneWidget);
+          expect(_yaml(tester).text, _raw);
           expect(c.activeProfile.rawYaml, _raw);
-          await _enter(tester, find.byType(TextField), _replacement);
+          await _enterYaml(tester, _replacement);
           await _tap(tester, '保存');
         }
         expect(find.byType(ProfileEditorView), findsNothing);
@@ -781,7 +782,7 @@ void main() {
         await _menu(tester);
         await _tap(tester, '编辑');
         expect(c.downloads.urls, isEmpty);
-        expect(find.text(_raw), findsOneWidget);
+        expect(_yaml(tester).text, _raw);
         c.downloads.body = null;
         await _tap(tester, '保存');
         expect(c.downloads.urls, [_url]);
@@ -823,15 +824,14 @@ void main() {
       c.openEditor('test');
       await tester.pumpAndSettle();
       final editor = c.editorSession;
-      final field = find.byType(TextField);
-      await _enter(tester, field, '');
+      await _enterYaml(tester, '');
       expect(_enabled(tester), isFalse);
-      await _enter(tester, field, '  \n\t ');
+      await _enterYaml(tester, '  \n\t ');
       expect(_enabled(tester), isFalse);
       await _tap(tester, '保存');
       expect(c.editorSession, same(editor));
       expect(c.reloads, 0);
-      await _enter(tester, field, _replacement);
+      await _enterYaml(tester, _replacement);
       expect(_enabled(tester), isTrue);
       await _back(tester, target);
       expect(find.text('放弃未保存的修改？'), findsOneWidget);
@@ -839,7 +839,7 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(ProfileDialog), findsNothing);
-      expect(find.text(_replacement), findsOneWidget);
+      expect(_yaml(tester).text, _replacement);
 
       switch (target) {
         case CoreTarget.android:
@@ -857,8 +857,8 @@ void main() {
 
       c.openEditor('test');
       await tester.pumpAndSettle();
-      await tester.enterText(field, _replacement);
-      await _enter(tester, field, _raw);
+      await _enterYaml(tester, _replacement);
+      await _enterYaml(tester, _raw);
       expect(_enabled(tester), isTrue);
       await _back(tester, target);
       expect(c.editorSession, isNull);
@@ -872,13 +872,13 @@ void main() {
       c.openEditor('test');
       await tester.pumpAndSettle();
       final editor = c.editorSession!;
-      await _enter(tester, find.byType(TextField), _replacement);
+      await _enterYaml(tester, _replacement);
       final pending = c.applying = Completer<void>();
       await tester.tap(find.text('保存'));
       await tester.pump();
       expect(editor.saving, isTrue);
       expect(_enabled(tester, '保存中...'), isFalse);
-      expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
+      expect(_yamlWidget(tester).readOnly, isTrue);
       await tester.tap(find.text('保存中...'));
       await _back(tester, target);
       if (target == CoreTarget.web) await tester.tapAt(const Offset(5, 5));
@@ -906,13 +906,13 @@ void main() {
     final c = await _mount(tester, CoreTarget.web);
     c.openEditor('test');
     await tester.pumpAndSettle();
-    await _enter(tester, find.byType(TextField), _replacement);
+    await _enterYaml(tester, _replacement);
     final pending = c.applying = Completer<void>();
     await _tap(tester, '保存');
     await _showShell(tester, c, CoreTarget.desktop);
     expect(find.text('保存中...'), findsOneWidget);
-    expect(find.text(_replacement), findsOneWidget);
-    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
+    expect(_yaml(tester).text, _replacement);
+    expect(_yamlWidget(tester).readOnly, isTrue);
     await _paletteCommand(tester, c, '前往 日志');
     expect(c.activeTab, 'profiles');
     expect(find.byType(ProfileDialog), findsNothing);
@@ -920,7 +920,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.editorHasChanges, isTrue);
     expect(c.activeProfile.rawYaml, _raw);
-    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
+    expect(_yamlWidget(tester).readOnly, isFalse);
     expect(_enabled(tester), isTrue);
     c.applying = null;
     await _tap(tester, '保存');
@@ -938,42 +938,42 @@ void main() {
     await tester.pumpAndSettle();
     final pending = c.applying = Completer<void>();
     await tester.tap(find.text('保存'));
-    tester.widget<TextField>(find.byType(TextField)).controller!.text = _raw;
+    _yaml(tester).text = _raw;
     await tester.pump();
     pending.complete();
     await tester.pumpAndSettle();
     expect(c.activeProfile.rawYaml, _replacement);
     expect(c.editorHasChanges, isTrue);
-    expect(find.text(_raw), findsOneWidget);
+    expect(_yaml(tester).text, _raw);
     await _tap(tester, '保存');
     expect(c.activeProfile.rawYaml, _raw);
     expect(c.editorSession, isNull);
     expect(c.reloads, 2);
   });
 
-  testWidgets(
-    'a busy update hides the menu and tapping its placeholder only selects',
-    (tester) async {
-      final other = Profile(
-        id: 'other',
-        name: 'Other',
-        rawYaml: _replacement,
-        url: _url,
-        updatedAt: DateTime(2026),
-      );
-      final c = await _mount(tester, CoreTarget.web, extraProfiles: [other]);
-      c.updatingProfiles.add(other.id);
-      c.toggleTheme();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(_profileMenu(other.id), findsNothing);
-      expect(find.byTooltip('更新中...'), findsOneWidget);
-      await tester.tap(find.byTooltip('更新中...'));
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(c.activeProfileId, 'other');
-      expect(c.reloads, 1);
-    },
-  );
+  testWidgets('a busy update hides the menu and blocks profile switching', (
+    tester,
+  ) async {
+    final other = Profile(
+      id: 'other',
+      name: 'Other',
+      rawYaml: _replacement,
+      url: _url,
+      updatedAt: DateTime(2026),
+    );
+    final c = await _mount(tester, CoreTarget.web, extraProfiles: [other]);
+    c.updatingProfiles.add(other.id);
+    c.toggleTheme();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_profileMenu(other.id), findsNothing);
+    expect(find.byType(ProfileUpdateSpinner), findsOneWidget);
+    expect(find.byTooltip('更新中...'), findsNothing);
+    await tester.tap(find.byType(ProfileUpdateSpinner));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(c.activeProfileId, 'test');
+    expect(c.reloads, 0);
+  });
 
   testWidgets(
     'Ctrl/Cmd K and Escape target the topmost dialog, then the YAML editor',
@@ -991,7 +991,7 @@ void main() {
       await tester.pumpAndSettle();
       c.openEditor('test');
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), _replacement);
+      await _enterYaml(tester, _replacement);
       final modifier = defaultTargetPlatform == TargetPlatform.macOS
           ? LogicalKeyboardKey.metaLeft
           : LogicalKeyboardKey.controlLeft;
@@ -1016,7 +1016,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(ProfileDialog), findsNothing);
-      expect(find.text(_replacement), findsOneWidget);
+      expect(_yaml(tester).text, _replacement);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await _tap(tester, '放弃修改');
@@ -1044,9 +1044,9 @@ void main() {
   ) async {
     final c = await _mount(tester, CoreTarget.desktop);
     c.openEditor('test');
-    c.editorSession!.textChanged(_replacement);
-    final editor = c.editorSession!;
     await tester.pumpAndSettle();
+    await _enterYaml(tester, _replacement);
+    final editor = c.editorSession!;
     c.setTab('logs');
     c.closeEditor();
     c.openEditor('test');
@@ -1057,7 +1057,7 @@ void main() {
     await _tap(tester, '日志');
     expect(c.activeTab, 'profiles');
     await _tap(tester, '取消');
-    expect(find.text(_replacement), findsOneWidget);
+    expect(_yaml(tester).text, _replacement);
     await _paletteCommand(tester, c, '前往 日志');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -1098,11 +1098,11 @@ void main() {
     expect(find.byType(ProfileDialog), findsOneWidget);
     c.closeEditor(discard: true);
     c.openEditor('test');
-    c.editorSession!.textChanged('rules: []');
     await tester.pumpAndSettle();
+    await _enterYaml(tester, 'rules: []');
     await _tap(tester, '放弃修改');
     expect(find.byType(ProfileDialog), findsNothing);
-    expect(find.text('rules: []'), findsOneWidget);
+    expect(_yaml(tester).text, 'rules: []');
     expect(c.editorHasChanges, isTrue);
     expect(c.reloads, 0);
   });
@@ -1115,13 +1115,14 @@ void main() {
     await tester.pumpAndSettle();
     await _openPalette(tester, c);
     c.openEditor('test');
-    c.editorSession!.textChanged(_replacement);
+    await tester.pump();
+    await _enterYaml(tester, _replacement);
     await tester.enterText(find.byType(TextField).last, '前往');
     await tester.pumpAndSettle();
     await _tap(tester, '前往 日志');
     expect(c.activeTab, 'profiles');
     expect(find.byType(ProfileDialog), findsNothing);
-    expect(find.text(_replacement), findsOneWidget);
+    expect(_yaml(tester).text, _replacement);
 
     await _openPalette(tester, c);
     await tester.enterText(find.byType(TextField).last, '预览');
@@ -1130,7 +1131,7 @@ void main() {
     await _tap(tester, '预览配置');
     expect(tester.takeException(), isNull);
     expect(find.byType(ProfileDialog), findsNothing);
-    expect(find.text(_replacement), findsOneWidget);
+    expect(_yaml(tester).text, _replacement);
   });
 
   testWidgets('a palette refresh or upload cannot discard unsaved YAML', (
@@ -1139,7 +1140,7 @@ void main() {
     final c = await _mount(tester, CoreTarget.desktop);
     c.openEditor('test');
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'rules: []');
+    await _enterYaml(tester, 'rules: []');
     await _editFromPalette(tester, c);
     await _tapDialog(tester, '保存');
     expect(find.textContaining('未保存的修改'), findsOneWidget);
@@ -1149,7 +1150,7 @@ void main() {
     await _tap(tester, '编辑');
     expect(find.textContaining('未保存的修改'), findsOneWidget);
     await _tap(tester, '取消');
-    expect(find.text('rules: []'), findsOneWidget);
+    expect(_yaml(tester).text, 'rules: []');
     expect(c.activeProfile.rawYaml, _raw);
     expect(c.reloads, 0);
   });
@@ -1387,12 +1388,12 @@ void main() {
         expect(find.text('保存中...'), findsNothing);
         await tester.pumpAndSettle();
         expect(find.text('编辑 · 示例配置'), findsOneWidget);
-        expect(find.text(_raw), findsOneWidget);
+        expect(_yaml(tester).text, _raw);
         expect(c.activeProfile, same(original));
         expect(c.editorHasChanges, isFalse);
         expect(c.downloads.urls, isEmpty);
         expect(c.reloads, 0);
-        await _enter(tester, find.byType(TextField), _replacement);
+        await _enterYaml(tester, _replacement);
         await _tap(tester, '保存');
         expect(c.activeProfile.rawYaml, _replacement);
         expect(c.activeProfile.name, original.name);
@@ -1429,7 +1430,7 @@ void main() {
     await _tap(tester, '上传');
     await _tap(tester, '编辑');
     expect(c.editingProfileId, 'other');
-    expect(find.text('mode: rule'), findsOneWidget);
+    expect(_yaml(tester).text, 'mode: rule');
     expect(c.editorHasChanges, isFalse);
     await _back(tester, CoreTarget.android);
     expect(c.editorSession, isNull);
@@ -1457,7 +1458,7 @@ void main() {
       await _enter(tester, fields.last, 'not-a-url');
       expect(_enabled(tester, '导入'), isTrue);
       await _tap(tester, '导入');
-      expect(find.textContaining('有效的 HTTP'), findsOneWidget);
+      expect(find.textContaining('订阅地址无效'), findsOneWidget);
       expect(_enabled(tester, '导入'), isTrue);
       await _tap(tester, '本地文件');
       expect(_enabled(tester, '导入'), isFalse);
@@ -1512,6 +1513,106 @@ void main() {
     expect(c.activeProfile.rawYaml, _replacement);
     expect(c.reloads, 1);
   });
+
+  for (final preview in [false, true]) {
+    testWidgets(
+      '${preview ? 'preview' : 'edit'} YAML editor lays out directly without an outer card',
+      (tester) async {
+        await _mount(tester, CoreTarget.desktop);
+        if (preview) {
+          await _menu(tester, '预览');
+        } else {
+          await _menu(tester);
+          await _tapDialog(tester, '编辑');
+        }
+        final view = find.byType(ProfileEditorView);
+        expect(
+          find.descendant(of: view, matching: find.byType(GlassCard)),
+          findsNothing,
+        );
+        final surfaceFinder = find.byKey(
+          const ValueKey('profile-editor-surface'),
+        );
+        final surface = tester.widget<Container>(surfaceFinder);
+        final decoration = surface.decoration! as BoxDecoration;
+        expect(decoration.color, CxColors.light.codeBg);
+        expect(decoration.borderRadius, BorderRadius.circular(14));
+        final border = decoration.border! as Border;
+        expect(border.top.color, const Color(0x1F0F172A));
+        expect(decoration.boxShadow, const [
+          BoxShadow(
+            color: Color(0x400F172A),
+            blurRadius: 24,
+            spreadRadius: -14,
+            offset: Offset(0, 8),
+          ),
+        ]);
+        final surfaceRect = tester.getRect(surfaceFinder);
+        final editorRect = tester.getRect(find.byType(CodeEditor));
+        expect(editorRect, surfaceRect.deflate(1));
+        expect(
+          tester.getRect(
+            find.byKey(const ValueKey('yaml-line-number-gutter')),
+          ).width,
+          38,
+        );
+        expect(
+          tester
+              .widget<Container>(
+                find.byKey(const ValueKey('yaml-gutter-divider')),
+              )
+              .color,
+          Colors.white.withValues(alpha: 0.06),
+        );
+        expect(find.byType(DefaultCodeLineNumber), findsOneWidget);
+        expect(_yamlWidget(tester).style!.cursorLineColor, isNull);
+      },
+    );
+  }
+
+  for (final preview in [false, true]) {
+    testWidgets(
+      '${preview ? 'preview' : 'edit'} YAML editor uses the code scrollbar palette',
+      (tester) async {
+        await _mount(tester, CoreTarget.desktop);
+        if (preview) {
+          await _menu(tester, '预览');
+        } else {
+          await _menu(tester);
+          await _tapDialog(tester, '编辑');
+        }
+        expect(find.byType(ProfileEditorView), findsOneWidget);
+        expect(find.byType(DefaultCodeLineNumber), findsOneWidget);
+        final editor = _yamlWidget(tester);
+        final highlight = editor.style!.codeTheme!;
+        expect(highlight.languages.keys, contains('yaml'));
+        expect(highlight.theme, contains('keyword'));
+        final bar = find.descendant(
+          of: find.byType(CodeEditor),
+          matching: find.byType(Scrollbar),
+        );
+        expect(bar, findsOneWidget);
+        expect(tester.widget<Scrollbar>(bar).thumbVisibility, isTrue);
+        final theme = ScrollbarTheme.of(tester.element(bar));
+        expect(theme.thumbVisibility?.resolve({}), isTrue);
+        expect(theme.thickness?.resolve({}), 6);
+        expect(theme.radius, const Radius.circular(999));
+        expect(
+          theme.thumbColor?.resolve({}),
+          Colors.white.withValues(alpha: 0.22),
+        );
+        expect(
+          theme.thumbColor?.resolve({WidgetState.hovered}),
+          Colors.white.withValues(alpha: 0.34),
+        );
+        expect(
+          theme.thumbColor?.resolve({WidgetState.dragged}),
+          Colors.white.withValues(alpha: 0.34),
+        );
+        expect(theme.trackColor?.resolve({}), Colors.transparent);
+      },
+    );
+  }
 
   testWidgets('small screen with a keyboard still allows scrolling to save', (
     tester,

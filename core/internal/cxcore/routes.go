@@ -118,9 +118,14 @@ func (c *controller) handleMode(w http.ResponseWriter, r *http.Request, body []b
 		return
 	}
 	mode := strings.ToLower(req.Mode)
+	beforeMode := c.runtime.active.Mode
 	if err := c.legacyChange(c.runtime.patch(RuntimePatch{Mode: &mode}, nil)); err != nil {
 		writeMutationError(w, r, err)
 		return
+	}
+	// Mobile hosts close connections only after their runtime file is published.
+	if beforeMode != mode && !c.mobile {
+		c.closeAllConnections()
 	}
 	writeJSON(w, map[string]string{"mode": mode})
 }

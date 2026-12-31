@@ -39,10 +39,9 @@ const Set<String> _untestableProxyTypes = {
 
 const Set<String> _untestableProxyNames = {'REJECT', 'REJECT-DROP', 'PASS'};
 
-/// DIRECT is testable through Mihomo's `/proxies/DIRECT/delay` endpoint;
-/// reject/pass/synthetic entries are not.
+/// Nested groups are expanded into leaf probes by the store; reject/pass and
+/// synthetic entries are never tested.
 bool isLatencyTestable(ProxyEntry entry) =>
-    !entry.isGroup &&
     !_untestableProxyTypes.contains(entry.type) &&
     !_untestableProxyNames.contains(entry.name.toUpperCase());
 
@@ -81,12 +80,8 @@ int countLeafNodes(Map<String, ProxyEntry> entries) => entries.values
     )
     .length;
 
-/// Merges `/proxies` with non-Compatible entries from `/providers/proxies`.
-///
-/// Mihomo only lists config-defined proxies and groups under `/proxies`; nodes
-/// coming from `proxy-providers` appear in each group's `all` list and in
-/// `/providers/proxies`. Without merging them, provider nodes would lose their
-/// protocol, delay and provider name, and provider healthchecks would 404.
+/// Merges `/proxies` with provider nodes so protocol, delay and provider
+/// metadata survive, and provider healthchecks resolve.
 ParsedProxies parseProxies(
   Map<String, dynamic> raw,
   Map<String, dynamic> providers,

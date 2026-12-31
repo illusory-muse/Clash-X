@@ -10,6 +10,92 @@ import 'loopback_http.dart' if (dart.library.io) 'loopback_http_io.dart';
 
 export '../client/api_exception.dart';
 
+class ProbeLeafResult {
+  ProbeLeafResult({
+    required this.name,
+    required this.delay,
+    required this.outcome,
+  });
+
+  factory ProbeLeafResult.fromJson(Map<String, dynamic> json) {
+    final ref = json['ref'];
+    if (ref is! Map) throw ApiException('测速响应格式不正确');
+    final name = ref['name'];
+    final delay = json['delay'];
+    final outcome = json['outcome'];
+    if (name is! String || delay is! num || outcome is! String) {
+      throw ApiException('测速响应格式不正确');
+    }
+    return ProbeLeafResult(
+      name: name,
+      delay: delay.toInt(),
+      outcome: outcome,
+    );
+  }
+
+  final String name;
+  final int delay;
+  final String outcome;
+}
+
+class ProbeGroupResult {
+  ProbeGroupResult({required this.name, required this.delay});
+
+  factory ProbeGroupResult.fromJson(Map<String, dynamic> json) {
+    final name = json['name'];
+    final delay = json['delay'];
+    if (name is! String || (delay != null && delay is! num)) {
+      throw ApiException('测速响应格式不正确');
+    }
+    return ProbeGroupResult(name: name, delay: (delay as num?)?.toInt());
+  }
+
+  final String name;
+  final int? delay;
+}
+
+class ProbeJobSnapshot {
+  ProbeJobSnapshot({
+    required this.id,
+    required this.state,
+    required this.leaves,
+    required this.groups,
+  });
+
+  factory ProbeJobSnapshot.fromJson(Object? data) {
+    if (data is! Map) throw ApiException('测速响应格式不正确');
+    final json = Map<String, dynamic>.from(data);
+    final id = json['id'];
+    final state = json['state'];
+    final leaves = json['leaves'];
+    final groups = json['groups'];
+    if (id is! String || state is! String || leaves is! List || groups is! List) {
+      throw ApiException('测速响应格式不正确');
+    }
+    return ProbeJobSnapshot(
+      id: id,
+      state: state,
+      leaves: [
+        for (final item in leaves)
+          if (item is Map)
+            ProbeLeafResult.fromJson(Map<String, dynamic>.from(item)),
+      ],
+      groups: [
+        for (final item in groups)
+          if (item is Map)
+            ProbeGroupResult.fromJson(Map<String, dynamic>.from(item)),
+      ],
+    );
+  }
+
+  final String id;
+  final String state;
+  final List<ProbeLeafResult> leaves;
+  final List<ProbeGroupResult> groups;
+
+  bool get running => state == 'running';
+}
+
 class MihomoApi {
   MihomoApi({required String baseUrl, required this.secret})
     : baseUrl = _normalizeBase(baseUrl) {
@@ -108,9 +194,8 @@ class MihomoApi {
 
   late final control = ControlClient(read: getSnapshot, send: sendCommand);
 
-  // Dio's receive timeout restarts on incoming data. Bound the whole exchange
-  // too, so a partial response cannot hold the client's only writer forever.
-  // Cancelling HTTP does not undo a server-side commit. Callers reconcile it.
+  // Bound the whole exchange: Dio's receive timeout restarts on incoming data.
+  // Cancelling HTTP does not undo a server-side commit; callers reconcile it.
   Future<Response<dynamic>> _controlRequest(
     String path, {
     String method = 'GET',
@@ -187,7 +272,7 @@ class MihomoApi {
       final match = tag == null
           ? null
           : RegExp(r'^"([A-Za-z0-9_-]{1,128})"$').firstMatch(tag);
-      if (match == null) throw ApiException('服务未确认设置版本，请刷新后重试');
+      if (match == null) throw ApiException('服务未确认设置版本');
       return match[1]!;
     } on DioException catch (error) {
       _fail(error, '服务器设置未保存');
@@ -214,6 +299,29 @@ class MihomoApi {
     }
   }
 
+  Future<bool> runtimeDiff({
+    required String revision,
+    required String profileId,
+    required String payload,
+  }) async {
+    try {
+      final response = await _controlRequest(
+        '/cx/profiles/diff',
+        method: 'POST',
+        data: {
+          'revision': revision,
+          'activeProfileId': profileId,
+          'payload': payload,
+        },
+        seconds: 30,
+      );
+      if (response.data case {'same': bool same}) return same;
+      throw ApiException('服务器配置比较响应格式不正确');
+    } on DioException catch (e) {
+      _fail(e, '比较服务器配置失败');
+    }
+  }
+
   Future<String> putProfile(ProfileChange change, String? payload) async {
     try {
       final response = await _controlRequest(
@@ -227,7 +335,7 @@ class MihomoApi {
       } when revision.isNotEmpty) {
         return revision;
       }
-      throw ApiException('服务器未确认配置版本，请刷新后重试');
+      throw ApiException('服务器未确认配置版本');
     } on DioException catch (error) {
       _fail(error, '保存服务器配置失败');
     }
@@ -259,17 +367,69 @@ class MihomoApi {
     }
   }
 
-  Future<int?> getProviderDelay(
-    String providerName,
-    String proxyName, {
+  /// Force-refreshes running proxy/rule providers through the core batch
+  /// endpoint; the client deadline exceeds the core's 100s batch limit.
+  Future<ProviderRefreshResult> refreshProviders() async {
+    try {
+      final res = await _controlRequest(
+        '/cx/v1/providers/refresh',
+        method: 'POST',
+        seconds: 110,
+      );
+      return ProviderRefreshResult.fromJson(res.data);
+    } on DioException catch (e) {
+      _fail(e, '刷新 Provider 失败');
+    }
+  }
+
+  Future<ProbeJobSnapshot> startProbe(
+    String group, {
     String url = 'https://www.gstatic.com/generate_204',
     int timeout = 6000,
-  }) => _probeDelay(
-    '/providers/proxies/${Uri.encodeComponent(providerName)}/${Uri.encodeComponent(proxyName)}/healthcheck',
-    url,
-    timeout,
-    graceMs: 2000,
-  );
+  }) async {
+    try {
+      final res = await _controlRequest(
+        '/cx/v1/probes',
+        method: 'POST',
+        data: {
+          'group': group,
+          'url': url,
+          'timeout': timeout,
+          'expected': '204',
+        },
+        seconds: 12,
+      );
+      return ProbeJobSnapshot.fromJson(res.data);
+    } on DioException catch (e) {
+      _fail(e, '测速失败');
+    }
+  }
+
+  Future<ProbeJobSnapshot> getProbe(String id) async {
+    try {
+      final res = await _controlRequest(
+        '/cx/v1/probes/${Uri.encodeComponent(id)}',
+        seconds: 12,
+      );
+      return ProbeJobSnapshot.fromJson(res.data);
+    } on DioException catch (e) {
+      _fail(e, '读取测速结果失败');
+    }
+  }
+
+  Future<void> cancelProbe(String id) async {
+    try {
+      await _controlRequest(
+        '/cx/v1/probes/${Uri.encodeComponent(id)}',
+        method: 'DELETE',
+        seconds: 5,
+      );
+    } on DioException {
+      // Cancellation is best-effort; the server also aborts jobs on reload.
+    } on ApiException {
+      // The job may already have completed or the session may be gone.
+    }
+  }
 
   Future<void> selectProxy(
     String group,
@@ -286,40 +446,6 @@ class MihomoApi {
       );
     } on DioException catch (e) {
       _fail(e, '切换节点失败');
-    }
-  }
-
-  Future<int?> getDelay(
-    String proxyName, {
-    String url = 'https://www.gstatic.com/generate_204',
-    int timeout = 6000,
-  }) => _probeDelay(
-    '/proxies/${Uri.encodeComponent(proxyName)}/delay',
-    url,
-    timeout,
-    graceMs: 1500,
-  );
-
-  Future<int?> _probeDelay(
-    String path,
-    String url,
-    int timeout, {
-    required int graceMs,
-  }) async {
-    try {
-      final res = await _dio.get(
-        path,
-        queryParameters: {'url': url, 'timeout': '$timeout', 'expected': '204'},
-        options: Options(
-          receiveTimeout: Duration(milliseconds: timeout + graceMs),
-        ),
-      );
-      return switch (res.data) {
-        {'delay': num delay} => delay.toInt(),
-        _ => null,
-      };
-    } on DioException {
-      return null;
     }
   }
 
@@ -378,5 +504,82 @@ class MihomoApi {
       }
       throw ExitIpException('出口检测失败');
     }
+  }
+}
+
+/// One provider in a [ProviderRefreshResult]. [kind] is `proxy` or `rule`;
+/// a proxy provider and a rule provider may share a name.
+class ProviderRefreshEntry {
+  const ProviderRefreshEntry({required this.kind, required this.name});
+
+  final String kind;
+  final String name;
+}
+
+class ProviderRefreshFailure extends ProviderRefreshEntry {
+  const ProviderRefreshFailure({
+    required super.kind,
+    required super.name,
+    required this.reason,
+  });
+
+  /// One of `download`, `parse`, `write`, `unsupported`. The core never
+  /// returns raw error text, which could carry a provider URL or token.
+  final String reason;
+}
+
+/// Outcome of a forced provider refresh. `aborted` entries were not applied
+/// because the config changed or the core stopped mid-refresh; they are not
+/// failures and the caller keeps the refresh intent pending.
+class ProviderRefreshResult {
+  const ProviderRefreshResult({
+    this.updated = const [],
+    this.failed = const [],
+    this.aborted = const [],
+  });
+
+  final List<ProviderRefreshEntry> updated;
+  final List<ProviderRefreshFailure> failed;
+  final List<ProviderRefreshEntry> aborted;
+
+  static ProviderRefreshResult fromJson(Object? data) {
+    if (data is! Map) {
+      throw ApiException('Provider 刷新响应格式不正确');
+    }
+    List<T> entries<T>(
+      String key,
+      T Function(String kind, String name, Object? reason) build,
+    ) {
+      final raw = data[key];
+      if (raw is! List) {
+        throw ApiException('Provider 刷新响应格式不正确');
+      }
+      return [
+        for (final entry in raw)
+          if (entry case {'kind': String kind, 'name': String name})
+            build(kind, name, entry['reason'])
+          else
+            throw ApiException('Provider 刷新响应格式不正确'),
+      ];
+    }
+
+    return ProviderRefreshResult(
+      updated: entries(
+        'updated',
+        (kind, name, _) => ProviderRefreshEntry(kind: kind, name: name),
+      ),
+      failed: entries(
+        'failed',
+        (kind, name, reason) => ProviderRefreshFailure(
+          kind: kind,
+          name: name,
+          reason: reason is String ? reason : 'download',
+        ),
+      ),
+      aborted: entries(
+        'aborted',
+        (kind, name, _) => ProviderRefreshEntry(kind: kind, name: name),
+      ),
+    );
   }
 }

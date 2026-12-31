@@ -33,6 +33,8 @@ class ProfilesView extends StatelessWidget {
   Widget _card(BuildContext context, AppController c, Profile profile) {
     final id = profile.id;
     final active = id == c.activeProfileId;
+    final switchingId = c.switchingProfileId;
+    final switching = switchingId == id;
     return ProfileCard(
       key: isMobile ? ValueKey(id) : null,
       mobile: isMobile,
@@ -40,7 +42,8 @@ class ProfilesView extends StatelessWidget {
       profile: profile,
       active: active,
       updating: c.updatingProfiles.contains(id),
-      onSelect: c.webReadOnly ? null : () => c.selectProfile(id),
+      switching: switching,
+      onSelect: c.canSelectProfile ? () => c.selectProfile(id) : null,
       onUpdate: c.canUpdateProfile(profile) ? () => c.updateProfile(id) : null,
       onEdit: () => showEditProfileModal(context, c, profile),
       onPreview: () => c.previewProfile(id),
@@ -97,7 +100,9 @@ class ProfilesView extends StatelessWidget {
                       label: '更新',
                       icon: LucideIcons.refreshCw,
                       spinning: c.updatingProfiles.isNotEmpty,
-                      onTap: c.webReadOnly ? null : c.updateAllProfiles,
+                      onTap: c.canUpdateAllProfiles
+                          ? c.updateAllProfiles
+                          : null,
                     ),
                     const SizedBox(width: 8),
                     PrimaryButton(

@@ -1,16 +1,52 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
 import 'models/models.dart';
 import 'services/desktop_single_instance.dart';
+import 'services/key_value_store.dart';
+
+({Size size, bool dark}) _defaultWindowState() => (
+  size: Size(
+    AppSettings.defaultWindowWidth.toDouble(),
+    AppSettings.defaultWindowHeight.toDouble(),
+  ),
+  dark: false,
+);
+
+Future<({Size size, bool dark})> _loadWindowState() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(KeyValueStore.settingsKey);
+    if (raw != null) {
+      final settings = AppSettings.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+      return (
+        size: Size(
+          settings.windowWidth
+              .clamp(AppSettings.minWindowWidth, 4096)
+              .toDouble(),
+          settings.windowHeight
+              .clamp(AppSettings.minWindowHeight, 3000)
+              .toDouble(),
+        ),
+        dark: settings.darkMode,
+      );
+    }
+  } catch (_) {}
+  return _defaultWindowState();
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  var initialDark = false;
 
   if (isDesktopNative) {
     await windowManager.ensureInitialized();
@@ -29,11 +65,10 @@ Future<void> main() async {
     // Protect cleanup even during the short interval before CxApp attaches
     // its window listener.
     await windowManager.setPreventClose(true);
+    final windowState = await _loadWindowState();
+    initialDark = windowState.dark;
     final options = WindowOptions(
-      size: Size(
-        AppSettings.defaultWindowWidth.toDouble(),
-        AppSettings.defaultWindowHeight.toDouble(),
-      ),
+      size: windowState.size,
       minimumSize: Size(
         AppSettings.minWindowWidth.toDouble(),
         AppSettings.minWindowHeight.toDouble(),
@@ -42,15 +77,16 @@ Future<void> main() async {
       title: 'Clash-X',
       titleBarStyle: TitleBarStyle.hidden,
       windowButtonVisibility: false,
-      backgroundColor: const Color(0xFFEEF4FF),
+      backgroundColor: windowState.dark
+          ? const Color(0xFF121722)
+          : const Color(0xFFF8FAFD),
       skipTaskbar: false,
     );
     final ready = Completer<void>();
     await windowManager.waitUntilReadyToShow(options, () async {
       try {
-        // On Windows, TitleBarStyle.hidden keeps the native 8px resize border;
-        // calling setAsFrameless() would remove WM_NCCALCSIZE's border adjustment
-        // and make edge-dragging resize stop working.
+        // Windows keeps its native resize border with TitleBarStyle.hidden;
+        // setAsFrameless() would break edge-drag resizing.
         if (defaultTargetPlatform != TargetPlatform.windows) {
           await windowManager.setAsFrameless();
         }
@@ -77,7 +113,7 @@ Future<void> main() async {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
-  runApp(const CxApp());
+  runApp(CxApp(initialDark: initialDark));
 }
 
 class _ActivationErrorApp extends StatelessWidget {

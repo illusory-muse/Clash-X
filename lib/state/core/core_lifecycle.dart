@@ -85,6 +85,8 @@ class CoreLifecycle {
   CoreStatus? _status;
   CorePhase _phase = CorePhase.idle;
   String? _error;
+  CoreFailureKind? _failureKind;
+  bool _retryPending = false;
   CorePhase get phase => _phase;
   bool get closed => phase == CorePhase.closed;
   bool get _exiting => phase == CorePhase.closing || closed;
@@ -112,6 +114,9 @@ class CoreLifecycle {
   String? get error =>
       _error ??
       (_reloadRequired ? ProfilePublicationUncertain().message : null);
+  CoreFailureKind? get failureKind =>
+      _reloadRequired ? CoreFailureKind.publicationUncertain : _failureKind;
+  bool get retryPending => _retryPending;
   bool get needsLogin => _recovery.needsLogin;
   bool get webPaused => _recovery.webPaused;
   bool get reconnecting => _recovery.hasWebSession && !running && !_exiting;
@@ -171,7 +176,7 @@ class CoreLifecycle {
     try {
       await _desktop.recoverPrevious();
     } catch (error) {
-      throw CoreException('上次系统代理尚未还原，请检查系统设置后重试：${errorText(error)}');
+      throw CoreException('上次系统代理尚未还原：${errorText(error)}');
     }
   }
 
@@ -188,21 +193,28 @@ class CoreLifecycle {
   void _scheduleRecovery() {
     final epoch = operations.epoch;
     if (!operations.accepts(epoch) || !_recovery.canRetry) return;
+    _retryPending = true;
     _supervisor.retry(() => _retry(epoch));
   }
 
   void _retry(int epoch) {
     final generation = _supervisor.generation;
     unawaited(
-      operations.start(epoch, () async {
-        if (generation == _supervisor.generation && _recovery.canRetry) {
-          await _start();
-        }
-      }),
+      operations
+          .start(epoch, () async {
+            _retryPending = false;
+            if (generation == _supervisor.generation && _recovery.canRetry) {
+              await _start();
+            }
+          })
+          .whenComplete(() {
+            if (generation == _supervisor.generation) _retryPending = false;
+          }),
     );
   }
 
   void _cancelRecovery() {
+    _retryPending = false;
     operations.requestStop();
     _recovery.stop();
     _supervisor.cancel();
@@ -222,6 +234,7 @@ class CoreLifecycle {
     if (target == CoreTarget.web) {
       if (!foreground) {
         // Retire the in-flight probe and its failure count as well as the timer.
+        _retryPending = false;
         _supervisor.cancel();
       } else if (phase == CorePhase.waitingForRetry) {
         _retry(operations.epoch);
@@ -262,10 +275,12 @@ class CoreLifecycle {
 
   Future<void> _start({bool enableVpn = false}) async {
     final epoch = operations.epoch;
+    _retryPending = false;
     if (_exitCheck case final check?) await check.future;
     if (running || _exiting || !operations.accepts(epoch)) return;
     _supervisor.cancel();
     _error = null;
+    _failureKind = null;
     if (webPaused) {
       _transition(CorePhase.waitingForRetry);
       return;
@@ -348,7 +363,7 @@ class CoreLifecycle {
       if (!operations.accepts(epoch) || _exiting) return;
       await _savePreference();
       if (!_exiting && operations.accepts(epoch)) {
-        _onError('${errorText(error)}，已以普通模式启动（未启用 TUN）');
+        _onError('TUN 启动失败，已以普通模式启动：${errorText(error)}');
       }
     }
   }
@@ -383,8 +398,8 @@ class CoreLifecycle {
         if (port != (configured ?? defaultMixedPort)) {
           _onError(
             configured == null
-                ? '本地端口 $defaultMixedPort 已被占用，已自动改用 $port'
-                : '配置中的端口 $configured 不可用，已自动改用 $port',
+                ? '端口 $defaultMixedPort 被占用，已改用 $port'
+                : '端口 $configured 不可用，已改用 $port',
           );
         }
       }
@@ -403,6 +418,7 @@ class CoreLifecycle {
   }
 
   void _detachAndroid() {
+    _retryPending = false;
     _supervisor.cancel();
     _session!.detach();
     _session = null;
@@ -488,14 +504,16 @@ class CoreLifecycle {
   }
 
   void _failed(Object error, {bool launch = false, DateTime? detected}) {
-    final action = _recovery.failure(
+    _retryPending = false;
+    final decision = _recovery.failure(
       error,
       launch: launch,
       detected: detected,
       cleanupPending: _session != null || _reloadRequired,
     );
     _error = _recovery.describe(error);
-    switch (action) {
+    _failureKind = decision.kind;
+    switch (decision.action) {
       case RecoveryAction.superseded:
       case RecoveryAction.login:
         _cancelRecovery();
@@ -527,7 +545,7 @@ class CoreLifecycle {
       try {
         await _desktop.suspendForRecovery();
       } catch (error) {
-        throw CoreException('系统代理尚未还原，已暂停内核切换：${errorText(error)}');
+        throw CoreException('系统代理尚未还原：${errorText(error)}');
       }
       if (_exiting) return;
     }
@@ -553,6 +571,7 @@ class CoreLifecycle {
       } catch (error) {
         if (_exiting) return;
         _error = errorText(error);
+        _failureKind = CoreFailureKind.environment;
         _onError(_error!);
         if (running && _session != null) {
           operations.requestStart();
@@ -571,8 +590,10 @@ class CoreLifecycle {
     try {
       await _closeSession();
       _error = null;
+      _failureKind = null;
     } catch (error) {
       _error = errorText(error);
+      _failureKind = CoreFailureKind.environment;
       if (!_exiting) _onError(_error!);
     } finally {
       if (!_exiting) {
@@ -583,7 +604,7 @@ class CoreLifecycle {
     }
   }
 
-  static const _unreachableProxy = '当前配置未监听 127.0.0.1，请先调整绑定地址或关闭系统代理';
+  static const _unreachableProxy = '当前配置未监听 127.0.0.1';
 
   bool _allowsSystemProxy(Profile? profile) =>
       const {'127.0.0.1', '0.0.0.0'}.contains(runtimeBindHost(profile));
@@ -607,7 +628,7 @@ class CoreLifecycle {
         }
       case CoreTarget.desktop:
         if (proxyRestoreRequired) {
-          _onError('请先还原系统代理');
+          _onError('系统代理待还原');
           return;
         }
         if (enable &&
@@ -632,15 +653,15 @@ class CoreLifecycle {
 
   Future<void> setSystemProxy(bool enabled) => _serialize(() async {
     if (target != CoreTarget.desktop) {
-      _onError('当前环境不支持设置系统代理');
+      _onError('当前环境不支持系统代理');
       return;
     }
     if (enabled && proxyRestoreRequired) {
-      _onError('请先还原系统代理');
+      _onError('系统代理待还原');
       return;
     }
     if (enabled && !running) {
-      _onError('内核未运行，请先启动内核');
+      _onError('内核未启动');
       return;
     }
     if (enabled && !_allowsSystemProxy(_profile())) {
@@ -852,6 +873,7 @@ class CoreLifecycle {
   Future<void> setMode(String mode) => _serialize(() async {
     final epoch = operations.epoch;
     final session = _local;
+    final previousMode = session?.routing?.mode ?? _settings.mode;
     if (session != null) {
       _beginRuntimeChange();
       try {
@@ -877,6 +899,9 @@ class CoreLifecycle {
       }
     }
     if (_exiting) return;
+    if (session != null && previousMode != mode) {
+      await session.clearConnectionsAfterChange();
+    }
     _settings.mode = mode;
     _onChanged();
     await _savePreference();
@@ -914,7 +939,7 @@ class CoreLifecycle {
     // A desktop profile commit can still require a PUT to restore the last
     // snapshot. Veto quit rather than cutting it off or waiting on a hung disk.
     if (_profileChange != null) {
-      return Future.error(CoreException('正在应用或还原配置，请稍后再退出'));
+      return Future.error(CoreException('正在应用或还原配置'));
     }
     final future = _shutdownNow(fast);
     _shutdown = future;
@@ -953,7 +978,8 @@ class CoreLifecycle {
     try {
       await session?.close(fast: policy.fast).timeout(policy.coreTimeout);
     } catch (error) {
-      _error = '内核退出未确认，请重试：${errorText(error)}';
+      _error = '内核退出未确认：${errorText(error)}';
+      _failureKind = CoreFailureKind.environment;
       _status = null;
       _transition(CorePhase.cleanupPending);
       rethrow;

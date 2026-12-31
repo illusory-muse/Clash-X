@@ -52,7 +52,7 @@ class SettingsStore {
           const Duration(seconds: 5),
           onTimeout: () {
             expired = true;
-            throw CoreException('等待系统保存设置超时，结果尚未确认');
+            throw CoreException('等待系统保存设置超时');
           },
         );
   }

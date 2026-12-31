@@ -5,11 +5,146 @@ import 'package:clashx/state/features/proxy_store.dart';
 import 'package:clashx/utils/serial_executor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class _FakeProbeJob {
+  _FakeProbeJob({required this.id, required this.leaves, required this.groups});
+
+  final String id;
+  final List<String> leaves;
+  final List<String> groups;
+  final Map<String, int?> results = {};
+  final Set<String> applied = {};
+  Completer<void> changed = Completer<void>();
+  bool canceled = false;
+
+  bool get done => leaves.every(applied.contains);
+
+  void notify() {
+    final current = changed;
+    if (!current.isCompleted) current.complete();
+    changed = Completer<void>();
+  }
+}
+
+class _FakeNode {
+  _FakeNode(this.name, this.type, this.now, this.all);
+
+  final String name;
+  final String type;
+  final String now;
+  final List<String> all;
+
+  bool get isGroup =>
+      const {'Selector', 'URLTest', 'Fallback', 'LoadBalance', 'Relay'}
+          .contains(type);
+}
+
+_FakeNode _fakeNode(Map<String, dynamic> snapshot, String name) {
+  final raw = snapshot[name];
+  if (raw is Map) {
+    return _FakeNode(
+      name,
+      raw['type']?.toString() ?? '',
+      raw['now']?.toString() ?? '',
+      [
+        for (final item in (raw['all'] as List? ?? const []))
+          item.toString(),
+      ],
+    );
+  }
+  return _FakeNode(name, '', '', const []);
+}
+
+bool _fakeTestable(_FakeNode node) {
+  if (const {
+    'Reject',
+    'RejectDrop',
+    'Pass',
+    'PassRule',
+    'Compatible',
+    'Dummy',
+    'Unknown',
+  }.contains(node.type)) {
+    return false;
+  }
+  return !const {'REJECT', 'REJECT-DROP', 'PASS'}.contains(
+    node.name.toUpperCase(),
+  );
+}
+
+(List<String>, List<String>) _fakePlan(
+  Map<String, dynamic> snapshot,
+  String groupName,
+) {
+  final leaves = <String>[];
+  final groups = <String>[];
+  final needed = <String>{};
+  void addLeaf(String name) {
+    if (!leaves.contains(name)) leaves.add(name);
+  }
+
+  void needGroup(String name) {
+    if (!needed.add(name)) return;
+    groups.add(name);
+    final group = _fakeNode(snapshot, name);
+    final members = [
+      for (final raw in group.all)
+        if (_fakeTestable(_fakeNode(snapshot, raw)))
+          _fakeNode(snapshot, raw),
+    ];
+    if (group.type == 'LoadBalance') {
+      for (final member in members) {
+        if (member.isGroup) {
+          needGroup(member.name);
+        } else {
+          addLeaf(member.name);
+        }
+      }
+      return;
+    }
+    _FakeNode? selected;
+    for (final member in members) {
+      if (member.name == group.now) {
+        selected = member;
+        break;
+      }
+    }
+    if (selected != null) {
+      if (selected.isGroup) {
+        needGroup(selected.name);
+      } else {
+        addLeaf(selected.name);
+      }
+      return;
+    }
+    for (final member in members) {
+      if (member.isGroup) {
+        needGroup(member.name);
+      } else {
+        addLeaf(member.name);
+      }
+    }
+  }
+
+  final root = _fakeNode(snapshot, groupName);
+  for (final raw in root.all) {
+    final member = _fakeNode(snapshot, raw);
+    if (!_fakeTestable(member)) continue;
+    if (member.isGroup) {
+      needGroup(member.name);
+    } else {
+      addLeaf(member.name);
+    }
+  }
+  return (leaves, groups);
+}
+
 class _Api extends MihomoApi {
   _Api() : super(baseUrl: 'http://127.0.0.1:5555', secret: '');
 
   final delayed = <String, Completer<int?>>{};
   final selected = <String>[];
+  final probeJobs = <String, _FakeProbeJob>{};
+  var _probeSeq = 0;
   final snapshot = <String, dynamic>{
     'A': {'type': 'Vless'},
     'B': {'type': 'Vmess'},
@@ -35,11 +170,144 @@ class _Api extends MihomoApi {
   Future<Map<String, dynamic>> getProviderProxies() async => {};
 
   @override
-  Future<int?> getDelay(
-    String proxyName, {
+  Future<ProbeJobSnapshot> startProbe(
+    String group, {
     String url = '',
     int timeout = 6000,
-  }) => (delayed[proxyName] = Completer<int?>()).future;
+  }) {
+    final (leaves, groups) = _fakePlan(snapshot, group);
+    final id = 'job${++_probeSeq}';
+    final job = _FakeProbeJob(id: id, leaves: leaves, groups: groups);
+    probeJobs[id] = job;
+    for (final name in leaves) {
+      final completer = Completer<int?>();
+      delayed[name] = completer;
+      completer.future.then((value) {
+        if (job.applied.add(name)) {
+          job.results[name] = value;
+          job.notify();
+        }
+      });
+    }
+    return Future.value(_probeSnapshot(job));
+  }
+
+  @override
+  Future<ProbeJobSnapshot> getProbe(String id) async {
+    final job = probeJobs[id]!;
+    if (!job.done && !job.canceled) {
+      await job.changed.future;
+    }
+    return _probeSnapshot(job);
+  }
+
+  @override
+  Future<void> cancelProbe(String id) async {
+    final job = probeJobs[id];
+    if (job == null) return;
+    job.canceled = true;
+    job.notify();
+  }
+
+  ProbeJobSnapshot _probeSnapshot(_FakeProbeJob job) {
+    final leaves = <ProbeLeafResult>[];
+    for (final name in job.leaves) {
+      if (!job.applied.contains(name)) {
+        leaves.add(
+          ProbeLeafResult(
+            name: name,
+            delay: 0,
+            outcome: 'pending',
+          ),
+        );
+        continue;
+      }
+      final value = job.results[name];
+      final ok = value != null && value > 0;
+      leaves.add(
+        ProbeLeafResult(
+          name: name,
+          delay: ok ? value : 0,
+          outcome: ok ? 'ok' : 'failed',
+        ),
+      );
+    }
+    final groupDelays = job.done ? _fakeGroupDelays(job) : const <String, int?>{};
+    final groups = [
+      for (final name in job.groups)
+        ProbeGroupResult(name: name, delay: groupDelays[name]),
+    ];
+    return ProbeJobSnapshot(
+      id: job.id,
+      state: job.canceled ? 'canceled' : (job.done ? 'done' : 'running'),
+      leaves: leaves,
+      groups: groups,
+    );
+  }
+
+  Map<String, int?> _fakeGroupDelays(_FakeProbeJob job) {
+    final memo = <String, int?>{};
+    int? leafDelay(String name) {
+      if (!job.applied.contains(name)) return null;
+      final value = job.results[name];
+      return value != null && value > 0 ? value : 0;
+    }
+
+    int? groupDelay(String name, Set<String> stack) {
+      if (memo.containsKey(name)) return memo[name];
+      if (!stack.add(name)) return null;
+      final group = _fakeNode(snapshot, name);
+      final delays = <int>[];
+      final resolved = <String, int?>{};
+      for (final raw in group.all) {
+        final member = _fakeNode(snapshot, raw);
+        if (!_fakeTestable(member)) continue;
+        final int? delay;
+        if (member.isGroup) {
+          delay = job.groups.contains(member.name)
+              ? groupDelay(member.name, stack)
+              : null;
+        } else {
+          delay = leafDelay(member.name);
+        }
+        if (delay != null) delays.add(delay);
+        resolved[member.name] = delay;
+      }
+      stack.remove(name);
+      int? result;
+      if (group.type == 'LoadBalance') {
+        final positive = [
+          for (final delay in delays)
+            if (delay > 0) delay,
+        ];
+        if (positive.isNotEmpty) {
+          result =
+              (positive.reduce((a, b) => a + b) / positive.length).round();
+        } else if (delays.isNotEmpty) {
+          result = 0;
+        }
+      } else {
+        final selected = resolved[group.now];
+        if (selected != null) {
+          result = selected;
+        } else {
+          final positive = [
+            for (final delay in delays)
+              if (delay > 0) delay,
+          ];
+          if (positive.isNotEmpty) {
+            result = positive.reduce((a, b) => a < b ? a : b);
+          } else if (delays.isNotEmpty) {
+            result = 0;
+          }
+        }
+      }
+      memo[name] = result;
+      return result;
+    }
+
+    return {for (final name in job.groups) name: groupDelay(name, {})};
+  }
 
   @override
   Future<void> selectProxy(
@@ -383,6 +651,117 @@ void main() {
       expect(errors, isEmpty);
     },
   );
+
+  test('non-selectable groups explain on tap', () async {
+    api.snapshot['G']['type'] = 'URLTest';
+    await store.fetch();
+    await store.selectNode('B');
+    expect(errors, ['自动测速分组由内核切换']);
+    expect(api.selected, isEmpty);
+  });
+
+  test('nested groups probe their selected leaf', () async {
+    api.snapshot['H'] = {
+      'type': 'Selector',
+      'all': ['B'],
+      'now': 'B',
+    };
+    api.snapshot['G']['all'] = ['H', 'A'];
+    await store.fetch();
+    final test = store.testLatency();
+    await Future<void>.delayed(Duration.zero);
+    expect(store.isLatencyPending('H'), isTrue);
+    expect(store.isLatencyPending('A'), isTrue);
+    expect(store.isLatencyPending('B'), isTrue);
+    expect(api.delayed.keys, unorderedEquals(['A', 'B']));
+    api.delayed['B']!.complete(18);
+    api.delayed['A']!.complete(30);
+    await test;
+    expect(store.currentGroup!.nodes.map((n) => n.delay), [18, 30]);
+    expect(errors, isEmpty);
+  });
+
+  test('nested groups probe their selected member', () async {
+    api.snapshot['C'] = {'type': 'Vmess'};
+    api.snapshot['H'] = {
+      'type': 'URLTest',
+      'all': ['B', 'C'],
+      'now': 'C',
+    };
+    api.snapshot['G']['all'] = ['H'];
+    await store.fetch();
+    final test = store.testLatency();
+    expect(store.isLatencyPending('H'), isTrue);
+    expect(api.delayed.keys, unorderedEquals(['C']));
+    api.delayed['C']!.complete(20);
+    await test;
+    expect(store.currentGroup!.nodes.single.delay, 20);
+    expect(errors, isEmpty);
+  });
+
+  test('nested load-balance groups average member latency', () async {
+    api.snapshot['C'] = {'type': 'Vmess'};
+    api.snapshot['H'] = {
+      'type': 'LoadBalance',
+      'all': ['B', 'C'],
+      'now': '',
+    };
+    api.snapshot['G']['all'] = ['H'];
+    await store.fetch();
+    final test = store.testLatency();
+    expect(api.delayed.keys, unorderedEquals(['B', 'C']));
+    api.delayed['B']!.complete(20);
+    api.delayed['C']!.complete(40);
+    await test;
+    expect(store.currentGroup!.nodes.single.delay, 30);
+    expect(errors, isEmpty);
+  });
+
+  test('group probe results survive polls until the selection changes', () async {
+    api.snapshot['H'] = {
+      'type': 'Selector',
+      'all': ['B'],
+      'now': 'B',
+    };
+    api.snapshot['G']['all'] = ['H', 'A'];
+    await store.fetch();
+    final test = store.testLatency();
+    api.delayed['B']!.complete(18);
+    api.delayed['A']!.complete(30);
+    await test;
+    expect(store.currentGroup!.nodes.first.delay, 18);
+    await store.fetch();
+    expect(store.currentGroup!.nodes.first.delay, 18);
+    api.snapshot['H']['now'] = 'A';
+    api.snapshot['H']['all'] = ['B', 'A'];
+    await store.fetch();
+    expect(store.currentGroup!.nodes.first.delay, isNull);
+  });
+
+  test('selection during a latency test keeps the probe results', () async {
+    final test = store.testLatency();
+    await Future<void>.delayed(Duration.zero);
+    await store.selectNode('B');
+    api.delayed['A']!.complete(12);
+    api.delayed['B']!.complete(24);
+    await test;
+    expect(store.currentGroup!.now, 'B');
+    expect(store.currentGroup!.nodes.map((n) => n.delay), [12, 24]);
+    expect(errors, isEmpty);
+  });
+
+  test('pausing cancels the active probe job', () async {
+    final test = store.testLatency();
+    await Future<void>.delayed(Duration.zero);
+    final job = api.probeJobs.values.single;
+    store.pause();
+    await Future<void>.delayed(Duration.zero);
+    expect(job.canceled, isTrue);
+    api.delayed['A']!.complete(10);
+    api.delayed['B']!.complete(20);
+    await test;
+    expect(store.testingLatency, isFalse);
+  });
 
   test(
     'ending a session cancels pending delays without touching the next one',

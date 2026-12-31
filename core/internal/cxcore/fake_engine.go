@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/gobwas/ws"
 	"github.com/gobwas/ws/wsutil"
 )
@@ -50,6 +52,9 @@ type fakeEngine struct {
 	allowLan       bool
 	proxies        map[string]fakeProxy
 	networkChanges int
+	closedAll      int
+	closedIDs      []string
+	refreshed      []string
 }
 
 func (e *fakeEngine) Start(cfg *RuntimeConfig) error {
@@ -113,6 +118,19 @@ func (e *fakeEngine) applyLocked(cfg *RuntimeConfig) error {
 	e.proxies = map[string]fakeProxy{
 		"DIRECT": {Name: "DIRECT", Type: "Direct"},
 		"REJECT": {Name: "REJECT", Type: "Reject"},
+	}
+	// Leaf proxies from the payload so probe plans see real members.
+	var doc struct {
+		Proxies []struct {
+			Name string `yaml:"name"`
+			Type string `yaml:"type"`
+		} `yaml:"proxies"`
+	}
+	_ = yaml.Unmarshal(cfg.Payload, &doc)
+	for _, leaf := range doc.Proxies {
+		if leaf.Name != "" {
+			e.proxies[leaf.Name] = fakeProxy{Name: leaf.Name, Type: title(leaf.Type)}
+		}
 	}
 	for _, group := range cfg.ProxyGroups {
 		name, _ := group["name"].(string)
@@ -267,10 +285,41 @@ func (e *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(entry)
-	case r.URL.Path == "/providers/proxies":
+	case strings.HasPrefix(r.URL.Path, "/providers/"):
+		if r.Method == http.MethodPut {
+			e.mu.Lock()
+			e.refreshed = append(e.refreshed, r.URL.Path)
+			e.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		write(map[string]any{"providers": map[string]any{}})
 	case r.URL.Path == "/connections":
-		write(map[string]any{"connections": []any{}, "downloadTotal": 0, "uploadTotal": 0})
+		if r.Method == http.MethodDelete {
+			e.mu.Lock()
+			e.closedAll++
+			e.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		connections := []any{}
+		for name, entry := range proxies {
+			if groupTypes[entry.Type] {
+				connections = append(connections, map[string]any{
+					"id": "conn-" + name, "chains": []string{entry.Now, name},
+				})
+			}
+		}
+		write(map[string]any{"connections": connections, "downloadTotal": 0, "uploadTotal": 0})
+	case strings.HasPrefix(r.URL.Path, "/connections/"):
+		if r.Method == http.MethodDelete {
+			e.mu.Lock()
+			e.closedIDs = append(e.closedIDs, strings.TrimPrefix(r.URL.Path, "/connections/"))
+			e.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
 	case r.URL.Path == "/traffic" || r.URL.Path == "/logs" || r.URL.Path == "/memory":
 		e.stream(w, r)
 	default:

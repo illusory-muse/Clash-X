@@ -51,7 +51,7 @@ class ConnectionsView extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 32),
                     child: Text(
-                      c.hasRuntimeSnapshot ? '暂无活跃连接' : '内核未运行',
+                      '暂无活跃连接',
                       style: context.text(size: 12, color: cx.text3),
                     ),
                   ),

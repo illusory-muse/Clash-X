@@ -5,8 +5,8 @@
 # Usage:
 #   build_concord.sh desktop <concord-checkout> <output-binary>
 #   build_concord.sh android <concord-checkout> <ndk-dir> <abi> <output-so>
-# Tailscale Go library only if the build finds a new enough Go
-# (it warns otherwise).
+# Tailscale is a Rust node inside the core (mesh.tailscale, off by
+# default); no Go toolchain is needed for the core.
 set -euo pipefail
 
 mode=${1:?mode}

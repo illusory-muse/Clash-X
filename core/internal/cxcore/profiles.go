@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 
 	"clashx/core/internal/application"
@@ -133,25 +134,102 @@ func (s *WebProfiles) put(req profiles.Change) (int, string) {
 	switch {
 	case err == nil:
 		return http.StatusOK, next.Revision
-	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy):
+	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy), errors.Is(err, errRefreshBusy):
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, errProfilesTooLarge):
 		return http.StatusRequestEntityTooLarge, err.Error()
 	case errors.Is(err, errInvalidProfiles), errors.Is(err, errListener):
-		return http.StatusBadRequest, "配置无效或代理端口不可用，请检查配置和端口"
+		return http.StatusBadRequest, "配置无效或代理端口不可用"
 	case errors.Is(err, errMissingRuntime):
 		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, errRestoreRuntime):
 		return http.StatusInternalServerError, errRestoreRuntime.Error()
 	default:
-		return http.StatusInternalServerError, "配置库保存失败，请检查数据目录权限和空间"
+		return http.StatusInternalServerError, "配置库保存失败"
 	}
+}
+
+// WebProfilesDiffPath is the read-only runtime comparison endpoint.
+const WebProfilesDiffPath = "/api/cx/profiles/diff"
+
+type diffRequest struct {
+	Revision string  `json:"revision"`
+	ActiveID string  `json:"activeProfileId"`
+	Payload  *string `json:"payload"`
+}
+
+func writeProfileMessage(w http.ResponseWriter, status int, message string) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
+}
+
+func readProfileRequest(r *http.Request, value any) (int, string) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxProfileRequest+1))
+	if len(body) > maxProfileRequest {
+		return http.StatusRequestEntityTooLarge, "配置请求过大"
+	}
+	if err != nil || decodeObject(body, value) != nil {
+		return http.StatusBadRequest, "请求格式错误"
+	}
+	return 0, ""
+}
+
+func (s *WebProfiles) diff(req diffRequest) (bool, int, string) {
+	if req.Revision == "" {
+		return false, http.StatusBadRequest, "缺少配置版本"
+	}
+	if req.Payload == nil || strings.TrimSpace(*req.Payload) == "" {
+		return false, http.StatusBadRequest, "缺少运行时配置"
+	}
+	if len(*req.Payload) > maxControllerBody {
+		return false, http.StatusRequestEntityTooLarge, "运行时配置过大"
+	}
+	coreMu.RLock()
+	if currentController == nil || currentController.web != s {
+		coreMu.RUnlock()
+		return false, http.StatusServiceUnavailable, "内核尚未启动"
+	}
+	uncertain := currentController.runtime.uncertain
+	s.mu.Lock()
+	revision := s.state.Revision
+	activeID := s.state.ActiveID
+	liveYAML := s.liveYAML
+	s.mu.Unlock()
+	coreMu.RUnlock()
+	if req.Revision != revision {
+		return false, http.StatusConflict, errRevision.Error()
+	}
+	return !uncertain && req.ActiveID == activeID && sameRuntimeYAML(*req.Payload, liveYAML), http.StatusOK, ""
+}
+
+func (s *WebProfiles) serveDiff(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeProfileMessage(w, http.StatusMethodNotAllowed, "仅支持 POST 请求")
+		return
+	}
+	var req diffRequest
+	if status, message := readProfileRequest(r, &req); status != 0 {
+		writeProfileMessage(w, status, message)
+		return
+	}
+	same, status, message := s.diff(req)
+	if status != http.StatusOK {
+		writeProfileMessage(w, status, message)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]bool{"same": same})
 }
 
 // ServeHTTP is mounted only behind the Web host's session and origin checks.
 func (s *WebProfiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == WebProfilesDiffPath {
+		s.serveDiff(w, r)
+		return
+	}
 	respond := func(status int, value string) {
 		key := "message"
 		if status == http.StatusOK {
@@ -178,14 +256,9 @@ func (s *WebProfiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(catalog)
 	case http.MethodPut:
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxProfileRequest+1))
-		if len(body) > maxProfileRequest {
-			respond(http.StatusRequestEntityTooLarge, "配置请求过大")
-			return
-		}
 		var req profiles.Change
-		if err != nil || decodeObject(body, &req) != nil {
-			respond(http.StatusBadRequest, "请求格式错误")
+		if status, message := readProfileRequest(r, &req); status != 0 {
+			respond(status, message)
 			return
 		}
 		respond(s.put(req))
@@ -194,3 +267,4 @@ func (s *WebProfiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(http.StatusMethodNotAllowed, "仅支持 GET 和 PUT 请求")
 	}
 }
+

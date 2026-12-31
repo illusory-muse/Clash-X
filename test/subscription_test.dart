@@ -309,9 +309,9 @@ void main() {
       expect(
         await failWith(
           _FakeAdapter(body: '', status: 413)
-            ..body = jsonEncode({'message': '订阅内容过大（最大 4 MB）'}),
+            ..body = jsonEncode({'message': '订阅内容超过 4 MB'}),
         ),
-        '订阅内容过大（最大 4 MB）',
+        '订阅内容超过 4 MB',
       );
       expect(
         await failWith(
@@ -322,23 +322,23 @@ void main() {
       );
       expect(
         await failWith(_FakeAdapter(status: 500, body: 'gateway down')),
-        '订阅拉取失败：服务器返回 HTTP 500',
+        '订阅拉取失败：HTTP 500',
       );
       final timeout = _FakeAdapter();
       timeout.failure = DioException(
         requestOptions: RequestOptions(path: '/cx/subscription'),
         type: DioExceptionType.receiveTimeout,
       );
-      expect(await failWith(timeout), '订阅拉取超时，请检查网络或链接');
+      expect(await failWith(timeout), '订阅拉取超时');
       expect(await failWith(_FakeAdapter(body: '   ')), '订阅返回了空内容');
       expect(
         await failWith(_FakeAdapter(body: 'not: [valid')),
-        contains('订阅内容不是有效的 Clash 配置'),
+        contains('订阅内容无效'),
       );
       final untouched = _FakeAdapter(body: 'rules: []');
       expect(
         await failWith(untouched, url: 'ftp://sub.example/list'),
-        '请输入有效的 HTTP 或 HTTPS 订阅地址',
+        '订阅地址无效',
       );
       expect(untouched.lastOptions, isNull);
     },

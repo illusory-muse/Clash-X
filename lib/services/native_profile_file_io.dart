@@ -10,9 +10,8 @@ import 'native_profile_file_stage.dart';
 import 'platform_adapter.dart';
 import 'private_file_io.dart';
 
-/// Unlike preferences (which may truncate on write and cache failed changes),
-/// this snapshot is published by a single flushed, same-volume rename. It lives
-/// outside the core's home, so provider caches cannot overwrite the library.
+/// Published by one flushed same-volume rename, outside core home so provider
+/// caches cannot overwrite the library.
 class NativeProfileFile {
   NativeProfileFile._(this._file, this._maxBytes, this.current);
 
@@ -53,10 +52,10 @@ class NativeProfileFile {
   static final _writing = <String>{};
 
   Future<void> replace(String next, PublishStagedProfile? publish) async {
-    if (!_writing.add(_file.path)) throw StateError('配置库正在保存，请稍后重试');
+    if (!_writing.add(_file.path)) throw StateError('配置库正在保存');
     try {
       if (await _read(_file, _maxBytes) != current) {
-        throw StateError('本地配置库已更改，请重新加载后重试');
+        throw StateError('本地配置库已更改');
       }
       if (publish == null) {
         await PlatformAdapter.writeText(_file.path, next);

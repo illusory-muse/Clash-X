@@ -22,7 +22,7 @@ class DesktopCoreSession extends LocalCoreSession {
   final bool elevated;
   Future<void>? _launch;
 
-  String get _controller => Uri.parse(api.baseUrl).authority;
+  late final String _controller = Uri.parse(api.baseUrl).authority;
 
   @override
   int? get pid => PlatformAdapter.corePid(_controller);
@@ -57,10 +57,15 @@ class DesktopCoreSession extends LocalCoreSession {
   void _checkProcess({bool starting = false}) {
     final code = PlatformAdapter.coreExitCode(_controller);
     if (code != null) {
-      final message =
-          PlatformAdapter.coreStartupError(_controller) ?? '内核已退出（退出码 $code）';
+      final failure = PlatformAdapter.coreStartupFailure(_controller);
+      final message = failure.message ?? '内核已退出（退出码 $code）';
       if (starting && (code == 2 || code == 64)) {
-        throw CoreStartupRejected(message);
+        throw CoreStartupRejected(
+          message,
+          kind: failure.kind == 'config'
+              ? CoreFailureKind.config
+              : CoreFailureKind.environment,
+        );
       }
       throw CoreStopped(message);
     }
@@ -74,7 +79,7 @@ class DesktopCoreSession extends LocalCoreSession {
     } catch (_) {
       // Elevated macOS cores have no Process.exitCode callback.
       if (!closed && await PlatformAdapter.coreExited(_controller)) {
-        throw CoreStopped('内核进程已退出，正在自动重启…');
+        throw CoreStopped('内核已退出，正在重启…');
       }
       rethrow;
     }
@@ -97,9 +102,9 @@ class DesktopCoreSession extends LocalCoreSession {
       await Future<void>.delayed(const Duration(milliseconds: 180));
     }
     throw CoreException(
-      PlatformAdapter.coreStartupError(_controller) ??
+      PlatformAdapter.coreStartupFailure(_controller).message ??
           (elevated
-              ? '内核启动超时（若弹出管理员授权窗口，请完成授权后重试）'
+              ? '内核启动超时'
               : '内核启动超时：${lastError ?? '无响应'}'),
     );
   }
@@ -128,10 +133,10 @@ class DesktopCoreSession extends LocalCoreSession {
       }
       await Future<void>.delayed(const Duration(milliseconds: 180));
     }
-    final detail = lastError == null ? '' : '（${errorText(lastError)}）';
+    final detail = lastError == null ? '' : '：${errorText(lastError)}';
     if (!mixedReady) throw CoreException('代理端口 $mixedPort 未就绪$detail');
-    if (!elevated) throw CoreException('普通模式下检测到意外的 TUN 接管');
-    throw CoreException('TUN 启动失败：内核未能启用虚拟网卡$detail');
+    if (!elevated) throw CoreException('检测到意外的 TUN 接管');
+    throw CoreException('TUN 启动失败$detail');
   }
 
   @override

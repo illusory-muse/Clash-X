@@ -58,9 +58,7 @@ class ControlView extends StatelessWidget {
     );
   }
 
-  // ---------------------------------------------------------------------------
   // Mobile
-  // ---------------------------------------------------------------------------
 
   Widget _buildMobile(BuildContext context, BoxConstraints bounds) {
     final c = AppScope.of(context);

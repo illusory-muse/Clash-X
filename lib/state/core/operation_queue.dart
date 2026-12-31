@@ -1,9 +1,7 @@
 import '../../utils/serial_executor.dart';
 
-/// One asynchronous writer per client. CoreLifecycle, ProfileLibrary and
-/// ProxyStore submit to this queue. Reads, downloads and probes stay outside.
-/// A stop invalidates previously requested starts at submission, not only when
-/// it eventually reaches the front of the queue. A user start after it is new.
+/// Serializes writes; reads, downloads and probes stay outside. A stop
+/// invalidates earlier requested starts at submission.
 class CoreOperationQueue extends SerialExecutor {
   int _epoch = 0;
   bool _wanted = false;

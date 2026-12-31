@@ -5,9 +5,42 @@ import '../utils/profile_yaml.dart';
 import 'runtime_yaml.dart';
 
 const defaultMixedPort = 7890;
-
-int? _validMixedPort(Object? value) =>
-    value is int && value > 0 && value <= 65535 ? value : null;
+const _runtimeFakeIPRange = '198.18.0.1/16';
+const _runtimeKeyOrder = [
+  // Basic runtime.
+  'mixed-port',
+  'allow-lan',
+  'mode',
+  'log-level',
+  'ipv6',
+  'external-controller',
+  'secret',
+  'profile',
+  'unified-delay',
+  'find-process-mode',
+  'tcp-concurrent',
+  'global-ua',
+  'interface-name',
+  'routing-mark',
+  // Network enhancement.
+  'sniffer',
+  'tun',
+  'dns',
+  'ntp',
+  'hosts',
+  'geox-url',
+  'geo-auto-update',
+  'geo-update-interval',
+  'experimental',
+  // Proxy resources.
+  'proxy-providers',
+  'proxies',
+  'proxy-groups',
+  // Routing rules.
+  'rule-providers',
+  'sub-rules',
+  'rules',
+];
 
 void _prepareTunDns(Map<String, dynamic> config, {required bool android}) {
   final source = config['dns'];
@@ -27,32 +60,19 @@ void _prepareTunDns(Map<String, dynamic> config, {required bool android}) {
       'https://dns.alidns.com/dns-query',
     ],
     if (source is Map<String, dynamic>) ...source,
-    if (android) ...{...fakeIp, 'fake-ip-range': '198.18.0.1/16'},
+    if (android) ...fakeIp,
+    'fake-ip-range': _runtimeFakeIPRange,
   };
 }
 
 /// Address Mihomo will actually bind for the mixed listener.
-String runtimeBindHost(Profile? profile) {
-  if (profile == null || profile.isSubscription || !profile.allowLan) {
-    return '127.0.0.1';
-  }
-  final raw = profile.bindAddress;
-  if (raw == 'localhost') return '127.0.0.1';
-  if (raw == null || raw.trim().isEmpty || raw.trim() == '*') {
-    return '0.0.0.0';
-  }
-  return raw.trim();
-}
-
-/// The mixed listener explicitly requested by a profile, if it is bindable.
-int? runtimeMixedPort(Profile? profile) => _validMixedPort(profile?.mixedPort);
+String runtimeBindHost(Profile? profile) => '127.0.0.1';
 
 bool runtimeUnifiedDelay(Profile? profile) => profile?.unifiedDelay ?? false;
 
-// Only local YAML can opt into new inbound services or privileged changes.
-// Keep the original subscription intact for editing and sanitize the expanded
-// document, including inherited fields, on every application and preview.
-void _restrictSubscription(Map<String, dynamic> config) {
+// Profile/subscription YAML is user input. Keep proxy behavior intact, but
+// never let it expose listeners/control surfaces or change host privileges.
+void _sanitizeRuntime(Map<String, dynamic> config) {
   config['allow-lan'] = false;
   for (final key in const [
     'bind-address',
@@ -69,35 +89,46 @@ void _restrictSubscription(Map<String, dynamic> config) {
     'skip-auth-prefixes',
     'lan-allowed-ips',
     'lan-disallowed-ips',
-    'tun',
     'iptables',
     'ntp',
     'tls',
+    'external-controller',
+    'external-controller-tls',
+    'external-controller-unix',
+    'external-controller-pipe',
     'external-controller-cors',
     'external-controller-routing-mark',
     'external-ui',
     'external-ui-name',
     'external-ui-url',
     'external-doh-server',
-    'geox-url',
-    'geo-auto-update',
-    'interface-name',
-    'routing-mark',
+    'secret',
   ]) {
     config.remove(key);
   }
   final dns = config['dns'];
-  if (dns is Map) dns.remove('listen');
+  if (dns is Map) {
+    dns.remove('listen');
+    // Mihomo derives the TUN IPv4 address from dns.fake-ip-range. Pin it to
+    // one range so profile switches and live TUN toggles keep a stable address.
+    dns['fake-ip-range'] = _runtimeFakeIPRange;
+  }
   for (final section in const ['proxy-providers', 'rule-providers']) {
     final providers = config[section];
     if (providers is! Map) continue;
-    for (final provider in providers.values.whereType<Map>()) {
-      _normalizeProviderFields(provider);
-      // Leave HTTP cache naming to the core, never the remote publisher.
+    for (final key in providers.keys.toList()) {
+      final provider = providers[key];
+      if (provider is! Map) continue;
+      try {
+        _normalizeProviderFields(provider);
+      } on FormatException {
+        providers.remove(key);
+        continue;
+      }
       if (provider['type'] != 'file') {
         provider.remove('path');
       } else if (!_safeProviderPath(provider['path'])) {
-        throw const FormatException('订阅中的文件提供程序路径无效，请检查后作为本地配置导入');
+        providers.remove(key);
       }
     }
   }
@@ -113,18 +144,35 @@ bool _safeProviderPath(Object? path) {
       parts.last.trim().toLowerCase() != 'runtime.yaml';
 }
 
-// Mihomo matches this key case-insensitively. Reject ambiguous routes
-// without rewriting the group's keys, members or fallback policy.
-void _checkGroupFallbacks(Object? groups) {
+// Mihomo matches this key case-insensitively. Keep one deterministic value
+// instead of rejecting the whole profile over an ambiguous duplicate.
+void _normalizeGroupFallbacks(Object? groups) {
   if (groups is! List) return;
   for (final group in groups.whereType<Map>()) {
-    var seen = false;
-    for (final key in group.keys) {
-      if (key.toString().toLowerCase() != 'empty-fallback') continue;
-      if (seen) throw const FormatException('代理组的 empty-fallback 字段重复');
-      seen = true;
+    final keys = group.keys
+        .where((key) => key.toString().toLowerCase() == 'empty-fallback')
+        .toList();
+    if (keys.length <= 1) continue;
+    keys.sort((a, b) => a.toString().compareTo(b.toString()));
+    var keep = keys.first;
+    for (final key in keys) {
+      if (key.toString() == 'empty-fallback') keep = key;
+    }
+    for (final key in keys) {
+      if (key != keep) group.remove(key);
     }
   }
+}
+
+Map<String, dynamic> _orderRuntimeFields(Map<String, dynamic> config) {
+  final ordered = <String, dynamic>{};
+  for (final key in _runtimeKeyOrder) {
+    if (config.containsKey(key)) ordered[key] = config[key];
+  }
+  for (final entry in config.entries) {
+    if (!ordered.containsKey(entry.key)) ordered[entry.key] = entry.value;
+  }
+  return ordered;
 }
 
 /// Generates the YAML submitted to the core without mutating the source profile.
@@ -140,28 +188,13 @@ String buildRuntimeConfig({
         }
       : tryParseYamlMap(profile.rawYaml);
   if (config == null || config.isEmpty) throw const FormatException('配置文件内容为空');
-  if (profile?.isSubscription == true) _restrictSubscription(config);
-  _checkGroupFallbacks(config['proxy-groups']);
-  // The local controller address and credentials are assigned in memory.
-  for (final key in [
-    'external-controller',
-    'external-controller-tls',
-    'external-controller-unix',
-    'external-controller-pipe',
-    'secret',
-  ]) {
-    config.remove(key);
-  }
+  _sanitizeRuntime(config);
+  _normalizeGroupFallbacks(config['proxy-groups']);
   config['mode'] = routing.mode;
-  final port =
-      mixedPort ?? _validMixedPort(config['mixed-port']) ?? defaultMixedPort;
-  config['mixed-port'] = port;
-  // Mihomo opens the individual inbound listeners before the mixed listener.
-  for (final key in ['port', 'socks-port', 'redir-port', 'tproxy-port']) {
-    if (config[key] == port) config.remove(key);
-  }
+  config['mixed-port'] = mixedPort ?? defaultMixedPort;
   // Preserve the client's IPv4 default. Mihomo otherwise enables IPv6.
-  config.putIfAbsent('ipv6', () => false);
+  final ipv6 = config['ipv6'] == true;
+  config['ipv6'] = ipv6;
 
   if (isAndroid || routing.tunEnabled) {
     _prepareTunDns(config, android: isAndroid);
@@ -171,7 +204,7 @@ String buildRuntimeConfig({
     config['tun'] = {'enable': false};
   } else {
     final existingTun = config['tun'];
-    config['tun'] = <String, dynamic>{
+    final tun = <String, dynamic>{
       if (routing.tunEnabled) ...{
         'stack': 'mixed',
         'dns-hijack': ['any:53'],
@@ -179,9 +212,15 @@ String buildRuntimeConfig({
       if (existingTun is Map<String, dynamic>) ...existingTun,
       'enable': routing.tunEnabled,
     }..remove('file-descriptor');
+    if (routing.tunEnabled && ipv6) {
+      tun['inet6-address'] = ['fdfe:dcba:9876::1/126'];
+    } else {
+      tun.remove('inet6-address');
+    }
+    config['tun'] = tun;
   }
 
-  return encodeRuntimeYaml(config);
+  return encodeRuntimeYaml(_orderRuntimeFields(config));
 }
 
 const maxProfileBytes = 4 << 20;
@@ -192,7 +231,7 @@ bool exceedsUtf8Limit(String value, int limit) =>
     value.length > limit ~/ 3 && utf8.encode(value).length > limit;
 
 String? validateProfileYaml(String source, {bool subscription = false}) {
-  if (exceedsUtf8Limit(source, maxProfileBytes)) return '配置内容过大（最大 4 MB）';
+  if (exceedsUtf8Limit(source, maxProfileBytes)) return '配置内容超过 4 MB';
   try {
     final root = tryParseYamlMap(source);
     if (root == null || root.isEmpty) return '配置内容不能为空';
@@ -276,13 +315,12 @@ bool _validRule(Object? rule) {
       rule.substring(second + 1).trim().isNotEmpty;
 }
 
-// Validate the document *before* replacing even an inactive subscription.
-// This is an ingress check, not a second implementation of Mihomo's parser:
-// provider fetching and full protocol/target resolution belong to the core.
+// Validate before replacing even an inactive subscription; full parsing and
+// provider resolution belong to the core.
 String? _subscriptionError(Map<String, dynamic> root) {
   const envelope = {'error', 'errors', 'message', 'code', 'status', 'success'};
   if (root.keys.any((key) => envelope.contains(key.toLowerCase()))) {
-    return '订阅服务返回了状态或错误信息，请检查链接和有效期';
+    return '订阅链接无效或已过期';
   }
   var usable = false;
   for (final key in const ['proxies', 'proxy-groups', 'rules']) {
@@ -305,5 +343,5 @@ String? _subscriptionError(Map<String, dynamic> root) {
     }
     if (providers.isNotEmpty) usable = true;
   }
-  return usable ? null : '订阅中没有节点、代理组、提供程序或规则';
+  return usable ? null : '订阅中没有可用配置';
 }

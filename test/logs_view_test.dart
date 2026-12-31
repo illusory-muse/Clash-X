@@ -396,6 +396,27 @@ void main() {
     },
   );
 
+  testWidgets('desktop log scrollbar matches the code surface palette', (
+    tester,
+  ) async {
+    await _pumpLogs(tester, List.generate(80, _entry), mobile: false);
+    await tester.pump(LogStore.batchInterval);
+    final scrollbar = find.byType(Scrollbar).first;
+    final theme = ScrollbarTheme.of(tester.element(scrollbar));
+    expect(theme.thickness?.resolve({}), 6);
+    expect(theme.radius, const Radius.circular(999));
+    expect(theme.thumbColor?.resolve({}), Colors.white.withValues(alpha: 0.22));
+    expect(
+      theme.thumbColor?.resolve({WidgetState.hovered}),
+      Colors.white.withValues(alpha: 0.34),
+    );
+    expect(
+      theme.thumbColor?.resolve({WidgetState.dragged}),
+      Colors.white.withValues(alpha: 0.34),
+    );
+    expect(theme.trackColor?.resolve({}), Colors.transparent);
+  });
+
   testWidgets('long logs open directly at the bottom', (tester) async {
     await _pumpLogs(tester, List.generate(80, _entry));
     _expectAtBottom(tester, 'log message 79');

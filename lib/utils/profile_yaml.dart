@@ -4,9 +4,6 @@ import 'package:yaml/yaml.dart';
   int nodeCount,
   bool hasProxyProviders,
   List<String> groupOrder,
-  int? mixedPort,
-  bool allowLan,
-  String? bindAddress,
   bool unifiedDelay,
 })
 profileSummary(String rawYaml) {
@@ -14,9 +11,6 @@ profileSummary(String rawYaml) {
     nodeCount: 0,
     hasProxyProviders: false,
     groupOrder: <String>[],
-    mixedPort: null,
-    allowLan: false,
-    bindAddress: null,
     unifiedDelay: false,
   );
   try {
@@ -26,11 +20,6 @@ profileSummary(String rawYaml) {
     final providers = doc['proxy-providers'];
     final groups = doc['proxy-groups'];
     return (
-      mixedPort: doc['mixed-port'] is int ? doc['mixed-port'] as int : null,
-      allowLan: doc['allow-lan'] == true,
-      bindAddress: doc['bind-address'] is String
-          ? doc['bind-address'] as String
-          : null,
       unifiedDelay: doc['unified-delay'] == true,
       nodeCount: proxies is List ? proxies.length : 0,
       hasProxyProviders: providers is Map && providers.isNotEmpty,
@@ -65,9 +54,8 @@ Map<String, dynamic>? tryParseYamlMap(String source) {
   }
 }
 
-// The parser shares nodes referenced by aliases. Expanding into the mutable
-// runtime map must count every visit, including inherited mappings and strings.
-// A byte limit on the downloaded document alone cannot bound that expansion.
+// Alias-shared nodes can expand exponentially; count every visit and string
+// character, not just the downloaded byte size.
 class _Expansion {
   int _nodes = 300000;
   int _characters = 8 << 20;

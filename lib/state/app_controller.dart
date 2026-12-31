@@ -24,6 +24,7 @@ import 'features/exit_ip_monitor.dart';
 import 'features/log_store.dart';
 import 'features/profile_library.dart';
 import 'features/profile_editor.dart';
+import 'features/provider_refresh.dart';
 import 'features/proxy_store.dart';
 import 'features/traffic_store.dart';
 import 'features/session_telemetry.dart';
@@ -78,7 +79,7 @@ class AppController extends ChangeNotifier {
       activeProfile: () => activeProfileOrNull,
       onChanged: _publish,
       onToast: showToast,
-      onProxySelected: _proxyRouteChanged,
+      onProxySelected: _onProxySelected,
       onCatalogConflict: isWeb ? () => _web.selectionConflict() : null,
     );
     connections = ConnectionFeed(
@@ -103,6 +104,14 @@ class AppController extends ChangeNotifier {
       },
       onToast: showToast,
     );
+    _providerRefresh = ProviderRefreshCoordinator(
+      apiProvider: () => _visibleApi,
+      coreRunning: () => _core.phase == CorePhase.running && !webReadOnly,
+      profiles: () => profiles,
+      activeProfileId: () => activeProfileId,
+      onToast: showToast,
+      onRefreshed: () => fetchProxies(silent: true),
+    );
     if (isWeb) {
       _web = WebRuntime(
         core: _core,
@@ -110,6 +119,7 @@ class AppController extends ChangeNotifier {
         applyLive: _applyWebState,
         onUnavailable: _invalidateWebRoute,
         onProfileChanged: () {
+          _connectionsCleared();
           _proxyRouteChanged();
           return fetchProxies(silent: true);
         },
@@ -138,6 +148,7 @@ class AppController extends ChangeNotifier {
   AppSettings get settings => _settings.value;
   set settings(AppSettings value) => _settings.value = value;
   late final ProfileLibrary _profiles;
+  late final ProviderRefreshCoordinator _providerRefresh;
 
   List<Profile> get profiles => _profiles.profiles;
   set profiles(List<Profile> value) => _profiles.profiles = value;
@@ -246,8 +257,11 @@ class AppController extends ChangeNotifier {
 
   late final _editor = ProfileEditor(
     library: _profiles,
+    canUpdateSubscription: () =>
+        switchingProfileId == null && !_checkingProfile,
     onChanged: _publish,
     onToast: showToast,
+    onSubscriptionUpdated: (profile) => _providerRefresh.markUpdated(profile),
   );
   ProfileEditSession? get editorSession => _editor.session;
   bool get editorHasChanges => _editor.modified;
@@ -271,15 +285,37 @@ class AppController extends ChangeNotifier {
   bool get running => _core.running;
   bool get connecting => _core.busy;
   String? get coreError => _core.error;
+  CoreFailureKind? get coreFailureKind => _core.failureKind;
+
+  bool get showStartupScreen =>
+      !loaded || (!isWeb && !running && !_switchPending);
+
+  bool get canCancelConfig =>
+      canRetryStartup &&
+      !isWeb &&
+      loaded &&
+      activeProfileOrNull != null &&
+      coreFailureKind == CoreFailureKind.config &&
+      !cleanupPending &&
+      !reloadRequired;
+
+  bool get canRetryStartup {
+    if (_switchPending || connecting || _core.retryPending) return false;
+    if (!loaded) return initializationError != null;
+    if (isWeb) return !running && !webNeedsLogin && coreError != null;
+    return !running && coreError != null;
+  }
+
+  String? get startupErrorDescription =>
+      loaded ? coreError : initializationError;
+
   String? _webVersion;
   String get coreVersion => isWeb ? _webVersion ?? '' : _core.version;
   RuntimeSnapshot? _webSnapshot;
   ({bool? takeover, String mode})? _lastRoute;
   int get mixedPort => isWeb
       ? _webSnapshot?.mixedPort ?? defaultMixedPort
-      : _core.mixedPort ??
-            runtimeMixedPort(activeProfileOrNull) ??
-            defaultMixedPort;
+      : _core.mixedPort ?? defaultMixedPort;
   bool _unifiedDelay = false;
   bool get unifiedDelay => _unifiedDelay;
   String lanIp = '—';
@@ -398,10 +434,6 @@ class AppController extends ChangeNotifier {
     toastNotifier.value = ToastData(message, _toastSeq);
   }
 
-  // ---------------------------------------------------------------------------
-  // Initialization & persistence
-  // ---------------------------------------------------------------------------
-
   String? initializationError;
   bool _initializing = false;
 
@@ -412,7 +444,7 @@ class AppController extends ChangeNotifier {
       _profiles.load();
       _proxyStore.invalidate();
     } catch (_) {
-      throw CoreException('无法重新读取配置库，请检查存储空间和访问权限后重试');
+      throw CoreException('无法重新读取配置库');
     }
   }
 
@@ -445,7 +477,7 @@ class AppController extends ChangeNotifier {
       if (_closed) return;
       initializationError = error is CoreException
           ? error.message
-          : '无法读取本地数据，请检查存储空间和访问权限后重试';
+          : '无法读取本地数据';
       _publish();
       return;
     } finally {
@@ -518,6 +550,27 @@ class AppController extends ChangeNotifier {
 
   Future<void> reconnect() => _core.start();
 
+  Future<void> cancelConfig() async {
+    if (!canCancelConfig) return;
+    try {
+      await _profiles.clearActive();
+    } catch (error) {
+      logs.addSystem('取消当前配置失败：${errorText(error)}');
+      return;
+    }
+    if (_closed || isWeb || running) return;
+    await _core.start();
+  }
+
+  Future<void> retryStartup() async {
+    if (!canRetryStartup) return;
+    if (!loaded) {
+      await initialize();
+      return;
+    }
+    await _core.start();
+  }
+
   void setForeground(bool foreground) {
     if (_closed || foreground == _visible) return;
     _visible = foreground;
@@ -564,6 +617,7 @@ class AppController extends ChangeNotifier {
       }
       logs.addSystem('已加载配置：${activeProfileOrNull?.name ?? '无配置文件'}');
       unawaited(_startTelemetry(api));
+      _providerRefresh.tryTrigger();
     }
     _publish();
   }
@@ -575,6 +629,7 @@ class AppController extends ChangeNotifier {
     lanIp = '—';
     _unifiedDelay = false;
     _retireSearchInput();
+    _providerRefresh.clear();
     if (profiles.isNotEmpty) _profiles.disconnect(clear: true);
     _proxyStore.search = '';
     _resetRuntimeState();
@@ -673,10 +728,6 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Streams & timers
-  // ---------------------------------------------------------------------------
-
   void _stopSession() {
     _infoRevision++;
     _api = null;
@@ -723,7 +774,10 @@ class AppController extends ChangeNotifier {
   void _syncRouting() {
     final previous = _lastRoute;
     final modeChanged = previous?.mode != routingMode;
-    if (modeChanged) _proxyStore.syncActiveGroupForMode();
+    if (modeChanged) {
+      _proxyStore.syncActiveGroupForMode();
+      if (previous != null) _connectionsCleared();
+    }
     // Offline mode preferences also control the cached group list.
     if (!running) return;
     final takeover = proxyRestoreRequired ? null : proxyMasterOn;
@@ -742,22 +796,36 @@ class AppController extends ChangeNotifier {
     if (proxyMasterOn) _scheduleExitCheck();
   }
 
+  void _onProxySelected() {
+    _proxyRouteChanged();
+    connections.pause();
+    _refreshConnections();
+  }
+
+  void _refreshConnections() {
+    if (running && _visible && _api != null) {
+      unawaited(fetchConnections(silent: true));
+    }
+  }
+
+  void _connectionsCleared() {
+    if (_closed) return;
+    connections.reset();
+    _refreshConnections();
+  }
+
   void _scheduleExitCheck([int delayMs = 450]) {
     if (_canProbeExit) _exitMonitor.schedule(delayMs);
   }
 
   Future<void> checkExitIp({bool silent = false}) async {
     if (proxyRestoreRequired) {
-      if (!silent) showToast('请先还原系统代理，再检查出口');
+      if (!silent) showToast('系统代理待还原');
       return;
     }
     if (!silent && !canCheckExit) return;
     await _exitMonitor.check(silent: silent);
   }
-
-  // ---------------------------------------------------------------------------
-  // Proxies
-  // ---------------------------------------------------------------------------
 
   Future<void> fetchProxies({bool silent = false}) =>
       _proxyStore.fetch(silent: silent);
@@ -778,10 +846,6 @@ class AppController extends ChangeNotifier {
 
   Future<void> testLatency() => _proxyStore.testLatency();
 
-  // ---------------------------------------------------------------------------
-  // Connections
-  // ---------------------------------------------------------------------------
-
   Future<void> fetchConnections({bool silent = false}) =>
       connections.fetch(silent: silent);
 
@@ -789,14 +853,11 @@ class AppController extends ChangeNotifier {
 
   Future<void> clearConnections() => connections.clear();
 
-  // ---------------------------------------------------------------------------
-  // Profiles
-  // ---------------------------------------------------------------------------
-
   @protected
   void installWebProfiles(ProfileCatalog catalog) {
     _profiles.connect(catalog);
     _proxyStore.invalidateIfProfileChanged();
+    _providerRefresh.tryTrigger();
   }
 
   void _applyWebState(RuntimeSnapshot live) {
@@ -810,10 +871,12 @@ class AppController extends ChangeNotifier {
 
   void _refreshWebProfile() {
     if (_api == null || _closed) return;
+    _connectionsCleared();
     // Explicit reapplication must also refresh an unchanged profile.
     _proxyStore.invalidate();
     unawaited(fetchProxies(silent: true));
     unawaited(_web.refreshSnapshot(silent: true));
+    _providerRefresh.tryTrigger();
     if (proxyMasterOn) _invalidateWebRoute();
   }
 
@@ -823,7 +886,68 @@ class AppController extends ChangeNotifier {
     return _web.commit(change, () => _runtimeYaml(active, active: true));
   }
 
-  Future<void> selectProfile(String id) => _profiles.select(id);
+  String? _switchingProfileId;
+  bool _checkingProfile = false;
+  int _profileSelectToken = 0;
+  String? get switchingProfileId => _switchingProfileId;
+
+  void _refreshProvidersIfActive(String id) {
+    if (activeProfileId == id) _providerRefresh.tryTrigger();
+  }
+
+  Future<void> selectProfile(String id) async {
+    if (!canSelectProfile) return;
+    if (!_profiles.selectsOnTap(id)) {
+      _refreshProvidersIfActive(id);
+      return;
+    }
+    final token = ++_profileSelectToken;
+    if (isWeb && activeProfileId == id) {
+      final profile = activeProfileOrNull;
+      if (profile != null) {
+        String? yaml;
+        try {
+          yaml = _runtimeYaml(profile, active: true);
+        } catch (_) {
+          yaml = null;
+        }
+        if (yaml != null) {
+          _checkingProfile = true;
+          _publish();
+          try {
+            final same = await _web.runtimeMatches(profileId: id, yaml: yaml);
+            _checkingProfile = false;
+            if (token != _profileSelectToken ||
+                webNeedsLogin ||
+                !canSelectProfile) {
+              _publish();
+              return;
+            }
+            if (same) {
+              _publish();
+              _refreshProvidersIfActive(id);
+              return;
+            }
+          } catch (_) {
+            if (_checkingProfile) {
+              _checkingProfile = false;
+              _publish();
+            }
+            rethrow;
+          }
+        }
+      }
+    }
+    _switchingProfileId = id;
+    _publish();
+    try {
+      await _profiles.select(id);
+      _refreshProvidersIfActive(id);
+    } finally {
+      _switchingProfileId = null;
+      _publish();
+    }
+  }
 
   String _runtimeYaml(Profile? profile, {bool active = false}) {
     // Android pins the listener in Go. Its recovery file must contain the
@@ -855,6 +979,7 @@ class AppController extends ChangeNotifier {
         },
       ),
     );
+    _connectionsCleared();
     _unifiedDelay = runtimeUnifiedDelay(activeProfileOrNull);
     if (_closed || !running || !_visible) return;
     // Refresh the two read models outside the write queue. Both discard
@@ -862,6 +987,7 @@ class AppController extends ChangeNotifier {
     unawaited(fetchConfigs(silent: true));
     unawaited(fetchProxies(silent: true));
     _proxyRouteChanged();
+    _providerRefresh.tryTrigger();
   }
 
   Future<void> saveProfile({
@@ -883,8 +1009,26 @@ class AppController extends ChangeNotifier {
   Future<void> addUrlProfile({required String name, required String url}) =>
       _profiles.addUrl(name: name, url: url);
 
-  Future<void> saveSubscription(Profile source, {String? name, String? url}) =>
-      _profiles.saveSubscription(source, name: name, url: url);
+  Future<void> saveSubscription(
+    Profile source, {
+    String? name,
+    String? url,
+  }) async {
+    if (switchingProfileId != null || _checkingProfile) {
+      throw CoreException('正在切换配置');
+    }
+    final before = _profiles.find(source.id);
+    await _profiles.saveSubscription(source, name: name, url: url);
+    final current = _profiles.find(source.id);
+    if (current != null && _subscriptionChanged(before, current)) {
+      _providerRefresh.markUpdated(current);
+    }
+  }
+
+  static bool _subscriptionChanged(Profile? before, Profile after) =>
+      before == null ||
+      before.updatedAt != after.updatedAt ||
+      before.rawYaml != after.rawYaml;
 
   Future<void> addLocalProfile({
     required String name,
@@ -894,17 +1038,34 @@ class AppController extends ChangeNotifier {
   Future<bool> updateProfile(String id) async {
     final profile = _profiles.find(id);
     if (profile == null || !canUpdateProfile(profile)) return false;
-    return _profiles.update(id);
+    final updated = await _profiles.update(id);
+    final current = _profiles.find(id);
+    if (updated && current != null && _subscriptionChanged(profile, current)) {
+      _providerRefresh.markUpdated(current);
+    }
+    return updated;
   }
 
-  Future<void> updateAllProfiles() => _profiles.updateAll();
+  Future<void> updateAllProfiles() async {
+    if (!canUpdateAllProfiles) return;
+    final before = {for (final profile in profiles) profile.id: profile};
+    await _profiles.updateAll();
+    for (final profile in profiles) {
+      if (profile.isSubscription &&
+          _subscriptionChanged(before[profile.id], profile)) {
+        _providerRefresh.markUpdated(profile, trigger: false);
+      }
+    }
+    _providerRefresh.tryTrigger();
+  }
 
   Future<void> deleteProfile(String id) async {
     final session = editorSession;
     if (session?.id == id && hasProtectedDraft) {
-      showToast('请先保存或放弃正在编辑的配置');
+      showToast('存在未保存的编辑');
       return;
     }
+    _providerRefresh.invalidate(id);
     await _profiles.delete(id);
     if (session?.id == id &&
         identical(editorSession, session) &&
@@ -942,10 +1103,6 @@ class AppController extends ChangeNotifier {
   void closeEditor({bool discard = false}) => _editor.close(discard: discard);
   Future<void> saveEditor(ProfileEditSession session) => _editor.save(session);
 
-  // ---------------------------------------------------------------------------
-  // UI helpers
-  // ---------------------------------------------------------------------------
-
   bool _needsProxyMetadata(String tab) =>
       tab == 'proxies' || tab == 'control' || tab == 'connections';
 
@@ -982,6 +1139,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _providerRefresh.close();
     perApp.dispose();
     _stopSession();
     _core.dispose();

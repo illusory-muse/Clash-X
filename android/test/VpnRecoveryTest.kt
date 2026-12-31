@@ -1,8 +1,6 @@
 package com.clashx.app
 
-// Run from android/ with a JDK and Kotlin installed.
-// kotlinc app/src/main/kotlin/com/clashx/app/VpnRecovery.kt test/VpnRecoveryTest.kt -include-runtime -d /tmp/clashx-recovery-test.jar
-// java -jar /tmp/clashx-recovery-test.jar
+// Run with scripts/test_android_runtime.sh.
 fun main() {
     val boot = 12
     val expected = listOf(800L, 1600L, 3200L)

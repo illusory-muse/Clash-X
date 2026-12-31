@@ -23,45 +23,35 @@ extension ControlActions on AppController {
   // The monitor also consults _canProbeExit while its probe is running.
   bool get canCheckExit => _canProbeExit && !checkingExitIp;
 
+  bool get canSelectProfile =>
+      !webReadOnly &&
+      switchingProfileId == null &&
+      !_checkingProfile &&
+      updatingProfiles.isEmpty;
+
+  bool get canUpdateSubscriptions =>
+      !webReadOnly && switchingProfileId == null && !_checkingProfile;
+
   bool canUpdateProfile(Profile profile) =>
       profile.isSubscription &&
-      !webReadOnly &&
+      canUpdateSubscriptions &&
       !updatingProfiles.contains(profile.id);
 
-  bool get vpnUnconfirmed => isAndroid && !running && coreError != null;
+  bool get canUpdateAllProfiles => canUpdateSubscriptions;
 
   String get powerAction {
-    if (isAndroid) {
-      if (vpnUnconfirmed) return '重新连接并开启 VPN';
-      return proxyMasterOn ? '断开 VPN' : '连接 VPN';
-    }
+    if (isAndroid) return proxyMasterOn ? '断开 VPN' : '连接 VPN';
     if (!_core.desktopMasterRequested) return '开启代理';
     return running ? '关闭代理' : '取消代理恢复';
   }
 
   RecoveryNotice? get recoveryNotice {
-    if (connecting) return null;
-    if (proxyRestoreRequired) {
-      return (
-        title: '系统代理待还原',
-        message: '部分应用可能无法联网。请重试还原，若仍失败，请检查系统网络设置中的本地代理地址。',
-        action: '还原代理',
-        retry: running ? () => setSystemProxy(false) : stopLocal,
-      );
-    }
-    final message = coreError;
-    if (running || message == null) return null;
+    if (connecting || !proxyRestoreRequired) return null;
     return (
-      title: cleanupPending
-          ? '内核退出待确认'
-          : reloadRequired
-          ? '配置库待核对'
-          : vpnUnconfirmed
-          ? 'VPN 状态待确认'
-          : '内核未运行',
-      message: message,
-      action: reloadRequired ? '重新加载' : '重试',
-      retry: reconnect,
+      title: '系统代理待还原',
+      message: '部分应用可能无法联网。请重试还原，若仍失败，请检查系统网络设置中的本地代理地址。',
+      action: '还原代理',
+      retry: () => setSystemProxy(false),
     );
   }
 }

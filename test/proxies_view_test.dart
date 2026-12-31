@@ -7,6 +7,7 @@ import 'package:clashx/ui/views/proxies/proxies_view.dart';
 import 'package:clashx/ui/views/proxies/proxy_node_card.dart';
 import 'package:clashx/ui/widgets/action_fab.dart';
 import 'package:clashx/ui/widgets/common.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,7 @@ Future<void> _mount(
   required bool mobile,
   bool webWithoutProfiles = false,
   String groupType = 'Selector',
+  int extraGroups = 0,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = mobile
@@ -58,6 +60,13 @@ Future<void> _mount(
           type: 'Selector',
           now: '$name 01',
           nodes: [ProxyEntry(name: '$name 01', type: 'Trojan')],
+        ),
+      for (var i = 0; i < extraGroups; i++)
+        ProxyGroup(
+          name: '扩展分组 $i',
+          type: 'Selector',
+          now: '扩展节点 $i',
+          nodes: [ProxyEntry(name: '扩展节点 $i', type: 'Trojan')],
         ),
     ];
   if (mobile) controller.toggleMobileSearch();
@@ -103,7 +112,7 @@ void main() {
     tester,
   ) async {
     await _mount(tester, mobile: false);
-    expect(find.text('内核暂不可用，当前节点仅供查看'), findsOneWidget);
+    expect(find.text('内核不可用，当前仅可查看'), findsOneWidget);
     for (final card in tester.widgetList<ProxyNodeCard>(
       find.byType(ProxyNodeCard),
     )) {
@@ -112,17 +121,60 @@ void main() {
     expect(tester.widget<ActionFab>(find.byType(ActionFab)).onTap, isNull);
   });
 
-  testWidgets('automatic groups explain selection before a tap', (
+  testWidgets('non-selectable groups stay clean and toast on tap', (
     tester,
   ) async {
     await _mount(tester, mobile: true, groupType: 'URLTest');
-    expect(find.text('自动测速分组由内核管理，无法手动切换'), findsOneWidget);
+    expect(find.textContaining('由内核管理'), findsNothing);
     final target = find.byKey(const ValueKey('香港线路 1'));
-    expect(tester.widget<ProxyNodeCard>(target).onTap, isNull);
-    final semantics = find
-        .descendant(of: target, matching: find.byType(Semantics))
-        .first;
-    expect(tester.widget<Semantics>(semantics).properties.enabled, isFalse);
+    expect(tester.widget<ProxyNodeCard>(target).onTap, isNotNull);
+    await tester.tap(target);
+    await tester.pump();
+    final controller = AppScope.read(
+      tester.element(find.byType(ProxiesView)),
+    );
+    expect(controller.toastNotifier.value?.message, '自动测速分组由内核切换');
+  });
+
+  testWidgets('desktop group strip keeps both rounded ends when groups overflow', (
+    tester,
+  ) async {
+    await _mount(tester, mobile: false, extraGroups: 12);
+    final tabs = find.byType(PillTabs<String>);
+    final rect = tester.getRect(tabs);
+    final search = tester.getRect(find.byType(TextField));
+    expect(rect.left, 20);
+    expect(rect.right, lessThanOrEqualTo(search.left - 8));
+    final scrollable = find.descendant(
+      of: tabs,
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('扩展分组 11').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop group strip scrolls with the mouse wheel', (tester) async {
+    await _mount(tester, mobile: false, extraGroups: 12);
+    final tabs = find.byType(PillTabs<String>);
+    final scrollable = find.descendant(
+      of: tabs,
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(pointer.hover(tester.getCenter(tabs)));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 120)));
+    await tester.pump();
+    expect(position.pixels, greaterThan(0));
+    final scrolled = position.pixels;
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, -60)));
+    await tester.pump();
+    expect(position.pixels, lessThan(scrolled));
   });
 
   testWidgets('filtering and sorting do not notify the application shell', (

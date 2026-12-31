@@ -1,28 +1,24 @@
 # Clash-X
 
-开源代理客户端，支持 Windows、macOS、Linux、Android 和 Web / Docker。本 fork 跟随上游 [myflv/Clash-X](https://github.com/myflv/Clash-X)，仅把内核换成 [concord](https://github.com/concord-net/concord)（Rust，固定 rev 7305c41），差异见 [docs/upstream-divergence.md](docs/upstream-divergence.md)。
+开源代理客户端，支持 Windows、macOS、Linux、Android 和 Web / Docker。本 fork 跟随上游 [myflv/Clash-X](https://github.com/myflv/Clash-X)，仅把内核换成 [concord](https://github.com/concord-net/concord)（Rust，固定 rev 7372071），差异见 [docs/upstream-divergence.md](docs/upstream-divergence.md)。
 
-**[上游下载](https://github.com/myflv/Clash-X/releases/tag/v0.8.0)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
-
-![Clash-X Android 平板首页，使用模拟数据](docs/screenshots/v0.7.2/android-tablet.png)
+**[下载最新版](https://github.com/myflv/Clash-X/releases/latest)** · [文档](docs/README.md) · [常见问题](docs/guide/faq.md) · [Web / Docker 部署](docs/guide/web.md)
 
 ## 下载
 
-> **Android 升级前请先断开 VPN。** 官方 v0.6.0 至 v0.7.9 可覆盖安装。v0.7.5 至 v0.7.9 已保存的两份分应用名单会保留。使用 v0.7.4 或更早版本的用户请先记录旧名单，升级后重新勾选并保存。v0.5.5 及更早版本须先备份再卸载重装。详见[升级步骤](docs/guide/faq.md#如何安全升级)。
-
-[v0.8.0 正式版](docs/releases/v0.8.0.md) 提供五个平台的安装包。配置弹窗中的「编辑」直接打开已保存的 YAML，未保存的名称、地址和上传文件不会带入编辑页。
+当前版本 [v0.8.16](docs/releases/v0.8.16.md) 提供以下安装包：
 
 | 平台 | 下载 |
 | --- | --- |
-| macOS 12+ · Apple Silicon | [DMG](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-macos-arm64.dmg) · [ZIP](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-macos-arm64.zip) |
-| macOS 12+ · Intel | [DMG](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-macos-x64.dmg) · [ZIP](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-macos-x64.zip) |
-| Linux 桌面 | [x64](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-linux-amd64.tar.gz) · [ARM64](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-linux-arm64.tar.gz) |
-| Windows x64 | [ZIP](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-windows-amd64.zip) |
-| Android 7.0+ 手机和平板 | [ARM64 APK](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-android-arm64-v8a.apk) |
-| Web · Linux 服务器和 NAS | [x64](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-web-linux-amd64.tar.gz) · [ARM64](https://github.com/myflv/Clash-X/releases/download/v0.8.0/Clash-X-0.8.0-web-linux-arm64.tar.gz) |
-| Docker · Linux x64 / ARM64 | `ghcr.io/myflv/clash-x:0.8.0` |
+| macOS 12+ · Apple Silicon | [DMG](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-macos-arm64.dmg) · [ZIP](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-macos-arm64.zip) |
+| macOS 12+ · Intel | [DMG](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-macos-x64.dmg) · [ZIP](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-macos-x64.zip) |
+| Linux 桌面 | [x64](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-linux-amd64.tar.gz) · [ARM64](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-linux-arm64.tar.gz) |
+| Windows x64 | [ZIP](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-windows-amd64.zip) |
+| Android 7.0+ 手机和平板 | [ARM64 APK](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-android-arm64-v8a.apk) |
+| Web · Linux 服务器和 NAS | [x64](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-web-linux-amd64.tar.gz) · [ARM64](https://github.com/myflv/Clash-X/releases/download/v0.8.16/Clash-X-0.8.16-web-linux-arm64.tar.gz) |
+| Docker · Linux x64 / ARM64 | `ghcr.io/myflv/clash-x:0.8.16` |
 
-macOS 应用使用临时签名，未经 Apple 公证。Windows 应用未签名。安装前请核对 [SHA256SUMS.txt](https://github.com/myflv/Clash-X/releases/download/v0.8.0/SHA256SUMS.txt)。
+macOS 应用使用临时签名，未经 Apple 公证；Windows 应用未签名。安装前请核对 [SHA256SUMS.txt](https://github.com/myflv/Clash-X/releases/download/v0.8.16/SHA256SUMS.txt)。
 
 ## 快速开始
 

@@ -8,10 +8,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.util.Log
 
-/**
- * Reports meaningful underlying-network changes. Initial callbacks for
- * networks already present at registration and the app's own VPN are ignored.
- */
+/** Reports underlying-network changes; ignores initial callbacks and own VPN. */
 class NetworkChangeMonitor(context: Context, private val onChanged: () -> Unit) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private val lock = Any()

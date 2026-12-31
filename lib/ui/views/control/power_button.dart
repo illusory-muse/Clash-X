@@ -31,11 +31,7 @@ class _VpnFabState extends State<_VpnFab> {
             ),
           )
         : Icon(
-            c.vpnUnconfirmed
-                ? LucideIcons.refreshCw
-                : on
-                ? LucideIcons.power
-                : LucideIcons.play,
+            on ? LucideIcons.power : LucideIcons.play,
             size: _size * 0.4,
             color: fg,
           );

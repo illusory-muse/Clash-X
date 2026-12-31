@@ -87,6 +87,11 @@ class PrimaryButton extends StatefulWidget {
     this.iconGap = 5,
     this.textWeight = FontWeight.w600,
     this.textHeight,
+    this.fontSize = 12,
+    this.radius = 12,
+    this.minWidth,
+    this.hoverOpacity = 1,
+    this.shadow = true,
   });
 
   final String label;
@@ -100,6 +105,11 @@ class PrimaryButton extends StatefulWidget {
   final double iconGap;
   final FontWeight textWeight;
   final double? textHeight;
+  final double fontSize;
+  final double radius;
+  final double? minWidth;
+  final double hoverOpacity;
+  final bool shadow;
 
   @override
   State<PrimaryButton> createState() => _PrimaryButtonState();
@@ -107,6 +117,7 @@ class PrimaryButton extends StatefulWidget {
 
 class _PrimaryButtonState extends State<PrimaryButton> {
   bool _pressed = false;
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
@@ -117,6 +128,11 @@ class _PrimaryButtonState extends State<PrimaryButton> {
       cursor: widget.enabled && widget.onTap != null
           ? SystemMouseCursors.click
           : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() {
+        _hover = false;
+        _pressed = false;
+      }),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: widget.enabled
@@ -127,47 +143,55 @@ class _PrimaryButtonState extends State<PrimaryButton> {
         onTap: widget.enabled ? widget.onTap : null,
         child: Padding(
           padding: EdgeInsets.symmetric(vertical: widget.touchPadding),
-          child: AnimatedScale(
-            scale: _pressed ? 0.96 : 1.0,
-            duration: const Duration(milliseconds: 120),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              height: widget.height,
-              padding: widget.padding,
-              decoration: BoxDecoration(
-                color: widget.enabled
-                    ? cx.accent
-                    : disabled?.background ?? cx.accent.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: widget.enabled
-                    ? [
-                        BoxShadow(
-                          color: cx.accent.withValues(alpha: 0.28),
-                          blurRadius: 10,
-                          spreadRadius: -3,
-                          offset: const Offset(0, 3),
-                        ),
-                      ]
-                    : null,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (widget.icon != null) ...[
-                    Icon(widget.icon, size: 14, color: labelColor),
-                    SizedBox(width: widget.iconGap),
-                  ],
-                  Text(
-                    widget.label,
-                    style: context.text(
-                      size: 12,
-                      weight: widget.textWeight,
-                      color: labelColor,
-                      height: widget.textHeight,
+          child: AnimatedOpacity(
+            opacity: _hover ? widget.hoverOpacity : 1,
+            duration: const Duration(milliseconds: 140),
+            child: AnimatedScale(
+              scale: _pressed ? 0.96 : 1.0,
+              duration: const Duration(milliseconds: 120),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                height: widget.height,
+                constraints: widget.minWidth == null
+                    ? null
+                    : BoxConstraints(minWidth: widget.minWidth!),
+                padding: widget.padding,
+                decoration: BoxDecoration(
+                  color: widget.enabled
+                      ? cx.accent
+                      : disabled?.background ??
+                            cx.accent.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(widget.radius),
+                  boxShadow: widget.enabled && widget.shadow
+                      ? [
+                          BoxShadow(
+                            color: cx.accent.withValues(alpha: 0.28),
+                            blurRadius: 10,
+                            spreadRadius: -3,
+                            offset: const Offset(0, 3),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (widget.icon != null) ...[
+                      Icon(widget.icon, size: 14, color: labelColor),
+                      SizedBox(width: widget.iconGap),
+                    ],
+                    Text(
+                      widget.label,
+                      style: context.text(
+                        size: widget.fontSize,
+                        weight: widget.textWeight,
+                        color: labelColor,
+                        height: widget.textHeight,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

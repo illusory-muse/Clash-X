@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"reflect"
 
 	"go.yaml.in/yaml/v3"
 
@@ -55,24 +56,116 @@ func (s *WebProfiles) stage(next profiles.State, apply bool, activate func(func(
 	return nil
 }
 
+// Runtime YAML may be re-encoded by a live patch; compare semantics so formatting
+// alone never triggers an engine reload.
+func runtimeValue(payload string) (any, bool) {
+	doc, ok := singleRuntimeDocument([]byte(payload))
+	if !ok {
+		return nil, false
+	}
+	var value any
+	if doc.Decode(&value) != nil {
+		return nil, false
+	}
+	return value, true
+}
+
+func sameRuntimeYAML(a, b string) bool {
+	if a == b {
+		return true
+	}
+	left, ok := runtimeValue(a)
+	if !ok {
+		return false
+	}
+	right, ok := runtimeValue(b)
+	if !ok {
+		return false
+	}
+	return reflect.DeepEqual(left, right)
+}
+
+func activeRuntimeChanged(old, next profiles.State) bool {
+	if old.ActiveID != next.ActiveID {
+		return true
+	}
+	if old.ActiveID == "" {
+		return false
+	}
+	find := func(state profiles.State) *profiles.Profile {
+		for i := range state.Profiles {
+			if state.Profiles[i].ID == state.ActiveID {
+				return &state.Profiles[i]
+			}
+		}
+		return nil
+	}
+	oldActive, nextActive := find(old), find(next)
+	if oldActive == nil || nextActive == nil {
+		return true
+	}
+	oldLocal := oldActive.URL == nil || *oldActive.URL == ""
+	nextLocal := nextActive.URL == nil || *nextActive.URL == ""
+	return oldActive.RawYAML != nextActive.RawYAML || oldLocal != nextLocal
+}
+
 func (s *WebProfiles) commit(next profiles.State, apply bool) error {
 	if !apply {
 		return s.stage(next, false, nil)
+	}
+	changed := s.override != nil || activeRuntimeChanged(s.state, next)
+	if !changed && sameRuntimeYAML(next.Runtime, s.liveYAML) &&
+		(currentController == nil || !currentController.runtime.uncertain) {
+		// Reapplying the same source needs no engine reload or probe drain.
+		return s.stage(next, true, func(publish func() error) error {
+			return publish()
+		})
 	}
 	return s.stage(next, true, func(publish func() error) error {
 		cfg, err := parseRuntime([]byte(next.Runtime), s.home)
 		if err != nil {
 			return errInvalidProfiles
 		}
+		if currentController.runtime.active != nil {
+			// mixed-port and TUN enable are taken over by Clash-X;
+			// keep the live listener and tunnel state.
+			cfg.MixedPort = currentController.runtime.active.MixedPort
+			cfg.Tun.Enable = currentController.runtime.active.Tun.Enable
+			// allow-lan is forced off by Clash-X (upstream v0.8.7);
+			// a payload asking for LAN access is ignored, not applied.
+			cfg.AllowLan = false
+			cfg.BindAddress = ""
+			// Controller/UI/secret fields are host-owned; a payload
+			// carrying them is ignored (upstream sanitize), and
+			// enginePayload rewrites the document concord runs.
+			cfg.ExternalController = ""
+			cfg.ExternalControllerTLS = ""
+			cfg.ExternalControllerUnix = ""
+			cfg.ExternalControllerPipe = ""
+			cfg.ExternalControllerRoutingMark = 0
+			cfg.ExternalDohServer = ""
+			cfg.Secret = ""
+			cfg.ExternalUI = ""
+			cfg.ExternalUIName = ""
+			cfg.ExternalUIURL = ""
+			cfg.CorsPresent = false
+			cfg.TLSPresent = false
+		}
 		// Empty selection is also used when deleting the last profile. Neither
 		// that fallback nor a subscription can request new host privileges.
-		if !next.ActiveLocal() && (!s.validSubscriptionRuntime(cfg) || cfg.Tun.Enable != currentController.runtime.active.Tun.Enable) {
+		if !next.ActiveLocal() && !s.validSubscriptionRuntime(cfg) {
 			return errInvalidProfiles
 		}
-		if err := currentController.probes.interrupt(); err != nil {
+		if err := currentController.interruptDownloads(); err != nil {
 			return err
 		}
-		return currentController.runtime.replace(cfg, publish)
+		if err := currentController.runtime.replace(cfg, publish); err != nil {
+			return err
+		}
+		if changed {
+			currentController.closeAllConnections()
+		}
+		return nil
 	})
 }
 
@@ -90,9 +183,13 @@ func (s *WebProfiles) patch(p RuntimePatch, match string) (string, error) {
 	next := s.state
 	next.Revision = rand.Text()
 	state := &currentController.runtime
+	previousMode := currentController.runtime.active.Mode
 	if s.override != nil {
 		if err := state.patch(p, nil); err != nil {
 			return "", err
+		}
+		if p.Mode != nil && previousMode != *p.Mode {
+			currentController.closeAllConnections()
 		}
 		s.state.Revision = next.Revision
 		return next.Revision, nil
@@ -105,6 +202,9 @@ func (s *WebProfiles) patch(p RuntimePatch, match string) (string, error) {
 	err = s.stage(next, true, func(publish func() error) error { return state.patch(p, publish) })
 	if err != nil {
 		return "", err
+	}
+	if p.Mode != nil && previousMode != *p.Mode {
+		currentController.closeAllConnections()
 	}
 	return next.Revision, nil
 }

@@ -50,7 +50,7 @@ class WebRuntime {
     if (snapshotUnavailable) return;
     _state = _Snapshot.unavailable;
     onUnavailable();
-    if (report) diagnostic('服务器配置同步暂时不可用，将自动重试');
+    if (report) diagnostic('服务器配置同步暂不可用');
   }
 
   void _accept(RuntimeSnapshot snapshot) {
@@ -88,10 +88,10 @@ class WebRuntime {
     final revision = _profiles.revision;
     if (api == null || revision == null || !_canRead) return Future.value();
 
-    // A foreground refresh and its catalog poll share a read. An explicit
-    // refresh may replace an older standalone request (e.g. a network event).
+    // Only a catalog poll satisfies another read; snapshot refreshes replace
+    // older standalone requests.
     final active = _reading;
-    if (active != null && (catalog || active.catalog)) return active.done;
+    if (active != null && active.catalog) return active.done;
     final read = _reading = _Read(catalog);
     return read.done = _observe(read, api, revision, silent);
   }
@@ -169,7 +169,7 @@ class WebRuntime {
     try {
       return await _core.editWebRuntime((api) async {
         if (!_attached(epoch)) throw CoreStopped('服务已断开');
-        if (snapshotUnavailable) throw CoreStopped('运行状态尚未同步，请稍后重试');
+        if (snapshotUnavailable) throw CoreStopped('运行状态尚未同步');
         retired = _reading;
         _reading = null;
         try {
@@ -242,6 +242,31 @@ class WebRuntime {
     }
   }
 
+  Future<bool> runtimeMatches({
+    required String profileId,
+    required String yaml,
+  }) async {
+    final epoch = _epoch;
+    final api = _core.api;
+    final revision = _profiles.revision;
+    if (api == null || revision == null || !_attached(epoch) || !_canRead) {
+      return false;
+    }
+    try {
+      final same = await api.runtimeDiff(
+        revision: revision,
+        profileId: profileId,
+        payload: yaml,
+      );
+      return same && _attached(epoch) && _profiles.revision == revision;
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 && _attached(epoch)) {
+        _core.authenticationExpired();
+      }
+      return false;
+    }
+  }
+
   Future<String> commit(ProfileChange change, String Function() payload) async {
     final epoch = _epoch;
     final revision = await _edit(epoch, (api) async {
@@ -251,7 +276,7 @@ class WebRuntime {
       _accept(live);
       return api.putProfile(change, payload());
     }, fromProfileCommit: true);
-    if (!_attached(epoch)) throw CoreException('服务已重连，请确认当前配置');
+    if (!_attached(epoch)) throw CoreException('服务已重连');
     return revision;
   }
 }

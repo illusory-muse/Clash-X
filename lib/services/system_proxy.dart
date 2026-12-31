@@ -53,9 +53,8 @@ abstract interface class ProxyStorage {
   Future<void> save(String? contents);
 }
 
-/// Stage in a private directory on the same volume and replace atomically.
-/// The Windows backend additionally protects the contents with user DPAPI;
-/// Unix backends never serialize authentication data or PAC URLs.
+/// Stages in a private same-volume directory and replaces atomically; Windows
+/// contents use user DPAPI, Unix never serializes auth data or PAC URLs.
 class FileProxyStorage implements ProxyStorage {
   FileProxyStorage(this.directory, {this.protect, this.unprotect});
 
@@ -98,9 +97,8 @@ class FileProxyStorage implements ProxyStorage {
   }
 }
 
-/// The original is never replaced by a second enable (including port changes).
-/// `from` is non-null ONLY while a multi-setting write may be incomplete. Zero
-/// means the original settings, otherwise it is the previous loopback port.
+/// The original is never replaced by a second enable. `from` is set only while
+/// a multi-setting write may be incomplete: 0 for original, else prior port.
 class _Lease {
   _Lease(this.original, this.port, {this.from});
 
@@ -125,7 +123,7 @@ class _Lease {
       );
     } catch (_) {
       // Do not surface parser exceptions containing the old proxy settings.
-      throw CoreException('系统代理备份损坏，已保留原文件，请检查系统代理');
+      throw CoreException('系统代理备份损坏');
     }
   }
 
@@ -169,7 +167,7 @@ class ProxyOwnership {
       // A crash in the middle of a change left no proof of a full takeover.
       // Clean it up rather than treating a half-written proxy as the baseline.
       await _restore(lease!);
-      throw CoreException('上次系统代理切换未完成，已检查并清理，请重新开启');
+      throw CoreException('上次系统代理切换未完成');
     }
     final original = lease?.original ?? await backend.read(null);
     final next = _target(original, port);
@@ -202,7 +200,7 @@ class ProxyOwnership {
   Future<void> _write(ProxyServices current, ProxyServices next) async {
     await backend.write(current, next);
     if (!_matches(next, await backend.read(next.keys.toSet()))) {
-      throw CoreException('系统代理写入后未生效，请检查系统设置并重试');
+      throw CoreException('系统代理写入未生效');
     }
   }
 

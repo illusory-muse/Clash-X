@@ -72,6 +72,38 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				return
 			}
 		}
+		if endpoint == "/cx/v1/probes" {
+			c.startProbe(w, r)
+			return
+		}
+		if id, ok := strings.CutPrefix(endpoint, "/cx/v1/probes/"); ok {
+			if id == "" || strings.Contains(id, "/") {
+				writeJSONError(w, r, http.StatusNotFound, "测速任务不存在")
+				return
+			}
+			c.handleProbe(w, r, id)
+			return
+		}
+		if endpoint == "/cx/v1/providers/refresh" {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", http.MethodPost)
+				writeJSONError(w, r, http.StatusMethodNotAllowed, "仅支持 POST 请求")
+				return
+			}
+			if r.Body != nil {
+				if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 64<<10)); err != nil {
+					var tooLarge *http.MaxBytesError
+					if errors.As(err, &tooLarge) {
+						writeJSONError(w, r, http.StatusRequestEntityTooLarge, "配置请求过大")
+					} else {
+						writeJSONError(w, r, http.StatusBadRequest, "无法读取请求")
+					}
+					return
+				}
+			}
+			c.refreshProviders(w, r)
+			return
+		}
 		change := r.Method == http.MethodPatch || r.Method == http.MethodPut || r.Method == http.MethodPost
 		var body []byte
 		if change {
@@ -136,6 +168,17 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 			}
 		}
 		if !mutate {
+			if selecting && r.Method == http.MethodPut {
+				// Switching a group closes its stale connections
+				// (upstream v0.8.7); concord has no selector hook, so
+				// the host closes them after a successful selection.
+				recorder := &statusRecorder{ResponseWriter: w}
+				next.ServeHTTP(recorder, r)
+				if recorder.status >= 200 && recorder.status < 300 {
+					c.closeGroupConnections(selectionName(r))
+				}
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -182,7 +225,7 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				}
 				raw = data
 			}
-			if err := c.probes.interrupt(); err != nil {
+			if err := c.interruptDownloads(); err != nil {
 				writeMutationError(w, r, err)
 				return
 			}
@@ -195,6 +238,7 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				writeMutationError(w, r, err)
 				return
 			}
+			c.closeAllConnections()
 		case http.MethodPatch:
 			var patch RuntimePatch
 			if decodeObject(body, &patch) != nil || !patch.valid() {
@@ -208,9 +252,15 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 					return
 				}
 				w.Header().Set("ETag", `"`+revision+`"`)
-			} else if err := c.legacyChange(c.runtime.patch(patch, r.Context().Err)); err != nil {
-				writeMutationError(w, r, err)
-				return
+			} else {
+				beforeMode := c.runtime.active.Mode
+				if err := c.legacyChange(c.runtime.patch(patch, r.Context().Err)); err != nil {
+					writeMutationError(w, r, err)
+					return
+				}
+				if patch.Mode != nil && beforeMode != *patch.Mode {
+					c.closeAllConnections()
+				}
 			}
 		default:
 			writeJSONError(w, r, http.StatusMethodNotAllowed, "不支持的请求方法")
@@ -322,7 +372,7 @@ func writeMutationError(w http.ResponseWriter, r *http.Request, err error) {
 		writeJSONError(w, r, 500, errRestoreRuntime.Error())
 	case errors.Is(err, errPublish):
 		writeJSONError(w, r, 500, "无法保存配置，已恢复上次配置")
-	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy):
+	case errors.Is(err, errRevision), errors.Is(err, errDelayBusy), errors.Is(err, errRefreshBusy):
 		writeJSONError(w, r, 409, err.Error())
 	case errors.Is(err, errListener):
 		writeJSONError(w, r, 409, "配置已恢复，"+err.Error())
@@ -381,4 +431,21 @@ func writeJSONError(w http.ResponseWriter, r *http.Request, status int, message 
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(data []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return r.ResponseWriter.Write(data)
 }

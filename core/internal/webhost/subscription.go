@@ -36,10 +36,8 @@ var (
 	errSubscriptionInvalidRedirect  = errors.New("invalid subscription redirect")
 )
 
-// subscriptionService fetches a user-supplied subscription URL from the Web
-// host itself so the browser is not blocked by the subscription server's CORS
-// policy. Its transport pins each DNS lookup to a public address to prevent
-// SSRF into loopback, private, link-local or documentation ranges.
+// Fetches user subscription URLs server-side to avoid browser CORS; its
+// transport pins DNS to public addresses to prevent SSRF.
 type subscriptionService struct {
 	client *http.Client
 	lookup *subscriptionLookup
@@ -156,9 +154,8 @@ func parseSubscriptionURL(raw string) (*url.URL, error) {
 	return policy.ParseSubscriptionURL(raw)
 }
 
-// Static ingress check only. Never resolve an inactive provider or make a
-// network request while holding the profile lock. Mihomo owns provider dials;
-// unlike subscriptionService, it does not pin DNS answers or redirect targets.
+// Static ingress check; never resolves or locks, and does not pin provider
+// dials like subscriptionService.
 func validStoredSubscriptionURL(raw string) bool {
 	u, err := parseSubscriptionURL(raw)
 	if err != nil || strings.HasSuffix(u.Host, ":") {
@@ -192,7 +189,7 @@ func isSubscriptionTimeout(err error) bool {
 func (s *subscriptionService) fetch(ctx context.Context, target *url.URL) ([]byte, int, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return nil, http.StatusBadRequest, "请输入有效的 HTTP 或 HTTPS 订阅地址"
+		return nil, http.StatusBadRequest, "订阅地址无效"
 	}
 	req.Header.Set("User-Agent", subscriptionRequestUserAgent)
 	req.Header.Set("Accept", "*/*")
@@ -200,31 +197,31 @@ func (s *subscriptionService) fetch(ctx context.Context, target *url.URL) ([]byt
 	if err != nil {
 		switch {
 		case errors.Is(err, errSubscriptionBlocked):
-			return nil, http.StatusBadRequest, "订阅地址指向本机、内网或保留地址，服务器已拒绝访问"
+			return nil, http.StatusBadRequest, "订阅地址指向本机、内网或保留地址"
 		case errors.Is(err, errSubscriptionTooManyRedirects), errors.Is(err, errSubscriptionInvalidRedirect):
 			return nil, http.StatusBadRequest, "订阅地址重定向次数过多或跳转地址无效"
 		case isSubscriptionTimeout(err):
-			return nil, http.StatusGatewayTimeout, "订阅拉取超时，请检查网络或链接"
+			return nil, http.StatusGatewayTimeout, "订阅拉取超时"
 		default:
-			return nil, http.StatusBadGateway, "无法连接订阅地址，请检查链接或服务器网络"
+			return nil, http.StatusBadGateway, "无法连接订阅地址"
 		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices || resp.StatusCode == http.StatusPartialContent {
-		return nil, http.StatusBadGateway, fmt.Sprintf("订阅拉取失败：服务器返回 HTTP %d", resp.StatusCode)
+		return nil, http.StatusBadGateway, fmt.Sprintf("订阅拉取失败：HTTP %d", resp.StatusCode)
 	}
 	if resp.ContentLength > maxSubscriptionResponseBytes {
-		return nil, http.StatusRequestEntityTooLarge, "订阅内容过大（最大 4 MB）"
+		return nil, http.StatusRequestEntityTooLarge, "订阅内容超过 4 MB"
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionResponseBytes+1))
 	if err != nil {
 		if isSubscriptionTimeout(err) {
-			return nil, http.StatusGatewayTimeout, "订阅拉取超时，请检查网络或链接"
+			return nil, http.StatusGatewayTimeout, "订阅拉取超时"
 		}
-		return nil, http.StatusBadGateway, "读取订阅内容失败，请稍后重试"
+		return nil, http.StatusBadGateway, "读取订阅内容失败"
 	}
 	if len(body) > maxSubscriptionResponseBytes {
-		return nil, http.StatusRequestEntityTooLarge, "订阅内容过大（最大 4 MB）"
+		return nil, http.StatusRequestEntityTooLarge, "订阅内容超过 4 MB"
 	}
 	return body, 0, ""
 }
@@ -262,7 +259,7 @@ func (s *subscriptionService) serveHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	target, err := parseSubscriptionURL(rawURL)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "请输入有效的 HTTP 或 HTTPS 订阅地址")
+		writeJSONError(w, http.StatusBadRequest, "订阅地址无效")
 		return
 	}
 	body, status, message := s.fetch(r.Context(), target)

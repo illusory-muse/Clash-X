@@ -20,8 +20,8 @@ import (
 
 // ConcordVersion is the pinned concord revision this host drives
 // (post-v0.1.1+3 main; see docs/upstream-divergence.md).
-const ConcordVersion = "v0.1.1+7305c41"
-const concordRev = "7305c41"
+const ConcordVersion = "v0.1.1+7372071"
+const concordRev = "7372071"
 
 // engine is the concord instance behind the host protocol. Desktop and Web
 // run it as a subprocess; Android links libconcord and drives its JSON-RPC

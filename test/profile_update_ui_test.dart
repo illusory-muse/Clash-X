@@ -16,6 +16,11 @@ Widget _host(AppController controller, Widget child) => MaterialApp(
   ),
 );
 
+class _SwitchingController extends AppController {
+  @override
+  String? get switchingProfileId => 'p2';
+}
+
 Profile _profile({String id = 'p', String name = '订阅'}) => Profile(
   id: id,
   name: name,
@@ -23,6 +28,24 @@ Profile _profile({String id = 'p', String name = '订阅'}) => Profile(
   rawYaml: 'rules: []',
   updatedAt: DateTime(2025),
 );
+
+Future<Iterable<ProfileCard>> _pumpTwoProfiles(
+  WidgetTester tester,
+  AppController controller,
+) async {
+  controller
+    ..loaded = true
+    ..profiles = [
+      _profile(id: 'p1', name: '配置1'),
+      _profile(id: 'p2', name: '配置2'),
+    ]
+    ..activeProfileId = 'p1';
+  addTearDown(controller.dispose);
+  await tester.pumpWidget(
+    _host(controller, const ProfilesView(isMobile: false)),
+  );
+  return tester.widgetList<ProfileCard>(find.byType(ProfileCard));
+}
 
 void main() {
   for (final mobile in [false, true]) {
@@ -58,7 +81,6 @@ void main() {
 
       await tester.pumpWidget(card(updating: true));
       expect(find.byTooltip('更多操作'), findsNothing);
-      expect(find.byTooltip('更新中...'), findsOneWidget);
       expect(find.byType(ProfileUpdateSpinner), findsOneWidget);
       final spinner = find.byType(CircularProgressIndicator);
       expect(tester.getSize(spinner), const Size(16, 16));
@@ -79,6 +101,40 @@ void main() {
       expect(find.byTooltip('更多操作'), findsOneWidget);
     });
   }
+
+  testWidgets('switching profile replaces the menu with a spinner', (
+    tester,
+  ) async {
+    final profile = _profile();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildCxTheme(dark: false),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 440,
+              child: ProfileCard(
+                mobile: false,
+                profile: profile,
+                active: false,
+                updating: false,
+                switching: true,
+                onSelect: null,
+                onUpdate: () {},
+                onEdit: () {},
+                onPreview: () {},
+                onDelete: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byTooltip('更多操作'), findsNothing);
+    expect(find.textContaining('切换'), findsNothing);
+    expect(find.byType(ProfileUpdateSpinner), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+  });
 
   testWidgets('desktop update-all icon spins while any profile is updating', (
     tester,
@@ -123,6 +179,27 @@ void main() {
     expect(find.byType(ProfileUpdateSpinner), findsNothing);
     expect(find.byTooltip('更多操作'), findsOneWidget);
     expect(tester.widget<RotationTransition>(spinInHeader()).turns.value, 0);
+  });
+
+  testWidgets('subscription update disables profile switching', (tester) async {
+    final controller = AppController();
+    controller.updatingProfiles.add('p1');
+    final cards = await _pumpTwoProfiles(tester, controller);
+    expect(cards, hasLength(2));
+    expect(cards.every((card) => card.onSelect == null), isTrue);
+  });
+
+  testWidgets('profile switching disables subscription updates', (
+    tester,
+  ) async {
+    final cards = await _pumpTwoProfiles(tester, _SwitchingController());
+    expect(cards, hasLength(2));
+    expect(cards.every((card) => card.onSelect == null), isTrue);
+    expect(cards.every((card) => card.onUpdate == null), isTrue);
+    expect(
+      tester.widget<SoftButton>(find.widgetWithText(SoftButton, '更新')).onTap,
+      isNull,
+    );
   });
 
   testWidgets('desktop resize keeps the first visible profile in its row', (

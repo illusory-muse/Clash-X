@@ -106,6 +106,7 @@ func (e *desktopEngine) startLocked(cfg *RuntimeConfig) error {
 	}
 	cmd := exec.Command(binary, "run", "-c", configPath, "-d", dir)
 	cmd.Dir = filepath.Dir(binary)
+	tieChildToParent(cmd)
 	cmd.Stdout = logrus.StandardLogger().WriterLevel(logrus.InfoLevel)
 	cmd.Stderr = logrus.StandardLogger().WriterLevel(logrus.InfoLevel)
 	if err := cmd.Start(); err != nil {

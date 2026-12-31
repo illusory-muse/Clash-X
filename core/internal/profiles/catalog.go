@@ -20,7 +20,7 @@ const (
 
 var (
 	idPattern         = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
-	ErrRevision       = errors.New("服务器配置已更新，请刷新后重试")
+	ErrRevision       = errors.New("服务器配置已更新")
 	ErrInvalid        = errors.New("配置库格式错误")
 	ErrTooLarge       = errors.New("配置库或配置内容过大")
 	ErrMissingRuntime = errors.New("切换或修改当前配置需要运行时配置")

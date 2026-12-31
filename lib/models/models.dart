@@ -21,9 +21,6 @@ class Profile {
   int get nodeCount => _summary.nodeCount;
   bool get hasProxyProviders => _summary.hasProxyProviders;
   List<String> get groupOrder => _summary.groupOrder;
-  int? get mixedPort => _summary.mixedPort;
-  bool get allowLan => _summary.allowLan;
-  String? get bindAddress => _summary.bindAddress;
   bool get unifiedDelay => _summary.unifiedDelay;
   bool get isSubscription => url.trim().isNotEmpty;
 
@@ -350,9 +347,13 @@ class CoreStopped extends CoreException {
   CoreStopped(super.message);
 }
 
+enum CoreFailureKind { config, environment, publicationUncertain }
+
 /// Startup cannot succeed by retrying the same executable and configuration.
 class CoreStartupRejected extends CoreException {
-  CoreStartupRejected(super.message);
+  CoreStartupRejected(super.message, {this.kind = CoreFailureKind.environment});
+
+  final CoreFailureKind kind;
 }
 
 class InstalledApp {

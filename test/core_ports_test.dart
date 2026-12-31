@@ -157,10 +157,10 @@ void main() {
           addTearDown(session.close);
           final status = await session.start(() {});
           expect(status.version, isNotEmpty);
-          expect(session.mixedPort, profilePort);
-          expect(session.configuredMixedPort, profilePort);
+          expect(session.mixedPort, isNot(profilePort));
+          expect(session.configuredMixedPort, isNull);
           final configs = await session.api.getConfigs();
-          expect(configs['mixed-port'], profilePort);
+          expect(configs['mixed-port'], session.mixedPort);
           expect(configs['unified-delay'], explicit ?? false);
           expect(configs['find-process-mode'], 'strict');
         },
@@ -189,69 +189,85 @@ void main() {
     }
   });
 
-  test(
-    'a released preferred port is checked again on the next launch',
-    () async {
-      final dir = await _useCoreDirectory();
-      final occupied = await ServerSocket.bind(host, 0);
-      final requested = occupied.port;
-      final profile = profileWithPort(requested);
-      final settings = AppSettings();
-      Future<CoreSession> prepare() => const CoreLauncher().prepare(
-        target: CoreTarget.desktop,
-        settings: settings,
-        profile: profile,
-        elevated: false,
-      );
-      try {
-        final first = await prepare();
-        addTearDown(first.detach);
-        expect(first.mixedPort, isNot(anyOf(requested, 7890)));
-        expect(await runtimePort(dir), first.mixedPort);
-      } finally {
-        await occupied.close();
-      }
-      final second = await prepare();
-      addTearDown(second.detach);
-      expect(second.mixedPort, requested);
-      expect(second.configuredMixedPort, requested);
-      expect(await runtimePort(dir), requested);
-      expect(settings.toJson(), isNot(contains('mixedPort')));
-    },
-  );
+  test('desktop launcher owns mixed-port and falls back when it is busy', () async {
+    final dir = await _useCoreDirectory();
+    final ServerSocket occupied;
+    try {
+      occupied = await ServerSocket.bind(host, 7890);
+    } on SocketException {
+      markTestSkipped('default mixed port 7890 is already in use');
+      return;
+    }
+    final profile = profileWithPort(41234);
+    final settings = AppSettings();
+    Future<CoreSession> prepare() => const CoreLauncher().prepare(
+      target: CoreTarget.desktop,
+      settings: settings,
+      profile: profile,
+      elevated: false,
+    );
+    try {
+      final first = await prepare();
+      addTearDown(first.detach);
+      expect(first.mixedPort, isNot(7890));
+      expect(first.mixedPort, isNot(41234));
+      expect(first.configuredMixedPort, isNull);
+      expect(await runtimePort(dir), first.mixedPort);
+    } finally {
+      await occupied.close();
+    }
+    final second = await prepare();
+    addTearDown(second.detach);
+    expect(second.mixedPort, 7890);
+    expect(second.configuredMixedPort, isNull);
+    expect(await runtimePort(dir), 7890);
+    expect(settings.toJson(), isNot(contains('mixedPort')));
+  });
 
   for (final busy in ['tcp', 'udp', 'neither']) {
     test('mixed port allocation with $busy already in use', () async {
       final dir = await _useCoreDirectory();
-      final tcp = await ServerSocket.bind(host, 0);
-      final requested = tcp.port;
-      final udp = await RawDatagramSocket.bind(
-        host,
-        requested,
-        reuseAddress: false,
-      );
+      ServerSocket? tcp;
+      RawDatagramSocket? udp;
+      try {
+        tcp = await ServerSocket.bind(host, 7890);
+      } on SocketException {
+        markTestSkipped('default mixed port 7890 is already in use');
+        return;
+      }
+      try {
+        udp = await RawDatagramSocket.bind(host, 7890, reuseAddress: false);
+      } on SocketException {
+        // UDP 7890 is occupied by something else; only TCP is ours.
+      }
       if (busy == 'tcp') {
-        addTearDown(tcp.close);
+        udp?.close();
+        udp = null;
       } else {
         await tcp.close();
+        tcp = null;
       }
-      if (busy == 'udp') {
-        addTearDown(udp.close);
-      } else {
-        udp.close();
+      if (busy == 'neither') {
+        udp?.close();
+        udp = null;
       }
+      addTearDown(() async {
+        await tcp?.close();
+        udp?.close();
+      });
       final settings = AppSettings();
       final session = await const CoreLauncher().prepare(
         target: CoreTarget.desktop,
         settings: settings,
-        profile: profileWithPort(requested),
+        profile: profileWithPort(41234),
         elevated: false,
       );
       addTearDown(session.detach);
       final chosen = session.mixedPort!;
-      expect(chosen, busy == 'neither' ? equals(requested) : isNot(requested));
+      expect(chosen, busy == 'neither' ? equals(7890) : isNot(7890));
+      expect(chosen, isNot(41234));
       expect(Uri.parse(session.api.baseUrl).port, isNot(chosen));
-      expect(session.configuredMixedPort, requested);
+      expect(session.configuredMixedPort, isNull);
       expect(await runtimePort(dir), chosen);
       final tcpCheck = await ServerSocket.bind(host, chosen);
       addTearDown(tcpCheck.close);

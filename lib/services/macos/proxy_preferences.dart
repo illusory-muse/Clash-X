@@ -18,7 +18,7 @@ class _Preferences {
   static const _int32 = 3; // kCFNumberSInt32Type
 
   void _check(bool ok) {
-    if (!ok) throw CoreException('无法读取或修改 macOS 网络服务，请检查授权后重试');
+    if (!ok) throw CoreException('无法读取或修改 macOS 网络服务');
   }
 
   _Ref _own(_Ref value) {

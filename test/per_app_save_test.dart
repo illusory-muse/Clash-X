@@ -73,7 +73,7 @@ void main() {
         expect(saveEnabled(), isTrue);
         final position = tester.getRect(save);
         await tap('保存');
-        expect(c.toastNotifier.value?.message, '当前设置已保存');
+        expect(c.toastNotifier.value?.message, '已保存');
         expect(store.writes, 0);
         await tap('白名单');
         expect(saveEnabled(), isTrue);
@@ -111,7 +111,7 @@ void main() {
         expect(saveEnabled(), isTrue);
         expect(tester.getRect(save), position);
         await tap('保存');
-        expect(c.toastNotifier.value?.message, '当前设置已保存');
+        expect(c.toastNotifier.value?.message, '已保存');
         expect(store.writes, 1);
         expect(c.settings.perApp.mode, 'whitelist');
         expect(c.settings.perApp.selected, {notes});

@@ -24,7 +24,6 @@ class CxColors extends ThemeExtension<CxColors> {
     required this.chartDown,
     required this.chartUp,
     required this.good,
-    required this.goodGlow,
     required this.warn,
     required this.bad,
     required this.codeBg,
@@ -50,7 +49,6 @@ class CxColors extends ThemeExtension<CxColors> {
   final Color chartDown;
   final Color chartUp;
   final Color good;
-  final Color goodGlow;
   final Color warn;
   final Color bad;
   final Color codeBg;
@@ -86,7 +84,6 @@ class CxColors extends ThemeExtension<CxColors> {
     chartDown: Color(0xFF007AFF),
     chartUp: Color(0xFF34C759),
     good: Color(0xFF10B981),
-    goodGlow: Color.fromRGBO(16, 185, 129, 0.30),
     warn: Color(0xFFF59E0B),
     bad: Color(0xFFEF4444),
     codeBg: Color(0xFF11141C),
@@ -113,7 +110,6 @@ class CxColors extends ThemeExtension<CxColors> {
     chartDown: Color(0xFF0A84FF),
     chartUp: Color(0xFF30D158),
     good: Color(0xFF34D399),
-    goodGlow: Color.fromRGBO(52, 211, 153, 0.36),
     warn: Color(0xFFFBBF24),
     bad: Color(0xFFF87171),
     codeBg: Color(0xFF0A0C10),
@@ -189,6 +185,11 @@ extension CxContext on BuildContext {
   /// The keyboard changes the available height, not the window size.
   bool get compactWindow => MediaQuery.sizeOf(this).shortestSide < 600;
 
+  bool get isPhoneLayout =>
+      !kIsWeb &&
+      Theme.of(this).platform == TargetPlatform.android &&
+      compactWindow;
+
   CxColors get cx => Theme.of(this).extension<CxColors>() ?? CxColors.light;
 
   TextStyle text({
@@ -201,9 +202,9 @@ extension CxContext on BuildContext {
   }) {
     final theme = Theme.of(this);
     final fonts = _CxFonts.forPlatform(theme.platform);
-    final mobile =
-        !kIsWeb && theme.platform == TargetPlatform.android && compactWindow;
-    final fontSize = mobile ? (size * mobileFontScale).roundToDouble() : size;
+    final fontSize = isPhoneLayout
+        ? (size * mobileFontScale).roundToDouble()
+        : size;
     return TextStyle(
       fontFamily: mono ? fonts.mono : fonts.sans,
       fontFamilyFallback: mono ? fonts.monoFallback : fonts.fallback,
@@ -217,6 +218,25 @@ extension CxContext on BuildContext {
     );
   }
 }
+
+/// Code surfaces stay dark in both themes, so their scrollbar keeps the
+/// mockup's translucent white thumb regardless of the app palette.
+ScrollbarThemeData codeScrollbarTheme() => ScrollbarThemeData(
+  thumbVisibility: const WidgetStatePropertyAll(true),
+  thickness: const WidgetStatePropertyAll(6),
+  radius: const Radius.circular(999),
+  thumbColor: WidgetStateProperty.resolveWith(
+    (states) => Colors.white.withValues(
+      alpha:
+          states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.dragged)
+          ? 0.34
+          : 0.22,
+    ),
+  ),
+  trackColor: const WidgetStatePropertyAll(Colors.transparent),
+  crossAxisMargin: 0,
+);
 
 ThemeData buildCxTheme({required bool dark}) {
   final colors = dark ? CxColors.dark : CxColors.light;

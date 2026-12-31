@@ -213,11 +213,14 @@ class _LogListState extends State<_LogList> {
           )
         : list;
     if (mobile) return viewport;
-    return Scrollbar(
-      controller: _scroll,
-      thumbVisibility: true,
-      child: SelectionArea(
-        child: SelectionContainer(delegate: _selection, child: viewport),
+    return ScrollbarTheme(
+      data: codeScrollbarTheme(),
+      child: Scrollbar(
+        controller: _scroll,
+        thumbVisibility: true,
+        child: SelectionArea(
+          child: SelectionContainer(delegate: _selection, child: viewport),
+        ),
       ),
     );
   }

@@ -69,9 +69,40 @@ class ProxiesView extends StatelessWidget {
     final margin = isMobile ? 16.0 : 20.0;
     final groups = c.visibleProxyGroups;
     if (c.profiles.isEmpty && (!c.isWeb || groups.isEmpty)) {
-      return ProfileEmptyState.proxies(
-        isMobile: isMobile,
-        onAdd: () => showAddProfileModal(context, c),
+      void onAdd() => showAddProfileModal(context, c);
+      if (isMobile) {
+        return ProfileEmptyState.proxies(isMobile: true, onAdd: onAdd);
+      }
+      const padding = EdgeInsets.fromLTRB(20, 20, 20, 24);
+      const headerHeight = 34.0;
+      const headerGap = 16.0;
+      return SingleChildScrollView(
+        primary: false,
+        padding: padding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: headerHeight,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '节点',
+                      style: context.text(size: 14, weight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: headerGap),
+            ProfileEmptyState.proxies(
+              isMobile: false,
+              tablet: c.isAndroid,
+              onAdd: onAdd,
+            ),
+          ],
+        ),
       );
     }
     final index = groups.indexWhere((g) => g.name == c.activeGroup);
@@ -80,6 +111,11 @@ class ProxiesView extends StatelessWidget {
     final unavailable = group == null || group.nodes.isEmpty
         ? null
         : c.proxyList.selectionUnavailable(group);
+    final banner = unavailable != null && group!.canSelect
+        ? unavailable
+        : null;
+    final selectable =
+        group != null && (unavailable == null || !group.canSelect);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -97,21 +133,21 @@ class ProxiesView extends StatelessWidget {
                     ),
               child: _toolbar(context, c, groups),
             ),
-            if (unavailable != null)
+            if (banner != null)
               Padding(
                 padding: EdgeInsets.fromLTRB(margin, 0, margin, 8),
                 child: Text(
-                  unavailable,
+                  banner,
                   style: context.text(size: 12, color: context.cx.text2),
                 ),
               ),
             Expanded(
               child: group == null
-                  ? _nodeList(c, group, margin, unavailable == null)
+                  ? _nodeList(c, group, margin, false)
                   : CxPageSwitcher(
                       pageKey: group.name,
                       order: order,
-                      child: _nodeList(c, group, margin, unavailable == null),
+                      child: _nodeList(c, group, margin, selectable),
                     ),
             ),
           ],
@@ -252,20 +288,29 @@ class ProxiesView extends StatelessWidget {
     List<ProxyGroup> visible,
   ) {
     final cx = context.cx;
-    final groups = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.only(bottom: isMobile ? 2 : 0),
-      child: _GroupPills(
-        groups: visible,
-        activeGroup: c.activeGroup,
-        onSelect: c.selectGroup,
-        accent: isMobile,
-      ),
-    );
+    final groups = isMobile
+        ? SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(bottom: 2),
+            child: _GroupPills(
+              groups: visible,
+              activeGroup: c.activeGroup,
+              onSelect: c.selectGroup,
+              accent: true,
+            ),
+          )
+        : _GroupPills(
+            groups: visible,
+            activeGroup: c.activeGroup,
+            onSelect: c.selectGroup,
+            accent: false,
+          );
     if (!isMobile) {
       return Row(
         children: [
-          Expanded(child: groups),
+          Expanded(
+            child: Align(alignment: Alignment.centerLeft, child: groups),
+          ),
           const SizedBox(width: 8),
           DesktopSearchActions(
             value: c.proxySearch,
@@ -319,6 +364,7 @@ class _GroupPills extends StatelessWidget {
     }
     if (!accent) {
       return PillTabs<String>(
+        scrollable: true,
         value: activeGroup,
         onChanged: onSelect,
         items: [for (final g in groups) SegItem(value: g.name, label: g.name)],

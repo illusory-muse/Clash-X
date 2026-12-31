@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:re_editor/re_editor.dart';
 
 import 'support/memory_store.dart';
 import 'support/mobile_shell.dart';
@@ -458,19 +459,23 @@ void main() {
       await tester.pumpAndSettle();
       _expectEditorHeader(tester, '编辑 · 示例', tablet: true);
       final editor = tester.state(find.byType(ProfileEditorView));
-      final field = find.byType(TextField);
+      final field = find.byType(CodeEditor);
       const draft = 'rules: []\n# draft';
-      await tester.enterText(field, draft);
-      const cursor = TextSelection.collapsed(offset: 5);
-      tester.widget<TextField>(field).controller!.selection = cursor;
+      await tester.tap(field);
+      await tester.pump();
+      final controller = tester.widget<CodeEditor>(field).controller!;
+      controller.text = draft;
+      const cursor = CodeLineSelection.collapsed(index: 0, offset: 5);
+      controller.selection = cursor;
+      await tester.pump();
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await _resize(tester, phone);
       expect(tester.state(find.byType(ProfileEditorView)), same(editor));
       expect(find.text('返回'), findsNothing);
       expect(find.byTooltip('返回'), findsOneWidget);
       expect(tester.getTopLeft(find.byType(ProfileEditorView)).dy, 32);
-      expect(tester.widget<TextField>(field).controller!.selection, cursor);
-      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+      expect(controller.selection, cursor);
+      expect(tester.widget<CodeEditor>(field).focusNode!.hasFocus, isTrue);
       expect(tester.getBottomRight(field).dy, lessThanOrEqualTo(820 - 260));
       tester.view.resetViewInsets();
       await tester.binding.handlePopRoute();
@@ -663,9 +668,10 @@ void main() {
       expect(_rail('perapp'), findsNothing);
       c.running = false;
       c.preview('mobile');
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
       expect(find.byType(WebShell), findsOneWidget);
-      expect(find.text('重新检测'), findsOneWidget);
+      expect(find.text('等待核心启动...'), findsOneWidget);
       expect(_bottom, findsNothing);
     },
     variant: androidVariant,

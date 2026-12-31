@@ -1,4 +1,4 @@
-import 'dart:math';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
@@ -58,6 +58,9 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   bool sortLatency = false;
   // A notifier is allocated only for a node that becomes visible in this batch.
   final _pendingLatency = <String, ValueNotifier<ProxyEntry?>?>{};
+  final _groupProbes = <String, ({String selection, int delay})>{};
+  String? _activeProbeId;
+  MihomoApi? _activeProbeApi;
   final _pendingSelections = <String, ({int request, String node})>{};
   int _readEpoch = 0;
   int _selectionEpoch = 0;
@@ -73,9 +76,9 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
 
   @override
   String? selectionUnavailable(ProxyGroup group) {
-    if (!group.canSelect) return '${group.displayType}分组由内核管理，无法手动切换';
-    if (_apiProvider() == null) return '内核暂不可用，当前节点仅供查看';
-    if (!ready) return '正在同步节点列表，暂时无法切换';
+    if (!group.canSelect) return '${group.displayType}分组由内核切换';
+    if (_apiProvider() == null) return '内核不可用，当前仅可查看';
+    if (!ready) return '节点列表同步中';
     return null;
   }
 
@@ -113,6 +116,53 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
     );
   }
 
+  String _selectionKey(String name, Map<String, ProxyGroup> groupMap) {
+    final chain = <String>[];
+    final visited = <String>{};
+    var current = name;
+    while (current.isNotEmpty && visited.add(current)) {
+      chain.add(current);
+      final group = groupMap[current];
+      if (group == null || group.type == 'LoadBalance') break;
+      final next = group.now;
+      if (next.isEmpty || next == current) break;
+      current = next;
+    }
+    return chain.join('\u0000');
+  }
+
+  ProxyEntry _copyGroupEntry(ProxyEntry node, int? delay) => ProxyEntry(
+    name: node.name,
+    type: node.type,
+    now: node.now,
+    all: node.all,
+    delay: delay,
+    alive: delay == null ? node.alive : delay > 0,
+    providerName: node.providerName,
+  );
+
+  List<ProxyGroup> _applyCachedGroupProbes(List<ProxyGroup> source) {
+    final groupMap = {for (final g in source) g.name: g};
+    _groupProbes.removeWhere((name, probe) {
+      final group = groupMap[name];
+      return group == null || probe.selection != _selectionKey(name, groupMap);
+    });
+    return [
+      for (final group in source)
+        ProxyGroup(
+          name: group.name,
+          type: group.type,
+          now: group.now,
+          nodes: [
+            for (final node in group.nodes)
+              node.isGroup
+                  ? _copyGroupEntry(node, _groupProbes[node.name]?.delay)
+                  : node,
+          ],
+        ),
+    ];
+  }
+
   Future<void> fetch({bool silent = false}) async {
     final api = _apiProvider();
     if (api == null ||
@@ -140,17 +190,18 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
         results[1],
         _profile?.groupOrder ?? const [],
       );
+      final nextGroups = _applyCachedGroupProbes(parsed.groups);
       final count = parsed.leafNodeCount;
       final metadataChanged = !loaded || count != _leafNodeCount;
       final changed =
           !identical(_snapshotApi, api) ||
           _lastPollRevision != revision ||
-          !_sameGroups(parsed.groups);
+          !_sameGroups(nextGroups);
       _lastPollRevision = revision;
       _snapshotApi = api;
       _leafNodeCount = count;
       outboundTypes = parsed.outboundTypes;
-      groups = parsed.groups;
+      groups = nextGroups;
       activeGroup = currentGroup?.name ?? '';
       if (changed) notifyListeners();
       if (metadataChanged) _onChanged();
@@ -212,12 +263,8 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   Future<void> selectNode(String nodeName, {String? revision}) async {
     final api = _apiProvider();
     final group = currentGroup;
-    if (api == null) {
-      _onToast('内核未运行');
-      return;
-    }
     if (group == null || !group.nodes.any((node) => node.name == nodeName)) {
-      _onToast('节点列表已变化，请刷新后重试');
+      _onToast('节点列表已变化');
       return;
     }
     final reason = selectionUnavailable(group);
@@ -225,6 +272,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
       _onToast(reason);
       return;
     }
+    if (api == null) return;
     // A second click can choose the original node while the first request
     // is still pending. Show the latest intent, keep now server-confirmed.
     final name = group.name;
@@ -251,8 +299,9 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
         }
         await api.selectProxy(name, nodeName, revision: revision);
         if (epoch != _selectionEpoch) return;
-        groups = List.of(groups)
+        final updated = List.of(groups)
           ..[index] = groups[index].withSelection(nodeName);
+        groups = _applyCachedGroupProbes(updated);
         _onProxySelected?.call();
       } catch (e) {
         if (epoch != _selectionEpoch) return;
@@ -287,71 +336,116 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
     final api = _apiProvider();
     final group = currentGroup;
     if (api == null) {
-      _onToast('请先启动内核');
+      _onToast('内核未启动');
       return;
     }
     if (testingLatency) return;
     if (group == null || !identical(api, _snapshotApi)) {
-      _onToast('当前没有可测试的分组');
+      _onToast('没有可测试的分组');
       return;
     }
-    final byName = {
-      for (final node in group.nodes.where(isLatencyTestable)) node.name: node,
+    final pendingNames = {
+      for (final node in group.nodes)
+        if (isLatencyTestable(node)) node.name,
     };
-    if (byName.isEmpty) {
-      _onToast('当前分组没有可测速的节点');
+    if (pendingNames.isEmpty) {
+      _onToast('没有可测速的节点');
       return;
     }
-    final targets = byName.values.toList();
+    final groupMap = {for (final g in groups) g.name: g};
+    final selectionKeys = {
+      for (final g in groups) g.name: _selectionKey(g.name, groupMap),
+    };
     final epoch = _readEpoch;
     _revision++;
-    for (final name in byName.keys) {
+    for (final name in pendingNames) {
       _pendingLatency[name] = null;
     }
-    // Index once per batch. A node can occur in several groups, including GLOBAL.
-    final slots = <String, List<(List<ProxyEntry>, int)>>{};
-    for (final g in groups) {
-      for (final (index, node) in g.nodes.indexed) {
-        if (byName.containsKey(node.name)) {
-          (slots[node.name] ??= []).add((g.nodes, index));
-        }
-      }
-    }
     notifyListeners();
-    var cursor = 0;
-
-    Future<void> worker() async {
-      while (epoch == _readEpoch) {
-        final idx = cursor++;
-        if (idx >= targets.length) break;
-        final node = targets[idx];
-        int delay = 0;
-        try {
-          delay =
-              (node.hasProvider
-                  ? await api.getProviderDelay(node.providerName, node.name)
-                  : await api.getDelay(node.name)) ??
-              0;
-        } catch (_) {
-          delay = 0;
-        }
-        if (epoch != _readEpoch) return;
-        final result = node.withDelay(delay);
-        for (final (nodes, index) in slots[node.name]!) {
-          nodes[index] = result;
-        }
-        _pendingLatency.remove(node.name)?.value = result;
-      }
-    }
-
     try {
-      final workers = List.generate(min(6, targets.length), (_) => worker());
-      await Future.wait(workers);
+      var snapshot = await api.startProbe(group.name);
+      if (epoch != _readEpoch || !identical(api, _apiProvider())) {
+        unawaited(api.cancelProbe(snapshot.id));
+        return;
+      }
+      _activeProbeId = snapshot.id;
+      _activeProbeApi = api;
+      for (final leaf in snapshot.leaves) {
+        _pendingLatency.putIfAbsent(leaf.name, () => null);
+      }
+      for (final nested in snapshot.groups) {
+        _pendingLatency.putIfAbsent(nested.name, () => null);
+      }
+      _applyProbeSnapshot(snapshot, selectionKeys);
+      while (snapshot.running && epoch == _readEpoch) {
+        snapshot = await api.getProbe(snapshot.id);
+        if (epoch != _readEpoch) return;
+        _applyProbeSnapshot(snapshot, selectionKeys);
+        if (snapshot.running && epoch == _readEpoch) {
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+        }
+      }
+    } catch (e) {
+      if (epoch == _readEpoch) _onToast(errorText(e));
     } finally {
+      if (identical(_activeProbeApi, api)) {
+        _activeProbeId = null;
+        _activeProbeApi = null;
+      }
       if (epoch == _readEpoch) {
         _pendingLatency.clear();
-        // Reorder a latency-sorted list only after the last worker finishes.
         notifyListeners();
+      }
+    }
+  }
+
+  void _applyProbeSnapshot(
+    ProbeJobSnapshot snapshot,
+    Map<String, String> selectionKeys,
+  ) {
+    ProxyEntry? updateNode(String name, ProxyEntry Function(ProxyEntry) change) {
+      ProxyEntry? updated;
+      for (final group in groups) {
+        for (var i = 0; i < group.nodes.length; i++) {
+          final node = group.nodes[i];
+          if (node.name != name) continue;
+          final next = change(node);
+          group.nodes[i] = next;
+          updated ??= next;
+        }
+      }
+      return updated;
+    }
+
+    for (final leaf in snapshot.leaves) {
+      final outcome = leaf.outcome;
+      if (outcome == 'pending') continue;
+      if (outcome == 'busy' || outcome == 'aborted') {
+        final current = updateNode(leaf.name, (node) => node);
+        if (current != null) {
+          _pendingLatency.remove(leaf.name)?.value = current;
+        }
+        continue;
+      }
+      final delay = outcome == 'ok' ? leaf.delay : 0;
+      final updated = updateNode(leaf.name, (node) => node.withDelay(delay));
+      if (updated != null) {
+        _pendingLatency.remove(leaf.name)?.value = updated;
+      }
+    }
+    for (final nested in snapshot.groups) {
+      final delay = nested.delay;
+      if (delay == null) continue;
+      final updated = updateNode(
+        nested.name,
+        (node) => node.withDelay(delay),
+      );
+      if (updated != null) {
+        final selection = selectionKeys[nested.name];
+        if (selection != null) {
+          _groupProbes[nested.name] = (selection: selection, delay: delay);
+        }
+        _pendingLatency.remove(nested.name)?.value = updated;
       }
     }
   }
@@ -359,6 +453,13 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
   void _retireReads() {
     _readEpoch++;
     _fetching = false;
+    final probeId = _activeProbeId;
+    final probeApi = _activeProbeApi;
+    _activeProbeId = null;
+    _activeProbeApi = null;
+    if (probeId != null && probeApi != null) {
+      unawaited(probeApi.cancelProbe(probeId));
+    }
     _pendingLatency.clear();
   }
 
@@ -385,6 +486,7 @@ class ProxyStore extends ChangeNotifier implements ProxyListState {
 
   void invalidate({bool keepSnapshot = false}) {
     _retireRequests();
+    _groupProbes.clear();
     // A reconnect may display its last groups, but the new session has
     // to confirm its own members before any selection or delay request.
     _snapshotApi = null;

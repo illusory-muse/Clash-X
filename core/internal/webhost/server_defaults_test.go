@@ -65,6 +65,9 @@ func TestDefaultWebConfigIncludesHostDefaults(t *testing.T) {
 	if _, exists := parsed["find-process-mode"]; exists {
 		t.Fatalf("find-process-mode = %#v", parsed["find-process-mode"])
 	}
+	if parsed["ipv6"] != false {
+		t.Fatalf("default ipv6 = %#v", parsed["ipv6"])
+	}
 	tun := parsed["tun"].(map[string]any)
 	if tun["enable"] != true || !strings.Contains(defaultWebConfig, "any:53") {
 		t.Fatalf("default tun = %#v", tun)
