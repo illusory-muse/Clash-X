@@ -26,7 +26,10 @@ internal class VpnPlan(
             if (epoch.get() != expected) return@submit false
             read(context)
             val ok = write(context, this)
-            if (ok) committed = this
+            if (ok) {
+                committed = this
+                last = this
+            }
             ok
         }.get()
         check(saved && epoch.get() == expected) { "无法保存 VPN 恢复设置或授权已更改" }
@@ -100,15 +103,18 @@ internal class VpnPlan(
         val epoch = AtomicLong()
         private var loaded = false
         private var committed: VpnPlan? = null
+        private var last: VpnPlan? = null
 
         private fun prefs(context: Context) = context.getSharedPreferences("vpn_plan", Context.MODE_PRIVATE)
 
-        private fun write(context: Context, plan: VpnPlan?): Boolean {
+        private fun write(context: Context, plan: VpnPlan?, enabled: Boolean = plan != null): Boolean {
             // commit() may change the in-memory prefs even on failure. Always
             // force a fresh disk write on retry and read only committed values.
+            // A disabled plan keeps its fields: automatic restore obeys
+            // ENABLED, while an explicit tile tap can re-enable the last plan.
             val edit = prefs(context).edit().clear()
                 .putString("revision", UUID.randomUUID().toString())
-                .putBoolean(ENABLED, plan != null)
+                .putBoolean(ENABLED, enabled)
             if (plan != null) {
                 edit.putString(MODE, plan.mode)
                     .putStringSet(PACKAGES, plan.packages)
@@ -126,11 +132,13 @@ internal class VpnPlan(
             val next = epoch.incrementAndGet()
             val saved = storage.submit<Boolean> {
                 // Even if persistence fails, never re-enable in this process.
+                read(context)
                 committed = null
                 loaded = true
                 // If the filesystem cannot write a replacement (e.g. ENOSPC),
                 // removing this dedicated plan also means "do not restore".
-                write(context, null) || context.deleteSharedPreferences("vpn_plan")
+                write(context, last, enabled = false) ||
+                    context.deleteSharedPreferences("vpn_plan")
             }
             return Disabled(next, saved)
         }
@@ -141,12 +149,21 @@ internal class VpnPlan(
             storage.submit<VpnPlan?> { read(context) }
         }.get()
 
+        /** Last committed policy even while disabled, for an explicit tile
+         * tap. Automatic restore must use [load], which obeys ENABLED. */
+        fun loadLast(context: Context): VpnPlan? = synchronized(this) {
+            storage.submit<VpnPlan?> {
+                read(context)
+                last
+            }
+        }.get()
+
         private fun read(context: Context): VpnPlan? {
             if (loaded) return committed
             val saved = prefs(context)
             try {
-                if (saved.getBoolean(ENABLED, false)) {
-                    committed = VpnPlan(
+                if (saved.contains(MODE)) {
+                    last = VpnPlan(
                         requireNotNull(saved.getString(MODE, null)),
                         requireNotNull(saved.getStringSet(PACKAGES, null)).toSet(),
                         requireNotNull(saved.getString(FILE, null)),
@@ -156,6 +173,7 @@ internal class VpnPlan(
                             saved.getInt(RETRIES, 0),
                         ),
                     )
+                    if (saved.getBoolean(ENABLED, false)) committed = last
                 }
             } catch (_: ClassCastException) {
                 Log.w("VpnPlan", "VPN 恢复设置类型无效，请手动开启")

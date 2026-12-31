@@ -22,7 +22,7 @@ private fun verifyPlan() {
         // Drop the two process-local caches only after the storage queue has
         // completed. Exercise the real decoder against the last disk image.
         prefs.reload()
-        for ((name, value) in listOf("loaded" to false, "committed" to null)) {
+        for ((name, value) in listOf("loaded" to false, "committed" to null, "last" to null)) {
             VpnPlan::class.java.getDeclaredField(name).apply {
                 isAccessible = true
                 set(null, value)
@@ -103,4 +103,11 @@ private fun verifyPlan() {
     check(off.saved.get())
     check(replacement.reserveRetry(context, epoch) == VpnRetry.Superseded)
     check(restart() == null && prefs.disk["enabled"] == false)
+
+    // OFF keeps the last policy for an explicit tile tap, but automatic
+    // restore (load) stays disabled across a process restart.
+    val retained = requireNotNull(VpnPlan.loadLast(context))
+    check(retained.mode == replacement.mode && retained.packages == replacement.packages &&
+        retained.file == replacement.file)
+    check(VpnPlan.load(context) == null)
 }

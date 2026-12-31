@@ -85,8 +85,10 @@ host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之�
 9. **Android 快捷设置磁贴**（用户批准的 fork 增量，2026-12-25
    加回）：`ClashXTileService` 在 `:vpn` 进程读 `CoreRuntime`
    快照，副标题已连接/未连接；点按关闭走与 UI 开关相同的
-   durable disable + 本地回退，点按开启拉起 app（VPN 授权与
-   已保存 plan 自动恢复都在 UI 路径）；长按进 app。图标为当前
+   durable disable + 本地回退（disable 保留 last plan 字段、
+   仅 enabled=false，自动恢复仍不触发）；点按开启在已授权且
+   有已保存 plan 时直接启动内核/VPN，不打开 app，仅未授权或
+   无已保存 plan/配置时才拉起 app；长按进 app。图标为当前
    logo（`assets/icon/clash-x-logo.svg` 双斜杠+圆点）的单色
    矢量 `ic_stat_clashx`，系统按磁贴状态染色。
 

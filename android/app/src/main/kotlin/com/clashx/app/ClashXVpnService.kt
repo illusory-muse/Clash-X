@@ -87,6 +87,8 @@ class ClashXVpnService : VpnService() {
         }
     }
 
+    private fun configName(): String? = if (::config.isInitialized) config.name else null
+
     private fun warn(message: String) {
         val state = CoreRuntime.current
         if (state.service == null || state.service === this) {
@@ -98,7 +100,7 @@ class ClashXVpnService : VpnService() {
         if (stopping || epoch != VpnPlan.epoch.get()) throw Failure("内核或 VPN 授权状态已更改")
     }
 
-    private fun restore(plan: VpnPlan, epoch: Long) {
+    private fun restore(plan: VpnPlan, epoch: Long, persist: Boolean = false) {
         requireCurrent(epoch)
         if (prepare(this) != null) {
             turnOff(disable(this), stop = false)
@@ -116,7 +118,7 @@ class ClashXVpnService : VpnService() {
         // A process restart during recovery is another attempt. A normal
         // Always-on launch with no interrupted recovery costs no retries.
         if (plan.interrupted(this)) reserveRetry(plan, epoch)
-        transition(plan, epoch, persist = false)
+        transition(plan, epoch, persist = persist)
     }
 
     // A temporary local fallback must not publish a different YAML over the
@@ -632,6 +634,58 @@ class ClashXVpnService : VpnService() {
         internal fun vpnActive(): Boolean {
             val state = CoreRuntime.current
             return state.started && state.plan != null
+        }
+
+        /**
+         * QS tile ON: start the kernel/VPN directly, without opening the
+         * app, when consent is already granted and a plan was committed
+         * before. Returns false only when the app UI is genuinely needed
+         * (no consent yet, or no saved plan/config to restore).
+         */
+        internal fun tileTurnOn(context: Context): Boolean {
+            if (vpnActive()) return true
+            if (prepare(context) != null) return false
+            val epoch = VpnPlan.epoch.get()
+            val saved = VpnPlan.loadLast(context) ?: return false
+            if (CoreRuntime.current.service == null &&
+                !File(File(context.filesDir, "ClashX/core"), saved.file).isFile) return false
+            operations.execute {
+                try {
+                    val current = CoreRuntime.current
+                    val service = current.service
+                    when {
+                        current.plan != null -> Unit // already on or restoring
+                        service != null && !service.stopping && current.endpoint != null -> {
+                            // Local kernel already running: switch the VPN
+                            // shell onto the live config, like the UI switch.
+                            val plan = VpnPlan(saved.mode, saved.packages,
+                                service.configName() ?: saved.file)
+                            service.transition(plan, epoch, persist = true)
+                        }
+                        service != null && !service.stopping -> {
+                            val plan = VpnPlan(saved.mode, saved.packages,
+                                service.configName() ?: saved.file)
+                            service.restore(plan, epoch, persist = true)
+                        }
+                        else -> {
+                            // Explicit tap: fresh recovery budget, and the
+                            // tile click exempts the foreground-service start.
+                            val plan = VpnPlan(saved.mode, saved.packages, saved.file)
+                            CoreCommandResult.start(context, true)
+                                .restore(plan, epoch, persist = true)
+                        }
+                    }
+                } catch (error: Exception) {
+                    CoreRuntime.current.service?.warn(
+                        (error as? Failure)?.message ?: "启动 VPN 失败，请打开应用重试")
+                } catch (_: LinkageError) {
+                    CoreRuntime.current.service?.warn("加载原生内核失败")
+                } finally {
+                    CoreRuntime.current.service?.settle()
+                    ClashXTileService.requestUpdate(context)
+                }
+            }
+            return true
         }
 
         /** QS tile OFF: same durable disable + local fallback as the UI switch. */

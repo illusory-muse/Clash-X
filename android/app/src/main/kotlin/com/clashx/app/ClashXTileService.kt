@@ -25,9 +25,12 @@ class ClashXTileService : TileService() {
         if (ClashXVpnService.vpnActive()) {
             ClashXVpnService.tileTurnOff(this)
             refresh()
+        } else if (ClashXVpnService.tileTurnOn(this)) {
+            // Kernel/VPN starts directly without opening the app;
+            // the tile state refresh arrives via requestUpdate.
+            refresh()
         } else {
-            // Starting needs VPN authorization and a committed plan, both
-            // owned by the app UI (attach also auto-restores a saved plan).
+            // No consent or no saved plan yet: only the app UI can fix that.
             val intent = Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (Build.VERSION.SDK_INT >= 34) {
