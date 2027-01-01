@@ -3,7 +3,8 @@
 
 Starts the host the way the Flutter app does and exercises the protocol
 surface: /cx/v1 snapshot/runtime transactions, standard REST proxying,
-mixed-port proxy loopback, selection, delay, PATCH, shutdown. Also checks
+mixed-port proxy loopback and switch, selection, delay, PATCH,
+shutdown, and host exit when the concord child is killed. Also checks
 the EasyTier node loads in concord -t with no warning.
 Usage: host_smoke.py <clashx-core-binary>
 """
@@ -27,6 +28,24 @@ def free_port():
     port = sock.getsockname()[1]
     sock.close()
     return port
+
+
+def concord_child(parent_pid):
+    """PID of the concord subprocess of the host (Linux /proc scan)."""
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text()
+            ppid = int(stat.rsplit(") ", 1)[1].split()[1])
+            if ppid != parent_pid:
+                continue
+            cmdline = (entry / "cmdline").read_bytes().split(b"\0")
+            if cmdline and b"concord" in cmdline[0]:
+                return int(entry.name)
+        except (OSError, ValueError, IndexError):
+            continue
+    return None
 
 
 def main():
@@ -175,8 +194,49 @@ rules:
             {"payload": cfg + "tun: {enable: false, stack: bogus}\n"},
             "smoke-command-0006")
         assert status == 400, (status, snap)
+        # Whole-profile apply must move the mixed listener (PUT /configs
+        # ?force=true): without force concord keeps the old listener
+        # settings and host verification rolls the change back.
+        mixed2 = free_port()
+        status, snap = command(
+            {"payload": cfg.replace(f"mixed-port: {mixed}", f"mixed-port: {mixed2}")},
+            "smoke-command-0007")
+        assert status == 200 and snap["mixedPort"] == mixed2, (status, snap)
+        opener2 = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{mixed2}"}))
+        assert opener2.open(f"http://127.0.0.1:{target}/", timeout=5).status == 200
+        status, snap = command({"payload": cfg}, "smoke-command-0008")
+        assert status == 200 and snap["mixedPort"] == mixed, (status, snap)
+
         assert req("POST", "/cx/shutdown")[0] == 204
         assert proc.wait(timeout=10) == 0
+
+        # A concord child that dies on its own must take the host down so
+        # the supervisor restart path runs, instead of the host serving
+        # snapshots while every proxied call 502s.
+        proc2 = subprocess.Popen(
+            [str(host), "--home", str(home), "--config", str(home / "runtime.yaml"),
+             "--controller", f"127.0.0.1:{ctrl}", "--secret-file", str(credential),
+             "--parent-pid", str(os.getpid())],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            deadline = time.time() + 30
+            while True:
+                try:
+                    if req("GET", "/cx/v1/snapshot")[0] == 200:
+                        break
+                except Exception:  # noqa: BLE001 - startup polling
+                    pass
+                assert proc2.poll() is None and time.time() < deadline, \
+                    "host failed to restart for child-kill check"
+                time.sleep(0.2)
+            child = concord_child(proc2.pid)
+            assert child is not None, "concord child not found"
+            os.kill(child, 9)
+            assert proc2.wait(timeout=10) is not None
+        finally:
+            if proc2.poll() is None:
+                proc2.kill()
         print("host smoke OK")
         return 0
     finally:

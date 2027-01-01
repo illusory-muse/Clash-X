@@ -95,3 +95,37 @@ func TestDecodeRuntimeIPv6(t *testing.T) {
 		t.Fatalf("ipv6 absent: cfg=%+v err=%v", cfg, err)
 	}
 }
+
+func TestPatchAppliedPayload(t *testing.T) {
+	mode := "Global"
+	port := 17891
+	allowLan := true
+	bind := "127.0.0.1"
+	tunOn := true
+	patch := RuntimePatch{Mode: &mode, MixedPort: &port, AllowLan: &allowLan, BindAddress: &bind}
+	patch.Tun = &struct {
+		Enable *bool `json:"enable"`
+	}{Enable: &tunOn}
+	out, err := patch.appliedPayload([]byte("mode: rule\nmixed-port: 17890\ntun: {enable: false, stack: mixed}\nproxies: []\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := decodeRuntime(out)
+	if err != nil {
+		t.Fatalf("patched payload does not decode: %v\n%s", err, out)
+	}
+	if cfg.Mode != "global" || cfg.MixedPort != port || !cfg.AllowLan || cfg.BindAddress != bind || !cfg.Tun.Enable {
+		t.Fatalf("patch not folded into payload: %+v\n%s", cfg, out)
+	}
+	if !strings.Contains(string(out), "stack: mixed") {
+		t.Fatalf("unrelated tun keys lost:\n%s", out)
+	}
+	// No tun mapping yet: one is created rather than dropping the patch.
+	out, err = patch.appliedPayload([]byte("mode: rule\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = decodeRuntime(out); err != nil || !cfg.Tun.Enable {
+		t.Fatalf("tun patch without mapping: cfg=%+v err=%v\n%s", cfg, err, out)
+	}
+}

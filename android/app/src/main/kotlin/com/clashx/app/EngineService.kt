@@ -167,7 +167,15 @@ class EngineService : VpnService() {
     fun networkInfo(): String {
         return try {
             val cm = getSystemService(ConnectivityManager::class.java) ?: return ""
-            for (network in cm.allNetworks) {
+            // The system default network first (activeNetwork); while our
+            // VPN is up that is the VPN itself, so then prefer a validated
+            // underlying network over whichever allNetworks lists first.
+            val candidates = buildList {
+                cm.activeNetwork?.let { add(it) }
+                addAll(cm.allNetworks)
+            }.distinct()
+            var fallback: String? = null
+            for (network in candidates) {
                 val caps = cm.getNetworkCapabilities(network) ?: continue
                 if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
                 if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
@@ -175,9 +183,13 @@ class EngineService : VpnService() {
                 val gateway = props.routes.firstOrNull {
                     it.isDefaultRoute && it.gateway is java.net.Inet4Address
                 }?.gateway?.hostAddress.orEmpty()
-                return "${props.interfaceName.orEmpty()}|$gateway"
+                val info = "${props.interfaceName.orEmpty()}|$gateway"
+                if (network == cm.activeNetwork ||
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                ) return info
+                if (fallback == null) fallback = info
             }
-            ""
+            fallback.orEmpty()
         } catch (_: Throwable) {
             ""
         }

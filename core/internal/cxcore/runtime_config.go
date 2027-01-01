@@ -317,3 +317,39 @@ func rewriteMixedPort(payload []byte, port int) ([]byte, error) {
 		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(port)})
 	return yaml.Marshal(&doc)
 }
+
+// appliedPayload folds a RuntimePatch into the payload document itself.
+// appliedTo only updates the struct fields; a restart from lastCfg (Patch
+// self-heal after a crash, or the on-disk runtime) would otherwise run
+// the pre-patch mode/tun/mixed-port while the host reports the new ones.
+func (p RuntimePatch) appliedPayload(payload []byte) ([]byte, error) {
+	var doc yaml.Node
+	if yaml.Unmarshal(payload, &doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errInvalidProfiles
+	}
+	root := doc.Content[0]
+	scalar := func(tag, value string) *yaml.Node {
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value}
+	}
+	if p.Mode != nil {
+		setYAMLField(&doc, root, "mode", scalar("!!str", strings.ToLower(*p.Mode)))
+	}
+	if p.Tun != nil {
+		tun := yamlField(root, "tun")
+		if tun == nil || tun.Kind != yaml.MappingNode {
+			tun = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			setYAMLField(&doc, root, "tun", tun)
+		}
+		setYAMLField(&doc, tun, "enable", scalar("!!bool", strconv.FormatBool(*p.Tun.Enable)))
+	}
+	if p.MixedPort != nil {
+		setYAMLField(&doc, root, "mixed-port", scalar("!!int", strconv.Itoa(*p.MixedPort)))
+	}
+	if p.AllowLan != nil {
+		setYAMLField(&doc, root, "allow-lan", scalar("!!bool", strconv.FormatBool(*p.AllowLan)))
+	}
+	if p.BindAddress != nil {
+		setYAMLField(&doc, root, "bind-address", scalar("!!str", *p.BindAddress))
+	}
+	return yaml.Marshal(&doc)
+}

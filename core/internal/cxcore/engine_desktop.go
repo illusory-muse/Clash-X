@@ -281,10 +281,25 @@ func (e *desktopEngine) Patch(p RuntimePatch) error {
 		return fmt.Errorf("concord 未接受设置 (HTTP %d): %s", status, strings.TrimSpace(string(data)))
 	}
 	e.mu.Lock()
-	if e.lastCfg != nil {
-		e.lastCfg = p.appliedTo(e.lastCfg)
-	}
+	last := e.lastCfg
 	e.mu.Unlock()
+	if last != nil {
+		// Fold the patch into the payload too, and persist it: a restart
+		// from lastCfg (self-heal above, or the on-disk runtime after a
+		// host restart) must not resurrect the pre-patch settings.
+		next := p.appliedTo(last)
+		payload, err := p.appliedPayload(last.Payload)
+		if err != nil {
+			return err
+		}
+		next.Payload = payload
+		if _, err := e.writeRuntime(next); err != nil {
+			return fmt.Errorf("保存运行时配置失败: %w", err)
+		}
+		e.mu.Lock()
+		e.lastCfg = next
+		e.mu.Unlock()
+	}
 	return nil
 }
 

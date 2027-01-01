@@ -141,3 +141,15 @@ host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之�
     enginePayload 对所有 profile 覆写 controller/secret 并
     剥离 external-controller-tls/unix/pipe。CI source job
     新增 Android cgo/JNI 编译门禁（`test-android-cgo`）。
+15. **第二轮评审修复（2027-01-01）**：磁贴 launch ticket 改按
+    id 索引的 map（单槽时两个重叠 begin 会互相顶掉、await
+    超时 8s）；桌面 Patch 把变更同步进 lastCfg payload 并
+    落盘（自愈重启/进程重启不再跑 patch 前的
+    mode/tun/mixed-port）；`host_smoke.py` 新增 mixed-port
+    切换与 kill concord 子进程后 host 退出两项回归断言；
+    `networkInfo()` 优先系统默认网络、VPN 期间优先已验证
+    的底层网络。controller 不设 `ReadTimeout` 与上游一致
+    （上游 controller 只有 `ReadHeaderTimeout`；请求体在
+    拿锁前以 `MaxBytesReader` 限长，全请求读期限会切断
+    大 runtime PUT 的慢上传，websocket 流 hijack 后本不
+    受其约束）。

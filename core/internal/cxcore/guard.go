@@ -181,6 +181,12 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				// Switching a group closes its stale connections
 				// (upstream v0.8.7); concord has no selector hook, so
 				// the host closes them after a successful selection.
+				// Same unlock as a plain read below: the checks are done
+				// and the 204 must not queue configuration changes behind
+				// a slow client. closeGroupConnections tolerates the core
+				// stopping meanwhile (its errors are best-effort).
+				locked = false
+				coreMu.RUnlock()
 				recorder := &statusRecorder{ResponseWriter: w}
 				next.ServeHTTP(recorder, r)
 				if recorder.status >= 200 && recorder.status < 300 {
@@ -193,8 +199,12 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 			// otherwise block every configuration change behind it. The
 			// controller identity was checked above; if the core stops
 			// mid-response the proxy error handler answers 502/504.
-			// (No server ReadTimeout either: it would cut the long-lived
-			// /traffic and /logs streams this handler also fronts.)
+			// (No server ReadTimeout, matching upstream's controller:
+			// headers are bounded by ReadHeaderTimeout and bodies by
+			// MaxBytesReader before the lock, while a whole-request read
+			// deadline would cut slow uploads of a large runtime PUT.
+			// The /traffic and /logs streams are hijacked websockets and
+			// would not be bounded by it either way.)
 			locked = false
 			coreMu.RUnlock()
 			next.ServeHTTP(w, r)

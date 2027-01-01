@@ -1,9 +1,22 @@
 package android.content
 
-/** Host-only stand-in for the Android APIs used by VpnPlan. */
+/** Host-only stand-in for the Android APIs used by VpnPlan/CoreCommandResult. */
 class Context(var contentResolver: Int) {
     companion object { const val MODE_PRIVATE = 0 }
     val preferences = Preferences()
+    val startedIntents = mutableListOf<Intent>()
+    var refuseForeground = false
+
+    fun startForegroundService(intent: Intent): ComponentName {
+        if (refuseForeground) throw IllegalStateException("background FGS refused")
+        startedIntents += intent
+        return ComponentName()
+    }
+
+    fun startService(intent: Intent): ComponentName {
+        startedIntents += intent
+        return ComponentName()
+    }
 
     fun getSharedPreferences(name: String, mode: Int): Preferences {
         check(name == "vpn_plan" && mode == MODE_PRIVATE)
