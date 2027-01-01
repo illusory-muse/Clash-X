@@ -122,3 +122,22 @@ host 并返回 -1，冷启动自动恢复 VPN 时注册发生在引擎启动之�
     内核随 host 进程消失，子进程 concord 若不绑定，host 被杀
     后孤儿会占住 mixed 端口，supervisor 重启落到别的端口。
     Windows/macOS 无等价机制，靠 host 正常停止路径杀子进程。
+14. **外部评审修复批（2027-01-01）**：桌面换配置走
+    `PUT /configs?force=true`（不带 force 时 concord 保留旧
+    profile 的 listener 设置，mixed-port 变更会被 verify
+    回滚）；concord 子进程有 watcher，非预期退出时 host 随之
+    关闭走 supervisor 重启（Web 宿主以非零码退出供容器重启），
+    启动子进程的 goroutine 锁定 OS 线程保 `Pdeathsig` 语义；
+    Android `tun.start` 按 runtime `ipv6` 带 v6 地址/DNS 对，
+    启动后立即发初始 `network.update`（system DNS +
+    defaultInterface/gateway），platform host 注册失败改为
+    启动失败；磁贴无服务时同步尝试 FGS 启动，被 Android
+    14/15 后台限制拒绝则经透明 `TileStartActivity` 中转
+    （可见 Activity 豁免），仍不打开 app UI；Web 订阅 TUN
+    键放宽到常见 Mihomo 集合（stack system/mtu/strict-route
+    等，file-descriptor 仍拒）。本地 profile 不做 host
+    sanitize 是信任边界取舍：本地配置是用户自己的，订阅
+    （不可信）才做 host 拒绝校验，Dart 对两者都已 sanitize，
+    enginePayload 对所有 profile 覆写 controller/secret 并
+    剥离 external-controller-tls/unix/pipe。CI source job
+    新增 Android cgo/JNI 编译门禁（`test-android-cgo`）。

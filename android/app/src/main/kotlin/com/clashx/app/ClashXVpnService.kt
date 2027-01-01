@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** One serial owner for native start/stop, files, applied routing policy and UI leases. */
 class ClashXVpnService : VpnService() {
+    internal enum class TileStart { STARTED, NEEDS_APP, FOREGROUND_BLOCKED }
     @Volatile internal var stopping = false
         private set
     private var traffic: VpnTrafficMonitor? = null
@@ -639,21 +640,52 @@ class ClashXVpnService : VpnService() {
         /**
          * QS tile ON: start the kernel/VPN directly, without opening the
          * app, when consent is already granted and a plan was committed
-         * before. Returns false only when the app UI is genuinely needed
-         * (no consent yet, or no saved plan/config to restore).
+         * before. NEEDS_APP only when the app UI is genuinely needed (no
+         * consent yet, or no saved plan/config to restore).
+         *
+         * When no service is running, the foreground-service start is
+         * issued synchronously on the caller's thread: Android 12+
+         * restricts background FGS starts and a QS tile click is not on
+         * the exemption list (issuetracker 299506164 on Android 14,
+         * 377528724 on 15), so startForegroundService can throw
+         * ForegroundServiceStartNotAllowedException. Learning that here,
+         * synchronously, lets the tile fall back to a transparent
+         * trampoline activity (visible-activity exemption) instead of
+         * silently doing nothing. The restore itself still runs on the
+         * serial worker.
          */
-        internal fun tileTurnOn(context: Context): Boolean {
-            if (vpnActive()) return true
-            if (prepare(context) != null) return false
+        internal fun tileTurnOn(context: Context): TileStart {
+            if (vpnActive()) return TileStart.STARTED
+            if (prepare(context) != null) return TileStart.NEEDS_APP
             val epoch = VpnPlan.epoch.get()
-            val saved = VpnPlan.loadLast(context) ?: return false
-            if (CoreRuntime.current.service == null &&
-                !File(File(context.filesDir, "ClashX/core"), saved.file).isFile) return false
+            val saved = VpnPlan.loadLast(context) ?: return TileStart.NEEDS_APP
+            val existing = CoreRuntime.current.service
+            if ((existing == null || existing.stopping) &&
+                !File(File(context.filesDir, "ClashX/core"), saved.file).isFile) {
+                return TileStart.NEEDS_APP
+            }
+            // Explicit tap: fresh recovery budget. Begin the FGS start now
+            // if no live service can take the restore.
+            val ticket = if (existing == null || existing.stopping) {
+                try {
+                    CoreCommandResult.begin(context, true)
+                } catch (_: Exception) {
+                    return TileStart.FOREGROUND_BLOCKED
+                }
+            } else null
             operations.execute {
+                var started: ClashXVpnService? = null
                 try {
                     val current = CoreRuntime.current
                     val service = current.service
                     when {
+                        ticket != null -> {
+                            started = ticket.await(true)
+                            if (CoreRuntime.current.plan == null) {
+                                val plan = VpnPlan(saved.mode, saved.packages, saved.file)
+                                started.restore(plan, epoch, persist = true)
+                            }
+                        }
                         current.plan != null -> Unit // already on or restoring
                         service != null && !service.stopping && current.endpoint != null -> {
                             // Local kernel already running: switch the VPN
@@ -667,25 +699,27 @@ class ClashXVpnService : VpnService() {
                                 service.configName() ?: saved.file)
                             service.restore(plan, epoch, persist = true)
                         }
-                        else -> {
-                            // Explicit tap: fresh recovery budget, and the
-                            // tile click exempts the foreground-service start.
-                            val plan = VpnPlan(saved.mode, saved.packages, saved.file)
-                            CoreCommandResult.start(context, true)
-                                .restore(plan, epoch, persist = true)
-                        }
+                        else -> throw Failure("启动 VPN 失败，请打开应用重试")
                     }
                 } catch (error: Exception) {
-                    CoreRuntime.current.service?.warn(
-                        (error as? Failure)?.message ?: "启动 VPN 失败，请打开应用重试")
+                    tileWarn((error as? Failure)?.message ?: "启动 VPN 失败，请打开应用重试")
                 } catch (_: LinkageError) {
-                    CoreRuntime.current.service?.warn("加载原生内核失败")
+                    tileWarn("加载原生内核失败")
                 } finally {
-                    CoreRuntime.current.service?.settle()
+                    // Settle the service this tap started even if restore
+                    // failed before it published itself, or its foreground
+                    // notification would linger (attach() does the same).
+                    (started ?: CoreRuntime.current.service)?.settle()
                     ClashXTileService.requestUpdate(context)
                 }
             }
-            return true
+            return TileStart.STARTED
+        }
+
+        private fun tileWarn(message: String) {
+            val service = CoreRuntime.current.service
+            if (service != null) service.warn(message)
+            else CoreRuntime.current = CoreRuntime(error = message)
         }
 
         /** QS tile OFF: same durable disable + local fallback as the UI switch. */
@@ -700,8 +734,7 @@ class ClashXVpnService : VpnService() {
                         disabled.getChecked()
                     }
                 } catch (error: Exception) {
-                    CoreRuntime.current.service?.warn(
-                        (error as? Failure)?.message ?: "关闭 VPN 失败，请重新连接")
+                    tileWarn((error as? Failure)?.message ?: "关闭 VPN 失败，请重新连接")
                 } finally {
                     CoreRuntime.current.service?.settle()
                     ClashXTileService.requestUpdate(context)

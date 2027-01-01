@@ -26,13 +26,34 @@ type desktopEngine struct {
 	home   string
 	client *engineClient
 
-	mu   sync.Mutex
-	cmd  *exec.Cmd
-	done chan error
+	mu      sync.Mutex
+	child   *childProc
+	lastCfg *RuntimeConfig
+	onExit  func(error)
+}
+
+// childProc is one concord generation. The goroutine that starts it also
+// waits on it, locked to its OS thread: Linux Pdeathsig fires when the
+// creating thread exits, and an unlocked goroutine's thread can be retired
+// by the runtime while the child is healthy.
+type childProc struct {
+	cmd         *exec.Cmd
+	done        chan struct{}
+	err         error
+	armed       bool // start succeeded; an exit now is unexpected
+	intentional bool // Stop asked for this exit
 }
 
 func newDesktopEngine(home string, client *engineClient) *desktopEngine {
 	return &desktopEngine{home: home, client: client}
+}
+
+// setExitHandler registers the unexpected-exit callback (host shutdown, so
+// the supervisor's restart path runs as it did for the embedded core).
+func (e *desktopEngine) setExitHandler(handler func(error)) {
+	e.mu.Lock()
+	e.onExit = handler
+	e.mu.Unlock()
 }
 
 // concordBinary finds the concord executable shipped beside the host.
@@ -89,7 +110,7 @@ func (e *desktopEngine) Start(cfg *RuntimeConfig) error {
 }
 
 func (e *desktopEngine) startLocked(cfg *RuntimeConfig) error {
-	if e.cmd != nil {
+	if e.child != nil {
 		return errors.New("concord 内核已在运行")
 	}
 	binary, err := concordBinary()
@@ -109,12 +130,14 @@ func (e *desktopEngine) startLocked(cfg *RuntimeConfig) error {
 	tieChildToParent(cmd)
 	cmd.Stdout = logrus.StandardLogger().WriterLevel(logrus.InfoLevel)
 	cmd.Stderr = logrus.StandardLogger().WriterLevel(logrus.InfoLevel)
-	if err := cmd.Start(); err != nil {
+	child := &childProc{cmd: cmd, done: make(chan struct{})}
+	started := make(chan error, 1)
+	go e.watchChild(child, started)
+	if err := <-started; err != nil {
+		<-child.done
 		return fmt.Errorf("启动 concord 内核失败: %w", err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	e.cmd, e.done = cmd, done
+	e.child = child
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	ready := make(chan error, 1)
@@ -125,22 +148,52 @@ func (e *desktopEngine) startLocked(cfg *RuntimeConfig) error {
 			e.stopLocked()
 			return err
 		}
+		child.armed = true
+		e.lastCfg = cfg
 		return nil
-	case err := <-done:
-		e.cmd, e.done = nil, nil
-		return fmt.Errorf("concord 内核启动后退出: %v", err)
+	case <-child.done:
+		e.child = nil
+		return fmt.Errorf("concord 内核启动后退出: %v", child.err)
+	}
+}
+
+// watchChild starts the child on a locked thread, waits for it, and reports
+// an armed, unintentional exit to the host. Without this a crashed concord
+// left the host serving snapshots while every proxied call 502'd, and the
+// supervisor only restarts on host exit (the embedded core died with it).
+func (e *desktopEngine) watchChild(child *childProc, started chan<- error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := child.cmd.Start(); err != nil {
+		child.err = err
+		close(child.done)
+		started <- err
+		return
+	}
+	started <- nil
+	child.err = child.cmd.Wait()
+	close(child.done)
+	e.mu.Lock()
+	armed, intentional := child.armed, child.intentional
+	if e.child == child {
+		e.child = nil
+	}
+	handler := e.onExit
+	e.mu.Unlock()
+	if armed && !intentional && handler != nil {
+		handler(child.err)
 	}
 }
 
 func (e *desktopEngine) running() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.cmd == nil {
+	if e.child == nil {
 		return false
 	}
 	select {
-	case <-e.done:
-		e.cmd, e.done = nil, nil
+	case <-e.child.done:
+		e.child = nil
 		return false
 	default:
 		return true
@@ -159,7 +212,12 @@ func (e *desktopEngine) Apply(cfg *RuntimeConfig) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	status, body, err := e.client.request(ctx, http.MethodPut, "/configs", map[string]string{"payload": string(payload)})
+	// force=true: without it concord keeps the previous profile's listener
+	// settings (allow-lan, bind-address, mixed-port) over the new payload,
+	// so a mixed-port change would fail verification and roll back, and an
+	// allow-lan change would be silently dropped. A whole-profile apply
+	// must mean the whole profile, as with the embedded core.
+	status, body, err := e.client.request(ctx, http.MethodPut, "/configs?force=true", map[string]string{"payload": string(payload)})
 	if err != nil {
 		if !e.running() {
 			return e.Start(cfg)
@@ -169,12 +227,34 @@ func (e *desktopEngine) Apply(cfg *RuntimeConfig) error {
 	if status != http.StatusNoContent && status != http.StatusOK {
 		return fmt.Errorf("concord 未接受配置 (HTTP %d): %s", status, strings.TrimSpace(string(body)))
 	}
-	// Keep the on-disk runtime in step for a later process restart.
-	_, _ = e.writeRuntime(cfg)
+	// Keep the on-disk runtime in step for a later process restart. A
+	// failed write must surface: the transaction rolls back to the old
+	// profile instead of leaving disk and engine describing different
+	// configurations.
+	if _, err := e.writeRuntime(cfg); err != nil {
+		return fmt.Errorf("保存运行时配置失败: %w", err)
+	}
+	e.mu.Lock()
+	e.lastCfg = cfg
+	e.mu.Unlock()
 	return nil
 }
 
 func (e *desktopEngine) Patch(p RuntimePatch) error {
+	if !e.running() {
+		// Self-heal like Apply: restart on the last applied profile, then
+		// patch. (The exit watcher normally takes the host down first;
+		// this covers the race where a patch arrives before it fires.)
+		e.mu.Lock()
+		last := e.lastCfg
+		e.mu.Unlock()
+		if last == nil {
+			return errors.New("concord 内核未运行")
+		}
+		if err := e.Start(last); err != nil {
+			return err
+		}
+	}
 	body := map[string]any{}
 	if p.Mode != nil {
 		body["mode"] = *p.Mode
@@ -200,6 +280,11 @@ func (e *desktopEngine) Patch(p RuntimePatch) error {
 	if status != http.StatusNoContent && status != http.StatusOK {
 		return fmt.Errorf("concord 未接受设置 (HTTP %d): %s", status, strings.TrimSpace(string(data)))
 	}
+	e.mu.Lock()
+	if e.lastCfg != nil {
+		e.lastCfg = p.appliedTo(e.lastCfg)
+	}
+	e.mu.Unlock()
 	return nil
 }
 
@@ -213,20 +298,24 @@ func (e *desktopEngine) Stop() bool {
 }
 
 func (e *desktopEngine) stopLocked() {
-	if e.cmd == nil {
+	if e.child == nil {
 		return
 	}
-	cmd, done := e.cmd, e.done
-	e.cmd, e.done = nil, nil
+	child := e.child
+	e.child = nil
+	child.intentional = true
+	// Windows has no SIGTERM for a console-less child and concord installs
+	// no console handler we can reach; Kill is the only stop there. Other
+	// platforms get SIGINT and a grace period first.
 	if runtime.GOOS == "windows" {
-		_ = cmd.Process.Kill()
+		_ = child.cmd.Process.Kill()
 	} else {
-		_ = cmd.Process.Signal(os.Interrupt)
+		_ = child.cmd.Process.Signal(os.Interrupt)
 	}
 	select {
-	case <-done:
+	case <-child.done:
 	case <-time.After(5 * time.Second):
-		_ = cmd.Process.Kill()
-		<-done
+		_ = child.cmd.Process.Kill()
+		<-child.done
 	}
 }

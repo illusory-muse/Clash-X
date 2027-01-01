@@ -38,22 +38,31 @@ func (s *WebProfiles) validSubscriptionRuntime(cfg *RuntimeConfig) bool {
 	if !validSubscriptionHost(cfg) {
 		return false
 	}
-	// The Web client generates either an enable-only TUN block or its mixed
-	// template. A later user PATCH can flip enable on either representation.
+	// The Web client spreads the subscription's own TUN block into the
+	// runtime (buildRuntimeConfig), so common Mihomo TUN keys arrive here
+	// verbatim; upstream accepted them. Allow the known, non-privileged
+	// set (concord ignores stack and friends) and keep refusing the rest,
+	// above all a file descriptor. TUN itself only turns on by user PATCH.
 	if cfg.Tun.FileDescriptor != 0 {
 		return false
 	}
-	if cfg.Tun.Stack != "" && !strings.EqualFold(cfg.Tun.Stack, "mixed") {
+	switch strings.ToLower(cfg.Tun.Stack) {
+	case "", "mixed", "system", "gvisor", "mips":
+	default:
 		return false
 	}
 	for _, hijack := range cfg.Tun.DNSHijack {
-		if hijack != "any:53" {
+		if hijack != "any:53" && hijack != "tcp://any:53" {
 			return false
 		}
 	}
 	for _, key := range cfg.TunKeys {
 		switch key {
-		case "enable", "stack", "dns-hijack", "auto-route", "auto-detect-interface":
+		case "enable", "stack", "dns-hijack", "auto-route", "auto-detect-interface",
+			"auto-redirect", "strict-route", "mtu", "device", "inet4-address",
+			"inet6-address", "route-exclude-address", "inet4-route-exclude-address",
+			"inet6-route-exclude-address", "endpoint-independent-nat", "udp-timeout",
+			"gso", "gso-max-size":
 		default:
 			return false
 		}

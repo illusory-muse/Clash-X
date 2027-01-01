@@ -73,10 +73,30 @@ case "${1:-}" in
     go test -race -tags cx_fake "${@:2}" ./...
     ;;
   test-android)
-    # Compile-check the Android packages without a device. The cgo engine
-    # itself is exercised by the Android CI build.
+    # Compile-check the Android packages without a device.
     cd "$CORE_DIR"
     GOOS=android GOARCH=arm64 CGO_ENABLED=0 go vet ./internal/cxcore/ ./cmd/clashx-core/
+    ;;
+  test-android-cgo)
+    # Compile-check the cgo engine and JNI helpers themselves (vet builds
+    # the C side; no libconcord link needed). Previously these files were
+    # only compiled inside the full Android APK build, late and opaque.
+    NDK_DIR="${2:-}"
+    if [[ -z "$NDK_DIR" && -n "${ANDROID_HOME:-}" ]]; then
+      NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1 || true)
+    fi
+    if [[ -z "$NDK_DIR" || ! -d "$NDK_DIR" ]]; then
+      echo 'Expected test-android-cgo [ndk-dir] (or ANDROID_HOME with an NDK)' >&2
+      exit 1
+    fi
+    HOST_TAG=linux-x86_64
+    if [[ "$(uname -s)" == Darwin ]]; then HOST_TAG=darwin-x86_64; fi
+    TOOLCHAIN="${NDK_DIR}/toolchains/llvm/prebuilt/$HOST_TAG"
+    cd "$CORE_DIR"
+    CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
+      CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang" \
+      CGO_CFLAGS="-I$TOOLCHAIN/sysroot/usr/include" \
+      go vet ./internal/cxcore/ ./cmd/clashx-mobile/
     ;;
   android)
     if (( $# != 2 )) || [[ -z "$2" ]]; then
@@ -99,7 +119,7 @@ case "${1:-}" in
     build_android_abi arm64-v8a arm64 aarch64-linux-android24-clang
     ;;
   *)
-    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] [amd64|arm64] | android <ndk-dir> | test [go-test-flags] | test-android | test-race | test-race-ci\n' "$0" >&2
+    printf 'Usage: %s desktop [goos] [goarch] [output] | web [flutter-web-dir] [output] [amd64|arm64] | android <ndk-dir> | test [go-test-flags] | test-android | test-android-cgo [ndk-dir] | test-race | test-race-ci\n' "$0" >&2
     exit 1
     ;;
 esac

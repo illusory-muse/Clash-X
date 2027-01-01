@@ -160,7 +160,14 @@ func (c *engineClient) request(ctx context.Context, method, path string, body an
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	// A large subscription's /proxies or /connections can exceed a few
+	// megabytes; cap generously and report truncation instead of handing
+	// callers half a JSON document to misparse.
+	const maxEngineResponse = 64 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineResponse+1))
+	if err == nil && len(data) > maxEngineResponse {
+		return resp.StatusCode, nil, errors.New("内核响应过大")
+	}
 	return resp.StatusCode, data, err
 }
 
@@ -235,6 +242,17 @@ func freeLoopbackAddr() (string, error) {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 	return addr, nil
+}
+
+// loopbackOccupied reports whether something now listens on addr. Used to
+// tell a lost bind race (retry on a fresh address) from a real start error.
+func loopbackOccupied(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // delayProbes bounds concurrent latency probes and lets a configuration

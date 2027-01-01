@@ -25,24 +25,39 @@ class ClashXTileService : TileService() {
         if (ClashXVpnService.vpnActive()) {
             ClashXVpnService.tileTurnOff(this)
             refresh()
-        } else if (ClashXVpnService.tileTurnOn(this)) {
-            // Kernel/VPN starts directly without opening the app;
-            // the tile state refresh arrives via requestUpdate.
-            refresh()
-        } else {
-            // No consent or no saved plan yet: only the app UI can fix that.
-            val intent = Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (Build.VERSION.SDK_INT >= 34) {
-                val pending = PendingIntent.getActivity(
-                    this, 0, intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                startActivityAndCollapse(pending)
-            } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(intent)
+            return
+        }
+        when (ClashXVpnService.tileTurnOn(this)) {
+            ClashXVpnService.TileStart.STARTED -> {
+                // Kernel/VPN starts directly without opening the app;
+                // the tile state refresh arrives via requestUpdate.
+                refresh()
             }
+            ClashXVpnService.TileStart.FOREGROUND_BLOCKED -> {
+                // Android refused the background FGS start from the tile;
+                // a transparent trampoline activity retries under the
+                // visible-activity exemption, still without showing UI.
+                open(TileStartActivity::class.java)
+            }
+            ClashXVpnService.TileStart.NEEDS_APP -> {
+                // No consent or no saved plan yet: only the app UI can fix that.
+                open(MainActivity::class.java)
+            }
+        }
+    }
+
+    private fun open(activity: Class<*>) {
+        val intent = Intent(this, activity)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (Build.VERSION.SDK_INT >= 34) {
+            val pending = PendingIntent.getActivity(
+                this, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            startActivityAndCollapse(pending)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(intent)
         }
     }
 

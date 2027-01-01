@@ -23,6 +23,7 @@ type RuntimeConfig struct {
 	Payload []byte
 
 	Mode         string   `yaml:"mode"`
+	IPv6         bool     `yaml:"ipv6"`
 	MixedPort    int      `yaml:"mixed-port"`
 	Port         int      `yaml:"port"`
 	SocksPort    int      `yaml:"socks-port"`
@@ -257,12 +258,13 @@ func enginePayload(payload []byte, home, controller, secret string) ([]byte, err
 	setYAMLField(&doc, root, "external-controller", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: controller})
 	setYAMLField(&doc, root, "secret", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: secret})
 	for _, key := range []string{"external-controller-tls", "external-controller-unix", "external-controller-pipe"} {
-		removeYAMLField(root, key)
+		removeYAMLField(&doc, root, key)
 	}
 	if dns := yamlField(root, "dns"); dns != nil && dns.Kind == yaml.MappingNode {
 		if appendSystem := yamlField(dns, "append-system"); appendSystem != nil {
-			removeYAMLField(dns, "append-system")
-			if appendSystem.Value == "true" {
+			removeYAMLField(&doc, dns, "append-system")
+			var enabled bool
+			if appendSystem.Decode(&enabled) == nil && enabled {
 				servers := yamlField(dns, "nameserver")
 				if servers == nil || servers.Kind != yaml.SequenceNode {
 					servers = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
@@ -291,9 +293,14 @@ func enginePayload(payload []byte, home, controller, secret string) ([]byte, err
 	return yaml.Marshal(&doc)
 }
 
-func removeYAMLField(root *yaml.Node, key string) {
+// removeYAMLField drops a key, first moving any anchor on its value to the
+// first alias use (as setYAMLField does) so references keep resolving.
+func removeYAMLField(doc, root *yaml.Node, key string) {
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if root.Content[i].Value == key {
+			if old := root.Content[i+1]; old.Anchor != "" {
+				moveAnchorToFirstUse(doc, old)
+			}
 			root.Content = append(root.Content[:i], root.Content[i+2:]...)
 			return
 		}

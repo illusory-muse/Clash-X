@@ -29,6 +29,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Transparent QS-tile trampoline: retries a refused background
+             foreground-service start under the visible-activity exemption. -->
+        <activity
+            android:name=".TileStartActivity"
+            android:process=":vpn"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".EngineService"
             android:process=":engine"

@@ -299,7 +299,9 @@ func (j *probeJob) probeLeaf(idx int) {
 		return
 	}
 	if err != nil || status != http.StatusOK {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || status == http.StatusGatewayTimeout {
+			// Concord answers a probe that outlived its timeout with 504
+			// before our own deadline fires.
 			j.finishLeaf(idx, 0, "timeout")
 		} else {
 			j.finishLeaf(idx, 0, "failed")

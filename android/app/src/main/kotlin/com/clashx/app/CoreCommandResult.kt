@@ -13,11 +13,35 @@ internal class CoreCommandResult private constructor() {
     private val id = UUID.randomUUID().toString()
     private val ready = CompletableFuture<ClashXVpnService>()
 
+    /** Wait for the service instance begun by [begin]. Worker thread only:
+     * onStartCommand is delivered on the main looper. */
+    fun await(foreground: Boolean): ClashXVpnService {
+        try {
+            return ready.get(8, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            throw IllegalStateException(if (foreground) "无法启动 VPN 前台服务" else "无法启动内核服务")
+        } finally {
+            if (pending === this) pending = null
+        }
+    }
+
     companion object {
         private const val TICKET = "com.clashx.app.LAUNCH"
         @Volatile private var pending: CoreCommandResult? = null
 
-        fun start(context: Context, foreground: Boolean): ClashXVpnService {
+        fun start(context: Context, foreground: Boolean): ClashXVpnService =
+            begin(context, foreground).await(foreground)
+
+        /**
+         * Issue the start call synchronously, without waiting. The QS tile
+         * needs this split: Android 12+ restricts background foreground
+         * service starts and a tile click is not on the exemption list
+         * (issuetracker 299506164/377528724), so the caller must learn
+         * immediately whether startForegroundService was refused, while it
+         * can still fall back to a visible activity. Awaiting happens on
+         * the serial worker via [await].
+         */
+        fun begin(context: Context, foreground: Boolean): CoreCommandResult {
             val ticket = CoreCommandResult()
             pending = ticket
             try {
@@ -30,11 +54,11 @@ internal class CoreCommandResult private constructor() {
                     context.startService(intent)
                 }
                 checkNotNull(component)
-                return ticket.ready.get(8, TimeUnit.SECONDS)
-            } catch (_: Exception) {
-                throw IllegalStateException(if (foreground) "无法启动 VPN 前台服务" else "无法启动内核服务")
-            } finally {
-                pending = null
+                return ticket
+            } catch (error: Exception) {
+                if (pending === ticket) pending = null
+                throw IllegalStateException(
+                    if (foreground) "无法启动 VPN 前台服务" else "无法启动内核服务", error)
             }
         }
 

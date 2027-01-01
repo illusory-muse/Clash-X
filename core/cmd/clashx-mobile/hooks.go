@@ -24,7 +24,7 @@ func attachVPN(env, vpn unsafe.Pointer) error {
 	if rc := C.cx_jni_attach(env, vpn); rc != 0 {
 		return fmt.Errorf("无法绑定 VpnService.protect (code %d)", int(rc))
 	}
-	cxcore.SetPlatformHost(&cxcore.PlatformHost{
+	if err := cxcore.SetPlatformHost(&cxcore.PlatformHost{
 		Protect: func(fd int) bool {
 			return C.cx_call_protect(C.jint(fd)) != 0
 		},
@@ -59,12 +59,25 @@ func attachVPN(env, vpn unsafe.Pointer) error {
 			defer C.cx_free(unsafe.Pointer(ptr))
 			return C.GoString(ptr)
 		},
-	})
+		NetworkInfo: func() string {
+			ptr := C.cx_call_network_info()
+			if ptr == nil {
+				return ""
+			}
+			defer C.cx_free(unsafe.Pointer(ptr))
+			return C.GoString(ptr)
+		},
+	}); err != nil {
+		// Without the platform host every socket stays unprotected;
+		// fail the start instead of timing out every node.
+		C.cx_jni_release(env)
+		return err
+	}
 	return nil
 }
 
 func detachVPN(env unsafe.Pointer) {
-	cxcore.SetPlatformHost(nil)
+	_ = cxcore.SetPlatformHost(nil)
 	C.cx_jni_release(env)
 }
 

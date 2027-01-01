@@ -139,28 +139,65 @@ func startCoreLocked(cfg *RuntimeConfig, addr, secret string, mobile bool, netwo
 	if err != nil {
 		return fmt.Errorf("控制端口监听失败：%w", err)
 	}
-	internalAddr, err := freeLoopbackAddr()
-	if err != nil {
-		_ = ln.Close()
-		return err
-	}
-	internalSecret := rand.Text()
-	client := newEngineClient(internalAddr, internalSecret)
+	// The internal controller address is probed free, then released for
+	// concord to bind; another process can win that race. If the start
+	// fails and the address turns out occupied, retry on a fresh one
+	// (desktop/Web only: Android's embedded engine is passed in).
+	attempts := 1
 	if eng == nil {
-		eng = engineFactory(hostHome, internalAddr, internalSecret)
-	} else if binder, ok := eng.(interface{ bind(*engineClient) }); ok {
-		binder.bind(client)
+		attempts = 3
 	}
-	ctrl := &controller{
-		web: web, mobile: mobile, home: hostHome,
-		runtime: runtimeState{engine: eng, client: client, active: cfg, web: web != nil},
-		control: application.Control{SessionID: rand.Text()},
-		done:    make(chan struct{}),
-	}
-	if err := eng.Start(cfg); err != nil {
-		err = wrapConfigStartup(err)
-		_ = ln.Close()
-		return err
+	var ctrl *controller
+	var client *engineClient
+	for attempt := 0; ; attempt++ {
+		internalAddr, err := freeLoopbackAddr()
+		if err != nil {
+			_ = ln.Close()
+			return err
+		}
+		internalSecret := rand.Text()
+		client = newEngineClient(internalAddr, internalSecret)
+		attemptEng := eng
+		if attemptEng == nil {
+			attemptEng = engineFactory(hostHome, internalAddr, internalSecret)
+		} else if binder, ok := attemptEng.(interface{ bind(*engineClient) }); ok {
+			binder.bind(client)
+		}
+		ctrl = &controller{
+			web: web, mobile: mobile, home: hostHome,
+			runtime: runtimeState{engine: attemptEng, client: client, active: cfg, web: web != nil},
+			control: application.Control{SessionID: rand.Text()},
+			done:    make(chan struct{}),
+		}
+		if setter, ok := attemptEng.(interface{ setExitHandler(func(error)) }); ok {
+			owner := ctrl
+			setter.setExitHandler(func(exitErr error) {
+				// Concord died under a running host. Shut the host down
+				// so the supervisor restarts the pair, as it did when the
+				// embedded core's death took the host with it.
+				logrus.Errorf("[ClashX] concord 内核意外退出，宿主随之关闭以便重启: %v", exitErr)
+				go func() {
+					coreMu.Lock()
+					current := currentController == owner
+					coreMu.Unlock()
+					if current {
+						Shutdown()
+					}
+				}()
+			})
+		}
+		if err := attemptEng.Start(cfg); err != nil {
+			// A part-started engine must not keep listeners bound: the
+			// next start would misread its own ports as occupied.
+			attemptEng.Stop()
+			if attempt+1 < attempts && loopbackOccupied(internalAddr) {
+				continue
+			}
+			_ = ln.Close()
+			return wrapConfigStartup(err)
+		}
+		eng = attemptEng
+		break
 	}
 	if err := ctrl.runtime.verify(cfg); err != nil {
 		// A Web host with no TUN device must still expose the console for repair.

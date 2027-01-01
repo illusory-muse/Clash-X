@@ -24,6 +24,7 @@ type PlatformHost struct {
 	ResolveUID     func(protocol int, source, target string) int
 	ResolvePackage func(uid int) string
 	SystemDNS      func() string
+	NetworkInfo    func() string
 }
 
-func SetPlatformHost(*PlatformHost) {}
+func SetPlatformHost(*PlatformHost) error { return nil }

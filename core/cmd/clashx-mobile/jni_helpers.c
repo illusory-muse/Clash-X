@@ -11,6 +11,7 @@ static jmethodID cx_protect_method = NULL;
 static jmethodID cx_resolve_package_method = NULL;
 static jmethodID cx_resolve_uid_method = NULL;
 static jmethodID cx_system_dns_method = NULL;
+static jmethodID cx_network_info_method = NULL;
 
 static JNIEnv *cx_attach_env(int *attached) {
     *attached = 0;
@@ -60,6 +61,7 @@ static void cx_clear_refs(JNIEnv *env) {
     cx_resolve_package_method = NULL;
     cx_resolve_uid_method = NULL;
     cx_system_dns_method = NULL;
+    cx_network_info_method = NULL;
 }
 
 jint cx_jni_attach(void *raw_env, void *vpn) {
@@ -91,6 +93,13 @@ jint cx_jni_attach(void *raw_env, void *vpn) {
     }
     if (cx_resolve_uid_method != NULL) {
         cx_system_dns_method = (*env)->GetMethodID(env, cls, "systemDns", "()Ljava/lang/String;");
+    }
+    if (cx_system_dns_method != NULL) {
+        // Optional: older services without it just report no interface.
+        cx_network_info_method = (*env)->GetMethodID(env, cls, "networkInfo", "()Ljava/lang/String;");
+        if (cx_failed(env)) {
+            cx_network_info_method = NULL;
+        }
     }
     (*env)->DeleteLocalRef(env, cls);
     if (cx_failed(env) || cx_protect_method == NULL || cx_resolve_package_method == NULL ||
@@ -192,6 +201,19 @@ jint cx_call_resolve_uid(jint protocol, const char *src_ip, jint src_port, const
     }
     cx_detach_env(env, attached);
     return uid;
+}
+
+char *cx_call_network_info(void) {
+    if (cx_vm == NULL || cx_vpn == NULL || cx_network_info_method == NULL) {
+        return NULL;
+    }
+    int attached = 0;
+    JNIEnv *env = cx_attach_env(&attached);
+    if (env == NULL) {
+        return NULL;
+    }
+    jstring result = (jstring)(*env)->CallObjectMethod(env, cx_vpn, cx_network_info_method);
+    return cx_finish_string_call(env, result, attached);
 }
 
 char *cx_call_system_dns(void) {

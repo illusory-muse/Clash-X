@@ -161,4 +161,26 @@ class EngineService : VpnService() {
         }
     }
 
+    /** Default underlying network as "interface|gateway" for concord's
+     * network.update (link-change detection and Tailscale port mapping). */
+    @Suppress("unused")
+    fun networkInfo(): String {
+        return try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return ""
+            for (network in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(network) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                val props = cm.getLinkProperties(network) ?: continue
+                val gateway = props.routes.firstOrNull {
+                    it.isDefaultRoute && it.gateway is java.net.Inet4Address
+                }?.gateway?.hostAddress.orEmpty()
+                return "${props.interfaceName.orEmpty()}|$gateway"
+            }
+            ""
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
 }

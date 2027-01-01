@@ -172,6 +172,13 @@ jobs:
           (cd core && go mod verify && go vet ./...)
           bash scripts/build_core.sh test
           bash scripts/build_core.sh test-android
+          # Fork divergence: compile-check the Android cgo/JNI code in the
+          # source job, not only inside the APK build. Uses the runner's
+          # preinstalled NDK, installing the pinned one if absent.
+          if ! ls -d "$ANDROID_HOME"/ndk/* >/dev/null 2>&1; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;27.1.12297006'
+          fi
+          bash scripts/build_core.sh test-android-cgo
           bash scripts/build_core.sh desktop linux amd64 "$RUNNER_TEMP/clashx-core"
           bash scripts/build_concord.sh desktop concord-src "$RUNNER_TEMP/concord"
           python3 -I scripts/host_smoke.py "$RUNNER_TEMP/clashx-core"

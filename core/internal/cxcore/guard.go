@@ -126,12 +126,21 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 		}
 		mutate := change && (endpoint == "/configs" || endpoint == "/cx/mode" || endpoint == "/cx/v1/runtime")
 		selecting := (r.Method == http.MethodPut || r.Method == http.MethodDelete) && strings.HasPrefix(r.URL.EscapedPath(), "/proxies/")
+		locked := true
 		if mutate {
 			coreMu.Lock()
-			defer coreMu.Unlock()
+			defer func() {
+				if locked {
+					coreMu.Unlock()
+				}
+			}()
 		} else {
 			coreMu.RLock()
-			defer coreMu.RUnlock()
+			defer func() {
+				if locked {
+					coreMu.RUnlock()
+				}
+			}()
 		}
 		if currentController != c || r.Context().Err() != nil {
 			writeJSONError(w, r, http.StatusServiceUnavailable, "内核已停止或会话已更换")
@@ -179,6 +188,15 @@ func (c *controller) guard(next http.Handler, secret string) http.Handler {
 				}
 				return
 			}
+			// A plain proxied read (GET /proxies, /connections, ...) must
+			// not hold coreMu for the whole response: a slow client would
+			// otherwise block every configuration change behind it. The
+			// controller identity was checked above; if the core stops
+			// mid-response the proxy error handler answers 502/504.
+			// (No server ReadTimeout either: it would cut the long-lived
+			// /traffic and /logs streams this handler also fronts.)
+			locked = false
+			coreMu.RUnlock()
 			next.ServeHTTP(w, r)
 			return
 		}

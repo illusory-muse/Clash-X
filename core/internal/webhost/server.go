@@ -302,6 +302,12 @@ func Run(args []string, files fs.FS) int {
 
 	defer cxcore.Shutdown()
 	select {
+	case <-cxcore.ShutdownChan():
+		// The concord child died and took the host down with it; exit
+		// nonzero so a container supervisor restarts the pair instead of
+		// serving a console whose every core call 502s.
+		fmt.Fprintln(os.Stderr, "concord 内核意外退出，Web 宿主随之关闭")
+		return 1
 	case err := <-serveErr:
 		fmt.Fprintf(os.Stderr, "Web 服务错误: %v\n", err)
 		return 1

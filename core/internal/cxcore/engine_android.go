@@ -70,14 +70,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"unsafe"
-
-	"github.com/sirupsen/logrus"
 
 	"clashx/core/internal/storage"
 )
@@ -89,6 +86,9 @@ type PlatformHost struct {
 	ResolveUID     func(protocol int, source, target string) int
 	ResolvePackage func(uid int) string
 	SystemDNS      func() string
+	// NetworkInfo returns "interface|gateway" for the default underlying
+	// network (either side may be empty), for network.update.
+	NetworkInfo func() string
 }
 
 var (
@@ -97,7 +97,10 @@ var (
 )
 
 // SetPlatformHost registers (or clears, with nil) the VpnService callbacks.
-func SetPlatformHost(host *PlatformHost) {
+// A rejected registration is an error, not a warning: without the host every
+// outbound socket stays unprotected and all nodes time out, which must fail
+// the start visibly instead of masquerading as a network problem.
+func SetPlatformHost(host *PlatformHost) error {
 	platformMu.Lock()
 	platformHost = host
 	platformMu.Unlock()
@@ -105,12 +108,9 @@ func SetPlatformHost(host *PlatformHost) {
 	if host != nil {
 		enabled = 1
 	}
-	err := registerPlatformHost(host != nil, startConcord, func() int32 {
+	return registerPlatformHost(host != nil, startConcord, func() int32 {
 		return int32(C.cx_set_host(C.int(enabled)))
 	})
-	if err != nil {
-		logrus.Warnf("[ClashX] register VpnService callbacks failed: %v", err)
-	}
 }
 
 func currentPlatformHost() *PlatformHost {
@@ -252,17 +252,32 @@ func ensureConcordSession() error {
 	rpcMu.Lock()
 	rpcSession = session
 	rpcMu.Unlock()
+	// A failed hello/init must not leave a half-open session behind: the
+	// next start would skip hello and call core.init on a session concord
+	// never accepted. Close and forget it so a retry starts clean.
+	fail := func(err error) error {
+		rpcMu.Lock()
+		if rpcSession == session {
+			rpcSession = 0
+		}
+		rpcMu.Unlock()
+		C.concord_close(session)
+		return err
+	}
 	if err := rpcCall("core.hello", map[string]any{
 		"protocol": map[string]int{"min": 1, "max": 1},
 		"client":   map[string]string{"name": "Clash-X", "version": "1"},
 	}); err != nil {
-		return err
+		return fail(err)
 	}
 	dir, err := concordHome(hostHome)
 	if err != nil {
-		return err
+		return fail(err)
 	}
-	return rpcCall("core.init", map[string]string{"home": dir})
+	if err := rpcCall("core.init", map[string]string{"home": dir}); err != nil {
+		return fail(err)
+	}
+	return nil
 }
 
 // androidEngine drives libconcord in-process. The host controller proxies
@@ -316,14 +331,22 @@ func (e *androidEngine) applyConfig(cfg *RuntimeConfig) error {
 	})
 }
 
-func (e *androidEngine) Start(cfg *RuntimeConfig) error {
-	if err := ensureConcordSession(); err != nil {
+func (e *androidEngine) Start(cfg *RuntimeConfig) (err error) {
+	// Any part-started state is torn down on failure: listeners left bound
+	// in-process would make the next start misread its own mixed port as
+	// occupied by someone else.
+	defer func() {
+		if err != nil {
+			e.Stop()
+		}
+	}()
+	if err = ensureConcordSession(); err != nil {
 		return err
 	}
-	if err := e.applyConfig(cfg); err != nil {
+	if err = e.applyConfig(cfg); err != nil {
 		return err
 	}
-	if err := rpcCall("engine.start", map[string]any{}); err != nil {
+	if err = rpcCall("engine.start", map[string]any{}); err != nil {
 		return err
 	}
 	e.running = true
@@ -332,15 +355,17 @@ func (e *androidEngine) Start(cfg *RuntimeConfig) error {
 		if handle == 0 {
 			return errors.New("concord 接管 VPN 描述符失败")
 		}
-		if err := rpcCall("tun.start", map[string]any{
-			"source":  map[string]any{"kind": "inherited", "handle": uint64(handle)},
-			"address": []string{"198.18.0.1/30"},
-			"dns":     []string{"198.18.0.2"},
-		}); err != nil {
+		// cfg.IPv6 mirrors the VpnService builder: when it added the v6
+		// address/DNS, concord must hear about both (see tunStartParams).
+		if err = rpcCall("tun.start", tunStartParams(uint64(handle), cfg.IPv6)); err != nil {
 			return err
 		}
 		e.tunActive = true
 	}
+	// Push the underlying system DNS (and default interface/gateway) once
+	// now: concord's system:// nameservers otherwise stay empty until the
+	// first network change, and append-system profiles fail DNS until then.
+	e.networkUpdate(false)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return e.client.ready(ctx)
@@ -373,25 +398,19 @@ func (e *androidEngine) Patch(p RuntimePatch) error {
 	return rpcCall("config.patch", params)
 }
 
-func (e *androidEngine) NetworkChanged(string) {
-	params := map[string]any{"interfaceChanged": true}
-	if host := currentPlatformHost(); host != nil && host.SystemDNS != nil {
-		var servers []string
-		for _, entry := range strings.Split(host.SystemDNS(), ",") {
-			entry = strings.TrimSpace(entry)
-			if entry == "" {
-				continue
-			}
-			if _, _, err := net.SplitHostPort(entry); err != nil {
-				entry = net.JoinHostPort(entry, "53")
-			}
-			servers = append(servers, entry)
+func (e *androidEngine) NetworkChanged(string) { e.networkUpdate(true) }
+
+func (e *androidEngine) networkUpdate(interfaceChanged bool) {
+	var systemDNS, networkInfo string
+	if host := currentPlatformHost(); host != nil {
+		if host.SystemDNS != nil {
+			systemDNS = host.SystemDNS()
 		}
-		if len(servers) > 0 {
-			params["dnsServers"] = servers
+		if host.NetworkInfo != nil {
+			networkInfo = host.NetworkInfo()
 		}
 	}
-	_ = rpcCall("network.update", params)
+	_ = rpcCall("network.update", networkUpdateParams(systemDNS, networkInfo, interfaceChanged))
 }
 
 func (e *androidEngine) Stop() bool {

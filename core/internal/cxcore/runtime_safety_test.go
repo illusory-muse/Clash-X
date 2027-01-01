@@ -134,7 +134,10 @@ func TestWebSubscriptionRuntimeChecksBeforeConstruction(t *testing.T) {
 		{"tun: {enable: true}", true}, // explicitly enabled via PATCH
 		{"tun: {enable: false, stack: mixed, dns-hijack: ['any:53']}", true},
 		{"tun: {enable: true, stack: mixed, dns-hijack: ['any:53'], auto-route: true, auto-detect-interface: true}", true},
-		{"tun: {enable: false, auto-redirect: true}", false},
+		{"tun: {enable: false, auto-redirect: true}", true},
+		{"tun: {enable: false, stack: system, mtu: 1500, strict-route: true, dns-hijack: ['any:53', 'tcp://any:53']}", true},
+		{"tun: {enable: false, file-descriptor: 7}", false},
+		{"tun: {enable: false, stack: bogus}", false},
 		{"<<: {allow-lan: true}", false},
 		{"external-controller-pipe: test", false},
 		{"external-ui-url: 'https://ui.example/download'", false},
